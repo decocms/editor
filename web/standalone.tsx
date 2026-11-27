@@ -12,12 +12,33 @@ import {
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
-import { useEffect, useState } from "react";
+import {
+  Check,
+  ChevronSelectorVertical,
+  Globe01,
+  LogOut01,
+  Menu01,
+} from "@untitledui/icons";
+import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
-import { EmptyState, isSection, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import {
+  EmptyState,
+  isSection,
+  SECTIONS,
+  SectionView,
+  SiteEditor,
+  type Host,
+  type Section,
+  type SiteAccess,
+  type SiteSettings,
+} from "./editor";
 
 interface Org {
   id: string;
@@ -42,13 +63,18 @@ interface SiteItem {
 /** A fetch answer as an Error with a person-readable message. */
 async function failure(r: Response, what: string): Promise<Error> {
   if (r.status === 401) return new Error("unauthenticated");
-  if (r.status === 403) return new Error(`You do not have permission to ${what}.`);
-  if (r.status === 404) return new Error("Site not found in this organization.");
-  const body = (await r.json().catch(() => null)) as { message?: string } | null;
+  if (r.status === 403)
+    return new Error(`You do not have permission to ${what}.`);
+  if (r.status === 404)
+    return new Error("Site not found in this organization.");
+  const body = (await r.json().catch(() => null)) as {
+    message?: string;
+  } | null;
   return new Error(body?.message || `Could not ${what} (HTTP ${r.status}).`);
 }
 
-const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
+const base = (org: string, site: string) =>
+  `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
 
 const host: Host = {
   kind: "standalone",
@@ -58,51 +84,79 @@ const host: Host = {
     return r.json();
   },
   async releases(org, site, cursor) {
-    const r = await fetch(`${base(org, site)}/releases${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+    const r = await fetch(
+      `${base(org, site)}/releases${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    );
     if (!r.ok) throw await failure(r, "list the releases");
     return r.json();
   },
   async saveSettings(org, site, patch) {
-    const r = await fetch(`${base(org, site)}/settings`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+    const r = await fetch(`${base(org, site)}/settings`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
     if (!r.ok) throw await failure(r, "change the settings of this site");
     return ((await r.json()) as { settings: SiteSettings }).settings;
   },
   cms: (org, site) => async (method, path, body) => {
     const r = await fetch(`${base(org, site)}/cms/${path}`, {
       method,
-      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      headers:
+        body !== undefined ? { "content-type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
   monitor: (org, site) => async (path, query) => {
-    const r = await fetch(`${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`);
+    const r = await fetch(
+      `${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`,
+    );
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
   assets: (org, site) => {
     const url = (q: Record<string, string | null | undefined>) => {
-      const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));
+      const p = new URLSearchParams(
+        Object.entries(q).filter((e): e is [string, string] => !!e[1]),
+      );
       return `${base(org, site)}/assets${p.size ? `?${p}` : ""}`;
     };
     const json = async <T,>(r: Response): Promise<T> => {
       if (r.status === 401) login();
-      const b = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
+      const b = (await r.json().catch(() => ({}))) as {
+        message?: string;
+        error?: string;
+      };
       if (!r.ok) throw new Error(b.message || b.error || `HTTP ${r.status}`);
       return b as T;
     };
     return {
-      list: async ({ cursor, search }) => json(await fetch(url({ cursor, search }))),
+      list: async ({ cursor, search }) =>
+        json(await fetch(url({ cursor, search }))),
       upload: async (file, replace) =>
-        json(await fetch(url({ filename: file.name, replace }), { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file })),
-      remove: async (key) => void (await json(await fetch(url({ key }), { method: "DELETE" }))),
+        json(
+          await fetch(url({ filename: file.name, replace }), {
+            method: "POST",
+            headers: {
+              "content-type": file.type || "application/octet-stream",
+            },
+            body: file,
+          }),
+        ),
+      remove: async (key) =>
+        void (await json(await fetch(url({ key }), { method: "DELETE" }))),
     };
   },
 };
 
-const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname)}`);
-const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
+const login = () =>
+  location.assign(
+    `/auth/studio/start?next=${encodeURIComponent(location.pathname)}`,
+  );
+const logout = () =>
+  fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {
   org: string | null;
@@ -111,8 +165,15 @@ interface Route {
 }
 
 function readRoute(): Route {
-  const [org, site, section] = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  return { org: org ?? null, site: site ?? null, section: isSection(section) ? section : "preview" };
+  const [org, site, section] = location.pathname
+    .split("/")
+    .filter(Boolean)
+    .map(decodeURIComponent);
+  return {
+    org: org ?? null,
+    site: site ?? null,
+    section: isSection(section) ? section : "preview",
+  };
 }
 
 function useRoute(): [Route, (path: string) => void] {
@@ -133,11 +194,15 @@ function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [route, go] = useRoute();
   useEffect(() => {
-    fetch("/api/me").then(async (r) => setMe(r.ok ? await r.json() : null), () => setMe(null));
+    fetch("/api/me").then(
+      async (r) => setMe(r.ok ? await r.json() : null),
+      () => setMe(null),
+    );
   }, []);
   // "/" opens the first organization.
   useEffect(() => {
-    if (me && !route.org && me.organizations[0]) go(`/${me.organizations[0].slug}`);
+    if (me && !route.org && me.organizations[0])
+      go(`/${me.organizations[0].slug}`);
   }, [me, route.org]);
   if (me === undefined) return <div className="h-dvh bg-sidebar" />;
   if (me === null) return <SignIn />;
@@ -157,7 +222,12 @@ function SignIn() {
         </div>
         <div className="flex flex-col gap-1">
           <h1 className="text-lg font-semibold text-foreground">deco Sites</h1>
-          <p className="text-sm text-muted-foreground">Edit, preview and publish your v8 sites.</p>
+          <p className="text-sm text-muted-foreground">
+            O cara que te ajuda a fazer sites na deco.
+          </p>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            CMS + Monitoring
+          </p>
         </div>
         <Button className="w-full" onClick={login}>
           Sign in with deco Studio
@@ -167,7 +237,15 @@ function SignIn() {
   );
 }
 
-function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
+function Shell({
+  me,
+  route,
+  go,
+}: {
+  me: Me;
+  route: Route;
+  go(path: string): void;
+}) {
   const [menuOpen, setMenuOpen] = useState(false); // the sidebar on narrow screens
   const sites = useSites(route.org);
   const nav = (path: string) => {
@@ -194,20 +272,47 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
       </div>
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Open the menu"
+            onClick={() => setMenuOpen(true)}
+          >
             <Menu01 size={18} />
           </Button>
-          <span className="truncate text-sm font-medium">{sites.items?.find((s) => s.site === route.site)?.title ?? "deco Sites"}</span>
+          <span className="truncate text-sm font-medium">
+            {sites.items?.find((s) => s.site === route.site)?.title ??
+              "deco Sites"}
+          </span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {route.org && route.site ? (
-            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
+            <SitePage
+              key={`${route.org}/${route.site}`}
+              org={route.org}
+              site={route.site}
+              section={route.section}
+              go={go}
+              person={me.email}
+            />
           ) : me.organizations.length === 0 ? (
-            <EmptyState icon={Globe01} title="No organizations" body="You are not in any organization in deco Studio yet." />
+            <EmptyState
+              icon={Globe01}
+              title="No organizations"
+              body="You are not in any organization in deco Studio yet."
+            />
           ) : sites.items?.length === 0 ? (
-            <EmptyState icon={Globe01} title="No v8 sites here" body="This organization has no Blocks v8 site yet. Pick another organization on the left." />
+            <EmptyState
+              icon={Globe01}
+              title="No v8 sites here"
+              body="This organization has no Blocks v8 site yet. Pick another organization on the left."
+            />
           ) : (
-            <EmptyState icon={Globe01} title="Pick a site" body="Choose a site on the left to preview and edit it." />
+            <EmptyState
+              icon={Globe01}
+              title="Pick a site"
+              body="Choose a site on the left to preview and edit it."
+            />
           )}
         </div>
       </main>
@@ -216,9 +321,20 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
 }
 
 /** Studio's org rail: one tile per organization, the current one marked. */
-function OrgRail({ me, current, go }: { me: Me; current: string | null; go(path: string): void }) {
+function OrgRail({
+  me,
+  current,
+  go,
+}: {
+  me: Me;
+  current: string | null;
+  go(path: string): void;
+}) {
   return (
-    <nav aria-label="Organizations" className="flex w-[60px] shrink-0 flex-col items-center">
+    <nav
+      aria-label="Organizations"
+      className="flex w-[60px] shrink-0 flex-col items-center"
+    >
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2.5 overflow-y-auto px-2.5 pt-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {me.organizations.map((o) => {
           const active = o.slug === current;
@@ -235,11 +351,19 @@ function OrgRail({ me, current, go }: { me: Me; current: string | null; go(path:
                     <span
                       className={cn(
                         "w-1 rounded-r-full bg-foreground transition-[height,opacity] duration-200 motion-reduce:transition-none",
-                        active ? "h-7 opacity-100" : "h-2 opacity-0 group-hover/rail:opacity-60",
+                        active
+                          ? "h-7 opacity-100"
+                          : "h-2 opacity-0 group-hover/rail:opacity-60",
                       )}
                     />
                   </span>
-                  <Avatar url={o.logo ?? undefined} fallback={o.name} size="sm" selected={active} className="rounded-lg" />
+                  <Avatar
+                    url={o.logo ?? undefined}
+                    fallback={o.name}
+                    size="sm"
+                    selected={active}
+                    className="rounded-lg"
+                  />
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">{o.name}</TooltipContent>
@@ -250,14 +374,21 @@ function OrgRail({ me, current, go }: { me: Me; current: string | null; go(path:
       <div className="flex shrink-0 flex-col items-center gap-1 px-2.5 pt-2 pb-3">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
+            <button
+              className="flex size-9 items-center justify-center rounded-full focus-ring"
+              aria-label="Account"
+            >
               <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="end" className="w-56">
             <DropdownMenuLabel className="flex flex-col">
-              <span className="truncate text-sm font-medium">{me.name || me.email}</span>
-              <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
+              <span className="truncate text-sm font-medium">
+                {me.name || me.email}
+              </span>
+              <span className="truncate text-xs font-normal text-muted-foreground">
+                {me.email}
+              </span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={logout}>
@@ -271,7 +402,17 @@ function OrgRail({ me, current, go }: { me: Me; current: string | null; go(path:
 }
 
 /** Studio's project sidebar: the site switcher on top, the sections below. */
-function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Sites; go(path: string): void }) {
+function SiteSidebar({
+  me,
+  route,
+  sites,
+  go,
+}: {
+  me: Me;
+  route: Route;
+  sites: Sites;
+  go(path: string): void;
+}) {
   const org = me.organizations.find((o) => o.slug === route.org);
   const current = sites.items?.find((s) => s.site === route.site);
   return (
@@ -280,22 +421,46 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-lg pr-1.5 pl-2 text-left transition-colors hover:bg-sidebar-accent">
-              {current ? <SiteIcon site={current} /> : <Globe01 size={16} className="shrink-0 text-muted-foreground" />}
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{current?.title ?? (route.site || "Pick a site")}</span>
-              <ChevronSelectorVertical size={14} className="shrink-0 text-muted-foreground" />
+              {current ? (
+                <SiteIcon site={current} />
+              ) : (
+                <Globe01 size={16} className="shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                {current?.title ?? (route.site || "Pick a site")}
+              </span>
+              <ChevronSelectorVertical
+                size={14}
+                className="shrink-0 text-muted-foreground"
+              />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · v8 sites</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              {org?.name ?? route.org} · v8 sites
+            </DropdownMenuLabel>
             {sites.error ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                {sites.error}
+              </p>
             ) : !sites.items ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                Loading…
+              </p>
             ) : sites.items.length === 0 ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">No v8 sites in this organization yet.</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                No v8 sites in this organization yet.
+              </p>
             ) : (
               sites.items.map((s) => (
-                <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "preview"}`)}>
+                <DropdownMenuItem
+                  key={s.id}
+                  onSelect={() =>
+                    go(
+                      `/${route.org}/${s.site}/${route.site ? route.section : "preview"}`,
+                    )
+                  }
+                >
                   <SiteIcon site={s} />
                   <span className="min-w-0 flex-1 truncate">{s.title}</span>
                   {s.site === route.site && <Check size={14} />}
@@ -309,24 +474,48 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
         {route.site ? (
           SECTIONS.map((s) => {
             const active = s.id === route.section;
+            const group =
+              s.id === "preview"
+                ? "CMS"
+                : s.id === "monitoring"
+                  ? "Monitoring"
+                  : s.id === "settings"
+                    ? "Site"
+                    : null;
             return (
-              <a
-                key={s.id}
-                href={`/${route.org}/${route.site}/${s.id}`}
-                aria-current={active ? "page" : undefined}
-                onClick={(e) => {
-                  e.preventDefault();
-                  go(`/${route.org}/${route.site}/${s.id}`);
-                }}
-                className={cn(
-                  "flex h-8 items-center gap-2 rounded-lg px-2 text-sm transition-colors",
-                  active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+              <Fragment key={s.id}>
+                {group && (
+                  <p className="px-2 pt-3 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase first:pt-0">
+                    {group}
+                  </p>
                 )}
-              >
-                <s.icon size={16} className={active ? "text-foreground" : "text-sidebar-foreground/70"} />
-                <span className="flex-1 truncate">{s.label}</span>
-                {!s.ready && <span className="text-2xs text-muted-foreground">soon</span>}
-              </a>
+                <a
+                  key={s.id}
+                  href={`/${route.org}/${route.site}/${s.id}`}
+                  aria-current={active ? "page" : undefined}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    go(`/${route.org}/${route.site}/${s.id}`);
+                  }}
+                  className={cn(
+                    "flex h-8 items-center gap-2 rounded-lg px-2 text-sm transition-colors",
+                    active
+                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+                  )}
+                >
+                  <s.icon
+                    size={16}
+                    className={
+                      active ? "text-foreground" : "text-sidebar-foreground/70"
+                    }
+                  />
+                  <span className="flex-1 truncate">{s.label}</span>
+                  {!s.ready && (
+                    <span className="text-2xs text-muted-foreground">soon</span>
+                  )}
+                </a>
+              </Fragment>
             );
           })
         ) : sites.items ? (
@@ -355,7 +544,14 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
 }
 
 function SiteIcon({ site }: { site: SiteItem }) {
-  return <Avatar url={site.icon ?? undefined} fallback={site.title} size="xs" className="shrink-0 rounded-md" />;
+  return (
+    <Avatar
+      url={site.icon ?? undefined}
+      fallback={site.title}
+      size="xs"
+      className="shrink-0 rounded-md"
+    />
+  );
 }
 
 type Sites = { org: string | null; items?: SiteItem[]; error?: string };
@@ -370,8 +566,18 @@ function useSites(org: string | null): Sites {
       async (r) => {
         if (!live) return;
         if (r.status === 401) return login();
-        if (!r.ok) return setState({ org, error: r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).` });
-        setState({ org, items: ((await r.json()) as { sites: SiteItem[] }).sites });
+        if (!r.ok)
+          return setState({
+            org,
+            error:
+              r.status === 403
+                ? "You cannot list the projects of this organization."
+                : `Could not load the sites (HTTP ${r.status}).`,
+          });
+        setState({
+          org,
+          items: ((await r.json()) as { sites: SiteItem[] }).sites,
+        });
       },
       () => live && setState({ org, error: "Could not load the sites." }),
     );
@@ -382,15 +588,39 @@ function useSites(org: string | null): Sites {
   return state.org === org ? state : { org };
 }
 
-function SitePage({ org, site, section, go, person }: { org: string; site: string; section: Section; go(path: string): void; person: string }) {
-  const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
+function SitePage({
+  org,
+  site,
+  section,
+  go,
+  person,
+}: {
+  org: string;
+  site: string;
+  section: Section;
+  go(path: string): void;
+  person: string;
+}) {
+  const [state, setState] = useState<{ access?: SiteAccess; error?: string }>(
+    {},
+  );
   useEffect(() => {
     host.access(org, site).then(
       (access) => setState({ access }),
-      (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
+      (e: Error) =>
+        e.message === "unauthenticated"
+          ? login()
+          : setState({ error: e.message }),
     );
   }, [org, site]);
-  if (state.error) return <EmptyState icon={Globe01} title="Could not open this site" body={state.error} />;
+  if (state.error)
+    return (
+      <EmptyState
+        icon={Globe01}
+        title="Could not open this site"
+        body={state.error}
+      />
+    );
   if (!state.access)
     return (
       <div className="flex flex-col gap-3 p-4">
