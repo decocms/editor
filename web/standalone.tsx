@@ -76,6 +76,24 @@ const host: Host = {
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
+  assets: (org, site) => {
+    const url = (q: Record<string, string | null | undefined>) => {
+      const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));
+      return `${base(org, site)}/assets${p.size ? `?${p}` : ""}`;
+    };
+    const json = async <T,>(r: Response): Promise<T> => {
+      if (r.status === 401) login();
+      const b = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!r.ok) throw new Error(b.message || b.error || `HTTP ${r.status}`);
+      return b as T;
+    };
+    return {
+      list: async ({ cursor, search }) => json(await fetch(url({ cursor, search }))),
+      upload: async (file, replace) =>
+        json(await fetch(url({ filename: file.name, replace }), { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file })),
+      remove: async (key) => void (await json(await fetch(url({ key }), { method: "DELETE" }))),
+    };
+  },
 };
 
 const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname)}`);

@@ -63,6 +63,9 @@ The editor talks to Studio's hosted CMS through this Worker: `ALL /api/:org/:sit
 - **Preview.** The draft's `previewUrl` (`?__draft=<pointer>`) on the preview server. The pointer changes after each save, so the frame reloads. Click-to-select in the frame is not possible here: the site's preview channel only trusts Studio's origins, and the site must not change.
 - **Publish.** The changes list (`changes.list`), discard per change (`changes.discard`), then `POST drafts/:name/publish`. Releases can roll back (`POST releases/:id/rollback`).
 
+- **Experiments and Calendar.** The two well-known blocks `experiments` (type `split-traffic`: test name → share of visitors 0–100) and `campaigns` (type `calendar`: campaign name → `{start, end}`), read and written with Studio's copied `named-rules.ts`. They are edited in the draft like any block and go live with Publish. Variants that use them are `multivariate` sections, edited in Content. Results of tests are not shown: Studio has no results for v8 tests.
+- **Assets.** The site's storage in Studio (the project's `assetStorageConfigId`, else the managed config matched by site slug), through Studio's tools `FILE_CONFIG_LIST`, `FILE_OBJECTS_LIST`, `FILE_OBJECT_DELETE` and its REST upload route (`POST /api/:org/file-configs/:id/upload`, raw body, 100 MB). Routes: `GET/POST/DELETE /api/:org/:site/assets`; MCP tools `list_assets`, `upload_asset` (base64, 4 MB), `delete_asset`. Image fields store the file's public URL (`https://assets.decocms.com/<site>/…`). Uploads and deletes act on storage right away, not in the draft.
+
 ## Next phase (planned, not built)
 
 - Port the v8 editor from Studio behind the `Host` interface.

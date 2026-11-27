@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
+import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { CMS_MAX_BODY, cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -113,6 +114,67 @@ api.all("/:org/:site/cms/*", async (c) => {
     const auth = { bearer: s.accessToken };
     await siteAccess(c.env, org, site, auth);
     return await cmsCall(c.env, site, auth, method, path, url.search, body);
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/** The site's assets: its storage and a page of files (newest first), or `storage: null` when the site has none. */
+async function storageOf(c: import("hono").Context<{ Bindings: Env }>) {
+  const s = await currentSession(c);
+  if (!s) return { fail: c.json({ error: "unauthenticated" }, 401) } as const;
+  const { org, site } = c.req.param() as { org: string; site: string };
+  if (!SLUG.test(org) || !SLUG.test(site)) return { fail: c.json({ error: "bad_request" }, 400) } as const;
+  const auth = { bearer: s.accessToken };
+  const access = await siteAccess(c.env, org, site, auth);
+  const storage = await assetStorage(c.env, org, site, access.project, auth);
+  return { org, site, auth, storage } as const;
+}
+
+api.get("/:org/:site/assets", async (c) => {
+  try {
+    const r = await storageOf(c);
+    if ("fail" in r) return r.fail;
+    if (!r.storage) return c.json({ storage: null, items: [], next: null });
+    const page = await listAssets(c.env, r.org, r.auth, r.storage.id, { cursor: c.req.query("cursor"), search: c.req.query("search") });
+    return c.json({ storage: r.storage, ...page });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+api.post("/:org/:site/assets", async (c) => {
+  const type = c.req.header("content-type") ?? "";
+  if (!assetTypeAllowed(type)) return c.json({ error: "bad_request", message: "Images, videos, audio, PDF and fonts only." }, 400);
+  const length = Number(c.req.header("content-length") ?? "NaN");
+  if (Number.isFinite(length) && length > ASSET_MAX_BYTES) return c.json({ error: "too_large", message: "Files are limited to 100 MB." }, 413);
+  try {
+    const r = await storageOf(c);
+    if ("fail" in r) return r.fail;
+    if (!r.storage) return c.json({ error: "no_storage", message: "This site has no asset storage in Studio." }, 409);
+    const body = c.req.raw.body ?? "";
+    const out = await uploadAsset(c.env, r.org, r.auth, r.storage.id, {
+      body,
+      type,
+      length: Number.isFinite(length) ? length : null,
+      filename: c.req.query("filename"),
+      replace: c.req.query("replace"),
+    });
+    return c.json(out);
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+api.delete("/:org/:site/assets", async (c) => {
+  const key = c.req.query("key");
+  if (!key) return c.json({ error: "bad_request" }, 400);
+  try {
+    const r = await storageOf(c);
+    if ("fail" in r) return r.fail;
+    if (!r.storage) return c.json({ error: "no_storage" }, 409);
+    await deleteAsset(c.env, r.org, r.auth, r.storage.id, key);
+    return c.json({ deleted: true });
   } catch (e) {
     return studioFail(c, e);
   }

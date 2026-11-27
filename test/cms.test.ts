@@ -51,3 +51,34 @@ describe("content helpers", () => {
     expect(blockLabel("Header")).toBe("Header");
   });
 });
+
+import { assetStorage, assetTypeAllowed } from "../src/assets";
+
+describe("assets", () => {
+  const configs = [
+    { id: "c_other", name: "other", bucket: "other", siteSlug: "other" },
+    { id: "c_managed", name: "deco-assets-shop", bucket: "new-deco-sites-assets", siteSlug: "shop", publicUrlBase: "https://assets.decocms.com" },
+    { id: "c_explicit", name: "explicit", bucket: "x" },
+  ];
+  const withConfigs = () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { structuredContent: { configs } } }), { headers: { "content-type": "application/json" } })) as never;
+  };
+  const env = { STUDIO_ORIGIN: "https://studio.test" } as never;
+  test("the managed storage is matched by site slug", async () => {
+    withConfigs();
+    expect((await assetStorage(env, "acme", "shop", { assetStorageConfigId: null }, { bearer: "t" }))?.id).toBe("c_managed");
+  });
+  test("an explicit config wins, and a missing one gives no storage (no fallback, like Studio)", async () => {
+    withConfigs();
+    expect((await assetStorage(env, "acme", "shop", { assetStorageConfigId: "c_explicit" }, { bearer: "t" }))?.id).toBe("c_explicit");
+    expect(await assetStorage(env, "acme", "shop", { assetStorageConfigId: "gone" }, { bearer: "t" })).toBeNull();
+  });
+  test("only media types upload", () => {
+    expect(assetTypeAllowed("image/webp")).toBe(true);
+    expect(assetTypeAllowed("image/svg+xml")).toBe(true);
+    expect(assetTypeAllowed("video/mp4")).toBe(true);
+    expect(assetTypeAllowed("text/html")).toBe(false);
+    expect(assetTypeAllowed("application/javascript")).toBe(false);
+  });
+});

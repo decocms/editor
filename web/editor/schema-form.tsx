@@ -11,6 +11,7 @@ import { Switch } from "@decocms/ui/components/switch.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash01 } from "@untitledui/icons";
+import { AssetPicker, useAssets } from "./assets";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 interface FormEnv {
@@ -175,25 +176,36 @@ function StringField({ schema, value, onChange, label }: FieldProps & { label: s
         </div>
       </FieldShell>
     );
-  if (f === "image-uri" || f === "video-uri" || f === "file-uri") {
-    const src = v && assetBase && v.startsWith("/") ? new URL(v, assetBase).toString() : v;
-    return (
-      <FieldShell label={label} description={schema.description} htmlFor={id}>
-        <div className="flex items-center gap-2">
-          {f === "image-uri" && (
-            <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
-              {src && <img src={src} alt="" className="size-full object-cover" />}
-            </div>
-          )}
-          <Input id={id} value={v} onChange={(e) => set(e.target.value)} placeholder="https://… or /path/to/file" />
-        </div>
-      </FieldShell>
-    );
-  }
+  if (f === "image-uri" || f === "video-uri" || f === "file-uri")
+    return <MediaField id={id} label={label} description={schema.description} value={v} onChange={set} kind={f} assetBase={assetBase} />;
   const type = f === "date" ? "date" : f === "date-time" ? "datetime-local" : f === "uri" || f === "url" ? "url" : "text";
   return (
     <FieldShell label={label} description={schema.description} htmlFor={id}>
       <Input id={id} type={type} value={v} onChange={(e) => set(e.target.value)} />
+    </FieldShell>
+  );
+}
+
+function MediaField({ id, label, description, value, onChange, kind, assetBase }: { id: string; label: string; description?: string; value: string; onChange(v: string): void; kind: string; assetBase: string | null }) {
+  const assets = useAssets();
+  const [open, setOpen] = useState(false);
+  const src = value && assetBase && value.startsWith("/") ? new URL(value, assetBase).toString() : value;
+  return (
+    <FieldShell label={label} description={description} htmlFor={id}>
+      <div className="flex items-center gap-2">
+        {kind === "image-uri" && (
+          <button type="button" className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted" onClick={() => assets && setOpen(true)} aria-label="Choose an image">
+            {src && <img src={src} alt="" className="size-full object-cover" />}
+          </button>
+        )}
+        <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="https://… or /path/to/file" />
+        {assets && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+            Choose
+          </Button>
+        )}
+      </div>
+      {assets && <AssetPicker open={open} onOpenChange={setOpen} onPick={onChange} />}
     </FieldShell>
   );
 }
