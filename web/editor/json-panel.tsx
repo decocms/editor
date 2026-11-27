@@ -1,9 +1,9 @@
-// The JSON of the open block in a Monaco editor, as Studio's "View JSON": a panel beside the form. Edits are saved into
-// the draft when the JSON is valid (Save, or Cmd/Ctrl+S). Monaco is self-hosted under /monaco/vs (scripts/build.ts);
+// The JSON of the open block in a Monaco editor, in place of the form (the Form | JSON switch). Valid edits go into the
+// draft with the form's autosave. Monaco is self-hosted under /monaco/vs (scripts/build.ts);
 // where it can't load (the MCP app's sandboxed frame), the panel falls back to a plain text area.
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
-import { Check, Copy01, X } from "@untitledui/icons";
+import { Check, Copy01 } from "@untitledui/icons";
 import Editor, { loader } from "@monaco-editor/react";
 import { useEffect, useState } from "react";
 
@@ -17,17 +17,15 @@ function configure(vs: string) {
 
 const dark = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
 
+/** Edits go into the draft as you type, like the form's (the draft saves a second after the last one), but only while
+ * the JSON is valid: while it isn't, the error shows and nothing is saved. */
 export function JsonPanel({
-  title,
   value,
   onSave,
-  onClose,
   monacoPath,
 }: {
-  title: string;
   value: unknown;
   onSave?(next: unknown): void;
-  onClose?(): void;
   /** Where Monaco's `vs` folder is served, or null to use a text area. */
   monacoPath: string | null;
 }) {
@@ -35,34 +33,39 @@ export function JsonPanel({
   const [text, setText] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  // A save elsewhere (the form) changes the block: show it unless there are unsaved edits here.
-  const [base, setBase] = useState(initial);
+  // A change from elsewhere (the form, another tab's save) replaces the text, unless it is what this text already
+  // says (our own edit coming back) or the text is mid-edit and not valid JSON.
   useEffect(() => {
-    if (initial !== base) {
-      if (text === base) setText(initial);
-      setBase(initial);
+    let mine: string | null = null;
+    try {
+      mine = JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      return;
     }
+    if (mine !== initial) setText(initial);
   }, [initial]);
   if (monacoPath) configure(monacoPath);
-  const dirty = text !== base;
-  const save = () => {
-    if (!onSave || !dirty) return;
+  const change = (next: string) => {
+    setText(next);
+    let parsed: unknown;
     try {
-      const next = JSON.parse(text);
-      setError(null);
-      onSave(next);
+      parsed = JSON.parse(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Not valid JSON");
+      return;
     }
+    setError(null);
+    if (onSave && JSON.stringify(parsed, null, 2) !== initial) onSave(parsed);
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{title} · JSON</span>
-        {error && <span className="max-w-64 truncate text-xs text-destructive" title={error}>{error}</span>}
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
+        <span className={error ? "min-w-0 flex-1 truncate text-destructive" : "min-w-0 flex-1 truncate text-muted-foreground"} title={error ?? undefined}>
+          {error ? `Not saved: ${error}` : onSave ? "Changes save automatically" : "Read only"}
+        </span>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           aria-label="Copy"
           onClick={() => {
             void navigator.clipboard.writeText(text);
@@ -72,36 +75,18 @@ export function JsonPanel({
         >
           {copied ? <Check size={14} /> : <Copy01 size={14} />}
         </Button>
-        {onSave && (
-          <Button size="sm" disabled={!dirty} onClick={save}>
-            Save
-          </Button>
-        )}
-        {onClose && (
-          <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-            <X size={16} />
-          </Button>
-        )}
       </div>
-      <div
-        className="min-h-0 flex-1"
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-            e.preventDefault();
-            save();
-          }
-        }}
-      >
+      <div className="min-h-0 flex-1">
         {monacoPath ? (
           <Editor
             language="json"
             value={text}
-            onChange={(v) => setText(v ?? "")}
+            onChange={(v) => change(v ?? "")}
             theme={dark() ? "vs-dark" : "vs"}
             options={{ minimap: { enabled: false }, fontSize: 12, scrollBeyondLastLine: false, tabSize: 2, readOnly: !onSave, automaticLayout: true, wordWrap: "on" }}
           />
         ) : (
-          <Textarea className="size-full resize-none rounded-none border-0 font-mono text-xs" value={text} readOnly={!onSave} onChange={(e) => setText(e.target.value)} />
+          <Textarea className="size-full resize-none rounded-none border-0 font-mono text-xs" value={text} readOnly={!onSave} onChange={(e) => change(e.target.value)} />
         )}
       </div>
     </div>
