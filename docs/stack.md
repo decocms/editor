@@ -33,6 +33,7 @@ The UI uses deco Studio's design system, vendored in `web/ui` (Studio `packages/
 | `tailwindcss` 4, `@tailwindcss/cli` | Builds `dist/app.css` from `web/app.css`. |
 | `@radix-ui/*`, `class-variance-authority`, `tailwind-merge`, `clsx`, `cmdk`, `vaul`, `sonner`, `next-themes`, `react-day-picker`, `react-hook-form` | Dependencies of the vendored kit. |
 | `@untitledui/icons` | Icons, as in Studio. |
+| `@monaco-editor/react` 4.7, `monaco-editor` 0.52 | The JSON panel, as Studio's "View JSON". `scripts/build.ts` copies `monaco-editor/min/vs` to `dist/monaco/vs` (self-hosted, no CDN). |
 
 ## Tools
 
