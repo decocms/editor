@@ -2,13 +2,17 @@
 // sandboxed iframe; the app reaches data only through these tools, proxied by Studio, so the iframe needs no
 // connect-src and never holds a token.
 //
-// Who is acting: Studio sends `x-studio-token` (a short-lived JWT it signs) with every proxied call. This Worker does
-// not verify it itself (it does not hold Studio's secret): it forwards it to Studio's access endpoint, which verifies
-// it and answers with the user's access to the site. The decoded org slug below only picks the default org.
+// Who is acting (decided with the PO, 27/11):
+// - Every client connects through OAuth (src/connect.ts), so by default the tools act as the person who connected
+//   (Claude Desktop, Claude Code, Cursor...).
+// - Inside deco Studio, every proxied call also carries `x-studio-token`, a short-lived JWT naming the person who is
+//   looking at the app. When it is there, the tools act as that person instead of whoever connected the server.
+//   This Worker does not verify the token (it does not hold Studio's secret): it forwards it to Studio's access
+//   endpoint, which verifies it (and that it was issued for a connection to this server) and answers with that
+//   person's access. The decoded org slug below only picks the default org.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
-import { safeEqual } from "./session";
-import { siteAccess, StudioError } from "./studio";
+import { organizations, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 const EDITOR_URI = "ui://sites/editor";
@@ -23,7 +27,7 @@ const siteArgs = {
   type: "object",
   properties: {
     site: { type: "string", description: "The v8 site slug (the project's siteSlug)." },
-    org: { type: "string", description: "Organization slug. Defaults to the organization Studio is calling from." },
+    org: { type: "string", description: "Organization slug. Inside deco Studio it defaults to the current organization; elsewhere it is required (see list_organizations)." },
   },
   required: ["site"],
 };
@@ -34,6 +38,11 @@ const TOOLS = [
     description: "Open the deco Sites editor for a v8 site: preview, content, drafts and publish.",
     inputSchema: siteArgs,
     _meta: { ui: { resourceUri: EDITOR_URI } },
+  },
+  {
+    name: "list_organizations",
+    description: "The deco organizations of the signed-in person (slug and name).",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "site_access",
@@ -56,22 +65,20 @@ function tokenOrg(token: string): string | null {
   }
 }
 
-async function callTool(env: Env, name: string, args: Record<string, unknown>, studioToken: string) {
+async function callTool(env: Env, name: string, args: Record<string, unknown>, auth: StudioAuth) {
+  if (name === "list_organizations") return { organizations: await organizations(env, auth) };
+  if (name !== "open_site_editor" && name !== "site_access") throw new Error(`Unknown tool: ${name}`);
   const site = String(args.site ?? "");
-  const org = String(args.org ?? tokenOrg(studioToken) ?? "");
-  if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs");
-  const access = await siteAccess(env, org, site, { studioToken });
+  const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
+  if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs (org is required outside deco Studio)");
+  const access = await siteAccess(env, org, site, auth);
   if (!access.canRead) throw new StudioError(403, "No access to this site.");
-  if (name === "open_site_editor" || name === "site_access") return { org, site, access };
-  throw new Error(`Unknown tool: ${name}`);
+  return { org, site, access };
 }
 
-export async function handleMcp(request: Request, env: Env): Promise<Response> {
+/** `grant`: the Studio token of the person who connected this client (from the OAuth grant), or null. */
+export async function handleMcp(request: Request, env: Env, grant: { bearer: string } | null): Promise<Response> {
   if (request.method !== "POST") return new Response("MCP endpoint: POST JSON-RPC", { status: 405 });
-  if (!env.MCP_AUTH_TOKEN) return rpcError(null, -32002, "MCP_AUTH_TOKEN is not configured.", 503);
-  const auth = request.headers.get("authorization") ?? "";
-  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!bearer || !safeEqual(bearer, env.MCP_AUTH_TOKEN)) return rpcError(null, -32001, "Unauthorized.", 401);
 
   const body = (await request.json().catch(() => null)) as { id?: unknown; method?: string; params?: Record<string, unknown> } | null;
   if (!body || typeof body.method !== "string") return rpcError(null, -32600, "Invalid Request", 400);
@@ -96,9 +103,10 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
         break;
       case "tools/call": {
         const studioToken = request.headers.get("x-studio-token") ?? request.headers.get("x-mesh-token");
-        if (!studioToken) throw new StudioError(401, "Missing x-studio-token: call this server through deco Studio.");
+        const auth: StudioAuth | null = studioToken ? { studioToken } : grant;
+        if (!auth) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
         const args = p.arguments && typeof p.arguments === "object" ? (p.arguments as Record<string, unknown>) : {};
-        const out = await callTool(env, String(p.name), args, studioToken);
+        const out = await callTool(env, String(p.name), args, auth);
         result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
         break;
       }
@@ -123,7 +131,7 @@ export async function handleMcp(request: Request, env: Env): Promise<Response> {
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } catch (e) {
     if (e instanceof StudioError && body.method === "tools/call") {
-      const text = e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
+      const text = e.status === 401 ? e.message : e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
     }
     return rpcError(body.id, -32603, e instanceof Error ? e.message : String(e));

@@ -4,13 +4,15 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./env";
-import { endSession, randomId, readSession, startSession, writeSession, b64url, type Session } from "./session";
+import { endSession, randomId, readSession, startSession, writeSessionKv, b64url, type Session } from "./session";
 import { authorizeScope, callbackUrl, exchangeCode, refreshToken, studioClient, studioOrigin, userinfo } from "./studio";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
 // Only same-site relative paths after login.
-const safeNext = (next: string | undefined) => (next && /^\/[A-Za-z0-9._~\-/]*$/.test(next) && !next.startsWith("//") ? next : "/");
+// Same-site relative paths only; /authorize?… is the MCP consent page (src/connect.ts), reached through login.
+export const safeNext = (next: string | undefined) =>
+  next && (/^\/[A-Za-z0-9._~\-/]*$/.test(next) || /^\/authorize\?[^\\\s]*$/.test(next)) && !next.startsWith("//") ? next : "/";
 
 const sha256 = async (s: string) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 
@@ -50,7 +52,7 @@ auth.get("/studio/callback", async (c) => {
   const code = c.req.query("code");
   if (!state || !verifier || state !== c.req.query("state") || !code) return fail("state");
   const origin = new URL(c.req.url).origin;
-  const clientId = await c.env.SITES_KV.get(`studio-client:${origin}`);
+  const clientId = await c.env.OAUTH_KV.get(`studio-client:${origin}`);
   if (!clientId) return fail("client");
   const tok = await exchangeCode(c.env, { code, origin, clientId, verifier });
   if (!tok) return fail("token");
@@ -75,12 +77,18 @@ auth.post("/logout", async (c) => {
 export async function currentSession(c: Context<{ Bindings: Env }>): Promise<Session | null> {
   const found = await readSession(c);
   if (!found) return null;
-  const { id, session } = found;
+  return freshSession(c.env, new URL(c.req.url).origin, found.id, found.session);
+}
+
+/** A session (browser or MCP grant) with a usable Studio access token, refreshing it when it is about to expire. */
+export async function freshSession(env: Env, origin: string, id: string, session?: Session | null): Promise<Session | null> {
+  session ??= await env.OAUTH_KV.get<Session>(`session:${id}`, "json");
+  if (!session) return null;
   if (session.expiresAt - Date.now() > 60_000) return session;
   if (!session.refreshToken) return session.expiresAt > Date.now() ? session : null;
-  const clientId = await c.env.SITES_KV.get(`studio-client:${new URL(c.req.url).origin}`);
+  const clientId = await env.OAUTH_KV.get(`studio-client:${origin}`);
   if (!clientId) return null;
-  const tok = await refreshToken(c.env, { refreshToken: session.refreshToken, clientId });
+  const tok = await refreshToken(env, { refreshToken: session.refreshToken, clientId });
   if (!tok) return null;
   const next: Session = {
     ...session,
@@ -88,6 +96,6 @@ export async function currentSession(c: Context<{ Bindings: Env }>): Promise<Ses
     refreshToken: tok.refresh_token ?? session.refreshToken,
     expiresAt: Date.now() + (tok.expires_in ?? 3600) * 1000,
   };
-  await writeSession(c, id, next);
+  await writeSessionKv(env, id, next);
   return next;
 }

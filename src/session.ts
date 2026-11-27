@@ -51,13 +51,15 @@ async function sessionId(c: C): Promise<string | null> {
 export async function readSession(c: C): Promise<{ id: string; session: Session } | null> {
   const id = await sessionId(c);
   if (!id) return null;
-  const session = await c.env.SITES_KV.get<Session>(`session:${id}`, "json");
+  const session = await c.env.OAUTH_KV.get<Session>(`session:${id}`, "json");
   return session ? { id, session } : null;
 }
 
-export async function writeSession(c: C, id: string, session: Session) {
-  await c.env.SITES_KV.put(`session:${id}`, JSON.stringify(session), { expirationTtl: MAX_AGE });
+export async function writeSessionKv(env: Env, id: string, session: Session) {
+  await env.OAUTH_KV.put(`session:${id}`, JSON.stringify(session), { expirationTtl: MAX_AGE });
 }
+
+export const writeSession = (c: C, id: string, session: Session) => writeSessionKv(c.env, id, session);
 
 export async function startSession(c: C, session: Session) {
   const id = randomId();
@@ -73,6 +75,8 @@ export async function startSession(c: C, session: Session) {
 
 export async function endSession(c: C) {
   const id = await sessionId(c);
-  if (id) await c.env.SITES_KV.delete(`session:${id}`);
+  if (id) await c.env.OAUTH_KV.delete(`session:${id}`);
   deleteCookie(c, COOKIE, { path: "/" });
 }
+
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);

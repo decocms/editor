@@ -1,4 +1,2 @@
 # Local dev secrets (copy to .dev.vars).
 SESSION_SECRET=change-me-32-bytes-or-more
-# Bearer token Studio's connection sends to /mcp (spike only; see README).
-MCP_AUTH_TOKEN=change-me

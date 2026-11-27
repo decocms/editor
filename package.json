@@ -11,6 +11,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.2.4",
     "@modelcontextprotocol/ext-apps": "1.7.4",
     "hono": "^4.13.14",
     "react": "19.2.0",

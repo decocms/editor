@@ -16,15 +16,15 @@ Status: **spike** (see the epic in the vibebook room). It validates OAuth with S
 |---|---|
 | Identity | deco Studio OAuth (`/api/auth/mcp/*`); public client registered per origin (prod, previews, local) |
 | Orgs, members, projects, permissions | **Studio only.** Every request asks `GET /api/:org/sites/:site/access` (cached ~10 s per isolate) |
-| Session | signed cookie with a random id; Studio access/refresh tokens in KV (`SITES_KV`), never in the browser |
-| MCP identity | Studio's `x-studio-token` on each proxied call, forwarded to Studio's access endpoint (Studio verifies it) |
+| Session | signed cookie with a random id; Studio access/refresh tokens in KV (`OAUTH_KV`), never in the browser |
+| MCP identity | OAuth on `/mcp` for every client (acts as who connected). Inside Studio, the `x-studio-token` on each call wins: acts as who is viewing (Studio verifies it) |
 | v8 content (next phase) | R2 bindings to the delivery bucket, one Durable Object per site for drafts and publish |
 
 ## Develop
 
 ```sh
 bun install
-cp .dev.vars.example .dev.vars   # SESSION_SECRET, MCP_AUTH_TOKEN
+cp .dev.vars.example .dev.vars   # SESSION_SECRET
 bun run dev                      # http://127.0.0.1:8798
 bun test && bun run check
 ```
@@ -32,8 +32,12 @@ bun test && bun run check
 ## Deploy
 
 `main` deploys `sites` (Workers Builds); each branch gets a Worker Preview with its own KV. Secrets:
-`wrangler secret put SESSION_SECRET`, `wrangler secret put MCP_AUTH_TOKEN` (and the same with `wrangler preview base-config secret put` for previews).
+`wrangler secret put SESSION_SECRET` (and `wrangler preview base-config secret put SESSION_SECRET` for previews).
 
 ## Register in deco Studio
 
-Add an MCP connection to `https://sites.decocms.com/mcp` with the `MCP_AUTH_TOKEN` as its token, then pin the `open_site_editor` view on a v8 project.
+Add an MCP connection to `https://sites.decocms.com/mcp` (OAuth: sign in and allow), then pin the `open_site_editor` view on a v8 project.
+
+## Use from Claude Desktop, Claude Code, Cursor
+
+Add `https://sites.decocms.com/mcp` as a remote MCP server. The client signs you in with deco Studio; the tools act as you.

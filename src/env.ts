@@ -1,9 +1,12 @@
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+
 export interface Env {
   ASSETS: Fetcher;
-  SITES_KV: KVNamespace;
+  /** Sessions (`session:<id>`), Studio client ids per origin, and the OAuth provider's grants and tokens. */
+  OAUTH_KV: KVNamespace;
+  /** Injected by @cloudflare/workers-oauth-provider. */
+  OAUTH_PROVIDER: OAuthHelpers;
   STUDIO_ORIGIN: string;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
-  /** Bearer token deco Studio's connection sends to /mcp. Spike only: the user comes from x-studio-token. */
-  MCP_AUTH_TOKEN?: string;
 }

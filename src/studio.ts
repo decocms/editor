@@ -26,7 +26,7 @@ const Userinfo = z.object({
 /** This origin's public OAuth client at Studio (dynamic client registration, no secret), kept in KV. */
 export async function studioClient(env: Env, origin: string): Promise<string | null> {
   const key = `studio-client:${origin}`;
-  const known = await env.SITES_KV.get(key);
+  const known = await env.OAUTH_KV.get(key);
   if (known) return known;
   const res = await fetch(`${studioOrigin(env)}/api/auth/mcp/register`, {
     method: "POST",
@@ -43,7 +43,7 @@ export async function studioClient(env: Env, origin: string): Promise<string | n
     .then(async (r) => (r.ok ? Client.safeParse(await r.json()) : null))
     .catch(() => null);
   if (!res?.success) return null;
-  await env.SITES_KV.put(key, res.data.client_id);
+  await env.OAUTH_KV.put(key, res.data.client_id);
   return res.data.client_id;
 }
 
