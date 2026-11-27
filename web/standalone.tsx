@@ -17,7 +17,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
 import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
-import { EmptyState, isSection, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { EmptyState, sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -132,7 +132,7 @@ function readRoute(): Route {
   return {
     org: org ?? null,
     site: site ?? null,
-    section: isSection(section) ? section : "preview",
+    section: sectionOf(section),
   };
 }
 
@@ -314,7 +314,7 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
               <p className="px-2 py-1.5 text-sm text-muted-foreground">No v8 sites in this organization yet.</p>
             ) : (
               sites.items.map((s) => (
-                <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "preview"}`)}>
+                <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "editor"}`)}>
                   <SiteIcon site={s} />
                   <span className="min-w-0 flex-1 truncate">{s.title}</span>
                   {s.site === route.site && <Check size={14} />}
@@ -328,7 +328,7 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
         {route.site ? (
           SECTIONS.map((s) => {
             const active = s.id === route.section;
-            const group = s.id === "preview" ? "CMS" : s.id === "monitoring" ? "Monitoring" : s.id === "settings" ? "Site" : null;
+            const group = s.id === "editor" ? "CMS" : s.id === "monitoring" ? "Monitoring" : s.id === "settings" ? "Site" : null;
             return (
               <Fragment key={s.id}>
                 {group && <p className="px-2 pt-3 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase first:pt-0">{group}</p>}
@@ -358,10 +358,10 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
           sites.items.map((s) => (
             <a
               key={s.id}
-              href={`/${route.org}/${s.site}/preview`}
+              href={`/${route.org}/${s.site}/editor`}
               onClick={(e) => {
                 e.preventDefault();
-                go(`/${route.org}/${s.site}/preview`);
+                go(`/${route.org}/${s.site}/editor`);
               }}
               className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
             >

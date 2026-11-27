@@ -53,7 +53,7 @@ app.onhostcontextchanged = (ctx) => {
 
 function Root() {
   const [opened, set] = useState<Opened | { error: string } | null>(pending);
-  const [section, setSection] = useState<Section>("preview");
+  const [section, setSection] = useState<Section>("editor");
   useEffect(() => {
     setOpened = set;
   }, []);

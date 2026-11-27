@@ -18,6 +18,8 @@ interface Loaded {
 export interface EditorState {
   client: CmsClient;
   drafts: DraftRow[] | null;
+  /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
+  prefix: string;
   draft: DraftResource | null;
   meta: LiveMeta | null;
   index: ContentIndex | null;
@@ -242,6 +244,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     () => ({
       client,
       drafts,
+      prefix,
       draft,
       meta,
       index,
