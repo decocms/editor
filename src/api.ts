@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { CMS_MAX_BODY, cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
+import { CMS_MAX_BODY, cmsCall, monitorCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -175,6 +175,23 @@ api.delete("/:org/:site/assets", async (c) => {
     if (!r.storage) return c.json({ error: "no_storage" }, 409);
     await deleteAsset(c.env, r.org, r.auth, r.storage.id, key);
     return c.json({ deleted: true });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|audience|analytics/...>. */
+api.get("/:org/:site/monitor/*", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  const url = new URL(c.req.url);
+  const path = url.pathname.slice(`/api/${org}/${site}/monitor/`.length);
+  try {
+    const auth = { bearer: s.accessToken };
+    await siteAccess(c.env, org, site, auth);
+    return await monitorCall(c.env, org, site, auth, path, url.search);
   } catch (e) {
     return studioFail(c, e);
   }

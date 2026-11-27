@@ -82,3 +82,11 @@ describe("assets", () => {
     expect(assetTypeAllowed("application/javascript")).toBe(false);
   });
 });
+
+import { monitorRouteAllowed } from "../src/studio";
+describe("monitor proxy allowlist", () => {
+  test("only the read routes", () => {
+    for (const p of ["site/data", "site/events", "audience", "analytics/status", "analytics/data"]) expect(monitorRouteAllowed(p)).toBe(true);
+    for (const p of ["cdn/data", "deco", "../alerts", "analytics/install", "deployments", "toString", "__proto__"]) expect(monitorRouteAllowed(p)).toBe(false);
+  });
+});
