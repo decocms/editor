@@ -16,7 +16,19 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ArrowDown, ArrowLeft, ArrowUp, File06, LayoutAlt01, LinkExternal01, Plus, RefreshCw01, SearchMd, Trash01 } from "@untitledui/icons";
+import { ChevronLeft, CreditCardSearch, File06, Globe01, LayoutAlt01, LinkExternal01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { AddSectionModal } from "@/components/sections-editor/add-section-modal";
+import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
+import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
+import { newSectionIndex } from "@/components/sections-editor/parse-sections";
+import { AddSectionButton, SectionList, type RawSection } from "@/components/sections-editor/section-list";
+import { PageHeaderInputs } from "@/components/sections-editor/sections-editor-panels";
+import { appendSectionVariant, hideSection, showSection } from "@/components/sections-editor/section-variants";
+import { savedBlockKey, unwrapSection } from "@/components/sections-editor/unwrap-section";
+import { ScrollArea } from "@decocms/ui/components/scroll-area.tsx";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
+import { arrayMove } from "@dnd-kit/sortable";
+import { toast } from "sonner";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@decocms/ui/components/select.tsx";
 import { blockLabel, pagesOf } from "./cms";
@@ -173,13 +185,35 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
+type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "seo" };
+
+/** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
+ * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,
+ * MakeReusableModal, PageHeaderInputs and SchemaFormPanel padding; the writes go through our draft store. */
 function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; onOpen(name: string): void }) {
   const ed = useEditor();
-  const [section, setSection] = useState<number | null>(null);
+  const [screen, setScreen] = useState<Screen>({ kind: "list" });
+  const [adding, setAdding] = useState(false);
+  const [reusable, setReusable] = useState<number | null>(null);
   const loaded = ed.blocks[name];
   useEffect(() => {
     if (!loaded) void ed.load([name]).catch(() => {});
   }, [name, loaded]);
+  const savedBlocks = useMemo(() => Object.keys(ed.index?.entries ?? {}), [ed.index]);
+  const decofile = useMemo(() => {
+    const out: Obj = {};
+    for (const n of savedBlocks) out[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index?.entries[n]?.meta?.type };
+    return out;
+  }, [savedBlocks, ed.blocks, ed.index]);
+  const body = loaded && isObj(loaded.body) ? loaded.body : {};
+  const raw = (Array.isArray(body.sections) ? body.sections : null) as RawSection[] | null;
+  const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true) : []), [raw, decofile]);
+  const current = screen.kind === "section" ? parsed[screen.index] : undefined;
+  const sharedKey = current?.isSavedBlock && raw ? savedBlockKey(raw[(screen as { index: number }).index]!, current) : null;
+  useEffect(() => {
+    if (sharedKey && !ed.blocks[sharedKey]) void ed.load([sharedKey]).catch(() => {});
+  }, [sharedKey]);
+
   if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
   if (!loaded)
     return (
@@ -191,139 +225,188 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
         ))}
       </div>
     );
-  const body = isObj(loaded.body) ? loaded.body : {};
-  const savedBlocks = Object.keys(ed.index?.entries ?? {});
+  const meta = ed.meta;
   const assetBase = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const save = (next: Obj) => ed.edit(name, next);
-  const sections = Array.isArray(body.sections) ? (body.sections as Obj[]) : null;
+  const saveSections = (next: RawSection[]) => save({ ...body, sections: next });
+  const at = (i: number) => (raw && parsed[i] ? { r: raw[i]!, p: parsed[i]! } : null);
+  const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
+  const title = blockLabel(name, body);
 
-  if (section !== null && sections && sections[section]) {
-    const raw = sections[section]!;
-    const lazy = isLazyWrapper(raw);
-    const inner = (lazy ? unwrapLazy(raw) : raw) as Obj;
-    const rt = typeof inner.__resolveType === "string" ? inner.__resolveType : "";
-    const savedRef = rt in (ed.index?.entries ?? {});
-    const title = savedRef ? blockLabel(rt) : resolveSchema(rt, ed.meta)?.title || rt;
+  const back = (
+    <button
+      type="button"
+      onClick={() => setScreen({ kind: "list" })}
+      title="Back"
+      aria-label="Back"
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+    >
+      <ChevronLeft className="size-4" />
+    </button>
+  );
+  const header = (titleText: string, subtitle?: string, actions?: ReactNode, global?: boolean) => (
+    <div className={cn("flex shrink-0 items-center gap-2 border-b px-3 py-2.5", global && "border-global-section/22 bg-global-section/12 dark:bg-global-section/16")}>
+      {screen.kind !== "list" && back}
+      {global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+      <div className="flex min-w-0 flex-1 flex-col leading-tight">
+        <span className="truncate text-sm font-semibold">{titleText}</span>
+        {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
+      </div>
+      {actions}
+    </div>
+  );
+  const panel = (children: ReactNode) => (
+    <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+      <div className="min-w-0 max-w-full overflow-x-hidden px-6 py-4">
+        <div className="mx-auto max-w-2xl">{children}</div>
+      </div>
+    </ScrollArea>
+  );
+
+  // A section's form; a shared (saved) section edits the saved block itself, as Studio's global mode does.
+  if (screen.kind === "section" && raw && current) {
+    const i = screen.index;
+    if (sharedKey) {
+      const shared = ed.blocks[sharedKey];
+      return (
+        <>
+          {header(current.label, "Global section: changes apply to every page that uses it", undefined, true)}
+          {shared && isObj(shared.body) ? (
+            panel(<BlockForm key={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={shared.body} omit={["name"]} onChange={(v) => ed.edit(sharedKey, v)} />)
+          ) : (
+            <div className="p-4">
+              <Skeleton className="h-32" />
+            </div>
+          )}
+        </>
+      );
+    }
+    const r = raw[i]!;
+    const lazy = isLazyWrapper(r);
+    const inner = (lazy ? unwrapLazy(r) : r) as Obj;
     return (
       <>
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2">
-          <Button variant="ghost" size="icon-sm" aria-label="Back to the sections" onClick={() => setSection(null)}>
-            <ArrowLeft size={16} />
-          </Button>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
-          {lazy && <Badge size="sm">Lazy</Badge>}
-        </header>
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          {savedRef ? (
-            <div className="flex flex-col items-start gap-3 text-sm">
-              <p className="text-muted-foreground">This section is the saved block “{blockLabel(rt)}”, shared by other pages.</p>
-              <Button variant="outline" size="sm" onClick={() => onOpen(rt)}>
-                Edit “{blockLabel(rt)}”
-              </Button>
-            </div>
-          ) : (
-            <BlockForm
-              key={`${name}#${section}`}
-              meta={ed.meta}
-              assetBase={assetBase}
-              savedBlocks={savedBlocks}
-              value={inner}
-              onChange={(v) => save({ ...body, sections: sections.map((s, i) => (i === section ? (lazy ? wrapLazy(v) : v) : s)) })}
-            />
-          )}
-        </div>
+        {header(current.label, title)}
+        {panel(<BlockForm key={`${name}#${i}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
+      </>
+    );
+  }
+
+  // The page's own fields: name, path and the rest of its form (SEO…), sections excluded.
+  if (screen.kind === "seo" || !raw) {
+    const page = isPage ? pagesOf(ed.index!, meta).find((p) => p.name === name) : undefined;
+    return (
+      <>
+        {header(raw ? "SEO" : title, raw ? title : undefined)}
+        {panel(
+          <div className="space-y-4">
+            {page && (
+              <PageHeaderInputs
+                pageKey={name}
+                initialName={String(body.name ?? title)}
+                initialPath={String(body.path ?? page.path)}
+                onFieldChange={(field, value) => save({ ...body, [field]: value })}
+              />
+            )}
+            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={["sections", ...(page ? ["name", "path"] : [])]} />
+          </div>,
+        )}
       </>
     );
   }
 
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{blockLabel(name, body)}</span>
-        {ed.changes?.[name] && <Badge size="sm" variant="warning">Changed</Badge>}
-      </header>
-      <div className="min-h-0 flex-1 overflow-auto">
-        {sections && (
-          <SectionList
-            sections={sections}
-            onOpen={setSection}
-            onChange={(next) => save({ ...body, sections: next })}
-            savedBlocks={savedBlocks}
-          />
-        )}
-        <div className="p-4">
-          {isPage && <p className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">Page settings</p>}
-          <BlockForm meta={ed.meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={sections ? ["sections"] : []} />
+      {header(
+        title,
+        isPage ? String(body.path ?? "") : undefined,
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="outline" size="icon-sm" aria-label={isPage ? "Edit SEO" : "Edit fields"} className="shrink-0" onClick={() => setScreen({ kind: "seo" })}>
+              <CreditCardSearch size={14} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{isPage ? "Edit SEO" : "Edit fields"}</TooltipContent>
+        </Tooltip>,
+      )}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+          <div className="py-2">
+            <div className="px-2">
+              <SectionList
+                listKey={name}
+                rawSections={raw}
+                sections={parsed}
+                meta={meta}
+                decofile={decofile}
+                selectedIndex={null}
+                onSelect={(index) => setScreen({ kind: "section", index })}
+                onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}
+                onDelete={(index) => saveSections(raw.filter((_, j) => j !== index))}
+                onDuplicate={(index) => {
+                  const next = [...raw];
+                  next.splice(index + 1, 0, cloneSection(raw[index]!));
+                  saveSections(next);
+                }}
+                onMakeReusable={setReusable}
+                onToggleHidden={(index) => {
+                  const x = at(index);
+                  const next = x && (x.p.isHidden ? showSection(x.r, true) : hideSection(x.r, meta));
+                  if (next) replace(index, next);
+                }}
+                onAddVariant={(index) => {
+                  const x = at(index);
+                  const res = x && appendSectionVariant(x.r, x.p, undefined, meta, true);
+                  if (!res) return void toast.error("This section can't have variants.");
+                  replace(index, res.section);
+                  setScreen({ kind: "section", index });
+                }}
+                onDetach={(index) => {
+                  const x = at(index);
+                  const un = x?.p.isSavedBlock ? unwrapSection(x.r, x.p, decofile, true) : null;
+                  if (!x || !un?.data) return;
+                  const { name: _n, ...inline } = un.data as Obj;
+                  replace(index, (x.p.isLazy ? { ...x.r, section: inline } : inline) as RawSection);
+                }}
+                onAddSection={() => setAdding(true)}
+              />
+            </div>
+          </div>
+        </ScrollArea>
+        <div className="shrink-0 border-t p-2">
+          <AddSectionButton canAddSection onAddSection={() => setAdding(true)} />
         </div>
       </div>
+      <AddSectionModal
+        open={adding}
+        onOpenChange={setAdding}
+        meta={meta}
+        decofile={decofile}
+        previewBaseUrl={null}
+        onSelect={(entry) => {
+          const at = newSectionIndex(parsed);
+          saveSections([...raw.slice(0, at), { __resolveType: entry.resolveType } as RawSection, ...raw.slice(at)]);
+          setAdding(false);
+          setScreen({ kind: "section", index: at });
+        }}
+      />
+      <MakeReusableModal
+        open={reusable !== null}
+        onOpenChange={(v) => !v && setReusable(null)}
+        defaultBlockId={reusable !== null ? suggestBlockId(parsed[reusable]?.label ?? "") : ""}
+        onSubmit={(blockId) => {
+          const x = reusable !== null ? at(reusable) : null;
+          if (!x || reusable === null) return;
+          const problem = validateBlockId(blockId, decofile, meta);
+          if (problem) return void toast.error(problem);
+          const un = unwrapSection(x.r, x.p, decofile, true);
+          if (!un) return void toast.error("This section can't be saved as a global section.");
+          ed.edit(blockId, { ...(un.data as Obj), name: blockId });
+          replace(reusable, { __resolveType: blockId } as RawSection);
+          setReusable(null);
+        }}
+      />
     </>
-  );
-}
-
-function SectionList({ sections, onOpen, onChange, savedBlocks }: { sections: Obj[]; onOpen(i: number): void; onChange(next: Obj[]): void; savedBlocks: string[] }) {
-  const ed = useEditor();
-  const decofile = useMemo(() => Object.fromEntries(savedBlocks.map((n) => [n, isObj(ed.blocks[n]?.body) ? ed.blocks[n]!.body : {}])), [savedBlocks, ed.blocks]);
-  const parsed = parseSections(sections as never, decofile, true);
-  const catalog = Object.keys(ed.meta?.manifest?.blocks?.sections ?? {}).map((rt) => ({ rt, title: resolveSchema(rt, ed.meta!)?.title || rt }));
-  const savedSections = savedBlocks.filter((n) => Object.hasOwn(ed.meta?.manifest?.blocks?.sections ?? {}, ed.index?.entries[n]?.meta?.type ?? ""));
-  const move = (from: number, to: number) => {
-    const next = sections.slice();
-    const [x] = next.splice(from, 1);
-    next.splice(to, 0, x!);
-    onChange(next);
-  };
-  return (
-    <div className="border-b border-border p-2">
-      <div className="flex items-center justify-between px-2 py-1">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Sections</span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="xs">
-              <Plus size={12} /> Add
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-auto">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Sections</DropdownMenuLabel>
-            {catalog.map((c) => (
-              <DropdownMenuItem key={c.rt} onSelect={() => onChange([...sections, applySchemaDefaults(resolveSchema(c.rt, ed.meta!), { __resolveType: c.rt }, ed.meta!) as Obj])}>
-                {c.title}
-              </DropdownMenuItem>
-            ))}
-            {savedSections.length > 0 && <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Saved blocks</DropdownMenuLabel>}
-            {savedSections.map((n) => (
-              <DropdownMenuItem key={n} onSelect={() => onChange([...sections, { __resolveType: n }])}>
-                {blockLabel(n)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      <ul className="flex flex-col">
-        {parsed.map((s, i) => (
-          <li key={i} className="group flex items-center gap-1 rounded-lg pr-1 hover:bg-accent/60">
-            <button className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm" onClick={() => onOpen(i)}>
-              <span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate">{s.isSavedBlock ? blockLabel(s.resolveType) : resolveSchema(s.resolveType, ed.meta!)?.title || s.label}</span>
-              {s.isSavedBlock && <Badge size="sm">Saved</Badge>}
-              {s.isLazy && <Badge size="sm">Lazy</Badge>}
-              {s.isMultivariate && <Badge size="sm" variant="info">Variants</Badge>}
-            </button>
-            <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-              <Button variant="ghost" size="icon-xs" aria-label="Move up" disabled={i === 0} onClick={() => move(i, i - 1)}>
-                <ArrowUp size={12} />
-              </Button>
-              <Button variant="ghost" size="icon-xs" aria-label="Move down" disabled={i === sections.length - 1} onClick={() => move(i, i + 1)}>
-                <ArrowDown size={12} />
-              </Button>
-              <Button variant="ghost" size="icon-xs" aria-label="Remove" onClick={() => onChange(sections.filter((_, j) => j !== i))}>
-                <Trash01 size={12} />
-              </Button>
-            </div>
-          </li>
-        ))}
-        {parsed.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">No sections yet.</li>}
-      </ul>
-    </div>
   );
 }
 
