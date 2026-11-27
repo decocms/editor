@@ -19,6 +19,10 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
+import { JsonPanel } from "./json-panel";
+
+/** Monaco is served by the standalone app; the MCP app's sandboxed frame (no http origin) gets a text area. */
+const MONACO_PATH = typeof location !== "undefined" && location.origin.startsWith("http") ? "/monaco/vs" : null;
 import { AddSectionModal } from "@/components/sections-editor/add-section-modal";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
@@ -190,8 +194,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
                   <CreditCardSearch size={14} /> {page ? "Edit SEO" : "Edit fields"}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => setJson(true)}>
-                <Code01 size={14} /> View JSON
+              <DropdownMenuItem onSelect={() => setJson(!json)}>
+                <Code01 size={14} /> {json ? "Hide JSON" : "View JSON"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -229,15 +233,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         )}
         <DraftBar />
       </div>
-      <Dialog open={json} onOpenChange={setJson}>
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>The saved JSON of this block in your draft.</DialogDescription>
-          </DialogHeader>
-          <pre className="max-h-[60vh] overflow-auto rounded-lg bg-muted p-3 text-xs">{selected ? JSON.stringify(ed.blocks[selected]?.body ?? null, null, 2) : ""}</pre>
-        </DialogContent>
-      </Dialog>
     </header>
   );
   return (
@@ -295,7 +290,20 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
         </div>
       </section>
-      {withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />}
+      {json && selected ? (
+        <div className={cn("flex min-h-0 min-w-0", withPreview ? "flex-1" : "w-1/2 shrink-0")}>
+          <JsonPanel
+            key={selected}
+            title={title}
+            value={ed.blocks[selected]?.body ?? null}
+            onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
+            onClose={() => setJson(false)}
+            monacoPath={MONACO_PATH}
+          />
+        </div>
+      ) : (
+        withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />
+      )}
     </div>
     </div>
   );

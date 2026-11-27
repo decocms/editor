@@ -15,6 +15,8 @@ if (tw.exitCode !== 0) throw new Error(`tailwind failed: ${tw.stderr.toString()}
 // global.css loads its fonts from ../assets/fonts, which resolves to /assets/fonts next to /app.css.
 await cp(`${root}web/ui/assets/fonts`, `${root}dist/assets/fonts`, { recursive: true });
 const css = await Bun.file(`${root}dist/app.css`).text();
+// Monaco (the JSON panel) is served from here, like Studio self-hosts it, not from a CDN.
+await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { recursive: true });
 
 const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
