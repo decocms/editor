@@ -2,3 +2,5 @@
 @import "./ui/styles/global.css";
 @source "./*.tsx";
 @source "./editor/**/*.tsx";
+@source "./studio/**/*.tsx";
+@source "./studio/**/*.ts";

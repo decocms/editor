@@ -1,3 +1,34 @@
-# Studio editor logic (vendored)
+# Studio editor code (vendored)
 
-Copied unchanged from decocms/studio at commit c6471c18b3 (2026-11-27): `apps/web/src/components/sections-editor/*` (schema resolution, page types, sections, variants, defaults) under `components/`, and `packages/shared/src/blocks-major.ts` under `shared/` (imported as `@decocms/shared/...`). These files have no outside imports. To update, copy them again from a newer commit and change the commit here.
+Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
+
+- `components/sections-editor/**`: Studio's blocks form (`schema-form.tsx` and everything it imports: fields/*, rich text toolbar, matcher and variant editors, named rules, breadcrumbs, schema resolution, page types, defaults).
+- `components/experiments/split-donut.tsx`, `components/file-picker/match-site-slug-config.ts`, `components/sandbox/content/redirect-data.ts`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
+- `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
+- `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
+
+To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
+
+## Shims (ours)
+
+Studio app modules the form imports, replaced by small modules at the same path (each starts with `// SHIM (deco Sites)`). They adapt the form to deco Sites' editor through `web/editor/form-host.tsx` and `web/editor/assets.tsx`:
+
+| Path | What it does here |
+|---|---|
+| `i18n/use-t.ts`, `i18n/en/index.ts` | English only, the form's two namespaces |
+| `hooks/use-new-blocks-editor.ts` | always the new editor (Studio's choice for every v8 site) |
+| `hooks/use-preferences.ts` | `readLanguage()` → `en` |
+| `hooks/use-public-config.ts` | no Google Maps key (map field uses its inputs) |
+| `hooks/use-local-storage.ts` | plain `localStorage` state, no react-query |
+| `hooks/use-file-configs.ts`, `hooks/use-file-picker.ts` | one storage, the site's (`site`); uploads through deco Sites' assets API |
+| `components/file-picker/file-picker-dialog.tsx` | deco Sites' `AssetPicker` |
+| `cms/use-asset-upload.ts` | no `deco serve`; `/assets/...` paths load from the site's origin |
+| `cms/use-content-backend.ts` | always the hosted protocol backend |
+| `cms/hosted-content.ts` | re-exports the stub helpers of `block-body.ts` |
+| `cms/block-boundary.tsx` | loads saved blocks (index stubs) through the editor, spinner meanwhile |
+| `lib/query-keys.ts` | only the two keys the form uses |
+| `sdk/index.ts`, `sdk/hooks/use-virtual-mcp.ts`, `sdk/sandbox-url.ts` | project metadata the form reads (`assetStorageConfigId: "site"`); no sandboxes |
+| `components/agent-icon.tsx` | matcher icons only, instead of `import *` of all @untitledui/icons (~650 KB) |
+| `augment.d.ts` | the tiptap Highlight command types |
+
+No copied file was edited.

@@ -14,7 +14,8 @@
     ],
     "types": [
       "@cloudflare/workers-types",
-      "@types/bun"
+      "@types/bun",
+      "@types/google.maps"
     ],
     "paths": {
       "@decocms/ui/*": [
