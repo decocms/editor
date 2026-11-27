@@ -55,7 +55,7 @@ connect.get("/authorize", async (c) => {
     const client = await c.env.OAUTH_PROVIDER.lookupClient(request.clientId);
     const name = escapeHtml((client?.clientName || request.clientId).slice(0, 80));
     const redirectHost = escapeHtml(new URL(request.redirectUri).host);
-    return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to deco Sites</title><link rel="stylesheet" href="/app.css"></head>
+    return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to deco Editor</title><link rel="stylesheet" href="/app.css"></head>
 <body><div class="center"><h1>Connect ${name}?</h1>
 <p class="muted">${name} (${redirectHost}) will open and edit the v8 sites you can access in deco Studio, as <strong>${escapeHtml(found.session.email)}</strong>.</p>
 <form method="post" style="display:flex;gap:8px;margin-top:24px"><input type="hidden" name="q" value="${escapeHtml(url.search)}">

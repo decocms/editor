@@ -24,7 +24,7 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 
 ## Deploy
 
-- `main` deploys the Worker `sites` to `blocks.decocms.com`.
+- `main` deploys the Worker `editor` to `editor.decocms.com`.
 - Each other branch gets a Worker Preview with its own KV namespace.
 - Workers Builds is not connected yet. Until a human connects it, deploy with `bunx wrangler deploy` (set `CLOUDFLARE_ACCOUNT_ID=c95fc4cec7fc52453228d9db170c372c`). A deploy is a Cloudflare change: ask a human first (`AGENTS.md`, "Stop and ask a human").
 

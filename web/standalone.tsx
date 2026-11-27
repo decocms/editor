@@ -1,4 +1,4 @@
-// blocks.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
+// editor.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
 // navigation, and the main panel. URL: /:org/:site/:section.
 import "./theme";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
@@ -180,7 +180,7 @@ function SignIn() {
           <Globe01 size={24} />
         </div>
         <div className="flex flex-col gap-1">
-          <h1 className="text-lg font-semibold text-foreground">deco Sites</h1>
+          <h1 className="text-lg font-semibold text-foreground">deco Editor</h1>
           <p className="text-sm text-muted-foreground">O cara que te ajuda a fazer sites na deco.</p>
           <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CMS + Monitoring</p>
         </div>
@@ -216,7 +216,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
             <Menu01 size={18} />
           </Button>
-          <span className="truncate text-sm font-medium">{sites.items?.find((s) => s.site === route.site)?.title ?? "deco Sites"}</span>
+          <span className="truncate text-sm font-medium">{sites.items?.find((s) => s.site === route.site)?.title ?? "deco Editor"}</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {route.org && route.site ? (

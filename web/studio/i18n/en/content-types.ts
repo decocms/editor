@@ -1,4 +1,4 @@
-// SHIM (deco Sites): Studio's strings for the Content types sidebar (i18n/en/site-editor.ts and sandbox.ts), English only.
+// SHIM (deco Editor): Studio's strings for the Content types sidebar (i18n/en/site-editor.ts and sandbox.ts), English only.
 export const contentTypes = {
   "sandbox.collectionsSidebar.content": "Content",
   "siteEditor.contentTypes.back": "Back to {type}",

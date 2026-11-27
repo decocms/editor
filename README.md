@@ -1,11 +1,11 @@
-# deco Sites
+# deco Editor
 
 [![deco.chat: sala do projeto](https://chat.decocms.com/badge.svg)](https://chat.decocms.com/b/c520c345ecef)
 
 The console for **v8 sites** of deco CMS (`@decocms/blocks` 8): edit content, preview, drafts and publish.
-It runs as one Cloudflare Worker (`sites`, at `blocks.decocms.com`) with two entry points that share one React UI:
+It runs as one Cloudflare Worker (`sites`, at `editor.decocms.com`) with two entry points that share one React UI:
 
-- **Standalone:** `blocks.decocms.com/:org/:site`, after signing in with deco Studio (OAuth 2.1 + PKCE).
+- **Standalone:** `editor.decocms.com/:org/:site`, after signing in with deco Studio (OAuth 2.1 + PKCE).
 - **MCP app inside deco Studio:** the `/mcp` server exposes `open_site_editor`, whose UI (`ui://sites/editor`) Studio renders in a sandboxed iframe. Studio proxies every tool call, so nobody has to migrate.
 
 Status: **spike** (see the epic in the vibebook room). It validates OAuth with Studio, org/site access from Studio, and the v8 preview nested inside the MCP app. The editor itself (content, releases, experiments, calendar, blog, assets) comes next.
@@ -36,8 +36,8 @@ bun test && bun run check
 
 ## Register in deco Studio
 
-Add an MCP connection to `https://blocks.decocms.com/mcp` (OAuth: sign in and allow), then pin the `open_site_editor` view on a v8 project.
+Add an MCP connection to `https://editor.decocms.com/mcp` (OAuth: sign in and allow), then pin the `open_site_editor` view on a v8 project.
 
 ## Use from Claude Desktop, Claude Code, Cursor
 
-Add `https://blocks.decocms.com/mcp` as a remote MCP server. The client signs you in with deco Studio; the tools act as you.
+Add `https://editor.decocms.com/mcp` as a remote MCP server. The client signs you in with deco Studio; the tools act as you.

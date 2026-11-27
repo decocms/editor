@@ -1,4 +1,4 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
 // Studio looks icons up in all of @untitledui/icons (`import *`, ~650 KB). The form only names matcher icons, so this
 // map holds those; any other name is "not an icon", and the matcher falls back as in Studio (mapped name, then
 // FilterLines).

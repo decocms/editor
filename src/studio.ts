@@ -32,7 +32,7 @@ export async function studioClient(env: Env, origin: string): Promise<string | n
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: "deco Sites",
+      client_name: "deco Editor",
       redirect_uris: [callbackUrl(origin)],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],

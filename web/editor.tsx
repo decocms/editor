@@ -299,7 +299,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
       />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
-          <p className="text-sm text-muted-foreground">Saved in the deco Studio project of this site, so Studio and deco Sites use the same values.</p>
+          <p className="text-sm text-muted-foreground">Saved in the deco Studio project of this site, so Studio and deco Editor use the same values.</p>
           <SettingsCard>
             <div className="flex flex-col gap-2 p-4">
               <Label htmlFor="preview-server">Preview server</Label>
