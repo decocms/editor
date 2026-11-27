@@ -116,6 +116,50 @@ export async function organizations(env: Env, auth: StudioAuth): Promise<Organiz
   return Array.isArray(out) ? out : (out.organizations ?? []);
 }
 
+/** A project of the org, as Studio's own management MCP lists it (`COLLECTION_VIRTUAL_MCP_LIST`). */
+export interface Project {
+  id: string;
+  title: string;
+  icon: string | null;
+  /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
+  site: string | null;
+  /** `metadata.blocksV8 === true`: the project runs on Blocks v8. */
+  blocksV8: boolean;
+}
+
+/**
+ * The org's projects, through Studio's management MCP (`POST /api/:org/mcp/self`, stateless JSON-RPC), the same tool
+ * the Studio app uses. No Studio change. Studio applies the person's project scope.
+ */
+export async function projects(env: Env, org: string, auth: StudioAuth): Promise<Project[]> {
+  const res = await fetch(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
+    method: "POST",
+    headers: { ...authHeaders(auth), "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COLLECTION_VIRTUAL_MCP_LIST", arguments: { limit: 500 } } }),
+  });
+  if (!res.ok) throw new StudioError(res.status, `Studio projects: HTTP ${res.status}`);
+  const rpc = parseRpc(await res.text());
+  const result = rpc?.result as { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }> } | undefined;
+  if (!result || result.isError) throw new StudioError(rpc?.error ? 502 : 403, "Studio projects: the tool failed");
+  const out = (result.structuredContent ?? JSON.parse(result.content?.find((c) => c.type === "text")?.text ?? "{}")) as { items?: unknown[] };
+  return (out.items ?? []).flatMap((raw) => {
+    const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; metadata?: Record<string, unknown> | null };
+    if (typeof vm.id !== "string") return [];
+    const slug = vm.metadata?.siteSlug;
+    return [{ id: vm.id, title: typeof vm.title === "string" ? vm.title : vm.id, icon: typeof vm.icon === "string" ? vm.icon : null, site: typeof slug === "string" && slug ? slug : null, blocksV8: vm.metadata?.blocksV8 === true }];
+  });
+}
+
+/** One JSON-RPC answer, sent as JSON or as one SSE `data:` event. */
+function parseRpc(text: string): { result?: unknown; error?: unknown } | null {
+  const body = text.trimStart().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:"))?.slice(5) ?? "");
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+}
+
 /** What this Worker knows about a person's access to a v8 site, from routes Studio already has. */
 export interface SiteAccess {
   org: { slug: string };
@@ -159,7 +203,20 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
   const hit = accessCache.get(key);
   if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
   await studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth);
-  const value: SiteAccess = { org: { slug: org }, site, project: null, blocksV8: true, role: null, canRead: true, canWrite: true, previewUrl: await previewUrl(env, site) };
+  // The project gives the title; it also proves the site is in this org. Best effort: with x-studio-token a plain
+  // member may not list projects, and then the site still opens without a title.
+  const project = await projects(env, org, auth).then((all) => all.find((p) => p.site === site) ?? null, () => undefined);
+  if (project === null) throw new StudioError(404, "Site not found in this organization.");
+  const value: SiteAccess = {
+    org: { slug: org },
+    site,
+    project: project ? { id: project.id, title: project.title } : null,
+    blocksV8: project ? project.blocksV8 : true,
+    role: null,
+    canRead: true,
+    canWrite: true,
+    previewUrl: await previewUrl(env, site),
+  };
   if (accessCache.size > 5_000) accessCache.clear();
   accessCache.set(key, { at: Date.now(), value });
   return value;

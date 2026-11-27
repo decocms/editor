@@ -20,11 +20,16 @@ The scope is v8 sites only (`@decocms/blocks` 8). The status is **spike**: ident
 Limits (Gimenes, 2026-11-27: no Studio change):
 
 - With `x-studio-token`, Studio applies the connection's tool scopes, not the person's role. Only org owners and admins pass the CMS checks this way. A plain member uses the standalone app or their own MCP client.
-- The Worker does not know the person's role or the project's title. `canWrite` is the same as `canRead`. Studio refuses a write that the person may not make.
+- The Worker does not know the person's role. `canWrite` is the same as `canRead`. Studio refuses a write that the person may not make.
+
+## Organizations and sites
+
+- Organizations: `GET /api/_me/organizations` with the person's token.
+- Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a v8 site when `metadata.siteSlug` is set and `metadata.blocksV8` is `true`. Studio applies the person's project scope.
 
 ## Access to a site
 
-`siteAccess` (`src/studio.ts`) asks Studio's existing route `GET /api/cms/:site/drafts` with the person's token. 200 means the person can open the site. 401, 403 and 404 come back as they are. The answer is cached for 10 seconds per isolate.
+`siteAccess` (`src/studio.ts`) asks Studio's existing route `GET /api/cms/:site/drafts` with the person's token. 200 means the person can open the site. 401, 403 and 404 come back as they are. Then it finds the project of the site in the organization's project list: that gives the title and proves that the site is in that organization (else 404). If the list fails (a plain member with `x-studio-token`), the site opens without a title. The answer is cached for 10 seconds per isolate.
 
 The preview address comes from the live release on the delivery CDN: `https://delivery.decocms.com/sites/<site>/latest.json`, field `previewHosts`. The first host that is not a loopback address is the preview.
 

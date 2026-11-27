@@ -111,3 +111,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: change `previewUrl` in `src/studio.ts`.
 - Status: open
+
+### 2026-11-27 · feat/site-list · Sites come from Studio's management MCP
+
+- Agent: claude-opus-5-5
+- Context: Gimenes wants sites.decocms.com to list the orgs and sites, without a Studio change. Studio has no REST route that lists projects with their metadata.
+- Decision: Call `COLLECTION_VIRTUAL_MCP_LIST` on `POST /api/:org/mcp/self` with the person's token, and keep the projects with `metadata.siteSlug` and `metadata.blocksV8 === true`.
+- Other options: `GET /api/_me/projects/search` (needs a search term, and has no metadata); ask for the site slug by hand (the old picker).
+- Risk: low
+- Undo: change `projects` in `src/studio.ts`.
+- Status: open

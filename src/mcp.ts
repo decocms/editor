@@ -12,7 +12,7 @@
 //   person's access. The decoded org slug below only picks the default org.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
-import { organizations, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 const EDITOR_URI = "ui://sites/editor";
@@ -45,6 +45,11 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
   {
+    name: "list_sites",
+    description: "The v8 sites of an organization (projects with a site slug and Blocks v8 on).",
+    inputSchema: { type: "object", properties: { org: siteArgs.properties.org } },
+  },
+  {
     name: "site_access",
     description: "The current user's access to a v8 site (role, read/write, preview URL). Used by the editor app.",
     inputSchema: siteArgs,
@@ -67,6 +72,11 @@ function tokenOrg(token: string): string | null {
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>, auth: StudioAuth) {
   if (name === "list_organizations") return { organizations: await organizations(env, auth) };
+  if (name === "list_sites") {
+    const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
+    if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
+    return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
+  }
   if (name !== "open_site_editor" && name !== "site_access") throw new Error(`Unknown tool: ${name}`);
   const site = String(args.site ?? "");
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");

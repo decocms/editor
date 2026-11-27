@@ -20,6 +20,11 @@ export function Editor({ access, host }: { access: SiteAccess; host: Host }) {
   return (
     <div className="editor">
       <header className="bar">
+        {host.kind === "standalone" && (
+          <a className="back" href="/" aria-label="All sites">
+            ← Sites
+          </a>
+        )}
         <strong>{access.project?.title || access.site}</strong>
         <span className="muted">
           {access.org.slug} · {access.site}
