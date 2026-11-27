@@ -8,7 +8,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
 import { useEffect, useMemo, useState } from "react";
-import { BlockEditor, MONACO_PATH, type Screen, type Trail } from "./content";
+import { BlockEditor, JsonToggle, MONACO_PATH, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -105,6 +105,7 @@ export function ContentBrowser() {
             </>
           )}
         </div>
+        <JsonToggle open={json} disabled={!openKey} onClick={() => setJson(!json)} />
         <DraftBar />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -169,7 +170,7 @@ export function ContentBrowser() {
         <section className="flex min-w-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">
             {openKey ? (
-              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} onJson={() => setJson(!json)} />
+              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
             ) : (
               <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
             )}

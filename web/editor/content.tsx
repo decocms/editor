@@ -197,6 +197,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+        <JsonToggle open={json} disabled={!selected} onClick={() => setJson(!json)} />
         {withPreview && (
           <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
             {(["desktop", "mobile"] as const).map((v) => (
@@ -269,7 +270,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} onJson={() => setJson(!json)} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
         </div>
       </section>
       {json && selected ? (
@@ -441,11 +442,6 @@ export function BlockEditor({
             })()}
           </div>,
         )}
-        {!raw && onJson && (
-          <div className="flex shrink-0 justify-end border-t p-2">
-            <JsonButton onClick={onJson} />
-          </div>
-        )}
       </>
     );
   }
@@ -511,7 +507,6 @@ export function BlockEditor({
         </ScrollArea>
         <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
           <AddSectionButton canAddSection onAddSection={() => setAdding(true)} className="flex-1" />
-          {onJson && <JsonButton onClick={onJson} />}
         </div>
       </div>
       <AddSectionModal
@@ -547,16 +542,26 @@ export function BlockEditor({
   );
 }
 
-/** View JSON, at the foot of the block's panel. */
-export function JsonButton({ onClick }: { onClick(): void }) {
+/** The JSON toggle of the top bar: opens the block's JSON panel, pressed while it is open. */
+export function JsonToggle({ open, onClick, disabled }: { open: boolean; onClick(): void; disabled?: boolean }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type="button" variant="outline" size="icon" aria-label="View JSON" className="shrink-0" onClick={onClick}>
-          <Code01 size={16} />
-        </Button>
+        <button
+          type="button"
+          aria-label={open ? "Hide JSON" : "View JSON"}
+          aria-pressed={open}
+          disabled={disabled}
+          onClick={onClick}
+          className={cn(
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-50",
+            open ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+          )}
+        >
+          <Code01 size={15} />
+        </button>
       </TooltipTrigger>
-      <TooltipContent side="top">View JSON</TooltipContent>
+      <TooltipContent side="bottom">{open ? "Hide JSON" : "View JSON"}</TooltipContent>
     </Tooltip>
   );
 }
