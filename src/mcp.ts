@@ -12,6 +12,7 @@
 //   person's access. The decoded org slug below only picks the default org.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
+import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
@@ -75,6 +76,31 @@ const TOOLS = [
     },
   },
   {
+    name: "list_assets",
+    description: "List a v8 site's uploaded files (images, videos...), newest first, with the public URL to use in image fields.",
+    inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, cursor: { type: "string" }, search: { type: "string" } } },
+  },
+  {
+    name: "upload_asset",
+    description: "Upload a file (base64, at most 4 MB here) to the site's asset storage. Returns its publicUrl.",
+    inputSchema: {
+      ...siteArgs,
+      properties: {
+        ...siteArgs.properties,
+        filename: { type: "string" },
+        contentType: { type: "string", description: "e.g. image/webp" },
+        data: { type: "string", description: "The file, base64." },
+        replace: { type: "string", description: "Key of an existing file to overwrite." },
+      },
+      required: ["site", "contentType", "data"],
+    },
+  },
+  {
+    name: "delete_asset",
+    description: "Delete one file from the site's asset storage, by key (pages that use its URL break).",
+    inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, key: { type: "string" } }, required: ["site", "key"] },
+  },
+  {
     name: "update_site_settings",
     description: "Change a v8 site's settings in its Studio project: previewServerUrl (the address that previews drafts, or null) and fastPreviewInPlace.",
     inputSchema: {
@@ -87,6 +113,9 @@ const TOOLS = [
     },
   },
 ];
+
+/** About 4 MB of file, as base64. */
+const MCP_UPLOAD_B64 = Math.ceil((4 * 1024 * 1024 * 4) / 3);
 
 const rpcError = (id: unknown, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
@@ -109,7 +138,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
   }
-  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call", "list_assets", "upload_asset", "delete_asset"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const site = String(args.site ?? "");
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
   if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs (org is required outside deco Studio)");
@@ -117,6 +146,18 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   const { site: _s, org: _o, ...rest } = args;
   const patch = name === "update_site_settings" ? parseSettingsPatch(rest) : null;
   if (name === "update_site_settings" && !patch) throw new Error("previewServerUrl must be an http(s) address or null; fastPreviewInPlace a boolean.");
+  let upload: Uint8Array | null = null;
+  if (name === "upload_asset") {
+    if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
+    const data = String(args.data ?? "");
+    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in sites.decocms.com.");
+    try {
+      upload = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
+    } catch {
+      throw new Error("data must be base64.");
+    }
+  }
+  if (name === "delete_asset" && typeof args.key !== "string") throw new Error("key is required.");
   const access = await siteAccess(env, org, site, auth);
   if (!access.canRead) throw new StudioError(403, "No access to this site.");
   if (name === "list_releases") return { org, site, ...(await releases(env, site, auth, typeof args.cursor === "string" ? args.cursor : null)) };
@@ -125,6 +166,25 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     const method = String(args.method ?? "GET");
     const res = await cmsCall(env, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
     return { status: res.status, body: await res.json().catch(() => null) };
+  }
+  if (name === "list_assets" || name === "upload_asset" || name === "delete_asset") {
+    const storage = await assetStorage(env, org, site, access.project, auth);
+    if (name === "list_assets") {
+      if (!storage) return { org, site, storage: null, items: [], next: null };
+      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined })) };
+    }
+    if (!storage) throw new StudioError(409, "This site has no asset storage in Studio.");
+    if (name === "delete_asset") {
+      await deleteAsset(env, org, auth, storage.id, String(args.key));
+      return { deleted: true };
+    }
+    return uploadAsset(env, org, auth, storage.id, {
+      body: upload!.buffer as ArrayBuffer,
+      type: String(args.contentType),
+      length: upload!.byteLength,
+      filename: typeof args.filename === "string" ? args.filename : null,
+      replace: typeof args.replace === "string" ? args.replace : null,
+    });
   }
   if (patch) {
     return { org, site, settings: (await updateSiteSettings(env, org, site, auth, patch)).settings };

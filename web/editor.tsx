@@ -13,6 +13,8 @@ import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
 import { DraftBar } from "./editor/draft-bar";
 import { EditorProvider, useEditor } from "./editor/store";
+import { RulesView } from "./editor/rules";
+import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -25,14 +27,17 @@ export interface Host {
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
   /** Calls to Studio's hosted CMS for this site (drafts, content RPC, publish, rollback). */
   cms(org: string, site: string): CmsTransport;
+  /** The site's files in Studio's storage. */
+  assets(org: string, site: string): AssetsApi;
 }
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
+  const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
     <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
-      {children}
+      <AssetsProvider api={assets}>{children}</AssetsProvider>
     </EditorProvider>
   );
 }
@@ -44,10 +49,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "preview", label: "Preview", icon: Eye, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
-  { id: "experiments", label: "Experiments", icon: Beaker02 },
-  { id: "calendar", label: "Calendar", icon: Calendar },
+  { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
+  { id: "calendar", label: "Calendar", icon: Calendar, ready: true },
   { id: "blog", label: "Blog", icon: Edit05 },
-  { id: "assets", label: "Assets", icon: Image01 },
+  { id: "assets", label: "Assets", icon: Image01, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
 export type Section = "preview" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "settings";
@@ -87,6 +92,24 @@ export function SectionView({
       <>
         <PageHeader title="Content" actions={<DraftBar />} />
         <ContentView />
+      </>
+    );
+  if (section === "experiments" || section === "calendar")
+    return (
+      <>
+        <PageHeader
+          title={section === "experiments" ? "Experiments" : "Calendar"}
+          subtitle={section === "experiments" ? "A/B tests: share of visitors per test" : "Campaigns: time windows for scheduled content"}
+          actions={<DraftBar />}
+        />
+        <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
+      </>
+    );
+  if (section === "assets")
+    return (
+      <>
+        <PageHeader title="Assets" subtitle="Images, videos and files of the site" />
+        <AssetsView />
       </>
     );
   if (section === "releases") return <Releases access={access} host={host} />;

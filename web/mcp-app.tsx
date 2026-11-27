@@ -21,6 +21,17 @@ const host: Host = {
   access: async (org, site) => (await call<Opened>("site_access", { org, site })).access,
   releases: (org, site, cursor) => call<{ live: string | null; revisions: Release[]; nextCursor: string | null }>("list_releases", { org, site, ...(cursor ? { cursor } : {}) }),
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
+  assets: (org, site) => ({
+    list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
+    upload: async (file, replace) => {
+      if (file.size > 4 * 1024 * 1024) throw new Error("Files over 4 MB: upload them in sites.decocms.com.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) });
+    },
+    remove: async (key) => void (await call("delete_asset", { org, site, key })),
+  }),
   cms: (org, site) => (method, path, body) => call<{ status: number; body: unknown }>("cms_call", { org, site, method, path, ...(body !== undefined ? { body } : {}) }),
 };
 

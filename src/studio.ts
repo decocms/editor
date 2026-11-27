@@ -87,7 +87,7 @@ export type StudioAuth = { bearer: string } | { studioToken: string };
 // Studio already accepts its own x-studio-token as a Bearer token on every route (no Studio change): with it, an org
 // owner or admin passes the CMS checks; a plain member does not (the token carries the connection's tool scopes, not
 // the member's role). Decided with the PO (27/11): only admins edit from inside Studio for now.
-const authHeaders = (auth: StudioAuth): Record<string, string> => ({ authorization: `Bearer ${"bearer" in auth ? auth.bearer : auth.studioToken}` });
+export const authHeaders = (auth: StudioAuth): Record<string, string> => ({ authorization: `Bearer ${"bearer" in auth ? auth.bearer : auth.studioToken}` });
 
 export class StudioError extends Error {
   constructor(
@@ -139,6 +139,8 @@ export interface Project {
   /** `metadata.blocksV8 === true`: the project runs on Blocks v8. */
   blocksV8: boolean;
   settings: SiteSettings;
+  /** `metadata.assetStorageConfigId`: an explicit asset storage, else the site's managed one is matched by slug. */
+  assetStorageConfigId: string | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -154,6 +156,7 @@ function toProject(raw: unknown): Project | null {
     site: str(m.siteSlug),
     blocksV8: m.blocksV8 === true,
     settings: { previewServerUrl: str(m.previewServerUrl), productionUrl: str(m.productionUrl), fastPreviewInPlace: m.fastPreviewInPlace === true },
+    assetStorageConfigId: str(m.assetStorageConfigId),
   };
 }
 
@@ -161,7 +164,7 @@ function toProject(raw: unknown): Project | null {
  * Call one tool of Studio's management MCP (`POST /api/:org/mcp/self`, stateless JSON-RPC) as the person. These are the
  * tools the Studio app itself uses, so Studio applies the same permission checks. No Studio change.
  */
-async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>): Promise<unknown> {
+export async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>): Promise<unknown> {
   const res = await fetch(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
     method: "POST",
     headers: { ...authHeaders(auth), "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -287,7 +290,7 @@ export interface SiteAccess {
   org: { slug: string };
   site: string;
   /** The project is not known without a Studio change; the site slug stands in for its title. */
-  project: { id: string; title: string } | null;
+  project: { id: string; title: string; assetStorageConfigId: string | null } | null;
   /** The site settings from the project, or null when the project could not be read. */
   settings: SiteSettings | null;
   blocksV8: boolean;
@@ -339,7 +342,7 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
   const value: SiteAccess = {
     org: { slug: org },
     site,
-    project: project ? { id: project.id, title: project.title } : null,
+    project: project ? { id: project.id, title: project.title, assetStorageConfigId: project.assetStorageConfigId } : null,
     settings: project ? project.settings : null,
     blocksV8: project ? project.blocksV8 : true,
     role: null,

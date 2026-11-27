@@ -118,7 +118,7 @@ const selfMcpAnswer = () => {
     expect(out.result.isError).toBe(false);
     expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs/drafts", auth: "Bearer grant-token" });
     expect(out.result.structuredContent.access.previewUrl).toBe("https://www.decocms.com");
-    expect(out.result.structuredContent.access.project).toEqual({ id: "vir_1", title: "Docs" });
+    expect(out.result.structuredContent.access.project).toEqual({ id: "vir_1", title: "Docs", assetStorageConfigId: null });
   });
 
   test("inside Studio, x-studio-token wins over the grant: sent as Bearer, org from the token", async () => {
