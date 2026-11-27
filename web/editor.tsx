@@ -1,5 +1,14 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
-import { useEffect, useState } from "react";
+// Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
+import { Badge } from "@decocms/ui/components/badge.tsx";
+import { Button } from "@decocms/ui/components/button.tsx";
+import { Input } from "@decocms/ui/components/input.tsx";
+import { Label } from "@decocms/ui/components/label.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { Switch } from "@decocms/ui/components/switch.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { Beaker02, Calendar, Edit05, Eye, File06, Image01, LinkExternal01, RefreshCw01, Rocket01, Settings01 } from "@untitledui/icons";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -12,57 +21,79 @@ export interface Host {
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
 }
 
+type Icon = ComponentType<{ size?: number; className?: string }>;
+
 // The v1 feature set (see the epic doc). Preview, Releases and Settings work; the rest come next.
-export const SECTIONS = [
-  { id: "preview", label: "Preview" },
-  { id: "content", label: "Content" },
-  { id: "releases", label: "Releases" },
-  { id: "experiments", label: "Experiments" },
-  { id: "calendar", label: "Calendar" },
-  { id: "blog", label: "Blog" },
-  { id: "assets", label: "Assets" },
-  { id: "settings", label: "Settings" },
+export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
+  { id: "preview", label: "Preview", icon: Eye, ready: true },
+  { id: "content", label: "Content", icon: File06 },
+  { id: "releases", label: "Releases", icon: Rocket01, ready: true },
+  { id: "experiments", label: "Experiments", icon: Beaker02 },
+  { id: "calendar", label: "Calendar", icon: Calendar },
+  { id: "blog", label: "Blog", icon: Edit05 },
+  { id: "assets", label: "Assets", icon: Image01 },
+  { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
-export type Section = (typeof SECTIONS)[number]["id"];
+export type Section = "preview" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 
-export function Editor({ access, host, section, onSection }: { access: SiteAccess; host: Host; section: Section; onSection(s: Section): void }) {
-  const [current, setCurrent] = useState(access);
-  useEffect(() => setCurrent(access), [access]);
+/** The page header of the main panel: title on the left, actions on the right (Studio's route page header). */
+export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="editor">
-      <header className="bar">
-        <strong>{current.project?.title || current.site}</strong>
-        <span className="muted">
-          {current.org.slug} · {current.site}
-        </span>
-        {host.kind === "mcp" && <span className="chip">in Studio</span>}
-        {!current.blocksV8 && <span className="chip warn">not a v8 site</span>}
-      </header>
-      <div className="body">
-        <nav className="sections" aria-label="Site sections">
-          {SECTIONS.map((t) => (
-            <button key={t.id} className={t.id === section ? "on" : ""} aria-current={t.id === section ? "page" : undefined} onClick={() => onSection(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <main className="main">
-          {section === "preview" ? (
-            <Preview access={current} onSettings={() => onSection("settings")} />
-          ) : section === "releases" ? (
-            <Releases access={current} host={host} />
-          ) : section === "settings" ? (
-            <Settings
-              access={current}
-              host={host}
-              onSaved={(settings) => setCurrent({ ...current, settings, previewUrl: settings.previewServerUrl || settings.productionUrl || current.previewUrl })}
-            />
-          ) : (
-            <p className="empty">{SECTIONS.find((s) => s.id === section)!.label} comes in the next phase of deco Sites.</p>
-          )}
-        </main>
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <h1 className="truncate text-sm font-medium text-foreground">{title}</h1>
+        {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
       </div>
+      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+/** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). */
+export function SectionView({
+  access,
+  host,
+  section,
+  onSection,
+  onAccess,
+}: {
+  access: SiteAccess;
+  host: Host;
+  section: Section;
+  onSection(s: Section): void;
+  onAccess(a: SiteAccess): void;
+}) {
+  const meta = SECTIONS.find((s) => s.id === section)!;
+  if (section === "preview") return <Preview access={access} onSettings={() => onSection("settings")} />;
+  if (section === "releases") return <Releases access={access} host={host} />;
+  if (section === "settings")
+    return (
+      <Settings
+        access={access}
+        host={host}
+        onSaved={(settings) => onAccess({ ...access, settings, previewUrl: settings.previewServerUrl || settings.productionUrl || access.previewUrl })}
+      />
+    );
+  return (
+    <>
+      <PageHeader title={meta.label} />
+      <EmptyState icon={meta.icon} title={`${meta.label} is coming`} body="This part of the editor is being brought over from deco Studio." />
+    </>
+  );
+}
+
+export function EmptyState({ icon: I, title, body, action }: { icon: Icon; title: string; body?: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+        <I size={20} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        {body && <p className="max-w-sm text-sm text-muted-foreground">{body}</p>}
+      </div>
+      {action}
     </div>
   );
 }
@@ -70,36 +101,65 @@ export function Editor({ access, host, section, onSection }: { access: SiteAcces
 function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): void }) {
   const [path, setPath] = useState("/");
   const [draft, setDraft] = useState("/");
+  const [nonce, setNonce] = useState(0);
   if (!access.previewUrl)
     return (
-      <div className="empty">
-        <p>This site has no preview address yet.</p>
-        <button onClick={onSettings}>Set the preview server</button>
-      </div>
+      <>
+        <PageHeader title="Preview" />
+        <EmptyState
+          icon={Eye}
+          title="No preview address"
+          body="Add your site's address in Settings to preview it here."
+          action={
+            <Button variant="outline" size="sm" onClick={onSettings}>
+              Open settings
+            </Button>
+          }
+        />
+      </>
     );
   const src = new URL(path, access.previewUrl).toString();
   return (
-    <div className="preview">
-      <form
-        className="url"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setPath(draft.startsWith("/") ? draft : `/${draft}`);
-        }}
-      >
-        <span className="muted">{new URL(access.previewUrl).host}</span>
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Path" />
-        <a href={src} target="_blank" rel="noreferrer">
-          Open
-        </a>
-      </form>
-      <iframe key={src} src={src} title="Site preview" />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+        <form
+          className="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border bg-background pl-3 pr-1 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPath(draft.startsWith("/") ? draft : `/${draft}`);
+          }}
+        >
+          <span className="shrink-0 text-muted-foreground">{new URL(access.previewUrl).host}</span>
+          <input
+            className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label="Path"
+          />
+        </form>
+        <Button variant="ghost" size="icon-sm" aria-label="Reload" onClick={() => setNonce(nonce + 1)}>
+          <RefreshCw01 size={16} />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Open in a new tab" asChild>
+          <a href={src} target="_blank" rel="noreferrer">
+            <LinkExternal01 size={16} />
+          </a>
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 bg-muted/40 p-2">
+        <iframe key={`${src}#${nonce}`} src={src} title="Site preview" className="size-full rounded-lg border border-border bg-white" />
+      </div>
     </div>
   );
 }
 
 function Releases({ access, host }: { access: SiteAccess; host: Host }) {
-  const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
+  const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({
+    live: null,
+    rows: [],
+    next: null,
+    loading: true,
+  });
   const load = (cursor: string | null) => {
     setState((s) => ({ ...s, loading: true }));
     host.releases(access.org.slug, access.site, cursor).then(
@@ -108,32 +168,49 @@ function Releases({ access, host }: { access: SiteAccess; host: Host }) {
     );
   };
   useEffect(() => load(null), [access.org.slug, access.site]);
-  if (state.error) return <p className="empty">{state.error}</p>;
-  if (state.loading && state.rows.length === 0) return <p className="empty">Loading releases…</p>;
-  if (state.rows.length === 0) return <p className="empty">This site has no release yet.</p>;
   return (
-    <div className="page">
-      <h2>Releases</h2>
-      <ul className="rows">
-        {state.rows.map((r) => (
-          <li key={r.id}>
-            <div>
-              <strong>{r.meta?.message || (r.status === "unreadable" ? "Unreadable release" : "No message")}</strong>
-              {r.id === state.live && <span className="chip ok">live</span>}
-              <div className="muted small">
-                {r.meta ? `${r.meta.author} · ${new Date(r.meta.publishedAt).toLocaleString()} · via ${r.meta.via}` : r.id}
-              </div>
-            </div>
-            <code className="muted small">{r.id.slice(0, 12)}</code>
-          </li>
-        ))}
-      </ul>
-      {state.next && (
-        <button disabled={state.loading} onClick={() => load(state.next)}>
-          {state.loading ? "Loading…" : "Load more"}
-        </button>
-      )}
-    </div>
+    <>
+      <PageHeader title="Releases" subtitle={state.rows.length ? `${state.rows.length}${state.next ? "+" : ""}` : undefined} />
+      <div className="min-h-0 flex-1 overflow-auto">
+        {state.error ? (
+          <EmptyState icon={Rocket01} title="Could not load the releases" body={state.error} />
+        ) : state.loading && state.rows.length === 0 ? (
+          <div className="flex flex-col gap-2 p-4">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : state.rows.length === 0 ? (
+          <EmptyState icon={Rocket01} title="No releases yet" body="Publish a draft to make the first release." />
+        ) : (
+          <ul className="divide-y divide-border">
+            {state.rows.map((r) => (
+              <li key={r.id} className="flex items-center gap-3 px-4 py-3 hover:bg-accent/50">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {r.meta?.message || (r.status === "unreadable" ? "Unreadable release" : "No message")}
+                    </span>
+                    {r.id === state.live && <Badge variant="success">Live</Badge>}
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {r.meta ? `${new Date(r.meta.publishedAt).toLocaleString()} · via ${r.meta.via}` : r.id}
+                  </p>
+                </div>
+                <code className="shrink-0 font-mono text-xs text-muted-foreground">{r.id.slice(0, 10)}</code>
+              </li>
+            ))}
+          </ul>
+        )}
+        {state.next && !state.error && (
+          <div className="p-4">
+            <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
+              {state.loading ? "Loading…" : "Load more"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -142,7 +219,13 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
-  if (!initial) return <p className="empty">The settings of this site could not be read from deco Studio.</p>;
+  if (!initial)
+    return (
+      <>
+        <PageHeader title="Settings" />
+        <EmptyState icon={Settings01} title="Settings unavailable" body="The settings of this site could not be read from deco Studio." />
+      </>
+    );
   const dirty = url.trim() !== (initial.previewServerUrl ?? "") || inPlace !== initial.fastPreviewInPlace;
   const save = () => {
     const patch: SiteSettingsPatch = {};
@@ -160,49 +243,77 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
     );
   };
   return (
-    <form
-      className="page settings"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-    >
-      <h2>Settings</h2>
-      <p className="muted">Saved in the deco Studio project of this site, so Studio and deco Sites use the same values.</p>
-      <label className="field">
-        <span>Preview server</span>
-        <input type="text" inputMode="url" autoComplete="url" placeholder="https://example.com" value={url} onChange={(e) => setUrl(e.target.value)} />
-        <small className="muted">
-          Your site's address, where the editor previews drafts. A new address shows drafts only after the next publish (Studio writes the trusted
-          preview hosts into each release).
-        </small>
-      </label>
-      <label className="field row">
-        <input type="checkbox" checked={inPlace} onChange={(e) => setInPlace(e.target.checked)} />
-        <span>
-          Instant preview (experimental)
-          <small className="muted"> Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</small>
-        </span>
-      </label>
-      <dl className="facts">
-        <dt>Site</dt>
-        <dd>
-          <code>{access.site}</code>
-        </dd>
-        <dt>Production address</dt>
-        <dd>{initial.productionUrl ? <a href={initial.productionUrl}>{initial.productionUrl}</a> : <span className="muted">none</span>}</dd>
-        <dt>Project</dt>
-        <dd>
-          <code>{access.project?.id ?? "unknown"}</code>
-        </dd>
-      </dl>
-      <div className="actions">
-        <button className="primary" type="submit" disabled={!dirty || status.kind === "saving"}>
-          {status.kind === "saving" ? "Saving…" : "Save"}
-        </button>
-        {status.kind === "saved" && !dirty && <span className="muted">Saved.</span>}
-        {status.kind === "error" && <span className="error">{status.message}</span>}
+    <>
+      <PageHeader
+        title="Settings"
+        actions={
+          <>
+            {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
+            {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
+            <Button size="sm" disabled={!dirty || status.kind === "saving"} onClick={save}>
+              {status.kind === "saving" ? "Saving…" : "Save"}
+            </Button>
+          </>
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
+          <p className="text-sm text-muted-foreground">Saved in the deco Studio project of this site, so Studio and deco Sites use the same values.</p>
+          <SettingsCard>
+            <div className="flex flex-col gap-2 p-4">
+              <Label htmlFor="preview-server">Preview server</Label>
+              <Input
+                id="preview-server"
+                inputMode="url"
+                autoComplete="url"
+                placeholder="https://example.com"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.
+              </p>
+            </div>
+            <div className="flex items-start justify-between gap-4 p-4">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="in-place">Instant preview (experimental)</Label>
+                <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
+              </div>
+              <Switch id="in-place" checked={inPlace} onCheckedChange={setInPlace} />
+            </div>
+          </SettingsCard>
+          <SettingsCard>
+            <Fact label="Site">
+              <code className="font-mono text-xs">{access.site}</code>
+            </Fact>
+            <Fact label="Production address">
+              {initial.productionUrl ? (
+                <a className="underline-offset-2 hover:underline" href={initial.productionUrl} target="_blank" rel="noreferrer">
+                  {initial.productionUrl}
+                </a>
+              ) : (
+                <span className="text-muted-foreground">None</span>
+              )}
+            </Fact>
+            <Fact label="Project">
+              <code className="font-mono text-xs">{access.project?.id ?? "unknown"}</code>
+            </Fact>
+          </SettingsCard>
+        </div>
       </div>
-    </form>
+    </>
+  );
+}
+
+function SettingsCard({ children }: { children: ReactNode }) {
+  return <section className="divide-y divide-border rounded-xl border border-border bg-card">{children}</section>;
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={cn("min-w-0 truncate text-right text-foreground")}>{children}</span>
+    </div>
   );
 }

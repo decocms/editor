@@ -14,7 +14,9 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
-| `web/styles.css` | All styles. |
+| `web/ui/` | deco Studio's UI kit, vendored (components, tokens, fonts). Do not edit; copy again from Studio to update. |
+| `web/app.css` | The Tailwind entry: imports `web/ui/styles/global.css`. |
+| `web/theme.ts` | Follows the system dark mode. |
 | `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
 | `test/` | Unit tests. |
 | `docs/` | The documents that `AGENTS.md` lists. |
