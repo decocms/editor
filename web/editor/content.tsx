@@ -542,10 +542,10 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
   return (
     <Tabs variant="underline" value={json ? "json" : "form"} onValueChange={(v) => onChange(v === "json")} className="shrink-0 border-b border-border px-3">
       <TabsList variant="underline">
-        <TabsTrigger variant="underline" value="form">
+        <TabsTrigger variant="underline" value="form" className="gap-1.5">
           <List size={14} /> Form
         </TabsTrigger>
-        <TabsTrigger variant="underline" value="json">
+        <TabsTrigger variant="underline" value="json" className="gap-1.5">
           <Code01 size={14} /> JSON
         </TabsTrigger>
       </TabsList>
