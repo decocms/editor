@@ -532,11 +532,10 @@ const VITALS = [
 
 function Traffic({ range, nonce }: { range: Range; nonce: number }) {
   const ar: AudienceRange = range === "1h" ? "24h" : range;
-  const summary = useMonitor<{ visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null; previous?: { visitors: number; pageviews: number } }>(
-    "audience",
-    { view: "summary", range: ar },
-    nonce,
-  );
+  type Aud = { visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null };
+  const raw = useMonitor<{ summary?: Aud; previous?: Aud } & Partial<Aud>>("audience", { view: "summary", range: ar }, nonce);
+  // Studio answers { summary, previous } (older builds: the summary itself with `previous`).
+  const summary: Load<Aud & { previous?: Aud }> = raw.kind === "ok" ? { ...raw, data: { ...((raw.data.summary ?? raw.data) as Aud), previous: raw.data.previous } } : raw;
   const timeline = useMonitor<{ points: Array<{ t: number; visitors: number; pageviews: number }> }>("audience", { view: "timeline", range: ar }, nonce);
   const pages = useMonitor<{ rows: Array<{ key: string; count: number }> }>("audience", { view: "pages", range: ar }, nonce);
   const sources = useMonitor<{ rows: Array<{ key: string; count: number }> }>("audience", { view: "sources", range: ar }, nonce);
