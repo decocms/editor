@@ -131,7 +131,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : mode === "editor" ? "Editor" : "Content";
   const pagePicker = (
     <Select value={page ? page.name : ""} onValueChange={open}>
-      <SelectTrigger size="xs" className="h-7 w-auto max-w-56 shrink-0 gap-1 border-0 bg-transparent px-1.5 text-sm font-medium shadow-none hover:bg-accent" aria-label="Page">
+      <SelectTrigger size="xs" variant="filled" className="max-w-56 shrink-0 gap-1 px-2 text-sm" aria-label="Page">
         <SelectValue placeholder="Pick a page">{page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}</SelectValue>
       </SelectTrigger>
       <SelectContent>
