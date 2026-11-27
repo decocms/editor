@@ -1,0 +1,33 @@
+{
+  // The Worker `sites` (sites.decocms.com): the deco Sites console (v8 site editor and friends), standalone and as an
+  // MCP app rendered by deco Studio. Same Cloudflare account as chat.decocms.com and delivery.decocms.com.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sites",
+  "account_id": "c95fc4cec7fc52453228d9db170c372c",
+  "main": "src/index.ts",
+  "rules": [{ "type": "Text", "globs": ["dist-mcp/*.html"], "fallthrough": true }],
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "build": { "command": "bun run build" },
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/mcp", "/auth/*", "/api/*", "/.well-known/*"]
+  },
+  "workers_dev": true,
+  "routes": [{ "pattern": "sites.decocms.com", "custom_domain": true }],
+  // OAuth client ids per origin and the Studio tokens of each session (sealed per session id).
+  "kv_namespaces": [{ "binding": "SITES_KV", "id": "SITES_KV_ID" }],
+  "vars": {
+    "STUDIO_ORIGIN": "https://studio.decocms.com"
+  },
+  "observability": { "enabled": true },
+  // Worker Previews (one per branch) get their own KV, so a branch never touches production sessions.
+  "previews": {
+    "kv_namespaces": [{ "binding": "SITES_KV", "id": "SITES_KV_PREVIEW_ID" }],
+    "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com" }
+  },
+  // Local dev serves as http://127.0.0.1:8798 (Studio's OAuth accepts http only on a loopback IP).
+  "dev": { "port": 8798, "host": "127.0.0.1:8798", "upstream_protocol": "http" }
+}
