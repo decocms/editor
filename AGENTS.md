@@ -37,7 +37,7 @@ This file contains only the global rules. Read the specific document before you 
 3. Make a branch from `main`. Do not commit to `main` directly.
 4. Make the change. Keep it small.
 5. Run `bun run check`, `bun test` and `bun run build`. If one fails, fix the cause. Do not skip a check.
-6. If a person can see the change, test it on the branch preview with `demo-storefront` only, and put screens in the pull request.
+6. If a person can see the change, test it on the branch preview with `demo-storefront` only, do the checks in ["Check before release"](docs/workflow.md#check-before-release) (for example: change the loading skeletons when the layout changes), and put screens in the pull request.
 7. If you made a deliberate decision, add an entry to `docs/agents_deliberate_decisions.md`.
 8. If your change makes a document wrong, update that document in the same commit.
 9. Open a pull request with the template. Post its link in the room.
