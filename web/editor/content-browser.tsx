@@ -77,6 +77,7 @@ export function ContentBrowser() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+        <JsonToggle open={json} disabled={!openKey} onChange={setJson} />
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           {openKey && screen.kind !== "list" && (
             <button
@@ -105,7 +106,6 @@ export function ContentBrowser() {
             </>
           )}
         </div>
-        <JsonToggle open={json} disabled={!openKey} onChange={setJson} />
         <DraftBar />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -174,7 +174,6 @@ export function ContentBrowser() {
             ) : json ? (
               <JsonPanel
                 key={openKey}
-                title={entryTitle ?? openKey}
                 value={ed.blocks[openKey]?.body ?? null}
                 onSave={ed.draft ? (next) => ed.edit(openKey, next) : undefined}
                 monacoPath={MONACO_PATH}

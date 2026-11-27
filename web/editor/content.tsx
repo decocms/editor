@@ -133,7 +133,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const page = pages.find((p) => p.name === selected);
   const previewPath = page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/");
   const src = ed.previewOf(previewPath);
-  const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : mode === "editor" ? "Editor" : "Content";
   const pagePicker = (
     <Select value={page ? page.name : ""} onValueChange={open}>
       <SelectTrigger size="xs" variant="filled" className="h-7 min-w-0 flex-1 justify-start gap-1.5 pr-2.5 pl-2 text-sm" aria-label="Page">
@@ -155,33 +154,24 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const topbar = (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <JsonToggle open={json} disabled={!selected} onChange={setJson} />
         {screen.kind !== "list" && (
           <button
             type="button"
             onClick={() => setScreen({ kind: "list" })}
             title="Back"
             aria-label="Back"
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+            className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           >
             <ChevronLeft className="size-4" />
           </button>
         )}
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm">
-          <button
-            type="button"
-            className={cn("truncate", trail.label ? "hidden text-muted-foreground hover:text-foreground md:inline" : "font-semibold")}
-            onClick={() => setScreen({ kind: "list" })}
-          >
-            {title}
-          </button>
-          {trail.label && (
-            <>
-              <ChevronRight size={14} className="hidden shrink-0 text-muted-foreground md:inline" />
-              {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-              <span className="truncate font-semibold">{trail.label}</span>
-            </>
-          )}
-        </nav>
+        {trail.label && (
+          <span className="flex min-w-0 items-center gap-1 text-sm">
+            {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+            <span className="truncate font-semibold">{trail.label}</span>
+          </span>
+        )}
       </div>
       {withPreview && (
         <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
@@ -197,7 +187,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-        <JsonToggle open={json} disabled={!selected} onChange={setJson} />
         {withPreview && (
           <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
             {(["desktop", "mobile"] as const).map((v) => (
@@ -275,7 +264,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           ) : json ? (
             <JsonPanel
               key={selected}
-              title={title}
               value={ed.blocks[selected]?.body ?? null}
               onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
               monacoPath={MONACO_PATH}
