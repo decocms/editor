@@ -121,3 +121,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: change `projects` in `src/studio.ts`.
 - Status: open
+
+### 2026-11-27 · feat/site-list · Settings scope: preview server and instant preview
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to change "previewUrl and other settings of the site". Studio's v8 site settings also have the mobile app (Eitri) object, the Blocks v8 switch, asset storage and site tokens.
+- Decision: Write only `previewServerUrl` and `fastPreviewInPlace`; show `productionUrl`, the site slug and the project id read only.
+- Other options: all settings now (the Blocks v8 switch and site tokens are admin actions with a bigger risk on Black Friday; the mobile app is a nested object).
+- Risk: low
+- Undo: add keys to `parseSettingsPatch` and the Settings page.
+- Status: open

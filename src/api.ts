@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
-import { organizations, projects, siteAccess, StudioError } from "./studio";
+import { organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -10,6 +10,21 @@ api.use("*", async (c, next) => {
   c.header("cache-control", "no-store");
   await next();
 });
+
+// A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest.
+api.use("*", async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
+    return c.json({ error: "bad_origin" }, 403);
+  }
+  await next();
+});
+
+/** Studio's status for the client: 401/403/404 as they are, the rest as 502. 400 carries Studio's message. */
+function studioFail(c: import("hono").Context, e: unknown) {
+  const status = e instanceof StudioError ? e.status : 502;
+  if (status === 400) return c.json({ error: "studio", status, message: (e as Error).message }, 400);
+  return c.json({ error: "studio", status }, status === 401 || status === 403 || status === 404 ? status : 502);
+}
 
 api.get("/me", async (c) => {
   const s = await currentSession(c);
@@ -28,10 +43,9 @@ api.get("/:org/sites", async (c) => {
   if (!SLUG.test(org)) return c.json({ error: "bad_request" }, 400);
   try {
     const all = await projects(c.env, org, { bearer: s.accessToken });
-    return c.json({ sites: all.filter((p) => p.site && p.blocksV8) });
+    return c.json({ sites: all.filter((p) => p.site && p.blocksV8).map(({ settings: _, ...p }) => p) });
   } catch (e) {
-    const status = e instanceof StudioError ? e.status : 502;
-    return c.json({ error: "studio", status }, status === 401 || status === 403 || status === 404 ? status : 502);
+    return studioFail(c, e);
   }
 });
 
@@ -43,7 +57,35 @@ api.get("/:org/:site/access", async (c) => {
   try {
     return c.json(await siteAccess(c.env, org, site, { bearer: s.accessToken }));
   } catch (e) {
-    const status = e instanceof StudioError ? e.status : 502;
-    return c.json({ error: "studio", status }, status === 401 || status === 403 || status === 404 ? status : 502);
+    return studioFail(c, e);
+  }
+});
+
+api.get("/:org/:site/releases", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  try {
+    const auth = { bearer: s.accessToken };
+    await siteAccess(c.env, org, site, auth); // the site must be in this org
+    return c.json(await releases(c.env, site, auth, c.req.query("cursor")));
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+api.patch("/:org/:site/settings", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  const patch = parseSettingsPatch(await c.req.json().catch(() => null));
+  if (!patch) return c.json({ error: "bad_request", message: "previewServerUrl must be an http(s) address or null; fastPreviewInPlace a boolean." }, 400);
+  try {
+    const project = await updateSiteSettings(c.env, org, site, { bearer: s.accessToken }, patch);
+    return c.json({ settings: project.settings });
+  } catch (e) {
+    return studioFail(c, e);
   }
 });

@@ -27,6 +27,13 @@ Limits (Gimenes, 2026-11-27: no Studio change):
 - Organizations: `GET /api/_me/organizations` with the person's token.
 - Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a v8 site when `metadata.siteSlug` is set and `metadata.blocksV8` is `true`. Studio applies the person's project scope.
 
+## Site settings and releases
+
+- Settings live in the Studio project's metadata, with the same keys that Studio › Project settings › Site uses: `previewServerUrl` and `fastPreviewInPlace` (written here), `productionUrl` (read only). The Worker writes them with Studio's own tool `COLLECTION_VIRTUAL_MCP_UPDATE` on `/api/:org/mcp/self`; Studio merges the keys and applies its permission checks. The Worker accepts only these two keys (`parseSettingsPatch`).
+- The preview address is, as in Studio: `previewServerUrl`, else `productionUrl`, else the first non-loopback host of `previewHosts` in the live release. A new preview server shows drafts only after the next publish, because Studio writes the trusted hosts into each release.
+- Releases: Studio's existing route `GET /api/cms/:site/releases` (read only; rollback is not in this app yet).
+- Writes from the browser (`PATCH /api/:org/:site/settings`) must send the app's own `Origin`.
+
 ## Access to a site
 
 `siteAccess` (`src/studio.ts`) asks Studio's existing route `GET /api/cms/:site/drafts` with the person's token. 200 means the person can open the site. 401, 403 and 404 come back as they are. Then it finds the project of the site in the organization's project list: that gives the title and proves that the site is in that organization (else 404). If the list fails (a plain member with `x-studio-token`), the site opens without a title. The answer is cached for 10 seconds per isolate.

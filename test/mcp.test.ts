@@ -70,6 +70,38 @@ const selfMcpAnswer = () => {
     expect(calls[0]!.url).toBe("https://studio.test/api/acme/mcp/self");
   });
 
+  test("update_site_settings writes the metadata keys through Studio's update tool, after the access check", async () => {
+    const bodies: any[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("https://delivery.decocms.com/")) return new Response("", { status: 404 });
+      if (String(url).endsWith("/mcp/self")) {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        if (body.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE") {
+          const item = { id: "vir_1", title: "Docs", metadata: { siteSlug: "docs", blocksV8: true, previewServerUrl: "https://docs.example.com" } };
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { item } } });
+        }
+        return selfMcpAnswer();
+      }
+      return Response.json({ drafts: [] });
+    }) as typeof fetch;
+    const out = (await (
+      await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs", previewServerUrl: "docs.example.com/any/path" } })
+    ).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent.settings.previewServerUrl).toBe("https://docs.example.com");
+    const update = bodies.find((b) => b.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE");
+    expect(update.params.arguments).toEqual({ id: "vir_1", data: { metadata: { previewServerUrl: "https://docs.example.com" } } });
+  });
+
+  test("update_site_settings refuses a key it does not own and a non-http address", async () => {
+    globalThis.fetch = fakeStudio([]);
+    for (const extra of [{ siteSlug: "other" }, { previewServerUrl: "javascript:alert(1)" }, { fastPreviewInPlace: "yes" }]) {
+      const out = (await (await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs", ...extra } })).json()) as any;
+      expect(out.error?.message ?? out.result?.content?.[0]?.text).toContain("previewServerUrl must be");
+    }
+  });
+
   test("a site that is not a project of the org is not found", async () => {
     globalThis.fetch = fakeStudio([]);
     const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "elsewhere", org: "acme" } })).json()) as any;
