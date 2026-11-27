@@ -1,5 +1,5 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
-// No sandboxes here; the form only reaches this with a sandbox config, which deco Sites never passes.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
+// No sandboxes here; the form only reaches this with a sandbox config, which deco Editor never passes.
 export interface SandboxProxyRef {
   orgSlug: string;
   virtualMcpId: string;

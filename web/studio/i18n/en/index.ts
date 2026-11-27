@@ -1,4 +1,4 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
 // Only the namespaces the form uses, in English (Studio's source of truth).
 import { experiments } from "./experiments.ts";
 import { sectionsEditor } from "./sections-editor.ts";

@@ -1,5 +1,5 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
-// One storage: the site's (deco Sites picks it on the server, see src/assets.ts), with the id "site".
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
+// One storage: the site's (deco Editor picks it on the server, see src/assets.ts), with the id "site".
 import { useAssets } from "../../editor/assets";
 
 export interface FileConfigInfo {

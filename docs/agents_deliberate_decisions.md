@@ -165,3 +165,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ## The app is served at blocks.decocms.com
 - Context: Guilherme prefers blocks.decocms.com for the app. Nobody used sites.decocms.com yet (2026-11-27).
 - Decision: the Worker's only custom domain is blocks.decocms.com; sites.decocms.com is removed, with no redirect. OAuth clients are registered per origin, so sign-in needs no Studio change. MCP connections made to sites.decocms.com/mcp must be added again.
+
+## The app is deco Editor, at editor.decocms.com
+- Context: the CEO asked to rename the app and its domain (2026-11-27). Nobody depended on blocks.decocms.com yet.
+- Decision: the product is "deco Editor", the repository is decocms/editor, the Worker is `editor` with the only custom domain editor.decocms.com. The Worker `sites` (blocks.decocms.com, sites.deco-cx.workers.dev) is deleted, with no redirect. The new Worker has its own SESSION_SECRET, so people sign in again. MCP connections must point to https://editor.decocms.com/mcp.

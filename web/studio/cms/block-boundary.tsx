@@ -1,4 +1,4 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
 // Loads the saved blocks a form opens (they come as index stubs until then), through the editor around the form.
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";

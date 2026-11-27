@@ -1,5 +1,5 @@
 {
-  "name": "sites",
+  "name": "editor",
   "type": "module",
   "private": true,
   "packageManager": "bun@1.4.4",

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "sites",
+      "name": "editor",
       "dependencies": {
         "@cloudflare/workers-oauth-provider": "1.2.4",
         "@dnd-kit/core": "^6.3.1",

@@ -1,4 +1,4 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
 // No `deco serve` here: uploads go to the site's storage (see hooks/use-file-picker), and `/assets/...` paths load
 // from the site's own origin.
 import type { SandboxConfig } from "@/components/sections-editor/fields/field-props";

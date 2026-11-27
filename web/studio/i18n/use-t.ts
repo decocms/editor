@@ -1,5 +1,5 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
-// English only: deco Sites has no language preference.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
+// English only: deco Editor has no language preference.
 import { en, type TranslationKey } from "./en/index.ts";
 import { interpolate, type InterpolationVars } from "./interpolate.ts";
 

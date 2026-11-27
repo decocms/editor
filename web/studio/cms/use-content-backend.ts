@@ -1,5 +1,5 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
-// deco Sites edits v8 sites on Studio's hosted CMS only: always the protocol backend.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
+// deco Editor edits v8 sites on Studio's hosted CMS only: always the protocol backend.
 export interface ContentBackendShim {
   kind: "protocol" | "legacy" | "unavailable" | "detecting";
   source: "hosted";

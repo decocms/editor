@@ -1,8 +1,8 @@
 {
-  // The Worker `sites` (blocks.decocms.com): the deco Sites console (v8 site editor and friends), standalone and as an
+  // The Worker `editor` (editor.decocms.com): the deco Editor console (v8 site editor and friends), standalone and as an
   // MCP app rendered by deco Studio. Same Cloudflare account as chat.decocms.com and delivery.decocms.com.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "sites",
+  "name": "editor",
   "account_id": "c95fc4cec7fc52453228d9db170c372c",
   "main": "src/index.ts",
   "rules": [{ "type": "Text", "globs": ["dist-mcp/*.html"], "fallthrough": true }],
@@ -16,7 +16,7 @@
     "run_worker_first": ["/mcp", "/auth/*", "/api/*", "/.well-known/*", "/authorize", "/oauth/*"]
   },
   "workers_dev": true,
-  "routes": [{ "pattern": "blocks.decocms.com", "custom_domain": true }],
+  "routes": [{ "pattern": "editor.decocms.com", "custom_domain": true }],
   // OAuth client ids per origin and the Studio tokens of each session (sealed per session id).
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "469ad2b747404aac939a0ad8ae95ef1b" }],
   "vars": {

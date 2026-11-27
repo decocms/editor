@@ -11,7 +11,7 @@ To update: copy the same files again from a newer commit (the import closure of 
 
 ## Shims (ours)
 
-Studio app modules the form imports, replaced by small modules at the same path (each starts with `// SHIM (deco Sites)`). They adapt the form to deco Sites' editor through `web/editor/form-host.tsx` and `web/editor/assets.tsx`:
+Studio app modules the form imports, replaced by small modules at the same path (each starts with `// SHIM (deco Editor)`). They adapt the form to deco Editor' editor through `web/editor/form-host.tsx` and `web/editor/assets.tsx`:
 
 | Path | What it does here |
 |---|---|
@@ -20,8 +20,8 @@ Studio app modules the form imports, replaced by small modules at the same path 
 | `hooks/use-preferences.ts` | `readLanguage()` → `en` |
 | `hooks/use-public-config.ts` | no Google Maps key (map field uses its inputs) |
 | `hooks/use-local-storage.ts` | plain `localStorage` state, no react-query |
-| `hooks/use-file-configs.ts`, `hooks/use-file-picker.ts` | one storage, the site's (`site`); uploads through deco Sites' assets API |
-| `components/file-picker/file-picker-dialog.tsx` | deco Sites' `AssetPicker` |
+| `hooks/use-file-configs.ts`, `hooks/use-file-picker.ts` | one storage, the site's (`site`); uploads through deco Editor' assets API |
+| `components/file-picker/file-picker-dialog.tsx` | deco Editor' `AssetPicker` |
 | `cms/use-asset-upload.ts` | no `deco serve`; `/assets/...` paths load from the site's origin |
 | `cms/use-content-backend.ts` | always the hosted protocol backend |
 | `cms/hosted-content.ts` | re-exports the stub helpers of `block-body.ts` |

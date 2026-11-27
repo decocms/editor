@@ -1,4 +1,4 @@
-// SHIM (deco Sites): stands in for `@decocms/blocks/protocol`, only what the vendored Studio code imports; see
+// SHIM (deco Editor): stands in for `@decocms/blocks/protocol`, only what the vendored Studio code imports; see
 // web/studio/README.md. `spellingKey` follows @decocms/blocks' keys.ts: a block name's fully decoded file stem.
 export type { Change } from "../../editor/cms";
 

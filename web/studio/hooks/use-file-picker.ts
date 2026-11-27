@@ -1,5 +1,5 @@
-// SHIM (deco Sites): stands in for Studio's module of the same path; see web/studio/README.md.
-// Uploads go to the site's storage through deco Sites' assets API.
+// SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
+// Uploads go to the site's storage through deco Editor' assets API.
 import { useState } from "react";
 import { useAssets } from "../../editor/assets";
 

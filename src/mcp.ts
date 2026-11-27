@@ -37,7 +37,7 @@ const siteArgs = {
 const TOOLS = [
   {
     name: "open_site_editor",
-    description: "Open the deco Sites editor for a v8 site: preview, content, drafts and publish.",
+    description: "Open the deco Editor editor for a v8 site: preview, content, drafts and publish.",
     inputSchema: siteArgs,
     _meta: { ui: { resourceUri: EDITOR_URI } },
   },
@@ -161,7 +161,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
     const data = String(args.data ?? "");
-    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in blocks.decocms.com.");
+    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in editor.decocms.com.");
     try {
       upload = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
     } catch {
@@ -223,8 +223,8 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
         result = {
           protocolVersion: "2024-11-05",
           capabilities: { tools: { listChanged: false }, resources: {} },
-          serverInfo: { name: "deco-sites", version: "0.1.0" },
-          instructions: "deco Sites: the v8 site editor. Use open_site_editor with the site slug.",
+          serverInfo: { name: "deco-editor", version: "0.1.0" },
+          instructions: "deco Editor: the v8 site editor. Use open_site_editor with the site slug.",
         };
         break;
       case "ping":
