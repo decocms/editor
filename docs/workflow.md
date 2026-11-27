@@ -38,7 +38,7 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 
 Do these checks before you merge a change that a person can see. Put the result in the pull request.
 
-1. **Loading states.** If the change moves, adds or removes a part of a page, change the loading skeletons of that page in the same pull request. The skeleton must have the same layout as the loaded page: the same columns, widths and bars (Gimenes, 2026-11-27).
+1. **Loading states.** If the change moves, adds or removes a part of a page, change the loading skeletons of that page in the same pull request. If it changes the app frame (rail, sidebar, main panel), also change the static frame in `web/index.html`, which shows while `app.js` loads. The skeleton must have the same layout as the loaded page: the same columns, widths and bars (Gimenes, 2026-11-27).
 2. **Empty and error states.** Make sure that the page shows a clear message when it has no data and when a request fails.
 3. **Both entry points.** `web/editor.tsx` is shared. Look at the change in the standalone app and in the MCP app.
 4. **Light and dark.** Look at the change in the two themes.
