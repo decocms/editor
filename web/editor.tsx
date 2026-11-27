@@ -98,17 +98,11 @@ export function SectionView({
   const meta = SECTIONS.find((s) => s.id === section)!;
   if (section === "editor")
     return (
-      <>
-        <PageHeader title="Editor" actions={<DraftBar />} />
-        <ContentView mode="editor" />
-      </>
+<ContentView mode="editor" />
     );
   if (section === "content")
     return (
-      <>
-        <PageHeader title="Content" subtitle="Every page and block, without the preview" actions={<DraftBar />} />
-        <ContentView mode="content" />
-      </>
+<ContentView mode="content" />
     );
   if (section === "experiments" || section === "calendar")
     return (
