@@ -1,6 +1,7 @@
 /* deco Studio's design system (tokens, fonts, Tailwind theme), vendored in web/ui. */
 @import "./ui/styles/global.css";
 @source "./*.tsx";
+@source "./index.html";
 @source "./editor/**/*.tsx";
 @source "./studio/**/*.tsx";
 @source "./studio/**/*.ts";
