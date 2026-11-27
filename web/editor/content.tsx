@@ -131,8 +131,10 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : mode === "editor" ? "Editor" : "Content";
   const pagePicker = (
     <Select value={page ? page.name : ""} onValueChange={open}>
-      <SelectTrigger size="xs" variant="filled" className="max-w-56 shrink-0 gap-1 px-2 text-sm" aria-label="Page">
+      <SelectTrigger size="xs" variant="filled" className="h-7 min-w-0 flex-1 justify-start gap-1.5 pr-2.5 pl-2 text-sm" aria-label="Page">
+        <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
         <SelectValue placeholder="Pick a page">{page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}</SelectValue>
+        <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground">{previewPath}</span>
       </SelectTrigger>
       <SelectContent>
         {pages.map((p) => (
@@ -196,11 +198,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         )}
       </div>
       {withPreview && (
-        <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-1 rounded-full border border-border bg-muted pr-0.5 pl-2">
-          <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
+        <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
           {pagePicker}
-          <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">{previewPath}</span>
-          <span className="flex-1 md:hidden" />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
           </Button>
