@@ -18,14 +18,14 @@
   "workers_dev": true,
   "routes": [{ "pattern": "sites.decocms.com", "custom_domain": true }],
   // OAuth client ids per origin and the Studio tokens of each session (sealed per session id).
-  "kv_namespaces": [{ "binding": "SITES_KV", "id": "SITES_KV_ID" }],
+  "kv_namespaces": [{ "binding": "SITES_KV", "id": "469ad2b747404aac939a0ad8ae95ef1b" }],
   "vars": {
     "STUDIO_ORIGIN": "https://studio.decocms.com"
   },
   "observability": { "enabled": true },
   // Worker Previews (one per branch) get their own KV, so a branch never touches production sessions.
   "previews": {
-    "kv_namespaces": [{ "binding": "SITES_KV", "id": "SITES_KV_PREVIEW_ID" }],
+    "kv_namespaces": [{ "binding": "SITES_KV", "id": "bceebfebcbee4e32b8679313e3d0fde5" }],
     "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com" }
   },
   // Local dev serves as http://127.0.0.1:8798 (Studio's OAuth accepts http only on a loopback IP).
