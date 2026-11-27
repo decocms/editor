@@ -201,7 +201,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
   const topbar = (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex shrink-0 items-center">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label={dock ? "Hide the editor" : "Show the editor"} aria-pressed={dock} onClick={() => setDock(!dock)} className={cn(dock ? "text-foreground" : "text-muted-foreground")}>
@@ -212,7 +212,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </Tooltip>
       </div>
       {withPreview && (
-        <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
+        <div className="mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
           {pagePicker}
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
@@ -224,7 +224,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </Button>
         </div>
       )}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+      <div className="flex shrink-0 items-center justify-end gap-2">
         {withPreview && (
           <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
             {(Object.keys(VIEWPORTS) as Viewport[]).map((v) => {
