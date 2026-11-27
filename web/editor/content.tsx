@@ -432,7 +432,13 @@ export function BlockEditor({
                 onFieldChange={(field, value) => save({ ...body, [field]: value })}
               />
             )}
-            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={["sections", ...(raw && hasSeo ? ["seo"] : []), ...(page ? ["name", "path"] : [])]} />
+            {(() => {
+              const omit = ["sections", ...(raw && hasSeo ? ["seo"] : []), ...(page ? ["name", "path"] : [])];
+              const props = resolveSchema(typeof body.__resolveType === "string" ? body.__resolveType : "", meta)?.properties ?? {};
+              // A page with only name and path has nothing more: no "No editable fields" under them.
+              if (page && !Object.keys(props).some((k) => !omit.includes(k) && !k.startsWith("__"))) return null;
+              return <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={omit} />;
+            })()}
           </div>,
         )}
         {!raw && onJson && (
