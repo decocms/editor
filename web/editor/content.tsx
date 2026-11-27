@@ -89,7 +89,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             <Skeleton className="h-8 w-48" />
           </div>
         </header>
-      withPreview ? (
+        {withPreview ? (
         <div className="flex min-h-0 flex-1">
           <div className="flex w-[400px] shrink-0 flex-col gap-2 border-r border-border p-4">
             <Skeleton className="h-5 w-32" />
@@ -120,7 +120,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             ))}
           </div>
         </div>
-      )
+        )}
       </div>
     );
   const q = query.trim().toLowerCase();
