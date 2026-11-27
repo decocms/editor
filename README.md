@@ -1,6 +1,6 @@
 # deco Sites
 
-[![vibebook](https://chat.decocms.com/badge/c520c345ecef.svg)](https://chat.decocms.com/b/c520c345ecef)
+[![deco.chat: sala do projeto](https://chat.decocms.com/badge.svg)](https://chat.decocms.com/b/c520c345ecef)
 
 The console for **v8 sites** of deco CMS (`@decocms/blocks` 8): edit content, preview, drafts and publish.
 It runs as one Cloudflare Worker (`sites`, at `sites.decocms.com`) with two entry points that share one React UI:
