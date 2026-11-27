@@ -178,7 +178,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {route.org && route.site ? (
-            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} />
+            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
             <EmptyState icon={Globe01} title="No organizations" body="You are not in any organization in deco Studio yet." />
           ) : sites.items?.length === 0 ? (
@@ -359,7 +359,7 @@ function useSites(org: string | null): Sites {
   return state.org === org ? state : { org };
 }
 
-function SitePage({ org, site, section, go }: { org: string; site: string; section: Section; go(path: string): void }) {
+function SitePage({ org, site, section, go, person }: { org: string; site: string; section: Section; go(path: string): void; person: string }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
   useEffect(() => {
     host.access(org, site).then(
@@ -376,7 +376,7 @@ function SitePage({ org, site, section, go }: { org: string; site: string; secti
       </div>
     );
   return (
-    <SiteEditor access={state.access} host={host}>
+    <SiteEditor access={state.access} host={host} person={person}>
       <SectionView
         access={state.access}
         host={host}

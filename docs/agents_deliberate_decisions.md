@@ -156,7 +156,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 
 - Agent: claude-opus-5-5
 - Context: Studio ties a draft to a chat thread. This app has no threads.
-- Decision: Use the draft last used on the site (browser storage), else the newest; create `Draft-N` only when Content opens on a site with no draft.
+- Decision: Use the draft last used on the site (browser storage), else the person's newest draft (Studio names drafts `<email local part>-<random>`); never someone else's by default. Create `<prefix>-<random>` only when Content opens and the person has no draft.
 - Other options: one draft per person (needs the person's id in the name); always ask.
 - Risk: low
 - Undo: change the first effect in `web/editor/store.tsx`.

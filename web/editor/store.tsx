@@ -64,15 +64,20 @@ const writeStored = (k: string, v: string) => {
   } catch {}
 };
 
-/** The next free "Draft N" name. */
-function nextDraftName(drafts: DraftRow[]): string {
-  let n = drafts.length + 1;
-  const names = new Set(drafts.map((d) => d.name));
-  while (names.has(`Draft-${n}`)) n++;
-  return `Draft-${n}`;
+/** The person's draft prefix, the way Studio names drafts (`<first>-<last>-<random>`): from the email's local part. */
+export function draftPrefix(person: string | null | undefined): string {
+  const local = (person ?? "").split("@")[0]!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return local || "sites";
 }
 
-export function EditorProvider({ org, site, client, children }: { org: string; site: string; client: CmsClient; children: ReactNode }) {
+/** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
+function nextDraftName(prefix: string): string {
+  const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+  return `${prefix}-${rand}`;
+}
+
+export function EditorProvider({ org, site, client, person, children }: { org: string; site: string; client: CmsClient; person?: string | null; children: ReactNode }) {
+  const prefix = draftPrefix(person);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
@@ -90,7 +95,7 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
   const draftRef = useRef<string | null>(null);
   draftRef.current = draftName;
 
-  // Pick the draft: the one used last on this site, else the newest, else a new one.
+  // Pick the draft: the one used last on this site, else the person's newest. Never someone else's by default.
   useEffect(() => {
     let live = true;
     (async () => {
@@ -99,7 +104,8 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
         if (!live) return;
         setDrafts(list);
         const stored = readStored(storeKey(org, site));
-        const pick = list.find((d) => d.name === stored) ?? [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const pick = list.find((d) => d.name === stored) ?? mine[0];
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         if (!pick) return;
         const res = await client.getDraft(pick.name);
@@ -111,7 +117,7 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
     return () => {
       live = false;
     };
-  }, [client, org, site]);
+  }, [client, org, site, prefix]);
 
   // Load the schema and the index of the draft.
   const refresh = useCallback(async () => {
@@ -243,15 +249,15 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
         void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
       },
       async ensureDraft() {
-        if (draft || drafts === null || drafts.length > 0) return;
-        const res = await client.createDraft(nextDraftName(drafts));
-        setDrafts([res]);
+        if (draft || drafts === null) return;
+        const res = await client.createDraft(nextDraftName(prefix));
+        setDrafts([...drafts, res]);
         setDraft(res);
       },
       async newDraft() {
         await flush();
         const list = drafts ?? [];
-        const res = await client.createDraft(nextDraftName(list));
+        const res = await client.createDraft(nextDraftName(prefix));
         setDrafts([...list.filter((d) => d.name !== res.name), res]);
         setDraft(res);
       },
@@ -260,8 +266,8 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
         pending.current.clear();
         await client.deleteDraft(draft.name);
         const list = (drafts ?? []).filter((d) => d.name !== draft.name);
-        const res = list[0] ? await client.getDraft(list[0].name) : await client.createDraft(nextDraftName(list));
-        setDrafts(list[0] ? list : [res]);
+        const res = await client.createDraft(nextDraftName(prefix));
+        setDrafts([...list, res]);
         setDraft(res);
       },
       load,
@@ -303,7 +309,7 @@ export function EditorProvider({ org, site, client, children }: { org: string; s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh],
+    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
