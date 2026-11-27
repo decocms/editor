@@ -1,4 +1,4 @@
-// sites.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
+// blocks.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
 // navigation, and the main panel. URL: /:org/:site/:section.
 import "./theme";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";

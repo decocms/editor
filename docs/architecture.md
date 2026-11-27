@@ -2,7 +2,7 @@
 
 ## Summary
 
-deco Sites is one Cloudflare Worker, `sites`, at `sites.decocms.com`. It has two entry points that share one React UI:
+deco Sites is one Cloudflare Worker, `sites`, at `blocks.decocms.com`. It has two entry points that share one React UI:
 
 - **Standalone app.** A person signs in with deco Studio and opens `/:org/:site`.
 - **MCP server at `/mcp`.** Any MCP client connects: deco Studio, Claude Desktop, Claude Code, Cursor. The tool `open_site_editor` opens the UI `ui://sites/editor`, which the client shows in a sandboxed iframe.

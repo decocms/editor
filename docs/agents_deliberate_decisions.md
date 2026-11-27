@@ -115,7 +115,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ### 2026-11-27 · feat/site-list · Sites come from Studio's management MCP
 
 - Agent: claude-opus-5-5
-- Context: Gimenes wants sites.decocms.com to list the orgs and sites, without a Studio change. Studio has no REST route that lists projects with their metadata.
+- Context: Gimenes wants sites.decocms.com (now blocks.decocms.com) to list the orgs and sites, without a Studio change. Studio has no REST route that lists projects with their metadata.
 - Decision: Call `COLLECTION_VIRTUAL_MCP_LIST` on `POST /api/:org/mcp/self` with the person's token, and keep the projects with `metadata.siteSlug` and `metadata.blocksV8 === true`.
 - Other options: `GET /api/_me/projects/search` (needs a search term, and has no metadata); ask for the site slug by hand (the old picker).
 - Risk: low
@@ -161,3 +161,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: change the first effect in `web/editor/store.tsx`.
 - Status: open
+
+## The app is served at blocks.decocms.com
+- Context: Guilherme prefers blocks.decocms.com for the app. Nobody used sites.decocms.com yet (2026-11-27).
+- Decision: the Worker's only custom domain is blocks.decocms.com; sites.decocms.com is removed, with no redirect. OAuth clients are registered per origin, so sign-in needs no Studio change. MCP connections made to sites.decocms.com/mcp must be added again.

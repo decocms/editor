@@ -25,7 +25,7 @@ const host: Host = {
   assets: (org, site) => ({
     list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
     upload: async (file, replace) => {
-      if (file.size > 4 * 1024 * 1024) throw new Error("Files over 4 MB: upload them in sites.decocms.com.");
+      if (file.size > 4 * 1024 * 1024) throw new Error("Files over 4 MB: upload them in blocks.decocms.com.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
