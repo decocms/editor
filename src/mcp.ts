@@ -12,6 +12,7 @@
 //   person's access. The decoded org slug below only picks the default org.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
+import { monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
 
@@ -73,6 +74,16 @@ const TOOLS = [
         body: { description: "JSON body for POST." },
       },
       required: ["site", "method", "path"],
+    },
+  },
+  {
+    name: "monitor_call",
+    description:
+      "Read a v8 site's monitoring: path site/data (view summary|timeline|routes|upstreams|errors|releases, range 1h|24h|7d), site/events (logs and spans: range, kinds, levels, q, cursor), audience (view summary|timeline|pages|sources|countries|devices, range 24h|7d|30d), analytics/status, analytics/data (view vitals|overview|errors…).",
+    inputSchema: {
+      ...siteArgs,
+      properties: { ...siteArgs.properties, path: { type: "string", enum: ["site/data", "site/events", "audience", "analytics/status", "analytics/data"] }, query: { type: "object", additionalProperties: { type: "string" } } },
+      required: ["site", "path"],
     },
   },
   {
@@ -138,7 +149,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
   }
-  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call", "list_assets", "upload_asset", "delete_asset"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const site = String(args.site ?? "");
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
   if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs (org is required outside deco Studio)");
@@ -165,6 +176,11 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
     const method = String(args.method ?? "GET");
     const res = await cmsCall(env, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }
+  if (name === "monitor_call") {
+    const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
+    const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`);
     return { status: res.status, body: await res.json().catch(() => null) };
   }
   if (name === "list_assets" || name === "upload_asset" || name === "delete_asset") {

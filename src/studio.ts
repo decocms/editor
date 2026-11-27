@@ -360,3 +360,29 @@ async function sha256(s: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/**
+ * Monitoring reads of a site, as the person (Studio's REST routes; no MCP tool wraps them). GET only, allowlisted:
+ * `site/data` and `site/events` (the v8 site's OpenTelemetry: requests, latency, errors, logs), `audience` (traffic),
+ * `analytics/status` and `analytics/data` (Deco Analytics: Web Vitals). Studio checks org ownership and the plan.
+ */
+const MONITOR_ROUTES: Record<string, (org: string, site: string) => string> = {
+  "site/data": (o, s) => `/api/${o}/monitor/${s}/site/data`,
+  "site/events": (o, s) => `/api/${o}/monitor/${s}/site/events`,
+  audience: (o, s) => `/api/${o}/monitor/${s}/audience`,
+  "analytics/status": (o, s) => `/api/${o}/hosting/${s}/analytics/status`,
+  "analytics/data": (o, s) => `/api/${o}/hosting/${s}/analytics/data`,
+};
+export const monitorRouteAllowed = (path: string) => Object.hasOwn(MONITOR_ROUTES, path);
+const MONITOR_PARAMS = new Set(["view", "range", "kinds", "levels", "services", "q", "cursor", "source"]);
+
+export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string): Promise<Response> {
+  const route = MONITOR_ROUTES[path];
+  if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  const q = new URLSearchParams();
+  for (const [k, v] of new URLSearchParams(search)) if (MONITOR_PARAMS.has(k)) q.set(k, v.slice(0, 500));
+  const res = await fetch(`${studioOrigin(env)}${route(encodeURIComponent(org), encodeURIComponent(site))}${q.size ? `?${q}` : ""}`, {
+    headers: { ...authHeaders(auth), accept: "application/json" },
+  });
+  return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+}
