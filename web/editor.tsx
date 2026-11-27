@@ -11,6 +11,7 @@ import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Set
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
+import { ContentBrowser } from "./editor/content-browser";
 import { DraftBar } from "./editor/draft-bar";
 import { EditorProvider, useEditor } from "./editor/store";
 import { RulesView } from "./editor/rules";
@@ -102,7 +103,7 @@ export function SectionView({
     );
   if (section === "content")
     return (
-<ContentView mode="content" />
+<ContentBrowser />
     );
   if (section === "experiments" || section === "calendar")
     return (

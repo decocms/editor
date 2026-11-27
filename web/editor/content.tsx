@@ -22,7 +22,7 @@ import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 
 /** Monaco is served by the standalone app; the MCP app's sandboxed frame (no http origin) gets a text area. */
-const MONACO_PATH = typeof location !== "undefined" && location.origin.startsWith("http") ? "/monaco/vs" : null;
+export const MONACO_PATH = typeof location !== "undefined" && location.origin.startsWith("http") ? "/monaco/vs" : null;
 import { AddSectionModal } from "@/components/sections-editor/add-section-modal";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
@@ -32,6 +32,7 @@ import { PageHeaderInputs } from "@/components/sections-editor/sections-editor-p
 import { appendSectionVariant, hideSection, showSection } from "@/components/sections-editor/section-variants";
 import { savedBlockKey, unwrapSection } from "@/components/sections-editor/unwrap-section";
 import { ScrollArea } from "@decocms/ui/components/scroll-area.tsx";
+import { editorRowClassName } from "@/components/sections-editor/editor-list-row";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
@@ -181,25 +182,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             </>
           )}
         </nav>
-        {selected && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="More" className="shrink-0">
-                <DotsHorizontal size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {trail.fields && (
-                <DropdownMenuItem onSelect={() => setScreen({ kind: "seo" })}>
-                  <CreditCardSearch size={14} /> {page ? "Edit SEO" : "Edit fields"}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => setJson(!json)}>
-                <Code01 size={14} /> {json ? "Hide JSON" : "View JSON"}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </div>
       {withPreview && (
         <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
@@ -287,7 +269,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} onJson={() => setJson(!json)} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
         </div>
       </section>
       {json && selected ? (
@@ -309,26 +291,29 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
-type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "seo" };
+export type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "seo" };
 /** The open level of the panel, for the top bar's breadcrumb. `fields`: the block has sections, so its own fields are a
  * separate screen (SEO). */
-type Trail = { label: string | null; global: boolean; fields: boolean };
+export type Trail = { label: string | null; global: boolean; fields: boolean };
 
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
  * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,
  * MakeReusableModal, PageHeaderInputs and SchemaFormPanel padding; the writes go through our draft store. */
-function BlockEditor({
+export function BlockEditor({
   name,
   isPage,
   screen,
   setScreen,
   onTrail,
+  onJson,
 }: {
   name: string;
   isPage: boolean;
   screen: Screen;
   setScreen(s: Screen): void;
   onTrail(t: Trail): void;
+  /** Opens (or closes) the JSON panel of this block. */
+  onJson?(): void;
 }) {
   const ed = useEditor();
   const [adding, setAdding] = useState(false);
@@ -431,6 +416,11 @@ function BlockEditor({
             <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={["sections", ...(page ? ["name", "path"] : [])]} />
           </div>,
         )}
+        {!raw && onJson && (
+          <div className="flex shrink-0 justify-end border-t p-2">
+            <JsonButton onClick={onJson} />
+          </div>
+        )}
       </>
     );
   }
@@ -441,6 +431,13 @@ function BlockEditor({
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div className="py-2">
             <div className="px-2">
+              <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">{isPage ? "Page" : "Block"}</p>
+              <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
+                <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? "SEO and page settings" : "Fields"}</span>
+                <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+              </button>
+              <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">Sections</p>
               <SectionList
                 listKey={name}
                 rawSections={raw}
@@ -481,8 +478,9 @@ function BlockEditor({
             </div>
           </div>
         </ScrollArea>
-        <div className="shrink-0 border-t p-2">
-          <AddSectionButton canAddSection onAddSection={() => setAdding(true)} />
+        <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
+          <AddSectionButton canAddSection onAddSection={() => setAdding(true)} className="flex-1" />
+          {onJson && <JsonButton onClick={onJson} />}
         </div>
       </div>
       <AddSectionModal
@@ -515,6 +513,20 @@ function BlockEditor({
         }}
       />
     </>
+  );
+}
+
+/** View JSON, at the foot of the block's panel. */
+export function JsonButton({ onClick }: { onClick(): void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" variant="outline" size="icon" aria-label="View JSON" className="shrink-0" onClick={onClick}>
+          <Code01 size={16} />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">View JSON</TooltipContent>
+    </Tooltip>
   );
 }
 
