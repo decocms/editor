@@ -161,7 +161,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
     const data = String(args.data ?? "");
-    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in sites.decocms.com.");
+    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in blocks.decocms.com.");
     try {
       upload = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
     } catch {

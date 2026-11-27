@@ -2,7 +2,7 @@
 
 Project room: https://chat.decocms.com/b/c520c345ecef. Report progress there (see the `vibebook` skill).
 
-deco Sites (`sites.decocms.com`) is the console for v8 sites of deco CMS (`@decocms/blocks` 8). People edit content, preview drafts, publish, and run experiments and campaigns. It is one Cloudflare Worker with two entry points that share one React UI: the standalone app, and an MCP app that deco Studio (and any MCP client) opens through `/mcp`.
+deco Sites (`blocks.decocms.com`) is the console for v8 sites of deco CMS (`@decocms/blocks` 8). People edit content, preview drafts, publish, and run experiments and campaigns. It is one Cloudflare Worker with two entry points that share one React UI: the standalone app, and an MCP app that deco Studio (and any MCP client) opens through `/mcp`.
 
 This file contains only the global rules. Read the specific document before you change an area.
 
@@ -42,7 +42,7 @@ This file contains only the global rules. Read the specific document before you 
 8. If your change makes a document wrong, update that document in the same commit.
 9. Open a pull request with the template. Post its link in the room.
 
-**Warning: Never leave `main` red.** `main` deploys to `sites.decocms.com`.
+**Warning: Never leave `main` red.** `main` deploys to `blocks.decocms.com`.
 
 ## Stop and ask a human
 
