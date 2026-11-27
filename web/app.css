@@ -4,3 +4,33 @@
 @source "./editor/**/*.tsx";
 @source "./studio/**/*.tsx";
 @source "./studio/**/*.ts";
+
+/* From Studio's apps/web/index.css (decocms/studio origin/main, 2026-11-27): the app-level theme and base styles that
+   sit on top of the UI kit. The global-section colors mark shared sections in the editor. */
+@theme {
+  --color-global-section: oklch(0.7278 0.151 289);
+  --color-global-section-fg: oklch(0.45 0.15 289);
+  --color-global-section-fg-dark: oklch(0.78 0.15 289);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
+  @media (max-width: 768px) {
+    html {
+      font-size: 18.3px;
+    }
+  }
+  svg {
+    stroke-width: 1.75;
+  }
+}
