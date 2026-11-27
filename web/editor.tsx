@@ -14,6 +14,7 @@ import { ContentView } from "./editor/content";
 import { DraftBar } from "./editor/draft-bar";
 import { EditorProvider, useEditor } from "./editor/store";
 import { RulesView } from "./editor/rules";
+import { BlogView } from "./editor/blog";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -51,7 +52,7 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
   { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
   { id: "calendar", label: "Calendar", icon: Calendar, ready: true },
-  { id: "blog", label: "Blog", icon: Edit05 },
+  { id: "blog", label: "Blog", icon: Edit05, ready: true },
   { id: "assets", label: "Assets", icon: Image01, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
@@ -103,6 +104,13 @@ export function SectionView({
           actions={<DraftBar />}
         />
         <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
+      </>
+    );
+  if (section === "blog")
+    return (
+      <>
+        <PageHeader title="Blog" subtitle="Posts, authors and categories" actions={<DraftBar />} />
+        <BlogView />
       </>
     );
   if (section === "assets")
