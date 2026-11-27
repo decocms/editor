@@ -53,6 +53,16 @@ The preview address comes from the live release on the delivery CDN: `https://de
 
 Production and previews use different KV namespaces (`wrangler.jsonc`, `previews`).
 
+## Editor
+
+The editor talks to Studio's hosted CMS through this Worker: `ALL /api/:org/:site/cms/*` (standalone) or the MCP tool `cms_call`, both forwarded to Studio's `/api/cms/:site/*` as the person, after `siteAccess`. Only editing routes pass (`cmsRouteAllowed` in `src/studio.ts`): drafts, the content JSON-RPC, publish, releases and rollback. Schema pushes and site tokens are refused.
+
+- **Drafts.** The editor works on one draft at a time (`web/editor/store.tsx`): the one last used on the site, else the newest. A site with no draft gets `Draft-1` when the person opens Content. The draft selector creates and discards drafts.
+- **Content.** `cms.index` lists the blocks; pages are the entries whose type is under `manifest.blocks.pages` in the schema (`schema.get`). `cms.blocks` loads bodies. An edit is saved after 1 second with `blocks.apply`, guarded by the draft's own version of the block (`ifMatch`); a conflict shows an error.
+- **Form.** `web/editor/schema-form.tsx` renders a block against `resolveSchema` (copied from Studio, `web/studio`).
+- **Preview.** The draft's `previewUrl` (`?__draft=<pointer>`) on the preview server. The pointer changes after each save, so the frame reloads. Click-to-select in the frame is not possible here: the site's preview channel only trusts Studio's origins, and the site must not change.
+- **Publish.** The changes list (`changes.list`), discard per change (`changes.discard`), then `POST drafts/:name/publish`. Releases can roll back (`POST releases/:id/rollback`).
+
 ## Next phase (planned, not built)
 
 - Port the v8 editor from Studio behind the `Host` interface.

@@ -12,7 +12,7 @@
 //   person's access. The decoded org slug below only picks the default org.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
-import { organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
+import { cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 const EDITOR_URI = "ui://sites/editor";
@@ -60,6 +60,21 @@ const TOOLS = [
     inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, cursor: { type: "string", description: "nextCursor of the previous page." } } },
   },
   {
+    name: "cms_call",
+    description:
+      "Low-level call to the site's hosted CMS, used by the editor app: drafts (GET/POST drafts, GET/DELETE drafts/<name>), the content JSON-RPC (POST drafts/<name>/rpc), publish (POST drafts/<name>/publish), releases and rollback.",
+    inputSchema: {
+      ...siteArgs,
+      properties: {
+        ...siteArgs.properties,
+        method: { type: "string", enum: ["GET", "POST", "DELETE"] },
+        path: { type: "string", description: "Path after /api/cms/<site>/, URL-encoded per segment, e.g. drafts/Draft%201/rpc" },
+        body: { description: "JSON body for POST." },
+      },
+      required: ["site", "method", "path"],
+    },
+  },
+  {
     name: "update_site_settings",
     description: "Change a v8 site's settings in its Studio project: previewServerUrl (the address that previews drafts, or null) and fastPreviewInPlace.",
     inputSchema: {
@@ -94,7 +109,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
   }
-  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const site = String(args.site ?? "");
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
   if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs (org is required outside deco Studio)");
@@ -105,6 +120,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   const access = await siteAccess(env, org, site, auth);
   if (!access.canRead) throw new StudioError(403, "No access to this site.");
   if (name === "list_releases") return { org, site, ...(await releases(env, site, auth, typeof args.cursor === "string" ? args.cursor : null)) };
+  if (name === "cms_call") {
+    const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
+    const method = String(args.method ?? "GET");
+    const res = await cmsCall(env, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }
   if (patch) {
     return { org, site, settings: (await updateSiteSettings(env, org, site, auth, patch)).settings };
   }

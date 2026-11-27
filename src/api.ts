@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
-import { organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
+import { CMS_MAX_BODY, cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -85,6 +85,34 @@ api.patch("/:org/:site/settings", async (c) => {
   try {
     const project = await updateSiteSettings(c.env, org, site, { bearer: s.accessToken }, patch);
     return c.json({ settings: project.settings });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/**
+ * The editor's calls to Studio's hosted CMS: drafts, the content RPC, publish, releases, rollback. The person must be
+ * able to open the site in this org (siteAccess); Studio checks CMS read/write on each call.
+ */
+api.all("/:org/:site/cms/*", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  const url = new URL(c.req.url);
+  const prefix = `/api/${org}/${site}/cms/`;
+  const path = url.pathname.slice(prefix.length);
+  const method = c.req.method;
+  let body: string | null = null;
+  if (method === "POST") {
+    body = await c.req.text();
+    if (body.length > CMS_MAX_BODY) return c.json({ error: "too large", code: "too_large" }, 413);
+    if (!body) body = "{}";
+  }
+  try {
+    const auth = { bearer: s.accessToken };
+    await siteAccess(c.env, org, site, auth);
+    return await cmsCall(c.env, site, auth, method, path, url.search, body);
   } catch (e) {
     return studioFail(c, e);
   }

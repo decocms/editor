@@ -226,6 +226,40 @@ export async function updateSiteSettings(env: Env, org: string, site: string, au
   return toProject(out.item) ?? project;
 }
 
+/**
+ * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes and site tokens are
+ * left out on purpose: they are the site's build and an admin action, not editing.
+ */
+const CMS_ROUTES: Array<[string, RegExp]> = [
+  ["GET", /^drafts$/],
+  ["POST", /^drafts$/],
+  ["GET", /^drafts\/[^/]+$/],
+  ["DELETE", /^drafts\/[^/]+$/],
+  ["POST", /^drafts\/[^/]+\/rpc$/],
+  ["POST", /^drafts\/[^/]+\/publish$/],
+  ["GET", /^releases$/],
+  ["POST", /^releases\/[^/]+\/rollback$/],
+];
+
+export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some(([m, re]) => m === method && re.test(path));
+
+/** Largest request body forwarded to Studio's CMS (Studio's own RPC limit is 8 MiB). */
+export const CMS_MAX_BODY = 8 * 1024 * 1024;
+
+/**
+ * Forward one call to Studio's hosted CMS (`/api/cms/:site/<path>`) as the person, and return Studio's answer as is.
+ * `path` is the part after the site, already URL-encoded per segment; `search` keeps the query (release cursors).
+ */
+export async function cmsCall(env: Env, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null): Promise<Response> {
+  if (!cmsRouteAllowed(method, path)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/${path}${search}`, {
+    method,
+    headers: { ...authHeaders(auth), accept: "application/json", ...(body !== null ? { "content-type": "application/json" } : {}) },
+    body,
+  });
+  return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+}
+
 /** One release of a v8 site, as Studio's `GET /api/cms/:site/releases` lists it. */
 export interface Release {
   id: string;

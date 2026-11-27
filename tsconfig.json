@@ -19,6 +19,12 @@
     "paths": {
       "@decocms/ui/*": [
         "./web/ui/*"
+      ],
+      "@decocms/shared/*": [
+        "./web/studio/shared/*"
+      ],
+      "@/*": [
+        "./web/studio/*"
       ]
     },
     "allowImportingTsExtensions": true
