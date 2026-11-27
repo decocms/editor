@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -58,6 +58,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [viewport, setViewport] = useState<Viewport>("full");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
+  const [dock, setDock] = useState(true);
   const open = (n: string) => {
     setSelected(n);
     setScreen({ kind: "list" });
@@ -84,33 +85,47 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!ed.index)
-    return (
+    return withPreview ? (
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-[400px] shrink-0 flex-col border-r border-border">
+          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-7 w-28 rounded-lg" />
+          </header>
+          <div className="flex flex-col gap-2 p-4">
+            <Skeleton className="h-4 w-20" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="h-7" />
+            ))}
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+            <div className="flex flex-1">
+              <Skeleton className="size-8 rounded-lg" />
+            </div>
+            <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />
+            <div className="flex flex-1 justify-end">
+              <Skeleton className="h-8 w-56 rounded-full" />
+            </div>
+          </header>
+          <div className="min-h-0 flex-1 bg-muted/40 p-2">
+            <Skeleton className="size-full rounded-lg" />
+          </div>
+        </div>
+      </div>
+    ) : (
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
           <div className="flex flex-1">
             <Skeleton className="h-4 w-32" />
           </div>
-          {withPreview && <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />}
           <div className="flex flex-1 justify-end">
             <Skeleton className="h-8 w-56 rounded-full" />
           </div>
         </header>
-        {withPreview ? (
-        <div className="flex min-h-0 flex-1">
-          <div className="flex w-[400px] shrink-0 flex-col gap-2 border-r border-border p-4">
-            <Skeleton className="h-5 w-32" />
-            <Skeleton className="mt-2 h-4 w-20" />
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 bg-muted/40 p-2">
-              <Skeleton className="size-full rounded-lg" />
-            </div>
-          </div>
-        </div>
-      ) : (
+        {(
+
         <div className="flex min-h-0 flex-1">
           <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
             <Skeleton className="h-8" />
@@ -152,26 +167,49 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       </SelectContent>
     </Select>
   );
-  const topbar = (
+  const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
+  // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
+  const paneHeader = (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
         {screen.kind !== "list" && (
           <button
             type="button"
             onClick={() => setScreen({ kind: "list" })}
             title="Back"
             aria-label="Back"
-            className="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           >
             <ChevronLeft className="size-4" />
           </button>
         )}
+        {title && (
+          <button type="button" className={cn("truncate", trail.label ? "text-muted-foreground hover:text-foreground" : "font-semibold")} onClick={() => setScreen({ kind: "list" })}>
+            {title}
+          </button>
+        )}
         {trail.label && (
-          <span className="flex min-w-0 items-center gap-1 text-sm">
+          <>
+            <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
             {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
             <span className="truncate font-semibold">{trail.label}</span>
-          </span>
+          </>
         )}
+      </nav>
+      {selected && <PaneToggle json={json} onChange={setJson} />}
+    </header>
+  );
+  const topbar = (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={dock ? "Hide the editor" : "Show the editor"} aria-pressed={dock} onClick={() => setDock(!dock)} className={cn(dock ? "text-foreground" : "text-muted-foreground")}>
+              <LayoutLeft size={16} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{dock ? "Hide the editor" : "Show the editor"}</TooltipContent>
+        </Tooltip>
       </div>
       {withPreview && (
         <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
@@ -214,6 +252,35 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       </div>
     </header>
   );
+  const pane = (
+    <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
+      {paneHeader}
+      <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
+        {!selected ? (
+          <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
+        ) : json ? (
+          <JsonPanel
+            key={selected}
+            value={ed.blocks[selected]?.body ?? null}
+            onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
+            monacoPath={MONACO_PATH}
+          />
+        ) : (
+          <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+        )}
+      </div>
+    </section>
+  );
+  if (withPreview)
+    return (
+      <div className="flex min-h-0 flex-1">
+        {dock && pane}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {topbar}
+          <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />
+        </div>
+      </div>
+    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
     {topbar}
@@ -264,24 +331,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </ul>
       </aside>
       )}
-      <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
-        <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-          {selected && <PaneTabs json={json} onChange={setJson} />}
-          {!selected ? (
-            <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
-          ) : json ? (
-            <JsonPanel
-              key={selected}
-              value={ed.blocks[selected]?.body ?? null}
-              onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
-              monacoPath={MONACO_PATH}
-            />
-          ) : (
-            <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
-          )}
-        </div>
-      </section>
-      {withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />}
+      {pane}
     </div>
     </div>
   );
@@ -537,7 +587,7 @@ export function BlockEditor({
   );
 }
 
-/** The Form | JSON tabs at the top of the editor pane: JSON puts the block's JSON editor in place of the form. */
+/** The Form | JSON tabs at the top of the Content editor column: JSON puts the block's JSON editor in place of the form. */
 export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boolean): void }) {
   return (
     <Tabs variant="underline" value={json ? "json" : "form"} onValueChange={(v) => onChange(v === "json")} className="shrink-0 border-b border-border px-3">
@@ -550,6 +600,30 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
         </TabsTrigger>
       </TabsList>
     </Tabs>
+  );
+}
+
+/** The Form | JSON switch in the editor pane's header. */
+export function PaneToggle({ json, onChange }: { json: boolean; onChange(json: boolean): void }) {
+  return (
+    <div role="radiogroup" aria-label="Editor mode" className="flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-xs">
+      {([false, true] as const).map((v) => (
+        <button
+          key={String(v)}
+          type="button"
+          role="radio"
+          aria-checked={json === v}
+          onClick={() => onChange(v)}
+          className={cn(
+            "inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium transition-colors",
+            json === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {v ? <Code01 size={13} /> : <List size={13} />}
+          {v ? "JSON" : "Form"}
+        </button>
+      ))}
+    </div>
   );
 }
 
