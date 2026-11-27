@@ -17,7 +17,8 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowDown, ArrowLeft, ArrowUp, File06, LayoutAlt01, LinkExternal01, Plus, RefreshCw01, SearchMd, Trash01 } from "@untitledui/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@decocms/ui/components/select.tsx";
 import { blockLabel, pagesOf } from "./cms";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
@@ -66,6 +67,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const page = pages.find((p) => p.name === selected);
   return (
     <div className="flex min-h-0 flex-1">
+      {!withPreview && (
       <aside className="flex w-60 shrink-0 flex-col border-r border-border">
         <div className="flex flex-col gap-2 p-3">
           {!withPreview && (
@@ -110,12 +112,33 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           ))}
         </ul>
       </aside>
+      )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
           {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} onOpen={setSelected} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
         </div>
       </section>
-      {withPreview && <DraftPreview path={page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/")} />}
+      {withPreview && (
+        <DraftPreview
+          path={page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/")}
+          picker={
+            <Select value={page ? page.name : ""} onValueChange={setSelected}>
+              <SelectTrigger size="xs" className="w-72 max-w-full bg-background text-xs" aria-label="Page">
+                <SelectValue placeholder={selected ? blockLabel(selected) : "Pick a page"} />
+              </SelectTrigger>
+              <SelectContent>
+                {pages.map((p) => (
+                  <SelectItem key={p.name} value={p.name}>
+                    <span className="font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
+                    <span className="text-muted-foreground">{p.path}</span>
+                    {changed(p.name) && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          }
+        />
+      )}
     </div>
   );
 }
@@ -272,7 +295,7 @@ function SectionList({ sections, onOpen, onChange, savedBlocks }: { sections: Ob
 }
 
 /** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. */
-export function DraftPreview({ path }: { path: string }) {
+export function DraftPreview({ path, picker }: { path: string; picker?: ReactNode }) {
   const ed = useEditor();
   const [nonce, setNonce] = useState(0);
   const src = ed.previewOf(path);
@@ -285,10 +308,11 @@ export function DraftPreview({ path }: { path: string }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">
+        <span className={cn("min-w-0 truncate", picker ? "w-40 shrink" : "flex-1")}>
           {new URL(src).host}
           {path}
         </span>
+        {picker && <div className="flex min-w-0 flex-1 justify-center">{picker}</div>}
         <Button variant="ghost" size="icon-xs" aria-label="Reload" onClick={() => setNonce(nonce + 1)}>
           <RefreshCw01 size={12} />
         </Button>
