@@ -105,7 +105,7 @@ export function ContentBrowser() {
             </>
           )}
         </div>
-        <JsonToggle open={json} disabled={!openKey} onClick={() => setJson(!json)} />
+        <JsonToggle open={json} disabled={!openKey} onChange={setJson} />
         <DraftBar />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -169,24 +169,20 @@ export function ContentBrowser() {
         </div>
         <section className="flex min-w-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">
-            {openKey ? (
-              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
-            ) : (
+            {!openKey ? (
               <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
-            )}
-          </div>
-          {json && openKey && (
-            <div className="flex w-1/2 min-w-0 shrink-0">
+            ) : json ? (
               <JsonPanel
                 key={openKey}
                 title={entryTitle ?? openKey}
                 value={ed.blocks[openKey]?.body ?? null}
                 onSave={ed.draft ? (next) => ed.edit(openKey, next) : undefined}
-                onClose={() => setJson(false)}
                 monacoPath={MONACO_PATH}
               />
-            </div>
-          )}
+            ) : (
+              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+            )}
+          </div>
         </section>
       </div>
     </div>
