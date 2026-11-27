@@ -141,3 +141,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: replace `scripts/build.ts` with a Vite config.
 - Status: open
+
+### 2026-11-27 · feat/editor · Own form renderer, Studio's schema logic
+
+- Agent: claude-opus-5-5
+- Context: Studio's form (`schema-form.tsx` and `fields/`) pulls about 400 files through Studio's app context; Gimenes asked to bring the editor over without changing Studio.
+- Decision: Copy Studio's schema logic unchanged (12 files, no outside imports) and write a compact form on the vendored UI kit with the same field kinds. Rich text, image upload, variants and dynamic options are plain inputs or JSON for now.
+- Other options: copy the whole Studio editor tree with shims (large, couples this repo to Studio's app internals).
+- Risk: medium
+- Undo: replace `web/editor/schema-form.tsx`.
+- Status: open
+
+### 2026-11-27 · feat/editor · Draft choice and names
+
+- Agent: claude-opus-5-5
+- Context: Studio ties a draft to a chat thread. This app has no threads.
+- Decision: Use the draft last used on the site (browser storage), else the newest; create `Draft-N` only when Content opens on a site with no draft.
+- Other options: one draft per person (needs the person's id in the name); always ask.
+- Risk: low
+- Undo: change the first effect in `web/editor/store.tsx`.
+- Status: open

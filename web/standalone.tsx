@@ -17,7 +17,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { EmptyState, isSection, SECTIONS, SectionView, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { EmptyState, isSection, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -66,6 +66,15 @@ const host: Host = {
     const r = await fetch(`${base(org, site)}/settings`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
     if (!r.ok) throw await failure(r, "change the settings of this site");
     return ((await r.json()) as { settings: SiteSettings }).settings;
+  },
+  cms: (org, site) => async (method, path, body) => {
+    const r = await fetch(`${base(org, site)}/cms/${path}`, {
+      method,
+      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 401) login();
+    return { status: r.status, body: await r.json().catch(() => null) };
   },
 };
 
@@ -367,13 +376,15 @@ function SitePage({ org, site, section, go }: { org: string; site: string; secti
       </div>
     );
   return (
-    <SectionView
-      access={state.access}
-      host={host}
-      section={section}
-      onSection={(s) => go(`/${org}/${site}/${s}`)}
-      onAccess={(access) => setState({ access })}
-    />
+    <SiteEditor access={state.access} host={host}>
+      <SectionView
+        access={state.access}
+        host={host}
+        section={section}
+        onSection={(s) => go(`/${org}/${site}/${s}`)}
+        onAccess={(access) => setState({ access })}
+      />
+    </SiteEditor>
   );
 }
 

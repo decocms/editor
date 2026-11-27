@@ -8,7 +8,11 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, Eye, File06, Image01, LinkExternal01, RefreshCw01, Rocket01, Settings01 } from "@untitledui/icons";
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { CmsClient, type CmsTransport } from "./editor/cms";
+import { ContentView } from "./editor/content";
+import { DraftBar } from "./editor/draft-bar";
+import { EditorProvider, useEditor } from "./editor/store";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -19,6 +23,18 @@ export interface Host {
   access(org: string, site: string): Promise<SiteAccess>;
   releases(org: string, site: string, cursor?: string | null): Promise<{ live: string | null; revisions: Release[]; nextCursor: string | null }>;
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
+  /** Calls to Studio's hosted CMS for this site (drafts, content RPC, publish, rollback). */
+  cms(org: string, site: string): CmsTransport;
+}
+
+/** The editing state (draft, schema, content) shared by every section of one site. */
+export function SiteEditor({ access, host, children }: { access: SiteAccess; host: Host; children: ReactNode }) {
+  const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
+  return (
+    <EditorProvider org={access.org.slug} site={access.site} client={client}>
+      {children}
+    </EditorProvider>
+  );
 }
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
@@ -26,7 +42,7 @@ type Icon = ComponentType<{ size?: number; className?: string }>;
 // The v1 feature set (see the epic doc). Preview, Releases and Settings work; the rest come next.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
   { id: "preview", label: "Preview", icon: Eye, ready: true },
-  { id: "content", label: "Content", icon: File06 },
+  { id: "content", label: "Content", icon: File06, ready: true },
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
   { id: "experiments", label: "Experiments", icon: Beaker02 },
   { id: "calendar", label: "Calendar", icon: Calendar },
@@ -66,6 +82,13 @@ export function SectionView({
 }) {
   const meta = SECTIONS.find((s) => s.id === section)!;
   if (section === "preview") return <Preview access={access} onSettings={() => onSection("settings")} />;
+  if (section === "content")
+    return (
+      <>
+        <PageHeader title="Content" actions={<DraftBar />} />
+        <ContentView />
+      </>
+    );
   if (section === "releases") return <Releases access={access} host={host} />;
   if (section === "settings")
     return (
@@ -99,6 +122,7 @@ export function EmptyState({ icon: I, title, body, action }: { icon: Icon; title
 }
 
 function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): void }) {
+  const ed = useEditor();
   const [path, setPath] = useState("/");
   const [draft, setDraft] = useState("/");
   const [nonce, setNonce] = useState(0);
@@ -118,7 +142,8 @@ function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): voi
         />
       </>
     );
-  const src = new URL(path, access.previewUrl).toString();
+  // On the current draft when the draft has a preview link, else the live site.
+  const src = ed.previewOf(path) ?? new URL(path, access.previewUrl).toString();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
@@ -145,6 +170,7 @@ function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): voi
             <LinkExternal01 size={16} />
           </a>
         </Button>
+        <DraftBar />
       </header>
       <div className="min-h-0 flex-1 bg-muted/40 p-2">
         <iframe key={`${src}#${nonce}`} src={src} title="Site preview" className="size-full rounded-lg border border-border bg-white" />
@@ -154,6 +180,22 @@ function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): voi
 }
 
 function Releases({ access, host }: { access: SiteAccess; host: Host }) {
+  const ed = useEditor();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const rollback = async (id: string) => {
+    setBusy(id);
+    setNote(null);
+    try {
+      const r = await ed.client.rollback(id, `Rolled back to ${id.slice(0, 10)}`);
+      setNote(r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.");
+      load(null);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({
     live: null,
     rows: [],
@@ -170,7 +212,11 @@ function Releases({ access, host }: { access: SiteAccess; host: Host }) {
   useEffect(() => load(null), [access.org.slug, access.site]);
   return (
     <>
-      <PageHeader title="Releases" subtitle={state.rows.length ? `${state.rows.length}${state.next ? "+" : ""}` : undefined} />
+      <PageHeader
+        title="Releases"
+        subtitle={state.rows.length ? `${state.rows.length}${state.next ? "+" : ""}` : undefined}
+        actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
+      />
       <div className="min-h-0 flex-1 overflow-auto">
         {state.error ? (
           <EmptyState icon={Rocket01} title="Could not load the releases" body={state.error} />
@@ -198,6 +244,11 @@ function Releases({ access, host }: { access: SiteAccess; host: Host }) {
                   </p>
                 </div>
                 <code className="shrink-0 font-mono text-xs text-muted-foreground">{r.id.slice(0, 10)}</code>
+                {r.id !== state.live && r.status !== "unreadable" && (
+                  <Button variant="outline" size="xs" disabled={busy !== null} onClick={() => void rollback(r.id)}>
+                    {busy === r.id ? "Rolling back…" : "Roll back"}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

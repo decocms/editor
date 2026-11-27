@@ -4,7 +4,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextp
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { SECTIONS, SectionView, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 const app = new App({ name: "deco Sites", version: "0.1.0" }, {});
 
@@ -21,6 +21,7 @@ const host: Host = {
   access: async (org, site) => (await call<Opened>("site_access", { org, site })).access,
   releases: (org, site, cursor) => call<{ live: string | null; revisions: Release[]; nextCursor: string | null }>("list_releases", { org, site, ...(cursor ? { cursor } : {}) }),
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
+  cms: (org, site) => (method, path, body) => call<{ status: number; body: unknown }>("cms_call", { org, site, method, path, ...(body !== undefined ? { body } : {}) }),
 };
 
 let setOpened: (o: Opened | { error: string }) => void = () => {};
@@ -65,7 +66,9 @@ function Root() {
         ))}
       </nav>
       <div className="flex min-h-0 flex-1 flex-col">
-        <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+        <SiteEditor access={opened.access} host={host}>
+          <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+        </SiteEditor>
       </div>
     </div>
   );

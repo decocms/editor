@@ -1,0 +1,309 @@
+// The editing state of one site: the current draft, the schema, the content index and the loaded blocks. Edits are
+// saved into the draft after a short pause (like Studio's autosave), with the draft's version as the guard.
+import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
+
+const AUTOSAVE_MS = 1000;
+const POLL_MS = 30_000;
+
+export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
+
+interface Loaded {
+  body: unknown;
+  /** The version the body was read or saved at. */
+  version: string;
+}
+
+export interface EditorState {
+  client: CmsClient;
+  drafts: DraftRow[] | null;
+  draft: DraftResource | null;
+  meta: LiveMeta | null;
+  index: ContentIndex | null;
+  blocks: Record<string, Loaded>;
+  changes: Record<string, Change> | null;
+  save: SaveState;
+  error: string | null;
+  selectDraft(name: string): void;
+  /** Create the first draft of the site when it has none. */
+  ensureDraft(): Promise<void>;
+  newDraft(): Promise<void>;
+  discardDraft(): Promise<void>;
+  load(names: string[]): Promise<void>;
+  /** Change a block body locally; it is saved into the draft after a pause. */
+  edit(name: string, body: unknown): void;
+  /** Delete a saved block in the draft. */
+  remove(name: string): Promise<void>;
+  publish(message: string): Promise<string | null>;
+  discardChanges(names: string[]): Promise<void>;
+  refresh(): Promise<void>;
+  /** The preview address of a path on the current draft, or null without a preview server. */
+  previewOf(path: string): string | null;
+}
+
+const Ctx = createContext<EditorState | null>(null);
+
+export function useEditor(): EditorState {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useEditor outside EditorProvider");
+  return v;
+}
+
+const storeKey = (org: string, site: string) => `sites:draft:${org}/${site}`;
+const readStored = (k: string) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const writeStored = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {}
+};
+
+/** The next free "Draft N" name. */
+function nextDraftName(drafts: DraftRow[]): string {
+  let n = drafts.length + 1;
+  const names = new Set(drafts.map((d) => d.name));
+  while (names.has(`Draft-${n}`)) n++;
+  return `Draft-${n}`;
+}
+
+export function EditorProvider({ org, site, client, children }: { org: string; site: string; client: CmsClient; children: ReactNode }) {
+  const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
+  const [draft, setDraft] = useState<DraftResource | null>(null);
+  const [meta, setMeta] = useState<LiveMeta | null>(null);
+  const [index, setIndex] = useState<ContentIndex | null>(null);
+  const [blocks, setBlocks] = useState<Record<string, Loaded>>({});
+  const [changes, setChanges] = useState<Record<string, Change> | null>(null);
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [error, setError] = useState<string | null>(null);
+
+  const draftName = draft?.name ?? null;
+  const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const indexRef = useRef<ContentIndex | null>(null);
+  indexRef.current = index;
+  const draftRef = useRef<string | null>(null);
+  draftRef.current = draftName;
+
+  // Pick the draft: the one used last on this site, else the newest, else a new one.
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const list = await client.listDrafts();
+        if (!live) return;
+        setDrafts(list);
+        const stored = readStored(storeKey(org, site));
+        const pick = list.find((d) => d.name === stored) ?? [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
+        if (!pick) return;
+        const res = await client.getDraft(pick.name);
+        if (live) setDraft(res);
+      } catch (e) {
+        if (live) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [client, org, site]);
+
+  // Load the schema and the index of the draft.
+  const refresh = useCallback(async () => {
+    const name = draftRef.current;
+    if (!name) return;
+    const [idx, ch] = await Promise.all([client.index(name), client.changes(name)]);
+    if (draftRef.current !== name) return;
+    setIndex(idx);
+    setChanges(ch.changes);
+    // Drop loaded bodies that moved (someone else saved them); they reload on demand.
+    setBlocks((b) => {
+      let changed = false;
+      const next = { ...b };
+      for (const [k, v] of Object.entries(b)) {
+        if (!pending.current.has(k) && idx.entries[k] && idx.entries[k].version !== v.version) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : b;
+    });
+  }, [client]);
+
+  useEffect(() => {
+    if (!draftName) return;
+    let live = true;
+    setIndex(null);
+    setBlocks({});
+    setChanges(null);
+    setError(null);
+    writeStored(storeKey(org, site), draftName);
+    Promise.all([client.schema(draftName), refresh()]).then(
+      ([schema]) => live && setMeta(schema),
+      (e) => live && setError(e instanceof Error ? e.message : String(e)),
+    );
+    const t = setInterval(() => {
+      if (pending.current.size === 0) refresh().catch(() => {});
+    }, POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [client, draftName, org, site, refresh]);
+
+  const load = useCallback(
+    async (names: string[]) => {
+      const name = draftRef.current;
+      const want = names.filter((n) => !(n in blocks));
+      if (!name || want.length === 0) return;
+      const r = await client.blocks(name, want);
+      if (draftRef.current !== name) return;
+      setBlocks((b) => {
+        const next = { ...b };
+        for (const [k, body] of Object.entries(r.blocks)) if (!(k in next)) next[k] = { body, version: r.versions[k] ?? "" };
+        return next;
+      });
+    },
+    [client, blocks],
+  );
+
+  const flush = useCallback(async () => {
+    const name = draftRef.current;
+    if (!name || pending.current.size === 0) return;
+    const set = Object.fromEntries(pending.current);
+    pending.current.clear();
+    const idx = indexRef.current;
+    const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, idx?.draft[k]?.version ?? null]));
+    setSave({ kind: "saving" });
+    try {
+      const r = await client.apply(name, { set, ifMatch });
+      setIndex((cur) => {
+        if (!cur) return cur;
+        const entries = { ...cur.entries };
+        const d = { ...cur.draft };
+        for (const [k, v] of Object.entries(r.versions)) {
+          entries[k] = { ...entries[k], version: v };
+          d[k] = { operation: "set", version: v, editor: null };
+        }
+        return { ...cur, revision: r.revision, entries, draft: d };
+      });
+      setBlocks((b) => {
+        const next = { ...b };
+        for (const [k, v] of Object.entries(r.versions)) if (next[k]) next[k] = { ...next[k], version: v };
+        return next;
+      });
+      setSave({ kind: "saved", at: Date.now() });
+      // The preview follows the draft's new token.
+      client.getDraft(name).then((d) => draftRef.current === name && setDraft(d), () => {});
+      client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
+    } catch (e) {
+      const conflict = e instanceof CmsError && e.code === -32002;
+      setSave({
+        kind: "error",
+        conflict,
+        message: conflict ? "Someone else changed this in the same draft. Reload to see their version." : e instanceof Error ? e.message : String(e),
+      });
+    }
+  }, [client]);
+
+  const edit = useCallback(
+    (name: string, body: unknown) => {
+      setBlocks((b) => ({ ...b, [name]: { body, version: b[name]?.version ?? "" } }));
+      pending.current.set(name, body);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
+    },
+    [flush],
+  );
+
+  // Save what is pending before the page goes away.
+  useEffect(() => {
+    const on = () => void flush();
+    addEventListener("pagehide", on);
+    return () => removeEventListener("pagehide", on);
+  }, [flush]);
+
+  const value = useMemo<EditorState>(
+    () => ({
+      client,
+      drafts,
+      draft,
+      meta,
+      index,
+      blocks,
+      changes,
+      save,
+      error,
+      selectDraft(name) {
+        void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
+      },
+      async ensureDraft() {
+        if (draft || drafts === null || drafts.length > 0) return;
+        const res = await client.createDraft(nextDraftName(drafts));
+        setDrafts([res]);
+        setDraft(res);
+      },
+      async newDraft() {
+        await flush();
+        const list = drafts ?? [];
+        const res = await client.createDraft(nextDraftName(list));
+        setDrafts([...list.filter((d) => d.name !== res.name), res]);
+        setDraft(res);
+      },
+      async discardDraft() {
+        if (!draft) return;
+        pending.current.clear();
+        await client.deleteDraft(draft.name);
+        const list = (drafts ?? []).filter((d) => d.name !== draft.name);
+        const res = list[0] ? await client.getDraft(list[0].name) : await client.createDraft(nextDraftName(list));
+        setDrafts(list[0] ? list : [res]);
+        setDraft(res);
+      },
+      load,
+      edit,
+      async remove(name) {
+        const d = draftRef.current;
+        if (!d) return;
+        const ifMatch = { [name]: indexRef.current?.draft[name]?.version ?? null };
+        await client.apply(d, { delete: [name], ifMatch });
+        await refresh();
+      },
+      async publish(message) {
+        const d = draftRef.current;
+        if (!d) return null;
+        await flush();
+        const r = await client.publish(d, message);
+        await refresh();
+        client.getDraft(d).then(setDraft, () => {});
+        return r.result === "published" ? r.revision : null;
+      },
+      async discardChanges(names) {
+        const d = draftRef.current;
+        if (!d) return;
+        await client.discard(d, names);
+        setBlocks((b) => {
+          const next = { ...b };
+          for (const n of names) delete next[n];
+          return next;
+        });
+        await refresh();
+        client.getDraft(d).then(setDraft, () => {});
+      },
+      refresh,
+      previewOf(path) {
+        if (!draft?.previewUrl) return null;
+        const u = new URL(draft.previewUrl);
+        const p = new URL(path || "/", u.origin);
+        p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
+        return p.toString();
+      },
+    }),
+    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
