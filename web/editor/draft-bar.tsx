@@ -1,4 +1,4 @@
-// The top-right of the editor, as in Studio: the save state, the draft selector and the Publish button.
+// The top-right of the editor: the draft pill with the save state, the draft selector and the Publish button.
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
@@ -11,28 +11,46 @@ import {
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Check, ChevronDown, File04, Plus, Trash01 } from "@untitledui/icons";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { Check, ChevronDown, Plus, Trash01 } from "@untitledui/icons";
 import type { DraftRow } from "./cms";
 import { useState } from "react";
 import { blockLabel } from "./cms";
 import { useEditor } from "./store";
 
+/** The draft pill: the save state (a dot and "2 changes" / "All saved"), the draft's name with its menu (switch, new,
+ * discard), and Publish inside the pill. */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
+  const save = ed.save;
+  const state =
+    save.kind === "error"
+      ? { dot: "bg-destructive", text: "Not saved", title: save.message }
+      : save.kind === "saving"
+        ? { dot: "bg-muted-foreground animate-pulse", text: "Saving…" }
+        : count > 0
+          ? { dot: "bg-warning", text: `${count} ${count === 1 ? "change" : "changes"}` }
+          : { dot: "bg-success", text: "All saved" };
   return (
-    <div className="flex items-center gap-2">
-      <SaveIndicator />
+    <div className="flex h-8 min-w-0 items-center rounded-full border border-border bg-card pr-0.5 pl-1">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="max-w-48" disabled={!ed.draft}>
-            <File04 size={14} />
-            <span className="truncate">{ed.draft?.name ?? "Loading…"}</span>
-            <ChevronDown size={14} className="text-muted-foreground" />
-          </Button>
+          <button
+            type="button"
+            disabled={!ed.draft}
+            title={state.title ?? (ed.draft ? `Draft ${ed.draft.name}` : undefined)}
+            className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-xs transition-colors hover:bg-accent disabled:opacity-60"
+          >
+            <span className={cn("size-1.5 shrink-0 rounded-full", state.dot)} />
+            <span className={cn("hidden shrink-0 sm:inline", save.kind === "error" && "text-destructive")}>{state.text}</span>
+            <span className="hidden min-w-0 truncate text-muted-foreground lg:inline">· {ed.draft?.name ?? "Loading…"}</span>
+            <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+          </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-auto">
+          {save.kind === "error" && <p className="px-2 py-1.5 text-xs text-destructive">{save.message}</p>}
           {(() => {
             const all = ed.drafts ?? [];
             const mine = all.filter((d) => d.name.startsWith(`${ed.prefix}-`));
@@ -69,13 +87,8 @@ export function DraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" disabled={!ed.draft || count === 0 || ed.save.kind === "saving"} onClick={() => setOpen(true)}>
+      <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || save.kind === "saving"} onClick={() => setOpen(true)}>
         Publish
-        {count > 0 && (
-          <Badge size="sm" className="bg-primary-foreground/20 text-primary-foreground">
-            {count}
-          </Badge>
-        )}
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
     </div>
@@ -89,19 +102,6 @@ function draftNote(d: DraftRow): string {
   const days = Math.floor((Date.now() - Date.parse(d.createdAt)) / 86_400_000);
   const when = Number.isNaN(days) ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
   return [VIA[d.via] ?? d.via, when].filter(Boolean).join(" · ");
-}
-
-function SaveIndicator() {
-  const { save } = useEditor();
-  if (save.kind === "saving") return <span className="text-xs text-muted-foreground">Saving…</span>;
-  if (save.kind === "saved") return <span className="text-xs text-muted-foreground">Saved</span>;
-  if (save.kind === "error")
-    return (
-      <span className="max-w-56 truncate text-xs text-destructive" title={save.message}>
-        {save.message}
-      </span>
-    );
-  return null;
 }
 
 function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {

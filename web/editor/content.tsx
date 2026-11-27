@@ -84,9 +84,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           <div className="flex flex-1">
             <Skeleton className="h-4 w-32" />
           </div>
-          {withPreview && <Skeleton className="h-7 w-40 md:w-72" />}
+          {withPreview && <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />}
           <div className="flex flex-1 justify-end">
-            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-8 w-56 rounded-full" />
           </div>
         </header>
         {withPreview ? (
@@ -131,8 +131,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : mode === "editor" ? "Editor" : "Content";
   const pagePicker = (
     <Select value={page ? page.name : ""} onValueChange={open}>
-      <SelectTrigger size="xs" className="w-40 max-w-full bg-background text-xs md:w-72" aria-label="Page">
-        <SelectValue placeholder={selected ? blockLabel(selected) : "Pick a page"} />
+      <SelectTrigger size="xs" className="h-7 w-auto max-w-56 shrink-0 gap-1 border-0 bg-transparent px-1.5 text-sm font-medium shadow-none hover:bg-accent" aria-label="Page">
+        <SelectValue placeholder="Pick a page">{page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {pages.map((p) => (
@@ -175,16 +175,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             </>
           )}
         </nav>
-        {selected && screen.kind === "list" && trail.fields && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button type="button" variant="outline" size="icon-sm" aria-label={page ? "Edit SEO" : "Edit fields"} className="shrink-0" onClick={() => setScreen({ kind: "seo" })}>
-                <CreditCardSearch size={14} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{page ? "Edit SEO" : "Edit fields"}</TooltipContent>
-          </Tooltip>
-        )}
         {selected && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -193,6 +183,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
+              {trail.fields && (
+                <DropdownMenuItem onSelect={() => setScreen({ kind: "seo" })}>
+                  <CreditCardSearch size={14} /> {page ? "Edit SEO" : "Edit fields"}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => setJson(true)}>
                 <Code01 size={14} /> View JSON
               </DropdownMenuItem>
@@ -200,33 +195,38 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </DropdownMenu>
         )}
       </div>
-      {withPreview && <div className="flex shrink-0 justify-center">{pagePicker}</div>}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+      {withPreview && (
+        <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-1 rounded-full border border-border bg-muted pr-0.5 pl-2">
+          <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
+          {pagePicker}
+          <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">{src ? `${new URL(src).host}${previewPath}` : previewPath}</span>
+          <span className="flex-1 md:hidden" />
+          <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
+            <RefreshCw01 size={14} />
+          </Button>
+          <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label="Open in a new tab" asChild disabled={!src}>
+            <a href={src ?? undefined} target="_blank" rel="noreferrer">
+              <LinkExternal01 size={14} />
+            </a>
+          </Button>
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
         {withPreview && (
-          <>
-            <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
-              {(["desktop", "mobile"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-label={v === "desktop" ? "Desktop width" : "Phone width"}
-                  aria-pressed={viewport === v}
-                  onClick={() => setViewport(v)}
-                  className={cn("inline-flex size-6 items-center justify-center rounded-md", viewport === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground")}
-                >
-                  {v === "desktop" ? <Monitor01 size={14} /> : <Phone01 size={14} />}
-                </button>
-              ))}
-            </div>
-            <Button variant="ghost" size="icon-sm" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
-              <RefreshCw01 size={14} />
-            </Button>
-            <Button variant="ghost" size="icon-sm" aria-label="Open in a new tab" asChild disabled={!src}>
-              <a href={src ?? undefined} target="_blank" rel="noreferrer">
-                <LinkExternal01 size={14} />
-              </a>
-            </Button>
-          </>
+          <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
+            {(["desktop", "mobile"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-label={v === "desktop" ? "Desktop width" : "Phone width"}
+                aria-pressed={viewport === v}
+                onClick={() => setViewport(v)}
+                className={cn("inline-flex size-6 items-center justify-center rounded-md", viewport === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground")}
+              >
+                {v === "desktop" ? <Monitor01 size={14} /> : <Phone01 size={14} />}
+              </button>
+            ))}
+          </div>
         )}
         <DraftBar />
       </div>
