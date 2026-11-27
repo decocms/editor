@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -197,7 +197,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
-        <JsonToggle open={json} disabled={!selected} onClick={() => setJson(!json)} />
+        <JsonToggle open={json} disabled={!selected} onChange={setJson} />
         {withPreview && (
           <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
             {(["desktop", "mobile"] as const).map((v) => (
@@ -270,23 +270,22 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+          {!selected ? (
+            <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
+          ) : json ? (
+            <JsonPanel
+              key={selected}
+              title={title}
+              value={ed.blocks[selected]?.body ?? null}
+              onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
+              monacoPath={MONACO_PATH}
+            />
+          ) : (
+            <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+          )}
         </div>
       </section>
-      {json && selected ? (
-        <div className={cn("flex min-h-0 min-w-0", withPreview ? "flex-1" : "w-1/2 shrink-0")}>
-          <JsonPanel
-            key={selected}
-            title={title}
-            value={ed.blocks[selected]?.body ?? null}
-            onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
-            onClose={() => setJson(false)}
-            monacoPath={MONACO_PATH}
-          />
-        </div>
-      ) : (
-        withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />
-      )}
+      {withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />}
     </div>
     </div>
   );
@@ -542,27 +541,28 @@ export function BlockEditor({
   );
 }
 
-/** The JSON toggle of the top bar: opens the block's JSON panel, pressed while it is open. */
-export function JsonToggle({ open, onClick, disabled }: { open: boolean; onClick(): void; disabled?: boolean }) {
+/** The Form | JSON switch of the top bar: JSON puts the block's JSON editor in place of the form. */
+export function JsonToggle({ open, onChange, disabled }: { open: boolean; onChange(json: boolean): void; disabled?: boolean }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <div role="radiogroup" aria-label="Editor mode" className={cn("flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-xs", disabled && "opacity-50")}>
+      {([false, true] as const).map((v) => (
         <button
+          key={String(v)}
           type="button"
-          aria-label={open ? "Hide JSON" : "View JSON"}
-          aria-pressed={open}
+          role="radio"
+          aria-checked={open === v}
           disabled={disabled}
-          onClick={onClick}
+          onClick={() => onChange(v)}
           className={cn(
-            "inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-50",
-            open ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            "inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium transition-colors",
+            open === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <Code01 size={15} />
+          {v ? <Code01 size={13} /> : <List size={13} />}
+          {v ? "JSON" : "Form"}
         </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{open ? "Hide JSON" : "View JSON"}</TooltipContent>
-    </Tooltip>
+      ))}
+    </div>
   );
 }
 

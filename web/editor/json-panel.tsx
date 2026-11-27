@@ -27,7 +27,7 @@ export function JsonPanel({
   title: string;
   value: unknown;
   onSave?(next: unknown): void;
-  onClose(): void;
+  onClose?(): void;
   /** Where Monaco's `vs` folder is served, or null to use a text area. */
   monacoPath: string | null;
 }) {
@@ -56,7 +56,7 @@ export function JsonPanel({
     }
   };
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border bg-background">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{title} · JSON</span>
         {error && <span className="max-w-64 truncate text-xs text-destructive" title={error}>{error}</span>}
@@ -77,9 +77,11 @@ export function JsonPanel({
             Save
           </Button>
         )}
-        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-          <X size={16} />
-        </Button>
+        {onClose && (
+          <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+            <X size={16} />
+          </Button>
+        )}
       </div>
       <div
         className="min-h-0 flex-1"
