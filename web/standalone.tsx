@@ -76,6 +76,11 @@ const host: Host = {
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
+  monitor: (org, site) => async (path, query) => {
+    const r = await fetch(`${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`);
+    if (r.status === 401) login();
+    return { status: r.status, body: await r.json().catch(() => null) };
+  },
   assets: (org, site) => {
     const url = (q: Record<string, string | null | undefined>) => {
       const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));

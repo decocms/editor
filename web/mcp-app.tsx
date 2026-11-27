@@ -21,6 +21,7 @@ const host: Host = {
   access: async (org, site) => (await call<Opened>("site_access", { org, site })).access,
   releases: (org, site, cursor) => call<{ live: string | null; revisions: Release[]; nextCursor: string | null }>("list_releases", { org, site, ...(cursor ? { cursor } : {}) }),
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
+  monitor: (org, site) => (path, query) => call<{ status: number; body: unknown }>("monitor_call", { org, site, path, query }),
   assets: (org, site) => ({
     list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
     upload: async (file, replace) => {

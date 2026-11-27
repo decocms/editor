@@ -7,7 +7,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, Eye, File06, Image01, LinkExternal01, RefreshCw01, Rocket01, Settings01 } from "@untitledui/icons";
+import { Beaker02, Calendar, Edit05, Eye, File06, Image01, LinkExternal01, RefreshCw01, Rocket01, Settings01, Activity } from "@untitledui/icons";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
@@ -15,6 +15,7 @@ import { DraftBar } from "./editor/draft-bar";
 import { EditorProvider, useEditor } from "./editor/store";
 import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
+import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -30,22 +31,27 @@ export interface Host {
   cms(org: string, site: string): CmsTransport;
   /** The site's files in Studio's storage. */
   assets(org: string, site: string): AssetsApi;
+  /** The site's monitoring reads. */
+  monitor(org: string, site: string): MonitorTransport;
 }
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
+  const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
     <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
-      <AssetsProvider api={assets}>{children}</AssetsProvider>
+      <AssetsProvider api={assets}>
+        <MonitorProvider call={monitor}>{children}</MonitorProvider>
+      </AssetsProvider>
     </EditorProvider>
   );
 }
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
-// The v1 feature set (see the epic doc). Preview, Releases and Settings work; the rest come next.
+// The sections of a site: CMS (preview, content, releases, experiments, calendar, blog, assets), Monitoring, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
   { id: "preview", label: "Preview", icon: Eye, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
@@ -54,9 +60,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "calendar", label: "Calendar", icon: Calendar, ready: true },
   { id: "blog", label: "Blog", icon: Edit05, ready: true },
   { id: "assets", label: "Assets", icon: Image01, ready: true },
+  { id: "monitoring", label: "Monitoring", icon: Activity, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
-export type Section = "preview" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "settings";
+export type Section = "preview" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 
 /** The page header of the main panel: title on the left, actions on the right (Studio's route page header). */
@@ -104,6 +111,13 @@ export function SectionView({
           actions={<DraftBar />}
         />
         <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
+      </>
+    );
+  if (section === "monitoring")
+    return (
+      <>
+        <PageHeader title="Monitoring" subtitle="Requests, latency, errors and logs of the live site" />
+        <MonitorView />
       </>
     );
   if (section === "blog")
