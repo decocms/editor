@@ -28,10 +28,10 @@ export interface Host {
 }
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
-export function SiteEditor({ access, host, children }: { access: SiteAccess; host: Host; children: ReactNode }) {
+export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client}>
+    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
       {children}
     </EditorProvider>
   );
