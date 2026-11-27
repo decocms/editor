@@ -116,12 +116,146 @@ export async function organizations(env: Env, auth: StudioAuth): Promise<Organiz
   return Array.isArray(out) ? out : (out.organizations ?? []);
 }
 
+/** The site settings that live in the Studio project's metadata (the same keys as Studio › Project settings › Site). */
+export interface SiteSettings {
+  /** The site's address, where the editor previews drafts (`metadata.previewServerUrl`). */
+  previewServerUrl: string | null;
+  /** The deco.cx production address (`metadata.productionUrl`); read only here. Studio previews on it when no preview server is set. */
+  productionUrl: string | null;
+  /** "Instant preview (experimental)": refresh edits in place through the site's /live/previews route (`metadata.fastPreviewInPlace`). */
+  fastPreviewInPlace: boolean;
+}
+
+/** The settings that this app may write. Each key is merged into the project's metadata by Studio. */
+export type SiteSettingsPatch = Partial<Pick<SiteSettings, "previewServerUrl" | "fastPreviewInPlace">>;
+
+/** A project of the org, as Studio's own management MCP lists it (`COLLECTION_VIRTUAL_MCP_LIST`). */
+export interface Project {
+  id: string;
+  title: string;
+  icon: string | null;
+  /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
+  site: string | null;
+  /** `metadata.blocksV8 === true`: the project runs on Blocks v8. */
+  blocksV8: boolean;
+  settings: SiteSettings;
+}
+
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function toProject(raw: unknown): Project | null {
+  const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; metadata?: Record<string, unknown> | null };
+  if (typeof vm?.id !== "string") return null;
+  const m = vm.metadata ?? {};
+  return {
+    id: vm.id,
+    title: str(vm.title) ?? vm.id,
+    icon: str(vm.icon),
+    site: str(m.siteSlug),
+    blocksV8: m.blocksV8 === true,
+    settings: { previewServerUrl: str(m.previewServerUrl), productionUrl: str(m.productionUrl), fastPreviewInPlace: m.fastPreviewInPlace === true },
+  };
+}
+
+/**
+ * Call one tool of Studio's management MCP (`POST /api/:org/mcp/self`, stateless JSON-RPC) as the person. These are the
+ * tools the Studio app itself uses, so Studio applies the same permission checks. No Studio change.
+ */
+async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>): Promise<unknown> {
+  const res = await fetch(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
+    method: "POST",
+    headers: { ...authHeaders(auth), "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  if (!res.ok) throw new StudioError(res.status, `Studio ${name}: HTTP ${res.status}`);
+  const rpc = parseRpc(await res.text());
+  const result = rpc?.result as { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }> } | undefined;
+  const text = result?.content?.find((c) => c.type === "text")?.text;
+  if (!result || result.isError) {
+    // Studio's tool errors are text; a permission refusal reads "forbidden"/"access denied".
+    const forbidden = /forbidden|access denied|not allowed|permission/i.test(text ?? "");
+    throw new StudioError(rpc?.error ? 502 : forbidden ? 403 : 400, text?.slice(0, 300) || `Studio ${name} failed`);
+  }
+  return result.structuredContent ?? JSON.parse(text ?? "{}");
+}
+
+/** The org's projects. Studio applies the person's project scope. */
+export async function projects(env: Env, org: string, auth: StudioAuth): Promise<Project[]> {
+  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 })) as { items?: unknown[] };
+  return (out.items ?? []).flatMap((raw) => toProject(raw) ?? []);
+}
+
+/** A site address as Studio stores it: an http(s) URL, without path. Null clears it. */
+export function cleanSiteUrl(value: unknown): string | null | undefined {
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") return undefined;
+  const raw = /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
+    return u.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The body of a settings change, or null when a key is wrong. Unknown keys are refused. */
+export function parseSettingsPatch(body: unknown): SiteSettingsPatch | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const out: SiteSettingsPatch = {};
+  for (const [k, v] of Object.entries(body)) {
+    if (k === "previewServerUrl") {
+      const url = cleanSiteUrl(v);
+      if (url === undefined) return null;
+      out.previewServerUrl = url;
+    } else if (k === "fastPreviewInPlace" && typeof v === "boolean") out.fastPreviewInPlace = v;
+    else return null;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Write site settings into the project's metadata with Studio's own update tool (Studio merges the keys). */
+export async function updateSiteSettings(env: Env, org: string, site: string, auth: StudioAuth, patch: SiteSettingsPatch): Promise<Project> {
+  const project = (await projects(env, org, auth)).find((p) => p.site === site);
+  if (!project) throw new StudioError(404, "Site not found in this organization.");
+  const metadata: Record<string, unknown> = {};
+  if (patch.previewServerUrl !== undefined) metadata.previewServerUrl = patch.previewServerUrl;
+  if (patch.fastPreviewInPlace !== undefined) metadata.fastPreviewInPlace = patch.fastPreviewInPlace;
+  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: project.id, data: { metadata } })) as { item?: unknown };
+  forgetAccess(org, site);
+  return toProject(out.item) ?? project;
+}
+
+/** One release of a v8 site, as Studio's `GET /api/cms/:site/releases` lists it. */
+export interface Release {
+  id: string;
+  status: "current" | "listed" | "unreadable";
+  meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string };
+}
+
+export async function releases(env: Env, site: string, auth: StudioAuth, cursor?: string | null) {
+  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+  return studioGet<{ live: string | null; revisions: Release[]; nextCursor: string | null }>(env, `/api/cms/${encodeURIComponent(site)}/releases${q}`, auth);
+}
+
+/** One JSON-RPC answer, sent as JSON or as one SSE `data:` event. */
+function parseRpc(text: string): { result?: unknown; error?: unknown } | null {
+  const body = text.trimStart().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:"))?.slice(5) ?? "");
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+}
+
 /** What this Worker knows about a person's access to a v8 site, from routes Studio already has. */
 export interface SiteAccess {
   org: { slug: string };
   site: string;
   /** The project is not known without a Studio change; the site slug stands in for its title. */
   project: { id: string; title: string } | null;
+  /** The site settings from the project, or null when the project could not be read. */
+  settings: SiteSettings | null;
   blocksV8: boolean;
   /** Not known without a Studio change. */
   role: string | null;
@@ -134,6 +268,11 @@ export interface SiteAccess {
 // A few seconds per isolate: a permission removed in Studio stops working within ACCESS_TTL_MS.
 const ACCESS_TTL_MS = 10_000;
 const accessCache = new Map<string, { at: number; value: SiteAccess }>();
+
+/** Drop the cached access of a site (after a settings change), so the next read sees it. */
+function forgetAccess(org: string, site: string) {
+  for (const key of accessCache.keys()) if (key.startsWith(`${org}/${site}/`)) accessCache.delete(key);
+}
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -159,7 +298,22 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
   const hit = accessCache.get(key);
   if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
   await studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth);
-  const value: SiteAccess = { org: { slug: org }, site, project: null, blocksV8: true, role: null, canRead: true, canWrite: true, previewUrl: await previewUrl(env, site) };
+  // The project gives the title; it also proves the site is in this org. Best effort: with x-studio-token a plain
+  // member may not list projects, and then the site still opens without a title.
+  const project = await projects(env, org, auth).then((all) => all.find((p) => p.site === site) ?? null, () => undefined);
+  if (project === null) throw new StudioError(404, "Site not found in this organization.");
+  const value: SiteAccess = {
+    org: { slug: org },
+    site,
+    project: project ? { id: project.id, title: project.title } : null,
+    settings: project ? project.settings : null,
+    blocksV8: project ? project.blocksV8 : true,
+    role: null,
+    canRead: true,
+    canWrite: true,
+    // Like Studio: the preview server, then the production address, then a host of the live release.
+    previewUrl: cleanSiteUrl(project?.settings.previewServerUrl) || cleanSiteUrl(project?.settings.productionUrl) || (await previewUrl(env, site)),
+  };
   if (accessCache.size > 5_000) accessCache.clear();
   accessCache.set(key, { at: Date.now(), value });
   return value;

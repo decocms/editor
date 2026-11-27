@@ -41,13 +41,73 @@ describe("mcp", () => {
     expect(out.result.content[0].text).toContain("Reconnect");
   });
 
-  // Studio's existing CMS route answers access; delivery's latest.json gives the preview host. No Studio change.
+  // Studio's management MCP answers in SSE when the client accepts it: one `data:` event with the JSON-RPC answer.
+const selfMcpAnswer = () => {
+  const items = [
+    { id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } },
+    { id: "vir_2", title: "Docs 2", icon: null, metadata: { siteSlug: "docs2", blocksV8: true } },
+    { id: "vir_3", title: "Old v7", icon: null, metadata: { siteSlug: "old" } },
+    { id: "vir_4", title: "Agent", icon: null, metadata: {} },
+  ];
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
+  return new Response(`event: message\ndata: ${body}\n\n`, { headers: { "content-type": "text/event-stream" } });
+};
+
+// Studio's existing CMS route answers access; delivery's latest.json gives the preview host. No Studio change.
   const fakeStudio = (calls: Array<{ url: string; auth: string | null }>) =>
     (async (url: string, init?: RequestInit) => {
       calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
       if (String(url).startsWith("https://delivery.decocms.com/")) return Response.json({ previewHosts: ["127.0.0.1", "localhost", "www.decocms.com"] });
+      if (String(url).endsWith("/mcp/self")) return selfMcpAnswer();
       return Response.json({ drafts: [] });
     }) as typeof fetch;
+
+  test("list_sites keeps only v8 projects with a site slug (SSE answer from Studio's management MCP)", async () => {
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = fakeStudio(calls);
+    const out = (await (await rpc("tools/call", { name: "list_sites", arguments: { org: "acme" } })).json()) as any;
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+    expect(calls[0]!.url).toBe("https://studio.test/api/acme/mcp/self");
+  });
+
+  test("update_site_settings writes the metadata keys through Studio's update tool, after the access check", async () => {
+    const bodies: any[] = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("https://delivery.decocms.com/")) return new Response("", { status: 404 });
+      if (String(url).endsWith("/mcp/self")) {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        if (body.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE") {
+          const item = { id: "vir_1", title: "Docs", metadata: { siteSlug: "docs", blocksV8: true, previewServerUrl: "https://docs.example.com" } };
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { item } } });
+        }
+        return selfMcpAnswer();
+      }
+      return Response.json({ drafts: [] });
+    }) as typeof fetch;
+    const out = (await (
+      await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs", previewServerUrl: "docs.example.com/any/path" } })
+    ).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent.settings.previewServerUrl).toBe("https://docs.example.com");
+    const update = bodies.find((b) => b.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE");
+    expect(update.params.arguments).toEqual({ id: "vir_1", data: { metadata: { previewServerUrl: "https://docs.example.com" } } });
+  });
+
+  test("update_site_settings refuses a key it does not own and a non-http address", async () => {
+    globalThis.fetch = fakeStudio([]);
+    for (const extra of [{ siteSlug: "other" }, { previewServerUrl: "javascript:alert(1)" }, { fastPreviewInPlace: "yes" }]) {
+      const out = (await (await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs", ...extra } })).json()) as any;
+      expect(out.error?.message ?? out.result?.content?.[0]?.text).toContain("previewServerUrl must be");
+    }
+  });
+
+  test("a site that is not a project of the org is not found", async () => {
+    globalThis.fetch = fakeStudio([]);
+    const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "elsewhere", org: "acme" } })).json()) as any;
+    expect(out.result.isError).toBe(true);
+    expect(out.result.content[0].text).toContain("not found");
+  });
 
   test("outside Studio (Claude etc.) the tools act as the person who connected, org required", async () => {
     const calls: Array<{ url: string; auth: string | null }> = [];
@@ -58,6 +118,7 @@ describe("mcp", () => {
     expect(out.result.isError).toBe(false);
     expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs/drafts", auth: "Bearer grant-token" });
     expect(out.result.structuredContent.access.previewUrl).toBe("https://www.decocms.com");
+    expect(out.result.structuredContent.access.project).toEqual({ id: "vir_1", title: "Docs" });
   });
 
   test("inside Studio, x-studio-token wins over the grant: sent as Bearer, org from the token", async () => {
