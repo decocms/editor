@@ -17,10 +17,10 @@
 
 ## Test data
 
-Use only the site `demo-storefront` (org `decocms`) for every manual or automatic test. Do not use another site (`AGENTS.md`, rule 1).
+Use only the site `demo-storefront` (org `demo-storefront`) for every manual or automatic test. Do not use another site (`AGENTS.md`, rule 1).
 
-- Standalone: `https://<host>/decocms/demo-storefront`.
-- MCP: call `open_site_editor` with `{ "org": "decocms", "site": "demo-storefront" }`.
+- Standalone: `https://<host>/demo-storefront/demo-storefront`.
+- MCP: call `open_site_editor` with `{ "org": "demo-storefront", "site": "demo-storefront" }`.
 
 ## Deploy
 
