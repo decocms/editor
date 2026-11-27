@@ -11,7 +11,8 @@ import {
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Check, ChevronDown, GitBranch01, Plus, Trash01 } from "@untitledui/icons";
+import { Check, ChevronDown, File04, Plus, Trash01 } from "@untitledui/icons";
+import type { DraftRow } from "./cms";
 import { useState } from "react";
 import { blockLabel } from "./cms";
 import { useEditor } from "./store";
@@ -26,19 +27,39 @@ export function DraftBar() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" className="max-w-48" disabled={!ed.draft}>
-            <GitBranch01 size={14} />
+            <File04 size={14} />
             <span className="truncate">{ed.draft?.name ?? "Loading…"}</span>
             <ChevronDown size={14} className="text-muted-foreground" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64">
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Drafts of this site</DropdownMenuLabel>
-          {(ed.drafts ?? []).map((d) => (
-            <DropdownMenuItem key={d.name} onSelect={() => d.name !== ed.draft?.name && ed.selectDraft(d.name)}>
-              <span className="min-w-0 flex-1 truncate">{d.name}</span>
-              {d.name === ed.draft?.name && <Check size={14} />}
-            </DropdownMenuItem>
-          ))}
+        <DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-auto">
+          {(() => {
+            const all = ed.drafts ?? [];
+            const mine = all.filter((d) => d.name.startsWith(`${ed.prefix}-`));
+            const others = all.filter((d) => !d.name.startsWith(`${ed.prefix}-`));
+            const row = (d: DraftRow) => (
+              <DropdownMenuItem key={d.name} onSelect={() => d.name !== ed.draft?.name && ed.selectDraft(d.name)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{d.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{draftNote(d)}</span>
+                </span>
+                {d.name === ed.draft?.name && <Check size={14} />}
+              </DropdownMenuItem>
+            );
+            return (
+              <>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Your drafts</DropdownMenuLabel>
+                {mine.length ? mine.map(row) : <p className="px-2 py-1 text-xs text-muted-foreground">None yet</p>}
+                {others.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Other people's drafts</DropdownMenuLabel>
+                    {others.map(row)}
+                  </>
+                )}
+              </>
+            );
+          })()}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> New draft
@@ -59,6 +80,15 @@ export function DraftBar() {
       <PublishDialog open={open} onOpenChange={setOpen} />
     </div>
   );
+}
+
+const VIA: Record<string, string> = { studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio agent" };
+
+/** How and when a draft was made: "Studio · 2 days ago". */
+function draftNote(d: DraftRow): string {
+  const days = Math.floor((Date.now() - Date.parse(d.createdAt)) / 86_400_000);
+  const when = Number.isNaN(days) ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return [VIA[d.via] ?? d.via, when].filter(Boolean).join(" · ");
 }
 
 function SaveIndicator() {

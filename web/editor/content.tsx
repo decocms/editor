@@ -1,4 +1,4 @@
-// Content: pages and saved blocks on the left, the selected block's sections and form in the middle, the draft preview
+// Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
@@ -25,11 +25,14 @@ import { useEditor } from "./store";
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
-export function ContentView() {
+/** `editor`: pages, their sections and form, and the draft preview (Studio's page editor). `content`: every page and saved
+ * block as forms only, with no preview (bulk content). */
+export function ContentView({ mode = "content" }: { mode?: "editor" | "content" }) {
   const ed = useEditor();
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
+  const withPreview = mode === "editor";
   const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
   const others = useMemo(() => {
     if (!ed.index) return [];
@@ -65,6 +68,7 @@ export function ContentView() {
     <div className="flex min-h-0 flex-1">
       <aside className="flex w-60 shrink-0 flex-col border-r border-border">
         <div className="flex flex-col gap-2 p-3">
+          {!withPreview && (
           <div className="flex rounded-lg bg-muted p-0.5 text-sm">
             {(["pages", "blocks"] as const).map((t) => (
               <button
@@ -76,6 +80,7 @@ export function ContentView() {
               </button>
             ))}
           </div>
+          )}
           <div className="relative">
             <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
             <Input className="h-8 pl-8" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -105,10 +110,12 @@ export function ContentView() {
           ))}
         </ul>
       </aside>
-      <section className="flex w-[400px] shrink-0 flex-col border-r border-border">
-        {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} onOpen={setSelected} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+      <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
+        <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
+          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} onOpen={setSelected} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+        </div>
       </section>
-      <DraftPreview path={page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/")} />
+      {withPreview && <DraftPreview path={page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/")} />}
     </div>
   );
 }

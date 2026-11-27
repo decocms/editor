@@ -7,7 +7,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, Eye, File06, Image01, LinkExternal01, RefreshCw01, Rocket01, Settings01, Activity } from "@untitledui/icons";
+import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity } from "@untitledui/icons";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
@@ -51,9 +51,9 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
-// The sections of a site: CMS (preview, content, releases, experiments, calendar, blog, assets), Monitoring, Settings.
+// The sections of a site: CMS (editor, content, releases, experiments, calendar, blog, assets), Monitoring, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
-  { id: "preview", label: "Preview", icon: Eye, ready: true },
+  { id: "editor", label: "Editor", icon: LayoutAlt01, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
   { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
@@ -63,8 +63,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "monitoring", label: "Monitoring", icon: Activity, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
-export type Section = "preview" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "settings";
+export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
+/** A section from the URL; `/preview` was the old name of the Editor. */
+export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
 
 /** The page header of the main panel: title on the left, actions on the right (Studio's route page header). */
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
@@ -94,12 +96,18 @@ export function SectionView({
   onAccess(a: SiteAccess): void;
 }) {
   const meta = SECTIONS.find((s) => s.id === section)!;
-  if (section === "preview") return <Preview access={access} onSettings={() => onSection("settings")} />;
+  if (section === "editor")
+    return (
+      <>
+        <PageHeader title="Editor" actions={<DraftBar />} />
+        <ContentView mode="editor" />
+      </>
+    );
   if (section === "content")
     return (
       <>
-        <PageHeader title="Content" actions={<DraftBar />} />
-        <ContentView />
+        <PageHeader title="Content" subtitle="Every page and block, without the preview" actions={<DraftBar />} />
+        <ContentView mode="content" />
       </>
     );
   if (section === "experiments" || section === "calendar")
@@ -162,64 +170,6 @@ export function EmptyState({ icon: I, title, body, action }: { icon: Icon; title
         {body && <p className="max-w-sm text-sm text-muted-foreground">{body}</p>}
       </div>
       {action}
-    </div>
-  );
-}
-
-function Preview({ access, onSettings }: { access: SiteAccess; onSettings(): void }) {
-  const ed = useEditor();
-  const [path, setPath] = useState("/");
-  const [draft, setDraft] = useState("/");
-  const [nonce, setNonce] = useState(0);
-  if (!access.previewUrl)
-    return (
-      <>
-        <PageHeader title="Preview" />
-        <EmptyState
-          icon={Eye}
-          title="No preview address"
-          body="Add your site's address in Settings to preview it here."
-          action={
-            <Button variant="outline" size="sm" onClick={onSettings}>
-              Open settings
-            </Button>
-          }
-        />
-      </>
-    );
-  // On the current draft when the draft has a preview link, else the live site.
-  const src = ed.previewOf(path) ?? new URL(path, access.previewUrl).toString();
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-        <form
-          className="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border bg-background pl-3 pr-1 text-sm"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setPath(draft.startsWith("/") ? draft : `/${draft}`);
-          }}
-        >
-          <span className="shrink-0 text-muted-foreground">{new URL(access.previewUrl).host}</span>
-          <input
-            className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            aria-label="Path"
-          />
-        </form>
-        <Button variant="ghost" size="icon-sm" aria-label="Reload" onClick={() => setNonce(nonce + 1)}>
-          <RefreshCw01 size={16} />
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Open in a new tab" asChild>
-          <a href={src} target="_blank" rel="noreferrer">
-            <LinkExternal01 size={16} />
-          </a>
-        </Button>
-        <DraftBar />
-      </header>
-      <div className="min-h-0 flex-1 bg-muted/40 p-2">
-        <iframe key={`${src}#${nonce}`} src={src} title="Site preview" className="size-full rounded-lg border border-border bg-white" />
-      </div>
     </div>
   );
 }
