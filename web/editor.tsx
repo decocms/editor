@@ -4,7 +4,7 @@ import { useState } from "react";
 export interface SiteAccess {
   org: { id: string; slug: string; name: string };
   site: string;
-  project: { id: string; title: string };
+  project: { id: string; title: string } | null;
   blocksV8: boolean;
   role: string | null;
   canRead: boolean;
@@ -29,7 +29,7 @@ export function Editor({ access, host }: { access: SiteAccess; host: Host }) {
   return (
     <div className="editor">
       <header className="bar">
-        <strong>{access.project.title || access.site}</strong>
+        <strong>{access.project?.title || access.site}</strong>
         <span className="muted">
           {access.org.name} · {access.site} · {access.role ?? "member"} · {access.canWrite ? "can edit" : "read only"}
         </span>

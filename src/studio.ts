@@ -118,7 +118,7 @@ export async function organizations(env: Env, auth: StudioAuth): Promise<Organiz
 export interface SiteAccess {
   org: { id: string; slug: string; name: string };
   site: string;
-  project: { id: string; title: string };
+  project: { id: string; title: string } | null;
   blocksV8: boolean;
   role: string | null;
   canRead: boolean;
