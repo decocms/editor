@@ -1,12 +1,35 @@
-// sites.decocms.com: sign in with deco Studio; a sidebar switches org and site; /:org/:site/:section opens the editor.
+// sites.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
+// navigation, and the main panel. URL: /:org/:site/:section.
+import "./theme";
+import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { Button } from "@decocms/ui/components/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@decocms/ui/components/dropdown-menu.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Editor, isSection, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { EmptyState, isSection, SECTIONS, SectionView, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+
+interface Org {
+  id: string;
+  slug: string;
+  name: string;
+  logo?: string | null;
+}
 
 interface Me {
   email: string;
   name: string | null;
-  organizations: Array<{ id: string; slug: string; name: string }>;
+  organizations: Org[];
 }
 
 interface SiteItem {
@@ -47,6 +70,7 @@ const host: Host = {
 };
 
 const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname)}`);
+const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {
   org: string | null;
@@ -83,100 +107,229 @@ function App() {
   useEffect(() => {
     if (me && !route.org && me.organizations[0]) go(`/${me.organizations[0].slug}`);
   }, [me, route.org]);
-  if (me === undefined) return <p className="empty">Loading…</p>;
-  if (me === null)
-    return (
-      <div className="center">
-        <h1>deco Sites</h1>
-        <p className="muted">Edit and publish your v8 sites.</p>
-        <button className="primary" onClick={login}>
-          Sign in with deco Studio
-        </button>
-      </div>
-    );
+  if (me === undefined) return <div className="h-dvh bg-sidebar" />;
+  if (me === null) return <SignIn />;
   return (
-    <div className="shell">
-      <Sidebar me={me} route={route} go={go} />
-      <div className="content">
-        {route.org && route.site ? (
-          <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} />
-        ) : me.organizations.length === 0 ? (
-          <p className="empty">You are not in any organization in deco Studio.</p>
-        ) : (
-          <p className="empty">Pick a site on the left.</p>
-        )}
+    <TooltipProvider delayDuration={300}>
+      <Shell me={me} route={route} go={go} />
+    </TooltipProvider>
+  );
+}
+
+function SignIn() {
+  return (
+    <div className="flex h-dvh items-center justify-center bg-sidebar p-4">
+      <div className="flex w-full max-w-sm flex-col items-center gap-6 rounded-2xl border border-border bg-background p-8 text-center shadow-sm">
+        <div className="flex size-12 items-center justify-center rounded-xl bg-brand text-brand-foreground">
+          <Globe01 size={24} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <h1 className="text-lg font-semibold text-foreground">deco Sites</h1>
+          <p className="text-sm text-muted-foreground">Edit, preview and publish your v8 sites.</p>
+        </div>
+        <Button className="w-full" onClick={login}>
+          Sign in with deco Studio
+        </Button>
       </div>
     </div>
   );
 }
 
-function Sidebar({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
-  const [open, setOpen] = useState(false); // the site list on narrow screens
-  const org = route.org;
-  const sites = useSites(org);
+function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
+  const [menuOpen, setMenuOpen] = useState(false); // the sidebar on narrow screens
+  const sites = useSites(route.org);
+  const nav = (path: string) => {
+    setMenuOpen(false);
+    go(path);
+  };
+  return (
+    <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
+      <div
+        className={cn(
+          "fixed inset-0 z-40 bg-black/30 md:hidden",
+          menuOpen ? "block" : "hidden",
+        )}
+        onClick={() => setMenuOpen(false)}
+      />
+      <div
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
+          menuOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
+        <OrgRail me={me} current={route.org} go={nav} />
+        <SiteSidebar me={me} route={route} sites={sites} go={nav} />
+      </div>
+      <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
+          <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
+            <Menu01 size={18} />
+          </Button>
+          <span className="truncate text-sm font-medium">{sites.items?.find((s) => s.site === route.site)?.title ?? "deco Sites"}</span>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
+          {route.org && route.site ? (
+            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} />
+          ) : me.organizations.length === 0 ? (
+            <EmptyState icon={Globe01} title="No organizations" body="You are not in any organization in deco Studio yet." />
+          ) : sites.items?.length === 0 ? (
+            <EmptyState icon={Globe01} title="No v8 sites here" body="This organization has no Blocks v8 site yet. Pick another organization on the left." />
+          ) : (
+            <EmptyState icon={Globe01} title="Pick a site" body="Choose a site on the left to preview and edit it." />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** Studio's org rail: one tile per organization, the current one marked. */
+function OrgRail({ me, current, go }: { me: Me; current: string | null; go(path: string): void }) {
+  return (
+    <nav aria-label="Organizations" className="flex w-[60px] shrink-0 flex-col items-center">
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-2.5 overflow-y-auto px-2.5 pt-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {me.organizations.map((o) => {
+          const active = o.slug === current;
+          return (
+            <Tooltip key={o.id}>
+              <TooltipTrigger asChild>
+                <button
+                  className="group/rail relative flex w-full shrink-0 justify-center"
+                  aria-label={o.name}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => go(`/${o.slug}`)}
+                >
+                  <span className="absolute top-0 -left-2.5 flex h-9 items-center">
+                    <span
+                      className={cn(
+                        "w-1 rounded-r-full bg-foreground transition-[height,opacity] duration-200 motion-reduce:transition-none",
+                        active ? "h-7 opacity-100" : "h-2 opacity-0 group-hover/rail:opacity-60",
+                      )}
+                    />
+                  </span>
+                  <Avatar url={o.logo ?? undefined} fallback={o.name} size="sm" selected={active} className="rounded-lg" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{o.name}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </div>
+      <div className="flex shrink-0 flex-col items-center gap-1 px-2.5 pt-2 pb-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
+              <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" align="end" className="w-56">
+            <DropdownMenuLabel className="flex flex-col">
+              <span className="truncate text-sm font-medium">{me.name || me.email}</span>
+              <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={logout}>
+              <LogOut01 size={16} /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </nav>
+  );
+}
+
+/** Studio's project sidebar: the site switcher on top, the sections below. */
+function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Sites; go(path: string): void }) {
+  const org = me.organizations.find((o) => o.slug === route.org);
   const current = sites.items?.find((s) => s.site === route.site);
   return (
-    <aside className={`sidebar${open ? " open" : ""}`}>
-      <div className="brand">
-        <strong>deco Sites</strong>
-        <button className="menu" aria-expanded={open} aria-controls="site-list" onClick={() => setOpen(!open)}>
-          {current?.title ?? "Sites"} ▾
-        </button>
+    <aside className="flex w-60 shrink-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center px-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-lg pr-1.5 pl-2 text-left transition-colors hover:bg-sidebar-accent">
+              {current ? <SiteIcon site={current} /> : <Globe01 size={16} className="shrink-0 text-muted-foreground" />}
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{current?.title ?? (route.site || "Pick a site")}</span>
+              <ChevronSelectorVertical size={14} className="shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64">
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · v8 sites</DropdownMenuLabel>
+            {sites.error ? (
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>
+            ) : !sites.items ? (
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>
+            ) : sites.items.length === 0 ? (
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">No v8 sites in this organization yet.</p>
+            ) : (
+              sites.items.map((s) => (
+                <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "preview"}`)}>
+                  <SiteIcon site={s} />
+                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                  {s.site === route.site && <Check size={14} />}
+                </DropdownMenuItem>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-      <div id="site-list" className="sidebar-body">
-        <label className="field">
-          <span className="muted small">Organization</span>
-          <select value={org ?? ""} onChange={(e) => go(`/${e.target.value}`)}>
-            {!org && <option value="">Pick one</option>}
-            {org && !me.organizations.some((o) => o.slug === org) && <option value={org}>{org}</option>}
-            {me.organizations.map((o) => (
-              <option key={o.id} value={o.slug}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="muted small">Sites</span>
-        {sites.error ? (
-          <p className="muted small">{sites.error}</p>
-        ) : !sites.items ? (
-          <p className="muted small">{org ? "Loading…" : ""}</p>
-        ) : sites.items.length === 0 ? (
-          <p className="muted small">No v8 sites in this organization yet.</p>
-        ) : (
-          <ul className="site-list">
-            {sites.items.map((s) => (
-              <li key={s.id}>
-                <a
-                  href={`/${org}/${s.site}/${route.section}`}
-                  className={s.site === route.site ? "on" : ""}
-                  aria-current={s.site === route.site ? "page" : undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setOpen(false);
-                    go(`/${org}/${s.site}/${route.site ? route.section : "preview"}`);
-                  }}
-                >
-                  {s.icon ? <img src={s.icon} alt="" width={20} height={20} /> : <span className="dot" />}
-                  <span className="name">{s.title}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="me muted small">
-          {me.email}
-          <button className="link" onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"))}>
-            Sign out
-          </button>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-3 pb-2">
+        {route.site ? (
+          SECTIONS.map((s) => {
+            const active = s.id === route.section;
+            return (
+              <a
+                key={s.id}
+                href={`/${route.org}/${route.site}/${s.id}`}
+                aria-current={active ? "page" : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  go(`/${route.org}/${route.site}/${s.id}`);
+                }}
+                className={cn(
+                  "flex h-8 items-center gap-2 rounded-lg px-2 text-sm transition-colors",
+                  active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+                )}
+              >
+                <s.icon size={16} className={active ? "text-foreground" : "text-sidebar-foreground/70"} />
+                <span className="flex-1 truncate">{s.label}</span>
+                {!s.ready && <span className="text-2xs text-muted-foreground">soon</span>}
+              </a>
+            );
+          })
+        ) : sites.items ? (
+          sites.items.map((s) => (
+            <a
+              key={s.id}
+              href={`/${route.org}/${s.site}/preview`}
+              onClick={(e) => {
+                e.preventDefault();
+                go(`/${route.org}/${s.site}/preview`);
+              }}
+              className="flex h-8 items-center gap-2 rounded-lg px-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
+            >
+              <SiteIcon site={s} />
+              <span className="truncate">{s.title}</span>
+            </a>
+          ))
+        ) : sites.error ? (
+          <p className="px-2 text-xs text-muted-foreground">{sites.error}</p>
+        ) : route.org ? (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="mx-2 my-1 h-6" />)
+        ) : null}
       </div>
     </aside>
   );
 }
 
-function useSites(org: string | null) {
-  const [state, setState] = useState<{ org: string | null; items?: SiteItem[]; error?: string }>({ org: null });
+function SiteIcon({ site }: { site: SiteItem }) {
+  return <Avatar url={site.icon ?? undefined} fallback={site.title} size="xs" className="shrink-0 rounded-md" />;
+}
+
+type Sites = { org: string | null; items?: SiteItem[]; error?: string };
+
+function useSites(org: string | null): Sites {
+  const [state, setState] = useState<Sites>({ org: null });
   useEffect(() => {
     if (!org) return;
     let live = true;
@@ -205,9 +358,23 @@ function SitePage({ org, site, section, go }: { org: string; site: string; secti
       (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
     );
   }, [org, site]);
-  if (state.error) return <p className="empty">{state.error}</p>;
-  if (!state.access) return <p className="empty">Loading {site}…</p>;
-  return <Editor access={state.access} host={host} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} />;
+  if (state.error) return <EmptyState icon={Globe01} title="Could not open this site" body={state.error} />;
+  if (!state.access)
+    return (
+      <div className="flex flex-col gap-3 p-4">
+        <Skeleton className="h-6 w-48" />
+        <Skeleton className="h-full min-h-64 w-full" />
+      </div>
+    );
+  return (
+    <SectionView
+      access={state.access}
+      host={host}
+      section={section}
+      onSection={(s) => go(`/${org}/${site}/${s}`)}
+      onAccess={(access) => setState({ access })}
+    />
+  );
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

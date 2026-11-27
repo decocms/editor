@@ -131,3 +131,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: add keys to `parseSettingsPatch` and the Settings page.
 - Status: open
+
+### 2026-11-27 · feat/studio-ui · Tailwind CLI inside Bun.build, not Vite
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for Studio's tokens and design. Studio builds with Vite and `@tailwindcss/vite`.
+- Decision: Keep `Bun.build` for the JavaScript and run `@tailwindcss/cli` for the CSS in `scripts/build.ts`. The MCP app stays one file and drops the `@font-face` rules (system font in the sandboxed iframe).
+- Other options: move to Vite like Studio (a second bundler config and a single-file plugin for the MCP app, for the same output).
+- Risk: low
+- Undo: replace `scripts/build.ts` with a Vite config.
+- Status: open

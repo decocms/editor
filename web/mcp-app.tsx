@@ -3,7 +3,8 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Editor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { SECTIONS, SectionView, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 const app = new App({ name: "deco Sites", version: "0.1.0" }, {});
 
@@ -43,9 +44,31 @@ function Root() {
   useEffect(() => {
     setOpened = set;
   }, []);
-  if (!opened) return <p className="empty">Opening the site…</p>;
-  if ("error" in opened) return <p className="empty">{opened.error}</p>;
-  return <Editor access={opened.access} host={host} section={section} onSection={setSection} />;
+  if (!opened) return <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>;
+  if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
+  return (
+    <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
+      <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            onClick={() => setSection(s.id as Section)}
+            aria-current={s.id === section ? "page" : undefined}
+            className={cn(
+              "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm transition-colors",
+              s.id === section ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <s.icon size={14} />
+            {s.label}
+          </button>
+        ))}
+      </nav>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+      </div>
+    </div>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(<Root />);

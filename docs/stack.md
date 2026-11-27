@@ -26,13 +26,19 @@ The MCP server is plain JSON-RPC over POST (`src/mcp.ts`), the same shape as the
 | `react`, `react-dom` | The UI (`web/`). |
 | `@modelcontextprotocol/ext-apps` | The MCP app side: `App`, `callServerTool`, host theme. |
 
-Styles are one plain CSS file (`web/styles.css`) with tokens on `:root` and a dark theme. When the Studio UI kit is needed, copy it in (see `AGENTS.md`, rule 9).
+The UI uses deco Studio's design system, vendored in `web/ui` (Studio `packages/ui/src`, see `web/ui/README.md` for the commit) and imported as `@decocms/ui/...`, the same path as in Studio. That brings Studio's tokens (`web/ui/styles/global.css`), fonts, Tailwind 4 theme and shadcn/Radix components. Use these components and tokens; do not add custom CSS colors. Dark mode is the `dark` class on `<html>` (`web/theme.ts`).
+
+| Package | Use |
+|---|---|
+| `tailwindcss` 4, `@tailwindcss/cli` | Builds `dist/app.css` from `web/app.css`. |
+| `@radix-ui/*`, `class-variance-authority`, `tailwind-merge`, `clsx`, `cmdk`, `vaul`, `sonner`, `next-themes`, `react-day-picker`, `react-hook-form` | Dependencies of the vendored kit. |
+| `@untitledui/icons` | Icons, as in Studio. |
 
 ## Tools
 
 | Tool | Use |
 |---|---|
-| Bun 1.4.4 | Install, run, test (`bun test`) and bundle (`Bun.build` in `scripts/build.ts`). |
+| Bun 1.4.4 | Install, run, test (`bun test`) and bundle (`Bun.build` in `scripts/build.ts`, which also runs the Tailwind CLI). |
 | TypeScript 6 | `bun run check` (`tsc --noEmit`). |
 | Wrangler 4 | Local dev and deploy. |
 
