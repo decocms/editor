@@ -84,8 +84,10 @@ export async function userinfo(env: Env, accessToken: string) {
 /** How a call proves who the user is: the session's OAuth access token, or the x-studio-token Studio sends to MCP. */
 export type StudioAuth = { bearer: string } | { studioToken: string };
 
-const authHeaders = (auth: StudioAuth): Record<string, string> =>
-  "bearer" in auth ? { authorization: `Bearer ${auth.bearer}` } : { "x-studio-token": auth.studioToken };
+// Studio already accepts its own x-studio-token as a Bearer token on every route (no Studio change): with it, an org
+// owner or admin passes the CMS checks; a plain member does not (the token carries the connection's tool scopes, not
+// the member's role). Decided with the PO (27/11): only admins edit from inside Studio for now.
+const authHeaders = (auth: StudioAuth): Record<string, string> => ({ authorization: `Bearer ${"bearer" in auth ? auth.bearer : auth.studioToken}` });
 
 export class StudioError extends Error {
   constructor(
@@ -114,16 +116,18 @@ export async function organizations(env: Env, auth: StudioAuth): Promise<Organiz
   return Array.isArray(out) ? out : (out.organizations ?? []);
 }
 
-/** GET /api/:org/sites/:site/access (decocms/studio): may this user open this v8 site, and what is it? */
+/** What this Worker knows about a person's access to a v8 site, from routes Studio already has. */
 export interface SiteAccess {
-  org: { id: string; slug: string; name: string };
+  org: { slug: string };
   site: string;
+  /** The project is not known without a Studio change; the site slug stands in for its title. */
   project: { id: string; title: string } | null;
   blocksV8: boolean;
+  /** Not known without a Studio change. */
   role: string | null;
   canRead: boolean;
+  /** Assumed equal to canRead; Studio still refuses a write the person may not make. */
   canWrite: boolean;
-  cmsFeature: boolean;
   previewUrl: string | null;
 }
 
@@ -131,12 +135,31 @@ export interface SiteAccess {
 const ACCESS_TTL_MS = 10_000;
 const accessCache = new Map<string, { at: number; value: SiteAccess }>();
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The site's preview address: the first non-loopback host Studio wrote into `previewHosts` of the live release. */
+export async function previewUrl(env: Env, site: string): Promise<string | null> {
+  const res = await fetch(`${deliveryOrigin(env)}/sites/${encodeURIComponent(site)}/latest.json`).catch(() => null);
+  if (!res?.ok) return null;
+  const latest = (await res.json().catch(() => null)) as { previewHosts?: unknown } | null;
+  const hosts = Array.isArray(latest?.previewHosts) ? latest.previewHosts.filter((h): h is string => typeof h === "string") : [];
+  const host = hosts.find((h) => !LOOPBACK.has(h.replace(/:\d+$/, "")));
+  return host ? `https://${host}` : null;
+}
+
+export const deliveryOrigin = (env: Pick<Env, "DELIVERY_ORIGIN">) => (env.DELIVERY_ORIGIN || "https://delivery.decocms.com").replace(/\/+$/, "");
+
+/**
+ * May this person open this v8 site? Asked to Studio's existing CMS route (`GET /api/cms/:site/drafts`): it admits
+ * members of the site's org who hold CMS read (or, with x-studio-token, org owners and admins). No Studio change.
+ */
 export async function siteAccess(env: Env, org: string, site: string, auth: StudioAuth): Promise<SiteAccess> {
   const who = "bearer" in auth ? `b:${auth.bearer}` : `s:${auth.studioToken}`;
   const key = `${org}/${site}/${await sha256(who)}`;
   const hit = accessCache.get(key);
   if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
-  const value = await studioGet<SiteAccess>(env, `/api/${encodeURIComponent(org)}/sites/${encodeURIComponent(site)}/access`, auth);
+  await studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth);
+  const value: SiteAccess = { org: { slug: org }, site, project: null, blocksV8: true, role: null, canRead: true, canWrite: true, previewUrl: await previewUrl(env, site) };
   if (accessCache.size > 5_000) accessCache.clear();
   accessCache.set(key, { at: Date.now(), value });
   return value;

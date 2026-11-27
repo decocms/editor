@@ -7,6 +7,8 @@ export interface Env {
   /** Injected by @cloudflare/workers-oauth-provider. */
   OAUTH_PROVIDER: OAuthHelpers;
   STUDIO_ORIGIN: string;
+  /** Public CDN of v8 releases (R2), e.g. https://delivery.decocms.com. */
+  DELIVERY_ORIGIN?: string;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
 }

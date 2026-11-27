@@ -15,9 +15,9 @@ Status: **spike** (see the epic in the vibebook room). It validates OAuth with S
 | Concern | Where |
 |---|---|
 | Identity | deco Studio OAuth (`/api/auth/mcp/*`); public client registered per origin (prod, previews, local) |
-| Orgs, members, projects, permissions | **Studio only.** Every request asks `GET /api/:org/sites/:site/access` (cached ~10 s per isolate) |
+| Orgs, members, projects, permissions | **Studio only, no Studio change.** Site access = Studio's existing `GET /api/cms/:site/drafts` with the person's token (cached ~10 s per isolate); preview host from the release's `previewHosts` on delivery.decocms.com |
 | Session | signed cookie with a random id; Studio access/refresh tokens in KV (`OAUTH_KV`), never in the browser |
-| MCP identity | OAuth on `/mcp` for every client (acts as who connected). Inside Studio, the `x-studio-token` on each call wins: acts as who is viewing (Studio verifies it) |
+| MCP identity | OAuth on `/mcp` for every client (acts as who connected). Inside Studio, the `x-studio-token` on each call wins: sent to Studio as Bearer, it acts as who is viewing (for now only org owners/admins pass the CMS checks this way) |
 | v8 content (next phase) | R2 bindings to the delivery bucket, one Durable Object per site for drafts and publish |
 
 ## Develop

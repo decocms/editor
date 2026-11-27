@@ -41,30 +41,32 @@ describe("mcp", () => {
     expect(out.result.content[0].text).toContain("Reconnect");
   });
 
-  test("outside Studio (Claude etc.) the tools act as the person who connected, org required", async () => {
-    const calls: Array<{ url: string; auth: string | null; studio: string | null }> = [];
-    globalThis.fetch = (async (url: string, init?: RequestInit) => {
-      const h = new Headers(init?.headers);
-      calls.push({ url: String(url), auth: h.get("authorization"), studio: h.get("x-studio-token") });
-      return Response.json({ org: { id: "o", slug: "acme", name: "Acme" }, site: "docs", project: null, blocksV8: true, role: "member", canRead: true, canWrite: false, cmsFeature: true, previewUrl: null });
+  // Studio's existing CMS route answers access; delivery's latest.json gives the preview host. No Studio change.
+  const fakeStudio = (calls: Array<{ url: string; auth: string | null }>) =>
+    (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") });
+      if (String(url).startsWith("https://delivery.decocms.com/")) return Response.json({ previewHosts: ["127.0.0.1", "localhost", "www.decocms.com"] });
+      return Response.json({ drafts: [] });
     }) as typeof fetch;
+
+  test("outside Studio (Claude etc.) the tools act as the person who connected, org required", async () => {
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = fakeStudio(calls);
     const missingOrg = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs" } })).json()) as any;
     expect(missingOrg.error.message).toContain("org is required");
     const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs", org: "acme" } })).json()) as any;
     expect(out.result.isError).toBe(false);
-    expect(calls[0]).toEqual({ url: "https://studio.test/api/acme/sites/docs/access", auth: "Bearer grant-token", studio: null });
+    expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs/drafts", auth: "Bearer grant-token" });
+    expect(out.result.structuredContent.access.previewUrl).toBe("https://www.decocms.com");
   });
 
-  test("inside Studio, x-studio-token wins over the grant: acts as the viewer, org from the token", async () => {
-    const calls: Array<{ url: string; token: string | null }> = [];
-    globalThis.fetch = (async (url: string, init?: RequestInit) => {
-      calls.push({ url: String(url), token: new Headers(init?.headers).get("x-studio-token") });
-      return Response.json({ org: { id: "o", slug: "acme", name: "Acme" }, site: "docs", project: { id: "p", title: "Docs" }, blocksV8: true, role: "admin", canRead: true, canWrite: true, cmsFeature: true, previewUrl: "https://docs.decocms.com" });
-    }) as typeof fetch;
-    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: { site: "docs" } }, { "x-studio-token": studioToken })).json()) as any;
+  test("inside Studio, x-studio-token wins over the grant: sent as Bearer, org from the token", async () => {
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = fakeStudio(calls);
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: { site: "docs2" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(false);
-    expect(out.result.structuredContent.access.previewUrl).toBe("https://docs.decocms.com");
-    expect(calls[0]).toEqual({ url: "https://studio.test/api/acme/sites/docs/access", token: studioToken });
+    expect(out.result.structuredContent.org).toBe("acme");
+    expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs2/drafts", auth: `Bearer ${studioToken}` });
   });
 
   test("a 403 from Studio becomes a tool error, not a crash", async () => {

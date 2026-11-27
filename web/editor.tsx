@@ -1,17 +1,8 @@
 // The editor shell, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 import { useState } from "react";
 
-export interface SiteAccess {
-  org: { id: string; slug: string; name: string };
-  site: string;
-  project: { id: string; title: string } | null;
-  blocksV8: boolean;
-  role: string | null;
-  canRead: boolean;
-  canWrite: boolean;
-  cmsFeature: boolean;
-  previewUrl: string | null;
-}
+export type { SiteAccess } from "../src/studio";
+import type { SiteAccess } from "../src/studio";
 
 /** How the editor reaches the backend: fetch with the session cookie (standalone) or Studio-proxied tool calls (MCP). */
 export interface Host {
@@ -31,7 +22,7 @@ export function Editor({ access, host }: { access: SiteAccess; host: Host }) {
       <header className="bar">
         <strong>{access.project?.title || access.site}</strong>
         <span className="muted">
-          {access.org.name} · {access.site} · {access.role ?? "member"} · {access.canWrite ? "can edit" : "read only"}
+          {access.org.slug} · {access.site}
         </span>
         <span className="chip">{host.kind === "mcp" ? "in Studio" : "sites.decocms.com"}</span>
         {!access.blocksV8 && <span className="chip warn">not a v8 site</span>}
