@@ -34,9 +34,20 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 |---|---|
 | `SESSION_SECRET` | `bunx wrangler secret put SESSION_SECRET`, and `bunx wrangler preview base-config secret put SESSION_SECRET` for previews. |
 
+## Check before release
+
+Do these checks before you merge a change that a person can see. Put the result in the pull request.
+
+1. **Loading states.** If the change moves, adds or removes a part of a page, change the loading skeletons of that page in the same pull request. The skeleton must have the same layout as the loaded page: the same columns, widths and bars (Gimenes, 2026-11-27).
+2. **Empty and error states.** Make sure that the page shows a clear message when it has no data and when a request fails.
+3. **Both entry points.** `web/editor.tsx` is shared. Look at the change in the standalone app and in the MCP app.
+4. **Light and dark.** Look at the change in the two themes.
+5. **demo-storefront only.** Test only on `demo-storefront`. Discard each test edit in your draft. Do not publish (`AGENTS.md`, rule 1).
+
 ## Release
 
-1. Open a pull request from your branch with the template (`.github/pull_request_template.md`).
-2. Post the link in the room.
-3. After a human approves it, merge it and watch the deploy of `main`.
-4. Post the deploy in the room main thread.
+1. Do the checks in "Check before release".
+2. Open a pull request from your branch with the template (`.github/pull_request_template.md`).
+3. Post the link in the room.
+4. After a human approves it, merge it and watch the deploy of `main`.
+5. Post the deploy in the room main thread.

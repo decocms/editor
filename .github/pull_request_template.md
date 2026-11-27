@@ -23,3 +23,13 @@
 ## Screens
 
 <!-- Required when a person can see the change: 390 px and 1440 px, on `demo-storefront` only. If nothing visible changed, write "none". -->
+
+## Check before release
+
+<!-- docs/workflow.md, "Check before release". Mark each item, or write why it does not apply. -->
+
+- [ ] Loading skeletons changed if the layout changed
+- [ ] Empty and error states
+- [ ] Standalone app and MCP app
+- [ ] Light and dark
+- [ ] Tested only on `demo-storefront`, test edits discarded, nothing published
