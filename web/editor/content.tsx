@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -54,7 +54,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false });
-  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [viewport, setViewport] = useState<Viewport>("full");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const open = (n: string) => {
@@ -189,18 +189,25 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
         {withPreview && (
           <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
-            {(["desktop", "mobile"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                aria-label={v === "desktop" ? "Desktop width" : "Phone width"}
-                aria-pressed={viewport === v}
-                onClick={() => setViewport(v)}
-                className={cn("inline-flex size-6 items-center justify-center rounded-md", viewport === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground")}
-              >
-                {v === "desktop" ? <Monitor01 size={14} /> : <Phone01 size={14} />}
-              </button>
-            ))}
+            {(Object.keys(VIEWPORTS) as Viewport[]).map((v) => {
+              const Icon = VIEWPORTS[v].icon;
+              return (
+                <Tooltip key={v}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={VIEWPORTS[v].label}
+                      aria-pressed={viewport === v}
+                      onClick={() => setViewport(v)}
+                      className={cn("inline-flex size-6 items-center justify-center rounded-md", viewport === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground")}
+                    >
+                      <Icon size={14} />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">{VIEWPORTS[v].label}</TooltipContent>
+                </Tooltip>
+              );
+            })}
           </div>
         )}
         <DraftBar />
@@ -554,22 +561,64 @@ export function JsonToggle({ open, onChange, disabled }: { open: boolean; onChan
   );
 }
 
+/** The preview sizes: the panel as it is, a 14" MacBook Pro (its default 1512×982 points) and the newest iPhone
+ * (iPhone 18 Pro, 402×874 points). The device sizes render at their real size, scaled down to fit. */
+export type Viewport = "full" | "desktop" | "mobile";
+const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?: { w: number; h: number } }> = {
+  full: { label: "Full width", icon: Expand06 },
+  desktop: { label: "MacBook Pro 14″ · 1512×982", icon: Laptop01, size: { w: 1512, h: 982 } },
+  mobile: { label: "iPhone 18 Pro · 402×874", icon: Phone01, size: { w: 402, h: 874 } },
+};
+
 /** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. The top bar
- * holds its controls (width, reload, open). */
-export function DraftPreview({ path, nonce = 0, viewport = "desktop" }: { path: string; nonce?: number; viewport?: "desktop" | "mobile" }) {
+ * holds its controls (size, reload, open). */
+export function DraftPreview({ path, nonce = 0, viewport = "full" }: { path: string; nonce?: number; viewport?: Viewport }) {
   const ed = useEditor();
   const src = ed.previewOf(path);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = box;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && setRoom({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [box]);
   if (!src && ed.draft)
     return <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Set a preview server in Settings to preview drafts.</div>;
+  const size = VIEWPORTS[viewport].size;
+  const phone = viewport === "mobile";
+  // The device frame's border around the page: a phone's bezel, a laptop's thin lid edge.
+  const bezel = phone ? 12 : 6;
+  const label = 24;
+  const scale = size && room.w && room.h ? Math.min(1, room.w / (size.w + bezel * 2), (room.h - label) / (size.h + bezel * 2)) : 1;
+  const frame = (
+    src ? (
+      <iframe key={`${src}#${nonce}`} src={src} title="Draft preview" className={cn("size-full bg-white", size ? "" : "rounded-lg border border-border")} />
+    ) : (
+      <Skeleton className="size-full rounded-lg" />
+    )
+  );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 justify-center bg-muted/40 p-2">
-      <div className={cn("h-full", viewport === "mobile" ? "w-[390px] max-w-full" : "w-full")}>
-        {src ? (
-          <iframe key={`${src}#${nonce}`} src={src} title="Draft preview" className="size-full rounded-lg border border-border bg-white" />
-        ) : (
-          <Skeleton className="size-full rounded-lg" />
-        )}
-      </div>
+    <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
+      {!size ? (
+        <div className="size-full">{frame}</div>
+      ) : (
+        <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>
+          <div style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>
+            <div
+              className={cn("origin-top-left bg-neutral-900 shadow-lg dark:bg-neutral-700", phone ? "rounded-[56px]" : "rounded-[14px]")}
+              style={{ width: size.w + bezel * 2, height: size.h + bezel * 2, padding: bezel, transform: `scale(${scale})` }}
+            >
+              <div className={cn("size-full overflow-hidden bg-white", phone ? "rounded-[44px]" : "rounded-[8px]")}>{frame}</div>
+            </div>
+          </div>
+          <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+            {VIEWPORTS[viewport].label}
+            {scale < 1 && ` · ${Math.round(scale * 100)}%`}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
