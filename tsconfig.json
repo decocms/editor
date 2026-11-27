@@ -24,6 +24,9 @@
       "@decocms/shared/*": [
         "./web/studio/shared/*"
       ],
+      "@decocms/blocks/protocol": [
+        "./web/studio/shims/blocks-protocol.ts"
+      ],
       "@/*": [
         "./web/studio/*"
       ]

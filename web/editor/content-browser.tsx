@@ -1,0 +1,228 @@
+// Content: Studio's three columns for a v8 site. 1) the content types the site has saved blocks of (Studio's
+// ContentTypesSidebar and buildContentTypes: Pages, Redirects, collections, singletons like Header and Footer); 2) the
+// entries of the chosen type, with search and their draft status; 3) the entry's editor (the same panel as the Editor's
+// left column: a page's SEO row and sections, or a block's form), with View JSON beside it. No preview here.
+import { buildContentTypes, entryMatches, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
+import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
+import { useEffect, useMemo, useState } from "react";
+import { BlockEditor, MONACO_PATH, type Screen, type Trail } from "./content";
+import { blockLabel } from "./cms";
+import { DraftBar } from "./draft-bar";
+import { JsonPanel } from "./json-panel";
+import { useEditor } from "./store";
+
+const STATUS_DOT: Record<ContentEntry["status"], string | null> = {
+  published: null,
+  changed: "bg-warning",
+  new: "bg-success",
+  deleted: "bg-destructive",
+};
+const STATUS_TEXT: Record<ContentEntry["status"], string> = {
+  published: "Published",
+  changed: "Changed in draft",
+  new: "New in draft",
+  deleted: "Deleted in draft",
+};
+
+export function ContentBrowser() {
+  const ed = useEditor();
+  const label = useTypeLabel();
+  const [view, setView] = useState<ContentTypesView>({ kind: "type", id: "page" });
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>({ kind: "list" });
+  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false });
+  const [json, setJson] = useState(false);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    void ed.ensureDraft().catch(() => {});
+  }, [ed.ensureDraft]);
+
+  // Every saved block, loaded or not: one not loaded yet is filed by its type from the index.
+  const tree = useMemo(() => {
+    if (!ed.index) return null;
+    const blocks: Record<string, unknown> = {};
+    for (const [n, e] of Object.entries(ed.index.entries)) {
+      if (ed.index.draft[n]?.operation === "delete") continue;
+      blocks[n] = ed.blocks[n]?.body ?? { __resolveType: e.meta?.type, ...(e.meta?.path ? { path: e.meta.path } : {}) };
+    }
+    return buildContentTypes({ blocks, meta: ed.meta, changes: ed.changes ?? null });
+  }, [ed.index, ed.blocks, ed.meta, ed.changes]);
+
+  // The first type when the default one (Pages) isn't there.
+  useEffect(() => {
+    if (tree && view.kind === "type" && !tree.all.some((t) => t.id === view.id) && tree.collections[0]) setView({ kind: "type", id: tree.collections[0].id });
+  }, [tree]);
+
+  if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
+  if (!tree) return <ContentSkeleton />;
+
+  const type: ContentType | null = view.kind === "type" ? (tree.all.find((t) => t.id === view.id) ?? null) : view.kind === "seo" ? tree.pages : null;
+  const rows: Array<{ type: ContentType; entry: ContentEntry }> =
+    view.kind === "changes" ? tree.changed : type ? type.entries.map((entry) => ({ type, entry })) : [];
+  const q = query.trim().toLowerCase();
+  const shown = rows.filter((r) => entryMatches(r.entry, q, summaryFieldsOf(r.type)));
+  const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
+  const isPage = !!openRow && openRow.type.id === tree.pages?.id;
+  const open = (key: string, seo = false) => {
+    setOpenKey(key);
+    setScreen(seo ? { kind: "seo" } : { kind: "list" });
+  };
+  const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
+  const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+          {openKey && screen.kind !== "list" && (
+            <button
+              type="button"
+              onClick={() => setScreen({ kind: "list" })}
+              aria-label="Back"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            >
+              <ChevronLeft className="size-4" />
+            </button>
+          )}
+          <span className={cn("truncate", openKey ? "text-muted-foreground" : "font-semibold")}>{listTitle || "Content"}</span>
+          {entryTitle && (
+            <>
+              <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+              <button type="button" className={cn("truncate", trail.label ? "text-muted-foreground hover:text-foreground" : "font-semibold")} onClick={() => setScreen({ kind: "list" })}>
+                {entryTitle}
+              </button>
+            </>
+          )}
+          {entryTitle && trail.label && (
+            <>
+              <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+              {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+              <span className="truncate font-semibold">{trail.label}</span>
+            </>
+          )}
+        </div>
+        <DraftBar />
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <ContentTypesSidebar
+          tree={tree}
+          view={view}
+          openTypeId={openRow && view.kind === "type" && openRow.type.id !== view.id ? openRow.type.id : null}
+          onSelect={(v) => {
+            setView(v);
+            setOpenKey(null);
+            setJson(false);
+            setQuery("");
+          }}
+          onOpenEntry={(t, entry) => {
+            setView({ kind: "type", id: t.id });
+            setQuery("");
+            open(entry.key);
+          }}
+          settings={null}
+        />
+        <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+            <SearchMd size={14} className="shrink-0 text-muted-foreground" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={listTitle ? `Search ${listTitle.toLowerCase()}` : "Search"}
+              aria-label="Search entries"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            />
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+          </div>
+          <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {shown.map(({ type: t, entry }) => {
+              const sub = pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : "");
+              const dot = STATUS_DOT[entry.status];
+              return (
+                <li key={entry.key}>
+                  <button
+                    type="button"
+                    disabled={entry.status === "deleted" || entry.orphan}
+                    onClick={() => open(entry.key, view.kind === "seo")}
+                    aria-current={entry.key === openKey ? "true" : undefined}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors disabled:opacity-60",
+                      entry.key === openKey ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry)}</span>
+                      {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
+                    </span>
+                    {dot && <span className={cn("size-1.5 shrink-0 rounded-full", dot)} title={STATUS_TEXT[entry.status]} />}
+                  </button>
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="px-2.5 py-3 text-sm text-muted-foreground">{q ? "Nothing matches your search." : "Nothing here yet."}</li>}
+          </ul>
+        </div>
+        <section className="flex min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
+            {openKey ? (
+              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} onJson={() => setJson(!json)} />
+            ) : (
+              <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
+            )}
+          </div>
+          {json && openKey && (
+            <div className="flex w-1/2 min-w-0 shrink-0">
+              <JsonPanel
+                key={openKey}
+                title={entryTitle ?? openKey}
+                value={ed.blocks[openKey]?.body ?? null}
+                onSave={ed.draft ? (next) => ed.edit(openKey, next) : undefined}
+                onClose={() => setJson(false)}
+                monacoPath={MONACO_PATH}
+              />
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Follows the layout: top bar with the draft pill, the types column, the entries column and the editor. */
+export function ContentSkeleton() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+        <div className="flex flex-1">
+          <Skeleton className="h-4 w-32" />
+        </div>
+        <Skeleton className="h-8 w-56 rounded-full" />
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-[232px] shrink-0 flex-col gap-1.5 border-r border-border p-2.5">
+          <Skeleton className="h-8" />
+          <Skeleton className="mt-3 h-3 w-20" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-7" />
+          ))}
+        </div>
+        <div className="flex w-[300px] shrink-0 flex-col gap-1.5 border-r border-border p-2">
+          <Skeleton className="h-8" />
+          {Array.from({ length: 8 }, (_, i) => (
+            <Skeleton key={i} className="h-11" />
+          ))}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
+          <Skeleton className="h-5 w-32" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-9" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

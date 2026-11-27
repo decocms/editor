@@ -3,7 +3,7 @@
 Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 
 - `components/sections-editor/**`: Studio's blocks form (`schema-form.tsx` and everything it imports: fields/*, rich text toolbar, matcher and variant editors, named rules, breadcrumbs, schema resolution, page types, defaults).
-- `components/experiments/split-donut.tsx`, `components/file-picker/match-site-slug-config.ts`, `components/sandbox/content/redirect-data.ts`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
+- `components/experiments/split-donut.tsx`, `components/file-picker/match-site-slug-config.ts`, `components/sandbox/content/{redirect-data,content-types,content-types-sidebar,cms-settings}.ts(x)`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
 - `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
 - `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
 
@@ -32,3 +32,5 @@ Studio app modules the form imports, replaced by small modules at the same path 
 | `augment.d.ts` | the tiptap Highlight command types |
 
 No copied file was edited.
+- `shims/blocks-protocol.ts` (SHIM): `@decocms/blocks/protocol` (tsconfig path), only `Change` (ours) and `spellingKey`.
+- `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.
