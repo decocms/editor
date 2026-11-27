@@ -27,6 +27,7 @@ export function BlockForm({
   assetBase,
   savedBlocks,
   omit = [],
+  only,
 }: {
   value: Obj;
   onChange(v: Obj): void;
@@ -35,15 +36,17 @@ export function BlockForm({
   savedBlocks: string[];
   /** Top-level keys drawn elsewhere (a page's `sections`). */
   omit?: string[];
+  /** Only these top-level keys (a page's `seo`). */
+  only?: string[];
 }) {
   const ed = useEditor();
   const rt = typeof value.__resolveType === "string" ? value.__resolveType : "";
-  const omitKey = omit.join("|");
+  const omitKey = omit.join("|") + "#" + (only?.join("|") ?? "");
   const schema = useMemo(() => {
     const s = rt ? resolveSchema(rt, meta) : null;
-    if (!s?.properties || !omit.length) return s;
+    if (!s?.properties || (!omit.length && !only)) return s;
     const properties: Record<string, SchemaProperty> = { ...s.properties };
-    for (const k of omit) if (properties[k]) properties[k] = { ...properties[k]!, hidden: true };
+    for (const k of Object.keys(properties)) if (omit.includes(k) || (only && !only.includes(k))) properties[k] = { ...properties[k]!, hidden: true };
     return { ...s, properties };
   }, [rt, meta, omitKey]);
 

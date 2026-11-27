@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -291,7 +291,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
-export type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "seo" };
+export type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "settings" } | { kind: "seo" };
 /** The open level of the panel, for the top bar's breadcrumb. `fields`: the block has sections, so its own fields are a
  * separate screen (SEO). */
 export type Trail = { label: string | null; global: boolean; fields: boolean };
@@ -337,7 +337,7 @@ export function BlockEditor({
     if (sharedKey && !ed.blocks[sharedKey]) void ed.load([sharedKey]).catch(() => {});
   }, [sharedKey]);
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
-  const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" && raw ? "SEO" : null;
+  const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" ? "SEO" : screen.kind === "settings" && raw ? (isPage ? "Page settings" : "Settings") : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw }), [label, sharedKey, !!raw]);
 
   if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
@@ -398,8 +398,27 @@ export function BlockEditor({
     );
   }
 
-  // The page's own fields: name, path and the rest of its form (SEO…), sections excluded.
-  if (screen.kind === "seo" || !raw) {
+  // SEO: the page's `seo` value. A section of its own (SeoV2…) gets its own form; otherwise the field in the page's form.
+  const seoSchema = resolveSchema(typeof body.__resolveType === "string" ? body.__resolveType : "", meta)?.properties?.seo;
+  const hasSeo = !!seoSchema || body.seo !== undefined;
+  if (screen.kind === "seo" && hasSeo) {
+    const seo = body.seo;
+    const own = isObj(seo) && typeof seo.__resolveType === "string" && !!resolveSchema(seo.__resolveType, meta);
+    return (
+      <>
+        {panel(
+          own ? (
+            <BlockForm key={`${name}#seo`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
+          ) : (
+            <BlockForm key={`${name}#seo`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
+          ),
+        )}
+      </>
+    );
+  }
+
+  // The page's own settings: name, path and the rest of its form, sections and SEO excluded (they have their own rows).
+  if (screen.kind === "settings" || screen.kind === "seo" || !raw) {
     const page = isPage ? pagesOf(ed.index!, meta).find((p) => p.name === name) : undefined;
     return (
       <>
@@ -413,7 +432,7 @@ export function BlockEditor({
                 onFieldChange={(field, value) => save({ ...body, [field]: value })}
               />
             )}
-            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={["sections", ...(page ? ["name", "path"] : [])]} />
+            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={["sections", ...(raw && hasSeo ? ["seo"] : []), ...(page ? ["name", "path"] : [])]} />
           </div>,
         )}
         {!raw && onJson && (
@@ -431,12 +450,18 @@ export function BlockEditor({
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div className="py-2">
             <div className="px-2">
-              <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">{isPage ? "Page" : "Block"}</p>
-              <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
-                <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? "SEO and page settings" : "Fields"}</span>
+                            <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
+                <Settings01 size={16} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? "Page settings" : "Settings"}</span>
                 <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
               </button>
+              {hasSeo && (
+                <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
+                  <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm">SEO</span>
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+                </button>
+              )}
               <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">Sections</p>
               <SectionList
                 listKey={name}
