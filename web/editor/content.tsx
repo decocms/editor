@@ -199,7 +199,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <div className="flex h-8 w-[min(380px,38%)] shrink-0 items-center gap-1 rounded-full border border-border bg-muted pr-0.5 pl-2">
           <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
           {pagePicker}
-          <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">{src ? `${new URL(src).host}${previewPath}` : previewPath}</span>
+          <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">{previewPath}</span>
           <span className="flex-1 md:hidden" />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
