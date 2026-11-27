@@ -16,7 +16,9 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, CreditCardSearch, File06, Globe01, LayoutAlt01, LinkExternal01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, DotsHorizontal, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
+import { DraftBar } from "./draft-bar";
 import { AddSectionModal } from "@/components/sections-editor/add-section-modal";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
@@ -45,6 +47,15 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
+  const [screen, setScreen] = useState<Screen>({ kind: "list" });
+  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false });
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [nonce, setNonce] = useState(0);
+  const [json, setJson] = useState(false);
+  const open = (n: string) => {
+    setSelected(n);
+    setScreen({ kind: "list" });
+  };
   const withPreview = mode === "editor";
   const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
   const others = useMemo(() => {
@@ -68,6 +79,16 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!ed.index)
     return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+          <div className="flex flex-1">
+            <Skeleton className="h-4 w-32" />
+          </div>
+          {withPreview && <Skeleton className="h-7 w-40 md:w-72" />}
+          <div className="flex flex-1 justify-end">
+            <Skeleton className="h-8 w-48" />
+          </div>
+        </header>
       withPreview ? (
         <div className="flex min-h-0 flex-1">
           <div className="flex w-[400px] shrink-0 flex-col gap-2 border-r border-border p-4">
@@ -78,9 +99,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             ))}
           </div>
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex h-10 shrink-0 items-center justify-center border-b border-border px-3">
-              <Skeleton className="h-7 w-72" />
-            </div>
             <div className="min-h-0 flex-1 bg-muted/40 p-2">
               <Skeleton className="size-full rounded-lg" />
             </div>
@@ -103,11 +121,129 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </div>
         </div>
       )
+      </div>
     );
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
+  const previewPath = page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/");
+  const src = ed.previewOf(previewPath);
+  const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : mode === "editor" ? "Editor" : "Content";
+  const pagePicker = (
+    <Select value={page ? page.name : ""} onValueChange={open}>
+      <SelectTrigger size="xs" className="w-40 max-w-full bg-background text-xs md:w-72" aria-label="Page">
+        <SelectValue placeholder={selected ? blockLabel(selected) : "Pick a page"} />
+      </SelectTrigger>
+      <SelectContent>
+        {pages.map((p) => (
+          <SelectItem key={p.name} value={p.name}>
+            <span className="font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
+            <span className="text-muted-foreground">{p.path}</span>
+            {changed(p.name) && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  const topbar = (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {screen.kind !== "list" && (
+          <button
+            type="button"
+            onClick={() => setScreen({ kind: "list" })}
+            title="Back"
+            aria-label="Back"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+        )}
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm">
+          <button
+            type="button"
+            className={cn("truncate", trail.label ? "hidden text-muted-foreground hover:text-foreground md:inline" : "font-semibold")}
+            onClick={() => setScreen({ kind: "list" })}
+          >
+            {title}
+          </button>
+          {trail.label && (
+            <>
+              <ChevronRight size={14} className="hidden shrink-0 text-muted-foreground md:inline" />
+              {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+              <span className="truncate font-semibold">{trail.label}</span>
+            </>
+          )}
+        </nav>
+        {selected && screen.kind === "list" && trail.fields && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="outline" size="icon-sm" aria-label={page ? "Edit SEO" : "Edit fields"} className="shrink-0" onClick={() => setScreen({ kind: "seo" })}>
+                <CreditCardSearch size={14} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{page ? "Edit SEO" : "Edit fields"}</TooltipContent>
+          </Tooltip>
+        )}
+        {selected && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="More" className="shrink-0">
+                <DotsHorizontal size={16} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => setJson(true)}>
+                <Code01 size={14} /> View JSON
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {withPreview && <div className="flex shrink-0 justify-center">{pagePicker}</div>}
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        {withPreview && (
+          <>
+            <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
+              {(["desktop", "mobile"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-label={v === "desktop" ? "Desktop width" : "Phone width"}
+                  aria-pressed={viewport === v}
+                  onClick={() => setViewport(v)}
+                  className={cn("inline-flex size-6 items-center justify-center rounded-md", viewport === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground")}
+                >
+                  {v === "desktop" ? <Monitor01 size={14} /> : <Phone01 size={14} />}
+                </button>
+              ))}
+            </div>
+            <Button variant="ghost" size="icon-sm" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
+              <RefreshCw01 size={14} />
+            </Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Open in a new tab" asChild disabled={!src}>
+              <a href={src ?? undefined} target="_blank" rel="noreferrer">
+                <LinkExternal01 size={14} />
+              </a>
+            </Button>
+          </>
+        )}
+        <DraftBar />
+      </div>
+      <Dialog open={json} onOpenChange={setJson}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>The saved JSON of this block in your draft.</DialogDescription>
+          </DialogHeader>
+          <pre className="max-h-[60vh] overflow-auto rounded-lg bg-muted p-3 text-xs">{selected ? JSON.stringify(ed.blocks[selected]?.body ?? null, null, 2) : ""}</pre>
+        </DialogContent>
+      </Dialog>
+    </header>
+  );
   return (
+    <div className="flex min-h-0 flex-1 flex-col">
+    {topbar}
     <div className="flex min-h-0 flex-1">
       {!withPreview && (
       <aside className="flex w-60 shrink-0 flex-col border-r border-border">
@@ -137,7 +273,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           ).map((row) => (
             <li key={row.name}>
               <button
-                onClick={() => setSelected(row.name)}
+                onClick={() => open(row.name)}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors",
                   row.name === selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
@@ -157,42 +293,37 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} onOpen={setSelected} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
+          {selected ? <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} /> : <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>}
         </div>
       </section>
-      {withPreview && (
-        <DraftPreview
-          path={page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/")}
-          picker={
-            <Select value={page ? page.name : ""} onValueChange={setSelected}>
-              <SelectTrigger size="xs" className="w-72 max-w-full bg-background text-xs" aria-label="Page">
-                <SelectValue placeholder={selected ? blockLabel(selected) : "Pick a page"} />
-              </SelectTrigger>
-              <SelectContent>
-                {pages.map((p) => (
-                  <SelectItem key={p.name} value={p.name}>
-                    <span className="font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
-                    <span className="text-muted-foreground">{p.path}</span>
-                    {changed(p.name) && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          }
-        />
-      )}
+      {withPreview && <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />}
+    </div>
     </div>
   );
 }
 
 type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "seo" };
+/** The open level of the panel, for the top bar's breadcrumb. `fields`: the block has sections, so its own fields are a
+ * separate screen (SEO). */
+type Trail = { label: string | null; global: boolean; fields: boolean };
 
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
  * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,
  * MakeReusableModal, PageHeaderInputs and SchemaFormPanel padding; the writes go through our draft store. */
-function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; onOpen(name: string): void }) {
+function BlockEditor({
+  name,
+  isPage,
+  screen,
+  setScreen,
+  onTrail,
+}: {
+  name: string;
+  isPage: boolean;
+  screen: Screen;
+  setScreen(s: Screen): void;
+  onTrail(t: Trail): void;
+}) {
   const ed = useEditor();
-  const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [adding, setAdding] = useState(false);
   const [reusable, setReusable] = useState<number | null>(null);
   const loaded = ed.blocks[name];
@@ -213,6 +344,9 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
   useEffect(() => {
     if (sharedKey && !ed.blocks[sharedKey]) void ed.load([sharedKey]).catch(() => {});
   }, [sharedKey]);
+  // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
+  const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" && raw ? "SEO" : null;
+  useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw }), [label, sharedKey, !!raw]);
 
   if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
   if (!loaded)
@@ -233,28 +367,6 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
   const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
   const title = blockLabel(name, body);
 
-  const back = (
-    <button
-      type="button"
-      onClick={() => setScreen({ kind: "list" })}
-      title="Back"
-      aria-label="Back"
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-    >
-      <ChevronLeft className="size-4" />
-    </button>
-  );
-  const header = (titleText: string, subtitle?: string, actions?: ReactNode, global?: boolean) => (
-    <div className={cn("flex shrink-0 items-center gap-2 border-b px-3 py-2.5", global && "border-global-section/22 bg-global-section/12 dark:bg-global-section/16")}>
-      {screen.kind !== "list" && back}
-      {global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-      <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <span className="truncate text-sm font-semibold">{titleText}</span>
-        {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
-      </div>
-      {actions}
-    </div>
-  );
   const panel = (children: ReactNode) => (
     <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
       <div className="min-w-0 max-w-full overflow-x-hidden px-6 py-4">
@@ -270,7 +382,10 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
       const shared = ed.blocks[sharedKey];
       return (
         <>
-          {header(current.label, "Global section: changes apply to every page that uses it", undefined, true)}
+          <div className="flex shrink-0 items-center gap-2 border-b border-global-section/22 bg-global-section/12 px-3 py-2 text-xs dark:bg-global-section/16">
+            <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />
+            Global section: changes apply to every page that uses it.
+          </div>
           {shared && isObj(shared.body) ? (
             panel(<BlockForm key={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={shared.body} omit={["name"]} onChange={(v) => ed.edit(sharedKey, v)} />)
           ) : (
@@ -286,7 +401,6 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
     const inner = (lazy ? unwrapLazy(r) : r) as Obj;
     return (
       <>
-        {header(current.label, title)}
         {panel(<BlockForm key={`${name}#${i}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
       </>
     );
@@ -297,7 +411,6 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
     const page = isPage ? pagesOf(ed.index!, meta).find((p) => p.name === name) : undefined;
     return (
       <>
-        {header(raw ? "SEO" : title, raw ? title : undefined)}
         {panel(
           <div className="space-y-4">
             {page && (
@@ -317,18 +430,6 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
 
   return (
     <>
-      {header(
-        title,
-        isPage ? String(body.path ?? "") : undefined,
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button type="button" variant="outline" size="icon-sm" aria-label={isPage ? "Edit SEO" : "Edit fields"} className="shrink-0" onClick={() => setScreen({ kind: "seo" })}>
-              <CreditCardSearch size={14} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{isPage ? "Edit SEO" : "Edit fields"}</TooltipContent>
-        </Tooltip>,
-      )}
       <div className="flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div className="py-2">
@@ -410,41 +511,21 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
   );
 }
 
-/** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. */
-export function DraftPreview({ path, picker }: { path: string; picker?: ReactNode }) {
+/** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. The top bar
+ * holds its controls (width, reload, open). */
+export function DraftPreview({ path, nonce = 0, viewport = "desktop" }: { path: string; nonce?: number; viewport?: "desktop" | "mobile" }) {
   const ed = useEditor();
-  const [nonce, setNonce] = useState(0);
   const src = ed.previewOf(path);
   if (!src && ed.draft)
     return <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Set a preview server in Settings to preview drafts.</div>;
-  if (!src)
-    return (
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center justify-center border-b border-border px-3">{picker ?? <Skeleton className="h-4 w-48" />}</div>
-        <div className="min-h-0 flex-1 bg-muted/40 p-2">
-          <Skeleton className="size-full rounded-lg" />
-        </div>
-      </div>
-    );
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-muted-foreground">
-        <span className={cn("min-w-0 truncate", picker ? "w-40 shrink" : "flex-1")}>
-          {new URL(src).host}
-          {path}
-        </span>
-        {picker && <div className="flex min-w-0 flex-1 justify-center">{picker}</div>}
-        <Button variant="ghost" size="icon-xs" aria-label="Reload" onClick={() => setNonce(nonce + 1)}>
-          <RefreshCw01 size={12} />
-        </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Open in a new tab" asChild>
-          <a href={src} target="_blank" rel="noreferrer">
-            <LinkExternal01 size={12} />
-          </a>
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 bg-muted/40 p-2">
-        <iframe key={`${src}#${nonce}`} src={src} title="Draft preview" className="size-full rounded-lg border border-border bg-white" />
+    <div className="flex min-h-0 min-w-0 flex-1 justify-center bg-muted/40 p-2">
+      <div className={cn("h-full", viewport === "mobile" ? "w-[390px] max-w-full" : "w-full")}>
+        {src ? (
+          <iframe key={`${src}#${nonce}`} src={src} title="Draft preview" className="size-full rounded-lg border border-border bg-white" />
+        ) : (
+          <Skeleton className="size-full rounded-lg" />
+        )}
       </div>
     </div>
   );
