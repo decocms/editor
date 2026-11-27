@@ -33,6 +33,7 @@ import { appendSectionVariant, hideSection, showSection } from "@/components/sec
 import { savedBlockKey, unwrapSection } from "@/components/sections-editor/unwrap-section";
 import { ScrollArea } from "@decocms/ui/components/scroll-area.tsx";
 import { editorRowClassName } from "@/components/sections-editor/editor-list-row";
+import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
@@ -154,7 +155,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const topbar = (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <JsonToggle open={json} disabled={!selected} onChange={setJson} />
         {screen.kind !== "list" && (
           <button
             type="button"
@@ -266,6 +266,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
         <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
+          {selected && <PaneTabs json={json} onChange={setJson} />}
           {!selected ? (
             <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
           ) : json ? (
@@ -536,28 +537,19 @@ export function BlockEditor({
   );
 }
 
-/** The Form | JSON switch of the top bar: JSON puts the block's JSON editor in place of the form. */
-export function JsonToggle({ open, onChange, disabled }: { open: boolean; onChange(json: boolean): void; disabled?: boolean }) {
+/** The Form | JSON tabs at the top of the editor pane: JSON puts the block's JSON editor in place of the form. */
+export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boolean): void }) {
   return (
-    <div role="radiogroup" aria-label="Editor mode" className={cn("flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-xs", disabled && "opacity-50")}>
-      {([false, true] as const).map((v) => (
-        <button
-          key={String(v)}
-          type="button"
-          role="radio"
-          aria-checked={open === v}
-          disabled={disabled}
-          onClick={() => onChange(v)}
-          className={cn(
-            "inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium transition-colors",
-            open === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {v ? <Code01 size={13} /> : <List size={13} />}
-          {v ? "JSON" : "Form"}
-        </button>
-      ))}
-    </div>
+    <Tabs variant="underline" value={json ? "json" : "form"} onValueChange={(v) => onChange(v === "json")} className="shrink-0 border-b border-border px-3">
+      <TabsList variant="underline">
+        <TabsTrigger variant="underline" value="form">
+          <List size={14} /> Form
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="json">
+          <Code01 size={14} /> JSON
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
   );
 }
 
