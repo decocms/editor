@@ -42,7 +42,7 @@ export function ContentView() {
 
   useEffect(() => {
     void ed.ensureDraft().catch(() => {});
-  }, [ed.drafts]);
+  }, [ed.ensureDraft]);
 
   // Open the home page first.
   useEffect(() => {

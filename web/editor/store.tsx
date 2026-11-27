@@ -86,6 +86,8 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
   const [changes, setChanges] = useState<Record<string, Change> | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
+  /** The first draft choice finished (an existing draft was opened, or there is none to open). */
+  const [picked, setPicked] = useState(false);
 
   const draftName = draft?.name ?? null;
   const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
@@ -100,16 +102,18 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     let live = true;
     (async () => {
       try {
+        setPicked(false);
         const list = await client.listDrafts();
         if (!live) return;
-        setDrafts(list);
         const stored = readStored(storeKey(org, site));
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const pick = list.find((d) => d.name === stored) ?? mine[0];
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
-        if (!pick) return;
-        const res = await client.getDraft(pick.name);
-        if (live) setDraft(res);
+        const res = pick ? await client.getDraft(pick.name) : null;
+        if (!live) return;
+        setDrafts(list);
+        if (res) setDraft(res);
+        setPicked(true);
       } catch (e) {
         if (live) setError(e instanceof Error ? e.message : String(e));
       }
@@ -249,7 +253,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
       },
       async ensureDraft() {
-        if (draft || drafts === null) return;
+        if (!picked || draft || drafts === null) return;
         const res = await client.createDraft(nextDraftName(prefix));
         setDrafts([...drafts, res]);
         setDraft(res);
@@ -309,7 +313,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix],
+    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
