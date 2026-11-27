@@ -8,7 +8,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
 import { useEffect, useMemo, useState } from "react";
-import { BlockEditor, JsonToggle, MONACO_PATH, type Screen, type Trail } from "./content";
+import { BlockEditor, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -77,7 +77,6 @@ export function ContentBrowser() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-        <JsonToggle open={json} disabled={!openKey} onChange={setJson} />
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           {openKey && screen.kind !== "list" && (
             <button
@@ -169,6 +168,7 @@ export function ContentBrowser() {
         </div>
         <section className="flex min-w-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col">
+            {openKey && <PaneTabs json={json} onChange={setJson} />}
             {!openKey ? (
               <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
             ) : json ? (
