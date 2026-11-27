@@ -1,0 +1,113 @@
+# Agent deliberate decisions
+
+This file is a log of the decisions that agents made without a human instruction. A human reviewer reads it later and approves or rejects each entry.
+
+## What to record
+
+Record a decision when all of these conditions are true:
+
+- You selected one option from two or more options.
+- No human told you which option to select.
+- A reviewer can possibly want a different result.
+
+Examples:
+
+- You added, removed or changed a dependency.
+- You deleted code, files or data.
+- You selected one design from two or more designs.
+- You interpreted a request that has two or more meanings.
+- You did not do a check or a step of a procedure.
+
+Do not record these items:
+
+- Formatting, and changes that a tool makes automatically.
+- A fix that a failed check tells you to make.
+- A decision that a human gave you in an instruction.
+
+## Procedure
+
+1. Make the decision.
+2. Add one entry at the end of this file. Do not change the other entries.
+3. Use the template below.
+4. Put the entry in the same commit as the change.
+5. If you cannot undo the decision, stop and ask a human first.
+
+Only a human changes the `Status` line.
+
+## Template
+
+```markdown
+### <YYYY-MM-DD> · <branch> · <title, 8 words or less>
+
+- Agent: <model>
+- Context: <the problem, 1 or 2 sentences>
+- Decision: <what you selected>
+- Other options: <what you did not select, and why>
+- Risk: low | medium | high
+- Undo: <how to undo it>
+- Status: open
+```
+
+The ID is the date and the branch, not a number. Thus, two agents on different branches do not make the same ID.
+
+## Entries
+
+### 2026-11-27 · main · The repository is private
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved "create the repo decocms/sites" but did not say public or private.
+- Decision: `gh repo create decocms/sites --private`.
+- Other options: public, like some deco repos. Private is the safe default for a spike that names internal hosts.
+- Risk: low
+- Undo: change the visibility in the GitHub settings.
+- Status: open
+
+### 2026-11-27 · main · Plain CSS, not Tailwind or the Studio kit
+
+- Agent: claude-opus-5-5
+- Context: The spike needed a small UI. Gimenes decided to copy the Studio UI kit, but no part of the kit was needed yet.
+- Decision: One plain CSS file (`web/styles.css`) with tokens on `:root` and a dark theme.
+- Other options: copy the Studio kit now (large for an empty shell); Tailwind (a new tool before the kit is chosen).
+- Risk: low
+- Undo: replace `web/styles.css` when the kit is copied in.
+- Status: open
+
+### 2026-11-27 · main · Preview frame domains are wildcards
+
+- Agent: claude-opus-5-5
+- Context: The preview iframe is nested in the MCP app iframe, so its host must be in `_meta.ui.csp.frameDomains`. The resource is the same for every site, so it cannot name one site's host.
+- Decision: `https://*.decocms.com`, `https://*.deco-cx.workers.dev`, `https://*.workers.dev`, `https://*.deco.site`, `https://*.deco.page`.
+- Other options: one resource per site (Studio reads the resource once per connection); no nested preview (the main goal of the spike). A custom domain that is not on this list does not load.
+- Risk: medium
+- Undo: change `FRAME_DOMAINS` in `src/mcp.ts`.
+- Status: open
+
+### 2026-11-27 · main · An MCP grant copies the session tokens
+
+- Agent: claude-opus-5-5
+- Context: When a person allows an MCP client, the grant needs Studio tokens. The browser session already has them.
+- Decision: The grant gets its own copy in KV (`session:<sid>`), so a sign-out in the browser does not stop the agent.
+- Other options: point the grant to the browser session (sign-out stops the agent); a new Studio sign-in for each grant (one more consent screen). If Studio rotates refresh tokens, the two copies can stop each other's refresh.
+- Risk: medium
+- Undo: in `src/connect.ts`, put the browser session id in the grant props instead of a copy.
+- Status: open
+
+### 2026-11-27 · main · Access comes from the drafts route
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided not to change Studio. The Worker needs an existing route that tells if a person may open a v8 site.
+- Decision: `GET /api/cms/:site/drafts` with the person's token. 200 is access; `canWrite` is the same as `canRead`.
+- Other options: `GET /api/cms/:site/releases` (the same gate, a larger answer); try a write to learn `canWrite` (it changes data).
+- Risk: medium
+- Undo: change `siteAccess` in `src/studio.ts`.
+- Status: open
+
+### 2026-11-27 · main · Preview address from previewHosts
+
+- Agent: claude-opus-5-5
+- Context: Without a Studio change, the Worker cannot read the project's preview URL.
+- Decision: Read `previewHosts` from the public `latest.json` of the site on the delivery CDN, and use the first host that is not a loopback address.
+- Other options: ask the person for the URL; leave the preview empty. A site that never published has no `latest.json`, so it shows no preview.
+- Risk: low
+- Undo: change `previewUrl` in `src/studio.ts`.
+- Status: open

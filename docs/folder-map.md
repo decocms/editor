@@ -1,0 +1,20 @@
+# Folder map
+
+If you add, move or delete a top-level folder, update this file in the same commit.
+
+| Folder or file | Contents |
+|---|---|
+| `src/index.ts` | The Worker entry: https redirect, the OAuth provider, and the Hono app. |
+| `src/auth.ts` | Sign-in with deco Studio (OAuth + PKCE) and token refresh (`freshSession`). |
+| `src/session.ts` | The session cookie and the KV records of sessions. |
+| `src/connect.ts` | The OAuth provider in front of `/mcp`, and the consent page (`/authorize`). |
+| `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
+| `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
+| `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
+| `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
+| `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
+| `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
+| `web/styles.css` | All styles. |
+| `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
+| `test/` | Unit tests. |
+| `docs/` | The documents that `AGENTS.md` lists. |

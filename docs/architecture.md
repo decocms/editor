@@ -1,0 +1,48 @@
+# Architecture
+
+## Summary
+
+deco Sites is one Cloudflare Worker, `sites`, at `sites.decocms.com`. It has two entry points that share one React UI:
+
+- **Standalone app.** A person signs in with deco Studio and opens `/:org/:site`.
+- **MCP server at `/mcp`.** Any MCP client connects: deco Studio, Claude Desktop, Claude Code, Cursor. The tool `open_site_editor` opens the UI `ui://sites/editor`, which the client shows in a sandboxed iframe.
+
+The scope is v8 sites only (`@decocms/blocks` 8). The status is **spike**: identity, access and the preview work. The editor (content, releases, experiments, calendar, blog, assets) comes next.
+
+## Identity
+
+| Entry point | Who acts | How |
+|---|---|---|
+| Standalone app | The signed-in person | OAuth 2.1 + PKCE against Studio (`/api/auth/mcp/*`). The cookie holds a signed random id. KV `session:<id>` holds the Studio access and refresh tokens. |
+| `/mcp`, any client | The person who connected the client | `@cloudflare/workers-oauth-provider` in front of `/mcp` (dynamic client registration, PKCE). `/authorize` signs the person in with Studio and asks for consent. The grant's props hold only `{ email, sid }`; `sid` points to the grant's own copy of the Studio tokens in KV. |
+| `/mcp`, inside Studio | The person who is viewing | Studio sends `x-studio-token` (a 5-minute JWT that Studio signs) with every proxied call. When it is present, the Worker sends it to Studio as `Authorization: Bearer`, which Studio already accepts. |
+
+Limits (Gimenes, 2026-11-27: no Studio change):
+
+- With `x-studio-token`, Studio applies the connection's tool scopes, not the person's role. Only org owners and admins pass the CMS checks this way. A plain member uses the standalone app or their own MCP client.
+- The Worker does not know the person's role or the project's title. `canWrite` is the same as `canRead`. Studio refuses a write that the person may not make.
+
+## Access to a site
+
+`siteAccess` (`src/studio.ts`) asks Studio's existing route `GET /api/cms/:site/drafts` with the person's token. 200 means the person can open the site. 401, 403 and 404 come back as they are. The answer is cached for 10 seconds per isolate.
+
+The preview address comes from the live release on the delivery CDN: `https://delivery.decocms.com/sites/<site>/latest.json`, field `previewHosts`. The first host that is not a loopback address is the preview.
+
+## The MCP app
+
+- Studio renders the HTML of `ui://sites/editor` (`dist-mcp/index.html`, one self-contained file) in an iframe without `allow-same-origin`. The default CSP has `connect-src 'none'`, so the app reaches data only through tool calls that Studio proxies.
+- The site preview is an iframe inside that iframe. The resource declares `_meta.ui.csp.frameDomains` (`src/mcp.ts`, `FRAME_DOMAINS`), so the nested iframe can load.
+
+## Storage
+
+| Store | Contents |
+|---|---|
+| KV `OAUTH_KV` | `session:<id>` (Studio tokens of a browser session or an MCP grant), `studio-client:<origin>` (this origin's OAuth client at Studio), and the OAuth provider's clients, grants and tokens. |
+
+Production and previews use different KV namespaces (`wrangler.jsonc`, `previews`).
+
+## Next phase (planned, not built)
+
+- Port the v8 editor from Studio behind the `Host` interface.
+- Drafts and publish in the Worker: R2 bindings to the delivery bucket (same Cloudflare account) and one Durable Object per site, so publishes are serialized. Draft content is already on R2; only the name-to-slug map is in Studio's Postgres table `drafts`.
+- A real write check before the Worker writes to R2 itself.
