@@ -56,11 +56,41 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!ed.index)
     return (
-      <div className="flex flex-1 gap-3 p-4">
-        <Skeleton className="h-full w-56" />
-        <Skeleton className="h-full w-96" />
-        <Skeleton className="h-full flex-1" />
-      </div>
+      withPreview ? (
+        <div className="flex min-h-0 flex-1">
+          <div className="flex w-[400px] shrink-0 flex-col gap-2 border-r border-border p-4">
+            <Skeleton className="h-5 w-32" />
+            <Skeleton className="mt-2 h-4 w-20" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="h-7" />
+            ))}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex h-10 shrink-0 items-center justify-center border-b border-border px-3">
+              <Skeleton className="h-7 w-72" />
+            </div>
+            <div className="min-h-0 flex-1 bg-muted/40 p-2">
+              <Skeleton className="size-full rounded-lg" />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1">
+          <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
+            <Skeleton className="h-8" />
+            <Skeleton className="h-8" />
+            {Array.from({ length: 6 }, (_, i) => (
+              <Skeleton key={i} className="h-10" />
+            ))}
+          </div>
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 p-4">
+            <Skeleton className="h-5 w-32" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="h-7" />
+            ))}
+          </div>
+        </div>
+      )
     );
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
@@ -153,9 +183,12 @@ function BlockEditor({ name, isPage, onOpen }: { name: string; isPage: boolean; 
   if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
   if (!loaded)
     return (
-      <div className="flex flex-col gap-3 p-4">
-        <Skeleton className="h-6 w-40" />
-        <Skeleton className="h-32" />
+      <div className="flex flex-col gap-2 p-4">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="mt-2 h-4 w-20" />
+        {Array.from({ length: 8 }, (_, i) => (
+          <Skeleton key={i} className="h-7" />
+        ))}
       </div>
     );
   const body = isObj(loaded.body) ? loaded.body : {};
@@ -299,10 +332,15 @@ export function DraftPreview({ path, picker }: { path: string; picker?: ReactNod
   const ed = useEditor();
   const [nonce, setNonce] = useState(0);
   const src = ed.previewOf(path);
+  if (!src && ed.draft)
+    return <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Set a preview server in Settings to preview drafts.</div>;
   if (!src)
     return (
-      <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-        {ed.draft ? "Set a preview server in Settings to preview drafts." : "Loading the draft…"}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-10 shrink-0 items-center justify-center border-b border-border px-3">{picker ?? <Skeleton className="h-4 w-48" />}</div>
+        <div className="min-h-0 flex-1 bg-muted/40 p-2">
+          <Skeleton className="size-full rounded-lg" />
+        </div>
       </div>
     );
   return (
