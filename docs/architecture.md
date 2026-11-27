@@ -67,6 +67,16 @@ The editor talks to Studio's hosted CMS through this Worker: `ALL /api/:org/:sit
 - **Blog.** For sites whose schema has the deco blog app: posts, authors and categories are saved blocks `collections/blog/<kind>/<id>` of type `blog/loaders/Blogpost.ts` (Author, Category), payload under `post`, `author` or `category`. Edited in the draft with the loader's schema form. Studio's planning states and AI helpers are not ported.
 - **Assets.** The site's storage in Studio (the project's `assetStorageConfigId`, else the managed config matched by site slug), through Studio's tools `FILE_CONFIG_LIST`, `FILE_OBJECTS_LIST`, `FILE_OBJECT_DELETE` and its REST upload route (`POST /api/:org/file-configs/:id/upload`, raw body, 100 MB). Routes: `GET/POST/DELETE /api/:org/:site/assets`; MCP tools `list_assets`, `upload_asset` (base64, 4 MB), `delete_asset`. Image fields store the file's public URL (`https://assets.decocms.com/<site>/…`). Uploads and deletes act on storage right away, not in the draft.
 
+## Monitoring
+
+Read only, from Studio's monitoring REST routes as the person (no MCP tool wraps them): `GET /api/:org/:site/monitor/<path>` (standalone) or the MCP tool `monitor_call`, allowlisted in `monitorCall` (`src/studio.ts`):
+
+- `site/data` (`view` summary, timeline, routes, errors, upstreams, releases; `range` 1h, 24h, 7d): the site's own OpenTelemetry (requests, status codes, p50/p95, cache hit rate, deploy markers). Health tab.
+- `site/events` (logs and spans, levels, search, cursor). Logs tab.
+- `audience` (visitors, pages, sources) and `analytics/status` / `analytics/data` (Core Web Vitals) when the site has Deco Analytics. Traffic & vitals tab.
+
+Studio checks that the org owns the site and that monitoring is in the plan (403 `feature_not_in_plan`); `available:false` and `reason` (`no_telemetry`, `server_metric_missing`) are empty states. Alerts, experiment results and v7 CDN data are not here.
+
 ## Next phase (planned, not built)
 
 - Port the v8 editor from Studio behind the `Host` interface.
