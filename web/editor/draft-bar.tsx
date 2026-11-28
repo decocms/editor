@@ -1,4 +1,5 @@
 // The top-right of the editor: the draft pill with the save state, the draft selector and the Publish button.
+import { Empty } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
@@ -232,7 +233,11 @@ function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: 
         ) : (
           <div className="flex flex-col gap-3">
             <ul className="max-h-64 divide-y divide-border overflow-auto rounded-lg border border-border">
-              {changes.length === 0 && <li className="px-3 py-2 text-sm text-muted-foreground">No changes in this draft.</li>}
+              {changes.length === 0 && (
+                <li>
+                  <Empty kind="none" size="inline" title="No changes in this draft" />
+                </li>
+              )}
               {changes.map(([name, c]) => (
                 <li key={name} className="flex items-center gap-2 px-3 py-2 text-sm">
                   <Badge variant={c.kind === "delete" ? "destructive" : c.baseVersion ? "secondary" : "success"} size="sm">

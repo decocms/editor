@@ -2,6 +2,7 @@
 // ContentTypesSidebar and buildContentTypes: Pages, Redirects, collections, singletons like Header and Footer); 2) the
 // entries of the chosen type, with search and their draft status; 3) the entry's editor (the same panel as the Editor's
 // left column: a page's SEO row and sections, or a block's form), with View JSON beside it. No preview here.
+import { Empty } from "./empty";
 import { buildContentTypes, entryMatches, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -170,7 +171,7 @@ export function ContentBrowser() {
           <div className="flex min-w-0 flex-1 flex-col">
             {openKey && <PaneTabs json={json} onChange={setJson} />}
             {!openKey ? (
-              <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
+              <Empty kind="pick" title="Pick an entry" body="Choose an entry in the list to edit it." />
             ) : json ? (
               (() => {
                 // A global section's JSON is its saved block (its own file), not the page's.
