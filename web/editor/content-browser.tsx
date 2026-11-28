@@ -8,7 +8,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
 import { useEffect, useMemo, useState } from "react";
-import { BlockEditor, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
+import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -33,7 +33,7 @@ export function ContentBrowser() {
   const [view, setView] = useState<ContentTypesView>({ kind: "type", id: "page" });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
-  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false });
+  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -172,12 +172,16 @@ export function ContentBrowser() {
             {!openKey ? (
               <p className="m-auto max-w-xs text-center text-sm text-muted-foreground">Pick an entry to edit it.</p>
             ) : json ? (
-              <JsonPanel
-                key={openKey}
-                value={ed.blocks[openKey]?.body ?? null}
-                onSave={ed.draft ? (next) => ed.edit(openKey, next) : undefined}
-                monacoPath={MONACO_PATH}
-              />
+              (() => {
+                // A global section's JSON is its saved block (its own file), not the page's.
+                const k = screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : openKey;
+                return (
+                  <>
+                    {k !== openKey && <GlobalNote />}
+                    <JsonPanel key={k} value={ed.blocks[k]?.body ?? null} onSave={ed.draft ? (next) => ed.edit(k, next) : undefined} monacoPath={MONACO_PATH} />
+                  </>
+                );
+              })()
             ) : (
               <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
             )}

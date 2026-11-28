@@ -54,7 +54,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
-  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false });
+  const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [viewport, setViewport] = useState<Viewport>("full");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
@@ -252,6 +252,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       </div>
     </header>
   );
+  // JSON shows the open level's own block: a global section's saved block (its own file), else the page.
+  const jsonKey = (screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : selected) ?? "";
   const pane = (
     <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
       {paneHeader}
@@ -259,12 +261,15 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {!selected ? (
           <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
         ) : json ? (
-          <JsonPanel
-            key={selected}
-            value={ed.blocks[selected]?.body ?? null}
-            onSave={ed.draft ? (next) => ed.edit(selected, next) : undefined}
-            monacoPath={MONACO_PATH}
-          />
+          <>
+            {jsonKey !== selected && <GlobalNote />}
+            <JsonPanel
+              key={jsonKey}
+              value={ed.blocks[jsonKey]?.body ?? null}
+              onSave={ed.draft ? (next) => ed.edit(jsonKey, next) : undefined}
+              monacoPath={MONACO_PATH}
+            />
+          </>
         ) : (
           <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
         )}
@@ -337,10 +342,26 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
+/** The strip over a global section's form or JSON. */
+export function GlobalNote() {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-global-section/22 bg-global-section/12 px-3 py-2 text-xs dark:bg-global-section/16">
+      <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />
+      Global section: changes apply to every page that uses it.
+    </div>
+  );
+}
+
 export type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "settings" } | { kind: "seo" };
 /** The open level of the panel, for the top bar's breadcrumb. `fields`: the block has sections, so its own fields are a
  * separate screen (SEO). */
-export type Trail = { label: string | null; global: boolean; fields: boolean };
+export type Trail = {
+  label: string | null;
+  global: boolean;
+  fields: boolean;
+  /** The saved block the open level edits (a global section), so JSON shows that block instead of the page. */
+  key: string | null;
+};
 
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
  * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,
@@ -384,7 +405,7 @@ export function BlockEditor({
   }, [sharedKey]);
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
   const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" ? "SEO" : screen.kind === "settings" && raw ? (isPage ? "Page settings" : "Settings") : null;
-  useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw }), [label, sharedKey, !!raw]);
+  useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
 
   if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
   if (!loaded)
@@ -420,10 +441,7 @@ export function BlockEditor({
       const shared = ed.blocks[sharedKey];
       return (
         <>
-          <div className="flex shrink-0 items-center gap-2 border-b border-global-section/22 bg-global-section/12 px-3 py-2 text-xs dark:bg-global-section/16">
-            <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />
-            Global section: changes apply to every page that uses it.
-          </div>
+          <GlobalNote />
           {shared && isObj(shared.body) ? (
             panel(<BlockForm key={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={shared.body} omit={["name"]} onChange={(v) => ed.edit(sharedKey, v)} />)
           ) : (
