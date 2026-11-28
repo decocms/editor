@@ -4,6 +4,7 @@ Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 
 - `components/sections-editor/**`: Studio's blocks form (`schema-form.tsx` and everything it imports: fields/*, rich text toolbar, matcher and variant editors, named rules, breadcrumbs, schema resolution, page types, defaults).
 - `components/experiments/split-donut.tsx`, `components/file-picker/match-site-slug-config.ts`, `components/sandbox/content/{redirect-data,content-types,content-types-sidebar,cms-settings}.ts(x)`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
+- `studio-modules/{channel,messages,wireframe,html-swap}.ts` and `components/sandbox/preview/{studio-channel-host,section-alignment,section-candidates}.ts` (2026-11-28): the Studio channel's host and the two modules a framed v8 page imports (built by `scripts/build.ts` into `dist/studio-modules/v1/<name>.js`).
 - `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
 - `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
 

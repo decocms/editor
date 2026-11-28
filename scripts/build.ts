@@ -4,7 +4,9 @@
 import { cp, mkdir, rm } from "node:fs/promises";
 
 const root = new URL("..", import.meta.url).pathname;
-const opts = { target: "browser" as const, minify: true, define: { "process.env.NODE_ENV": '"production"' } };
+// The build id goes into the Studio module URLs (`?build=`), so a deploy reaches framed pages at once.
+const build = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: root }).stdout.toString().trim() || String(Date.now());
+const opts = { target: "browser" as const, minify: true, define: { "process.env.NODE_ENV": '"production"', "process.env.EDITOR_BUILD": JSON.stringify(build) } };
 
 await rm(`${root}dist`, { recursive: true, force: true });
 await mkdir(`${root}dist`, { recursive: true });
@@ -21,6 +23,16 @@ await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { 
 const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
 await Bun.write(`${root}dist/index.html`, Bun.file(`${root}web/index.html`));
+
+// Studio's modules for a v8 site's framed page (the section wireframe, the HTML swap after a save), vendored from Studio
+// (web/studio/studio-modules): one self-contained ES module each, at /studio-modules/v1/<name>.js on our own origin,
+// which the page imports cross-origin (CORS in dist/_headers).
+for (const name of ["wireframe", "html-swap"]) {
+  const mod = await Bun.build({ ...opts, entrypoints: [`${root}web/studio/studio-modules/${name}.ts`], format: "esm", splitting: false });
+  if (!mod.success) throw new AggregateError(mod.logs, `studio module ${name} build failed`);
+  await Bun.write(`${root}dist/studio-modules/v1/${name}.js`, await mod.outputs[0]!.text());
+}
+await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n");
 
 const mcp = await Bun.build({ ...opts, entrypoints: [`${root}web/mcp-app.tsx`] });
 if (!mcp.success) throw new AggregateError(mcp.logs, "mcp app build failed");
