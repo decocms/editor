@@ -1,5 +1,6 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 // Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
+import { Empty } from "./editor/empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -149,25 +150,11 @@ export function SectionView({
   return (
     <>
       <PageHeader title={meta.label} />
-      <EmptyState icon={meta.icon} title={`${meta.label} is coming`} body="This part of the editor is being brought over from deco Studio." />
+      <Empty kind="soon" title={`${meta.label} is coming`} body="This part is still in deco Studio for now." />
     </>
   );
 }
 
-export function EmptyState({ icon: I, title, body, action }: { icon: Icon; title: string; body?: string; action?: ReactNode }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-      <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-        <I size={20} />
-      </div>
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        {body && <p className="max-w-sm text-sm text-muted-foreground">{body}</p>}
-      </div>
-      {action}
-    </div>
-  );
-}
 
 function Releases({ access, host }: { access: SiteAccess; host: Host }) {
   const ed = useEditor();
@@ -209,7 +196,7 @@ function Releases({ access, host }: { access: SiteAccess; host: Host }) {
       />
       <div className="min-h-0 flex-1 overflow-auto">
         {state.error ? (
-          <EmptyState icon={Rocket01} title="Could not load the releases" body={state.error} />
+          <Empty kind="error" title="Couldn't load releases" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => load(null) }]} />
         ) : state.loading && state.rows.length === 0 ? (
           <div className="flex flex-col gap-2 p-4">
             {[0, 1, 2, 3].map((i) => (
@@ -217,7 +204,7 @@ function Releases({ access, host }: { access: SiteAccess; host: Host }) {
             ))}
           </div>
         ) : state.rows.length === 0 ? (
-          <EmptyState icon={Rocket01} title="No releases yet" body="Publish a draft to make the first release." />
+          <Empty kind="none" title="No releases yet" body="Publish a draft to make the first release." />
         ) : (
           <ul className="divide-y divide-border">
             {state.rows.map((r) => (
@@ -264,7 +251,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
     return (
       <>
         <PageHeader title="Settings" />
-        <EmptyState icon={Settings01} title="Settings unavailable" body="The settings of this site could not be read from deco Studio." />
+        <Empty kind="error" title="Couldn't load settings" body="The settings of this site could not be read from deco Studio." actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />
       </>
     );
   const dirty = url.trim() !== (initial.previewServerUrl ?? "") || inPlace !== initial.fastPreviewInPlace;

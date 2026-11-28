@@ -1,5 +1,6 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
+import { Empty } from "./empty";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
 import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
@@ -260,7 +261,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
         {!selected ? (
-          <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
+          <Empty kind="pick" title="Pick a page" body="Choose a page in the address bar to edit its sections." />
         ) : json ? (
           <>
             {jsonKey !== selected && <GlobalNote />}
@@ -409,7 +410,7 @@ export function BlockEditor({
   const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" ? "SEO" : screen.kind === "settings" && raw ? (isPage ? "Page settings" : "Settings") : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
 
-  if (!ed.meta) return <p className="p-6 text-sm text-muted-foreground">This site has no schema yet. Publish the site's schema to edit its content.</p>;
+  if (!ed.meta) return <Empty kind="setup" title="No schema yet" body="Run deco publish in the site's repository to edit its content here." />;
   if (!loaded)
     return (
       <div className="flex flex-col gap-2 p-4">
@@ -671,7 +672,7 @@ export function DraftPreview({ path, nonce = 0, viewport = "full" }: { path: str
     return () => ro.disconnect();
   }, [box]);
   if (!src && ed.draft)
-    return <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Set a preview server in Settings to preview drafts.</div>;
+    return <Empty kind="setup" title="No preview server" body="Set one in Settings to see drafts as you edit." />;
   const size = VIEWPORTS[viewport].size;
   const phone = viewport === "mobile";
   // The device frame's border around the page: a phone's bezel, a laptop's thin lid edge.

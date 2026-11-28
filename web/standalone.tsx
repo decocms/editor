@@ -1,5 +1,6 @@
 // editor.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
 // navigation, and the main panel. URL: /:org/:site/:section.
+import { Empty } from "./editor/empty";
 import "./theme";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -17,7 +18,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
 import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
-import { EmptyState, sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -222,11 +223,11 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           {route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
-            <EmptyState icon={Globe01} title="No organizations" body="You are not in any organization in deco Studio yet." />
+            <Empty kind="none" title="No organizations" body="You are not in any organization in deco Studio yet." />
           ) : sites.items?.length === 0 ? (
-            <EmptyState icon={Globe01} title="No v8 sites here" body="This organization has no Blocks v8 site yet. Pick another organization on the left." />
+            <Empty kind="none" title="No v8 sites here" body="This organization has no v8 site yet. Pick another organization on the left." />
           ) : (
-            <EmptyState icon={Globe01} title="Pick a site" body="Choose a site on the left to preview and edit it." />
+            <Empty kind="pick" title="Pick a site" body="Choose a site on the left to preview and edit it." />
           )}
         </div>
       </main>
@@ -422,7 +423,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
       (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
     );
   }, [org, site]);
-  if (state.error) return <EmptyState icon={Globe01} title="Could not open this site" body={state.error} />;
+  if (state.error) return <Empty kind="error" title="Couldn't open this site" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
     return (
       <div className="flex flex-col gap-3 p-4">

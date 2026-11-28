@@ -2,6 +2,7 @@
 // whose type is the app's loader (`blog/loaders/Blogpost.ts`…) with the payload in `post` / `author` / `category`.
 // Edited in the draft like any block, with the loader's schema form. Only for sites whose schema has the blog app.
 // Studio's planning states (draft, generating, review) and AI helpers are not here.
+import { Empty } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -57,15 +58,10 @@ export function BlogView() {
         <Skeleton className="h-32" />
       </div>
     );
-  if (!hasBlog) return <p className="p-6 text-sm text-muted-foreground">This site doesn't use the deco blog app (no blog/loaders/Blogpost.ts in its schema).</p>;
+  if (!hasBlog) return <Empty kind="setup" title="No blog on this site" body="Add the deco blog app to the site to write posts here." />;
   if (!ed.draft)
     return (
-      <div className="flex flex-col items-start gap-2 p-6 text-sm">
-        <p className="text-muted-foreground">Changes are made in a draft. You have no draft on this site yet.</p>
-        <Button size="sm" variant="outline" onClick={() => void ed.ensureDraft()}>
-          Start a draft
-        </Button>
-      </div>
+      <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
     );
 
   if (open && ed.blocks[open]) {
@@ -151,7 +147,11 @@ export function BlogView() {
             </li>
           );
         })}
-        {rows.length === 0 && <li className="px-6 py-4 text-sm text-muted-foreground">Nothing here yet.</li>}
+        {rows.length === 0 && (
+          <li>
+            <Empty kind="none" size="inline" title="Nothing here yet" />
+          </li>
+        )}
       </ul>
     </div>
   );

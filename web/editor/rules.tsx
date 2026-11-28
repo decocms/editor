@@ -1,6 +1,7 @@
 // Experiments and Calendar: the two well-known blocks of a v8 site (`experiments`, type `split-traffic`: test name →
 // share of visitors; `campaigns`, type `calendar`: campaign name → { start, end }). Edits go into the current draft like
 // any other block and go live with Publish. Variants that use them are edited on the sections (`multivariate`).
+import { Empty } from "./empty";
 import {
   experimentStatus,
   namedRuleKindInfo,
@@ -21,12 +22,16 @@ import { useEditor } from "./store";
 
 const COPY = {
   experiments: {
-    empty: "No tests yet. A test splits visitors: the share you set sees the variants that use it.",
+    emptyTitle: "No tests yet",
+    emptyBody: "A test splits visitors: the share you set sees the variants that use it.",
+    missingTitle: "No A/B tests on this site",
     placeholder: "New test name",
     missing: "This site's schema has no built-in experiments (split-traffic). Update @decocms/blocks and run deco schema.",
   },
   campaigns: {
-    empty: "No campaigns yet. A campaign is a time window; variants that use it show only inside the window.",
+    emptyTitle: "No campaigns yet",
+    emptyBody: "A campaign is a time window; variants that use it show only inside the window.",
+    missingTitle: "No campaigns on this site",
     placeholder: "New campaign name",
     missing: "This site's schema has no built-in calendar (calendar and campaign). Update @decocms/blocks and run deco schema.",
   },
@@ -76,14 +81,12 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
       </div>
     );
   const support = namedRuleSupport(ed.meta, kind);
-  if (support === "missing") return <p className="p-6 text-sm text-muted-foreground">{COPY[kind].missing}</p>;
+  if (support === "missing") return <Empty kind="setup" title={COPY[kind].missingTitle} body={COPY[kind].missing} />;
   const decofile = inIndex ? { [key]: ed.blocks[key]!.body } : {};
   const read = readNamedRuleBlock(decofile, kind);
   if (read.kind === "conflict")
     return (
-      <p className="p-6 text-sm text-muted-foreground">
-        The block “{key}” has the type “{read.resolveType}”, not {info.resolveType}. It is left as it is.
-      </p>
+      <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
     );
   const names = Object.keys(read.values);
   const save = (block: Record<string, unknown>) => ed.edit(key, block);
@@ -113,7 +116,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
             <Plus size={14} /> Add
           </Button>
         </form>
-        {names.length === 0 && <p className="text-sm text-muted-foreground">{COPY[kind].empty}</p>}
+        {names.length === 0 && <Empty kind="none" size="inline" title={COPY[kind].emptyTitle} body={COPY[kind].emptyBody} className="rounded-xl border border-dashed border-border" />}
         <ul className="divide-y divide-border rounded-xl border border-border">
           {names.map((n) => (
             <li key={n} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -143,12 +146,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
 function OpenDraft() {
   const ed = useEditor();
   return (
-    <div className="flex flex-col items-start gap-2 text-sm">
-      <p className="text-muted-foreground">Changes are made in a draft. You have no draft on this site yet.</p>
-      <Button size="sm" variant="outline" onClick={() => void ed.ensureDraft()}>
-        Start a draft
-      </Button>
-    </div>
+    <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
   );
 }
 

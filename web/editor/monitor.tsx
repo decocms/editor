@@ -1,6 +1,7 @@
 // Monitoring of a v8 site, from Studio's monitoring routes (see src/studio.ts monitorCall): the site's own telemetry
 // (requests, status codes, latency, cache, routes, errors, upstream calls, releases, logs), and traffic and Core Web
 // Vitals when the site has Deco Analytics. Read only.
+import { Empty as EmptyBox, type EmptyKind } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -81,8 +82,8 @@ function Card({ title, children, className, action }: { title: string; children:
   );
 }
 
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
+function Empty({ children, kind = "results" }: { children: string; kind?: EmptyKind }) {
+  return <EmptyBox kind={kind} size="inline" title={children} />;
 }
 
 function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data: T): ReactNode; rows?: number }) {
@@ -94,9 +95,9 @@ function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data:
         ))}
       </div>
     );
-  if (state.kind === "off") return <Empty>{state.why}</Empty>;
-  if (state.kind === "error") return <Empty>{state.message}</Empty>;
-  if (state.reason) return <Empty>{REASONS[state.reason] ?? state.reason}</Empty>;
+  if (state.kind === "off") return <Empty kind="setup">{state.why}</Empty>;
+  if (state.kind === "error") return <Empty kind="error">{state.message}</Empty>;
+  if (state.reason) return <Empty kind={state.reason === "no_requests" ? "results" : "setup"}>{REASONS[state.reason] ?? state.reason}</Empty>;
   return <>{children(state.data)}</>;
 }
 
@@ -309,7 +310,7 @@ function Health({ range, nonce }: { range: Range; nonce: number }) {
   const errors = useMonitor<Array<{ message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number }>>("site/data", { view: "errors", range }, nonce);
   const upstreams = useMonitor<Array<{ provider: string; operation: string; calls: number; p95Ms: number; errorRate: number; cachedRate: number }>>("site/data", { view: "upstreams", range }, nonce);
   const rels = releases.kind === "ok" && Array.isArray(releases.data) ? releases.data : [];
-  if (summary.kind === "off") return <Empty>{summary.why}</Empty>;
+  if (summary.kind === "off") return <Empty kind="setup">{summary.why}</Empty>;
   return (
     <>
       <Kpis state={summary} />
@@ -483,7 +484,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
           <span>{state.page ? `${fmt.n(state.page.total)} events` : ""}</span>
         </div>
         {state.error ? (
-          <Empty>{state.error}</Empty>
+          <Empty kind="error">{state.error}</Empty>
         ) : !state.page && state.loading ? (
           <div className="flex flex-col gap-2 p-4">
             {Array.from({ length: 6 }, (_, i) => (
@@ -580,7 +581,7 @@ function Traffic({ range, nonce }: { range: Range; nonce: number }) {
         {status.kind === "loading" ? (
           <Skeleton className="h-16" />
         ) : !registered ? (
-          <Empty>This site doesn't send Deco Analytics yet. Install it from Studio to see Web Vitals.</Empty>
+          <Empty kind="setup">This site doesn't send Deco Analytics yet. Install it from Studio to see Web Vitals.</Empty>
         ) : (
           <Body state={vitals}>
             {(d) => {
