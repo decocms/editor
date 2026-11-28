@@ -1,6 +1,9 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
 import { Empty } from "./empty";
+import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
+import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
+import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
 import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
@@ -38,7 +41,7 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@decocms/ui/components/select.tsx";
 import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
@@ -65,6 +68,21 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   useEffect(() => setCrumbs([]), [selected, screen]);
   const formCrumbs = useMemo(() => ({ crumbs, setCrumbs }), [crumbs]);
+  // The open page's sections for the preview's wireframe (Studio's channel): each one's label (a global section's name),
+  // kind (its outline color) and the manifest keys it may render, aligned with the page's DOM.
+  const pageBody = selected ? ed.blocks[selected]?.body : undefined;
+  const wire = useMemo<WireSections | null>(() => {
+    if (!isObj(pageBody) || !Array.isArray(pageBody.sections) || !ed.index) return null;
+    const decofile: Obj = {};
+    for (const n of Object.keys(ed.index.entries)) decofile[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index.entries[n]?.meta?.type };
+    const raw = pageBody.sections as RawSection[];
+    const parsed = parseSections(raw, decofile, true);
+    return {
+      labels: parsed.map((p) => (p.isSavedBlock ? p.label : "")),
+      kinds: parsed.map((p): WireframeSectionKind => (p.isSavedBlock ? "global" : p.isMultivariate ? "variant" : "normal")),
+      keys: raw.map((r) => resolveSectionCandidates(r as Obj, decofile, true)),
+    };
+  }, [pageBody, ed.index, ed.blocks]);
   const open = (n: string) => {
     setSelected(n);
     setScreen({ kind: "list" });
@@ -285,7 +303,19 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {dock && pane}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {topbar}
-          <DraftPreview path={previewPath} nonce={nonce} viewport={viewport} />
+          <DraftPreview
+            path={previewPath}
+            nonce={nonce}
+            viewport={viewport}
+            sections={wire}
+            editing={dock}
+            focus={screen.kind === "section" ? screen.index : null}
+            onPick={(index) => {
+              setDock(true);
+              setJson(false);
+              setScreen({ kind: "section", index });
+            }}
+          />
         </div>
       </div>
     );
@@ -659,9 +689,76 @@ const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?
 
 /** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. The top bar
  * holds its controls (size, reload, open). */
-export function DraftPreview({ path, nonce = 0, viewport = "full" }: { path: string; nonce?: number; viewport?: Viewport }) {
+export type WireSections = { labels: string[]; kinds: WireframeSectionKind[]; keys: (string[] | null)[] };
+
+/** The draft preview. A v8 page that trusts our origin loads Studio's modules from us through its Studio channel: the
+ * wireframe (outlines on hover; a click picks the section; the page scrolls to the section picked in the panel) and
+ * the HTML swap (a save shows in place, without reloading the frame). A page without the channel just loads. */
+export function DraftPreview({
+  path,
+  nonce = 0,
+  viewport = "full",
+  sections = null,
+  editing = false,
+  focus = null,
+  onPick,
+}: {
+  path: string;
+  nonce?: number;
+  viewport?: Viewport;
+  sections?: WireSections | null;
+  editing?: boolean;
+  focus?: number | null;
+  onPick?(index: number): void;
+}) {
   const ed = useEditor();
   const src = ed.previewOf(path);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
+  const [frameSrc, setFrameSrc] = useState(src);
+  const [reloads, setReloads] = useState(0);
+  const live = useRef({ src, sections, editing, onPick });
+  live.current = { src, sections, editing, onPick };
+  const hostRef = useRef<StudioChannelHost | null>(null);
+  const sync = () => {
+    const host = hostRef.current;
+    if (!host?.has("wireframe")) return;
+    const { sections: wire, editing: on } = live.current;
+    if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
+    host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
+  };
+  useEffect(() => {
+    const host = new StudioChannelHost({
+      studioOrigin: location.origin,
+      build: process.env.EDITOR_BUILD ?? "",
+      frame: () => frameRef.current?.contentWindow ?? null,
+      onWireframeReady: sync,
+      onWireframe: (m) => m.type === "wireframe:select" && live.current.onPick?.(m.sectionIndex),
+      onSwapFailed: () => {
+        setFrameSrc(live.current.src);
+        setReloads((n) => n + 1);
+      },
+    });
+    hostRef.current = host;
+    const listen = (e: MessageEvent) => void host.handle(e);
+    window.addEventListener("message", listen);
+    return () => {
+      window.removeEventListener("message", listen);
+      host.dispose();
+      hostRef.current = null;
+    };
+  }, []);
+  useEffect(sync, [sections, editing]);
+  useEffect(() => {
+    if (focus !== null) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
+  }, [focus]);
+  // A new draft pointer for the same page (a save): HTML swap shows it in place when the page has it; anything else loads.
+  useEffect(() => {
+    if (!src || src === frameSrc) return;
+    const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
+    if (samePage && hostRef.current?.refresh(src)) return;
+    setFrameSrc(src);
+  }, [src]);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -681,7 +778,14 @@ export function DraftPreview({ path, nonce = 0, viewport = "full" }: { path: str
   const scale = size && room.w && room.h ? Math.min(1, room.w / (size.w + bezel * 2), (room.h - label) / (size.h + bezel * 2)) : 1;
   const frame = (
     src ? (
-      <iframe key={`${src}#${nonce}`} src={src} title="Draft preview" className={cn("size-full bg-white", size ? "" : "rounded-lg border border-border")} />
+      <iframe
+        ref={frameRef}
+        key={`${frameSrc ?? src}#${nonce}#${reloads}`}
+        src={frameSrc ?? src}
+        title="Draft preview"
+        onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
+        className={cn("size-full bg-white", size ? "" : "rounded-lg border border-border")}
+      />
     ) : (
       <Skeleton className="size-full rounded-lg" />
     )
