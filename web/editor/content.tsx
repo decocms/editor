@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronDown, ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -40,7 +40,8 @@ import { toast } from "sonner";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@decocms/ui/components/select.tsx";
 import { blockLabel, pagesOf } from "./cms";
-import { BlockForm } from "./schema-form";
+import { BlockForm, FormCrumbs } from "./schema-form";
+import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
 
 type Obj = Record<string, unknown>;
@@ -59,6 +60,10 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [dock, setDock] = useState(true);
+  // The open form's drill-down (array items, objects), shown in the pane header as the one breadcrumb.
+  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  useEffect(() => setCrumbs([]), [selected, screen]);
+  const formCrumbs = useMemo(() => ({ crumbs, setCrumbs }), [crumbs]);
   const open = (n: string) => {
     setSelected(n);
     setScreen({ kind: "list" });
@@ -169,13 +174,21 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
   // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
+  // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name; the name opens
+  // the whole path (page › section › items) to jump to any level.
+  const path: { label: string; global?: boolean; go(): void }[] = [];
+  if (title) path.push({ label: title, go: () => setScreen({ kind: "list" }) });
+  if (trail.label) path.push({ label: trail.label, global: trail.global, go: () => setCrumbs([]) });
+  crumbs.forEach((c, i) => path.push({ label: crumbLabel(c), go: () => setCrumbs(crumbs.slice(0, i + 1)) }));
+  const current = path.at(-1);
+  const back = crumbs.length ? () => setCrumbs(crumbs.slice(0, -1)) : screen.kind !== "list" ? () => setScreen({ kind: "list" }) : null;
   const paneHeader = (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
       <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
-        {screen.kind !== "list" && (
+        {back && (
           <button
             type="button"
-            onClick={() => setScreen({ kind: "list" })}
+            onClick={back}
             title="Back"
             aria-label="Back"
             className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
@@ -183,17 +196,31 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             <ChevronLeft className="size-4" />
           </button>
         )}
-        {title && (
-          <button type="button" className={cn("truncate", trail.label ? "text-muted-foreground hover:text-foreground" : "font-semibold")} onClick={() => setScreen({ kind: "list" })}>
-            {title}
-          </button>
-        )}
-        {trail.label && (
-          <>
-            <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
-            {trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-            <span className="truncate font-semibold">{trail.label}</span>
-          </>
+        {current && trail.global && trail.label && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+        {current && path.length > 1 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1 rounded-[var(--studio-control-radius,var(--radius-md))] px-1 py-0.5 font-semibold hover:bg-accent"
+                title="Where you are"
+              >
+                <span className="truncate">{current.label}</span>
+                <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64">
+              {path.map((p, i) => (
+                <DropdownMenuItem key={i} onSelect={p.go} disabled={i === path.length - 1} style={{ paddingLeft: 8 + i * 12 }} className="gap-1.5">
+                  {i > 0 && <ChevronRight size={12} className="shrink-0 text-muted-foreground" />}
+                  {p.global && <Globe01 className="size-3.5 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+                  <span className={cn("truncate", i === path.length - 1 && "font-semibold")}>{p.label}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          current && <span className="truncate px-1 font-semibold">{current.label}</span>
         )}
       </nav>
       {selected && <PaneToggle json={json} onChange={setJson} />}
@@ -257,6 +284,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const pane = (
     <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
       {paneHeader}
+      <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
         {!selected ? (
           <p className="p-6 text-sm text-muted-foreground">Pick a page or a block.</p>
@@ -274,6 +302,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
         )}
       </div>
+      </FormCrumbs.Provider>
     </section>
   );
   if (withPreview)
