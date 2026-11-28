@@ -10,7 +10,7 @@ import { Toaster } from "@decocms/ui/components/sonner.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { useEditor } from "./store";
 
@@ -20,6 +20,10 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
 /** A whole block (a section, or a page's own fields) against the schema of its `__resolveType`. */
+/** The form's drill-down trail, owned by the panel header when it provides this (the Editor's one breadcrumb). Without
+ * it, the form keeps its own trail and shows it inline. */
+export const FormCrumbs = createContext<{ crumbs: Crumb[]; setCrumbs(next: Crumb[]): void } | null>(null);
+
 export function BlockForm({
   value,
   onChange,
@@ -65,7 +69,10 @@ export function BlockForm({
   }, [savedBlocks, ed.blocks, ed.index]);
 
   const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
-  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const shared = useContext(FormCrumbs);
+  const [ownCrumbs, setOwnCrumbs] = useState<Crumb[]>([]);
+  const crumbs = shared?.crumbs ?? ownCrumbs;
+  const setCrumbs = shared?.setCrumbs ?? setOwnCrumbs;
   const change = useCallback((v: unknown) => isObj(v) && onChange(v), [onChange]);
   const saveReferenced = useCallback((key: string, data: Obj) => ed.edit(key, data), [ed.edit]);
 
@@ -75,7 +82,7 @@ export function BlockForm({
       <FormHostProvider value={host}>
         <OneToaster />
         <div className="flex min-w-0 flex-col gap-3">
-          <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label="Form breadcrumb" backTitle="Back to the top" />
+          {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label="Form breadcrumb" backTitle="Back to the top" />}
           <SchemaForm
             schema={schema}
             value={value}
