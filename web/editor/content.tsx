@@ -16,7 +16,7 @@ import {
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronDown, ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -174,12 +174,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
   // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
-  // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name; the name opens
-  // the whole path (page › section › items) to jump to any level.
-  const path: { label: string; global?: boolean; go(): void }[] = [];
-  if (title) path.push({ label: title, go: () => setScreen({ kind: "list" }) });
-  if (trail.label) path.push({ label: trail.label, global: trail.global, go: () => setCrumbs([]) });
-  crumbs.forEach((c, i) => path.push({ label: crumbLabel(c), go: () => setCrumbs(crumbs.slice(0, i + 1)) }));
+  // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
+  // path in its tooltip).
+  const path = [title, trail.label, ...crumbs.map(crumbLabel)].filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
   const back = crumbs.length ? () => setCrumbs(crumbs.slice(0, -1)) : screen.kind !== "list" ? () => setScreen({ kind: "list" }) : null;
   const paneHeader = (
@@ -197,31 +194,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </button>
         )}
         {current && trail.global && trail.label && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-        {current && path.length > 1 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="flex min-w-0 items-center gap-1 rounded-[var(--studio-control-radius,var(--radius-md))] px-1 py-0.5 font-semibold hover:bg-accent"
-                title="Where you are"
-              >
-                <span className="truncate">{current.label}</span>
-                <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
-              {path.map((p, i) => (
-                <DropdownMenuItem key={i} onSelect={p.go} disabled={i === path.length - 1} style={{ paddingLeft: 8 + i * 12 }} className="gap-1.5">
-                  {i > 0 && <ChevronRight size={12} className="shrink-0 text-muted-foreground" />}
-                  {p.global && <Globe01 className="size-3.5 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-                  <span className={cn("truncate", i === path.length - 1 && "font-semibold")}>{p.label}</span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          current && <span className="truncate px-1 font-semibold">{current.label}</span>
-        )}
+        {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {selected && <PaneToggle json={json} onChange={setJson} />}
     </header>
