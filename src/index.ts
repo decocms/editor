@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { api } from "./api";
+import { appPage } from "./app-page";
 import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
@@ -9,6 +10,8 @@ const app = new Hono<{ Bindings: Env }>();
 app.route("/auth", auth);
 app.route("/api", api);
 app.route("/", connect);
+// The MCP app page on this origin, for hosts that render it with iframe src (see src/app-page.ts).
+app.get("/app", (c) => appPage(c.req.raw, c.env));
 app.get("/.well-known/health", (c) => c.json({ ok: true }));
 
 // Everything else is the SPA (assets with single-page-application fallback).

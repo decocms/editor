@@ -17,11 +17,19 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
+/** Path of the app page served from this Worker's own origin (src/app-page.ts). */
+export const APP_PATH = "/app";
+/**
+ * `_meta` key advertising that URL. The ext-apps spec has no field for "load the view from this URL" (`ui.domain` only
+ * names a host-chosen sandbox origin), so the key is namespaced. Hosts that know it (deco Studio, behind a flag and an
+ * origin allowlist) may render the iframe with `src` = this URL instead of `srcdoc`; every other host keeps using `text`.
+ */
+export const APP_URL_META = "deco/appUrl";
 const EDITOR_URI = "ui://sites/editor";
 
 // Where a v8 site's preview may live. The preview iframe is nested inside the sandboxed app iframe, so its origin must
 // be listed in the app's CSP frame-src (Studio's csp-injector accepts exact hosts and *.wildcards).
-const FRAME_DOMAINS = ["https://*.decocms.com", "https://*.deco-cx.workers.dev", "https://*.workers.dev", "https://*.deco.site", "https://*.deco.page"];
+export const FRAME_DOMAINS = ["https://*.decocms.com", "https://*.deco-cx.workers.dev", "https://*.workers.dev", "https://*.deco.site", "https://*.deco.page"];
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/i;
 
@@ -265,7 +273,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
       case "resources/read":
         if (p.uri !== EDITOR_URI) throw new Error(`Unknown resource: ${p.uri}`);
         result = {
-          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS } } } }],
+          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS } }, [APP_URL_META]: `${new URL(request.url).origin}${APP_PATH}` } }],
         };
         break;
       case "prompts/list":

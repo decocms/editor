@@ -1,0 +1,50 @@
+// GET /app: the same MCP app page as the ui://sites/editor resource, served from this Worker's real origin so deco
+// Studio can render it with iframe `src` instead of an opaque-origin `srcdoc` (the resource advertises the URL in
+// `_meta["deco/appUrl"]`). A real origin lets the nested site preview pass the sites' `frame-ancestors`, which list
+// editor.decocms.com. The page still talks to Studio only over postMessage (ext-apps App SDK): no cookies, no tokens.
+import bundledHtml from "../dist-mcp/index.html";
+import type { Env } from "./env";
+import { FRAME_DOMAINS, withEditorOrigin } from "./mcp";
+import { studioOrigin } from "./studio";
+
+export const STUDIO_ORIGINS = ["https://studio.decocms.com", "https://studio-stg.decocms.com"];
+/** Read by web/host-transport.ts (same name there). */
+export const STUDIO_ORIGINS_META = "deco-studio-origins";
+
+/** The Studio origins allowed to embed the page (frame-ancestors) and to talk to it (web/host-transport.ts). */
+export function studioOrigins(env: Pick<Env, "STUDIO_ORIGIN">): string[] {
+  return [...new Set([...STUDIO_ORIGINS, studioOrigin(env)])];
+}
+
+/** The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors. */
+export function appPageCsp(ancestors: string[]): string {
+  return [
+    "default-src 'none'",
+    "script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+    "style-src 'unsafe-inline'",
+    "img-src * data: blob:",
+    "media-src * data: blob:",
+    "font-src data:",
+    "connect-src 'none'",
+    `frame-src ${FRAME_DOMAINS.join(" ")}`,
+    "worker-src blob:",
+    "form-action 'none'",
+    "base-uri 'none'",
+    `frame-ancestors ${ancestors.join(" ")}`,
+  ].join("; ");
+}
+
+export function appPage(request: Request, env: Pick<Env, "STUDIO_ORIGIN">): Response {
+  const ancestors = studioOrigins(env);
+  const meta = `<meta name="${STUDIO_ORIGINS_META}" content="${ancestors.join(" ").replace(/[^a-z0-9:/.\-\[\] ]/gi, "")}">`;
+  const html = withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
+  return new Response(html, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": appPageCsp(ancestors),
+      "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "strict-origin-when-cross-origin",
+    },
+  });
+}
