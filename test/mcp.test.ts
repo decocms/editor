@@ -130,6 +130,35 @@ const selfMcpAnswer = () => {
     expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs2/drafts", auth: `Bearer ${studioToken}` });
   });
 
+  test("inside Studio, open_site_editor with no arguments returns the org's v8 sites to pick from", async () => {
+    globalThis.fetch = fakeStudio([]);
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken })).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent.org).toBe("acme");
+    expect(out.result.structuredContent.site).toBeNull();
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+  });
+
+  test("inside Studio, open_site_editor with no site opens the org's only v8 site", async () => {
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).startsWith("https://delivery.decocms.com/")) return Response.json({ previewHosts: ["www.decocms.com"] });
+      if (String(url).endsWith("/mcp/self")) {
+        const items = [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }, { id: "vir_3", title: "Old", metadata: { siteSlug: "old" } }];
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
+      }
+      return Response.json({ drafts: [] });
+    }) as typeof fetch;
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken })).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent).toMatchObject({ org: "acme", site: "docs" });
+    expect(out.result.structuredContent.access.canRead).toBe(true);
+  });
+
+  test("outside Studio, open_site_editor with no arguments still asks for the org", async () => {
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
+    expect(out.error.message).toContain("org is required");
+  });
+
   test("a 403 from Studio becomes a tool error, not a crash", async () => {
     globalThis.fetch = (async () => new Response("no", { status: 403 })) as unknown as typeof fetch;
     const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "other", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;

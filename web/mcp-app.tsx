@@ -9,6 +9,9 @@ import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Sectio
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 
 type Opened = { org: string; site: string; access: SiteAccess };
+/** open_site_editor without a site (Studio's project app view): the org's v8 sites to pick from. */
+type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
+type State = Opened | Picking | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const r = await app.callServerTool({ name, arguments: args });
@@ -36,13 +39,13 @@ const host: Host = {
   cms: (org, site) => (method, path, body) => call<{ status: number; body: unknown }>("cms_call", { org, site, method, path, ...(body !== undefined ? { body } : {}) }),
 };
 
-let setOpened: (o: Opened | { error: string }) => void = () => {};
-let pending: Opened | { error: string } | null = null;
+let setOpened: (o: State) => void = () => {};
+let pending: State | null = null;
 
 app.ontoolresult = (result) => {
   const value = result.isError
     ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? "Could not open the site." }
-    : (result.structuredContent as Opened);
+    : (result.structuredContent as Opened | Picking);
   pending = value;
   setOpened(value);
 };
@@ -52,13 +55,14 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 function Root() {
-  const [opened, set] = useState<Opened | { error: string } | null>(pending);
+  const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>("editor");
   useEffect(() => {
     setOpened = set;
   }, []);
   if (!opened) return <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>;
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
+  if (opened.site === null) return <SitePicker picking={opened} onOpen={set} />;
   return (
     <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
       <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
@@ -82,6 +86,42 @@ function Root() {
           <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
         </SiteEditor>
       </div>
+    </div>
+  );
+}
+
+function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const open = async (site: string) => {
+    setBusy(site);
+    setError(null);
+    try {
+      onOpen(await call<Opened>("open_site_editor", { org: picking.org, site }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(null);
+    }
+  };
+  if (!picking.sites.length) return <p className="p-6 text-sm text-muted-foreground">This organization has no v8 site yet.</p>;
+  return (
+    <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
+      <h1 className="text-sm font-medium">Pick a site to edit</h1>
+      <ul className="flex flex-col gap-1">
+        {picking.sites.map((p) => (
+          <li key={p.id}>
+            <button
+              onClick={() => open(p.site)}
+              disabled={busy !== null}
+              className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-60"
+            >
+              <span>{p.title}</span>
+              <span className="text-muted-foreground">{busy === p.site ? "Opening…" : p.site}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }

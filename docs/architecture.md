@@ -26,6 +26,7 @@ Limits (Gimenes, 2026-11-27: no Studio change):
 
 - Organizations: `GET /api/_me/organizations` with the person's token.
 - Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a v8 site when `metadata.siteSlug` is set and `metadata.blocksV8` is `true`. Studio applies the person's project scope.
+- `open_site_editor` without `site` (Studio's project app view calls it with no arguments): the org comes from `x-studio-token` (`metadata.organizationSlug`). The token names the org, user and connection, not the Studio project, so the Worker opens the org's only v8 site, or returns `{ org, site: null, sites }` and the app shows a site picker.
 
 ## Site settings and releases
 
