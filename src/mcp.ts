@@ -216,6 +216,15 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   return { org, site, access };
 }
 
+/**
+ * The app page names this Worker's origin: Studio renders it in a sandboxed srcdoc iframe (opaque origin), and the
+ * preview frame imports the Studio modules from here (web/studio-modules-origin.ts).
+ */
+export function withEditorOrigin(html: string, origin: string): string {
+  const meta = `<meta name="deco-editor-origin" content="${origin.replace(/[^a-z0-9:/.\-\[\]]/gi, "")}">`;
+  return /<head(\s[^>]*)?>/i.test(html) ? html.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`) : `${meta}${html}`;
+}
+
 /** `grant`: the Studio token of the person who connected this client (from the OAuth grant), or null. */
 export async function handleMcp(request: Request, env: Env, grant: { bearer: string } | null): Promise<Response> {
   if (request.method !== "POST") return new Response("MCP endpoint: POST JSON-RPC", { status: 405 });
@@ -256,7 +265,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
       case "resources/read":
         if (p.uri !== EDITOR_URI) throw new Error(`Unknown resource: ${p.uri}`);
         result = {
-          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: bundledHtml, _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS } } } }],
+          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS } } } }],
         };
         break;
       case "prompts/list":

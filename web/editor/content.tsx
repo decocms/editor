@@ -3,6 +3,7 @@
 import { Empty } from "./empty";
 import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
 import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
+import { studioModulesOrigin } from "../studio-modules-origin";
 import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
@@ -728,8 +729,12 @@ export function DraftPreview({
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
   };
   useEffect(() => {
+    // Inside Studio's sandboxed app iframe location.origin is "null": new URL() on it threw here and React unmounted
+    // the whole app (a blank page). Without a usable origin the preview runs without the wireframe and HTML swap.
+    const studioOrigin = studioModulesOrigin();
+    if (!studioOrigin) return;
     const host = new StudioChannelHost({
-      studioOrigin: location.origin,
+      studioOrigin,
       build: process.env.EDITOR_BUILD ?? "",
       frame: () => frameRef.current?.contentWindow ?? null,
       onWireframeReady: sync,

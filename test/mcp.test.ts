@@ -35,6 +35,11 @@ describe("mcp", () => {
     expect(c._meta.ui.csp.frameDomains).toContain("https://*.decocms.com");
   });
 
+  test("the app page names the Worker origin (Studio's sandboxed iframe has an opaque origin)", async () => {
+    const out = (await (await rpc("resources/read", { uri: "ui://sites/editor" })).json()) as any;
+    expect(out.result.contents[0].text).toBe('<html><head><meta name="deco-editor-origin" content="https://sites.test"></head><body>app</body></html>');
+  });
+
   test("with no grant and no x-studio-token, a tool call asks to reconnect", async () => {
     const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: { site: "docs", org: "acme" } }, {}, null)).json()) as any;
     expect(out.result.isError).toBe(true);
