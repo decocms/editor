@@ -4,6 +4,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextp
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
+import { hostTransport } from "./host-transport";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
@@ -145,7 +146,7 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
 }
 
 createRoot(document.getElementById("root")!).render(<Root />);
-app.connect().then(() => {
+app.connect(hostTransport()).then(() => {
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
