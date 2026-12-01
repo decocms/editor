@@ -25,6 +25,14 @@ export default {
       return Response.redirect(url.toString(), 301);
     }
     if (url.pathname.startsWith("//")) return new Response("not found", { status: 404 });
+    // RFC 9728 path-suffixed form some clients (deco Studio) probe first: same document as
+    // /.well-known/oauth-protected-resource/mcp. Any other /mcp/* path is a JSON 404, never the SPA's HTML.
+    if (url.pathname === "/mcp/.well-known/oauth-protected-resource") {
+      url.pathname = "/.well-known/oauth-protected-resource/mcp";
+      request = new Request(url.toString(), request);
+    } else if (url.pathname.startsWith("/mcp/")) {
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }
     return providerFor(url.origin, appHandler).fetch(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
