@@ -4,11 +4,13 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextp
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
+import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 
-type Opened = { org: string; site: string; access: SiteAccess };
+/** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
+type Opened = { org: string; site: string; access: SiteAccess; view?: string };
 /** open_site_editor without a site (Studio's project app view): the org's v8 sites to pick from. */
 type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
 type State = Opened | Picking | { error: string };
@@ -41,6 +43,12 @@ const host: Host = {
 
 let setOpened: (o: State) => void = () => {};
 let pending: State | null = null;
+const SECTION_IDS = SECTIONS.map((s) => s.id as Section);
+let pendingView: Section | null = null;
+let setView: (s: Section) => void = () => {};
+let setStudio: (v: boolean) => void = () => {};
+/** Studio already lists the sections in its sidebar, so the tab bar is hidden there. */
+const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() as { project?: unknown } | undefined);
 
 app.ontoolresult = (result) => {
   const value = result.isError
@@ -48,6 +56,11 @@ app.ontoolresult = (result) => {
     : (result.structuredContent as Opened | Picking);
   pending = value;
   setOpened(value);
+  const view = initialView(SECTION_IDS, (value as Partial<Opened>).view, (app.getHostContext() as { view?: unknown } | undefined)?.view);
+  if (view) {
+    pendingView = view;
+    setView(view);
+  }
 };
 app.onhostcontextchanged = (ctx) => {
   if (ctx.theme) applyDocumentTheme(ctx.theme);
@@ -56,15 +69,19 @@ app.onhostcontextchanged = (ctx) => {
 
 function Root() {
   const [opened, set] = useState<State | null>(pending);
-  const [section, setSection] = useState<Section>("editor");
+  const [section, setSection] = useState<Section>(pendingView ?? "editor");
+  const [studio, setStudioState] = useState(inStudio);
   useEffect(() => {
     setOpened = set;
+    setView = setSection;
+    setStudio = setStudioState;
   }, []);
   if (!opened) return <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>;
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
   if (opened.site === null) return <SitePicker picking={opened} onOpen={set} />;
   return (
     <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
+      {!studio && (
       <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
         {SECTIONS.map((s) => (
           <button
@@ -81,6 +98,7 @@ function Root() {
           </button>
         ))}
       </nav>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
         <SiteEditor access={opened.access} host={host}>
           <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
@@ -131,4 +149,5 @@ app.connect().then(() => {
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  setStudio(inStudio());
 });
