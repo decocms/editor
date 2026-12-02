@@ -190,12 +190,12 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: change `ExperimentRow` and `CampaignRow` in `web/editor/rules.tsx`.
 - Status: open
 
-### 2026-12-02 · feat/settings-site-tokens · Settings: site tokens here, other project settings stay in Studio
+### 2026-12-02 · feat/settings-site-tokens · Settings: list site tokens, other project settings stay in Studio
 
 - Agent: claude-opus-5-5
-- Context: With `editor_v8`, Studio's sidebar row "Settings" opens this app's Settings. Studio's project settings also have General, Views, Repository, the Blocks v8 switch, content editing and site tokens. Black Friday is over.
-- Decision: Add site tokens (list, issue; Studio checks `CMS_SITE_TOKEN_ISSUE`). Add a card that opens Studio's project settings page in a new tab for the rest. Do not copy the Blocks v8 switch, content editing, Views or Repository.
-- Other options: copy every project setting (more Studio tools to proxy, and the Blocks v8 switch is an owner action); keep site tokens out (then a v8 site has no way to get a token from the Editor).
-- Risk: medium. A token has no expiry and no revoke in Studio. Any client with the person's grant can issue one through `cms_call`, as the person can already do with Studio's own API.
-- Undo: remove the two `site-tokens` lines from `CMS_ROUTES` and `SiteTokens` from Settings.
-- Status: open
+- Context: With `editor_v8`, Studio's sidebar row "Settings" opens this app's Settings. Studio's project settings also have General, Views, Repository, the Blocks v8 switch, content editing and site tokens.
+- Decision: List the site tokens (key ids only, `GET site-tokens`). Do not issue tokens here (Gimenes, 2026-12-02): a token has no expiry and no revoke. Add a card that opens Studio's project settings page in a new tab for the rest, issuing a token included.
+- Other options: issue tokens here too (refused by Gimenes); copy every project setting.
+- Risk: low
+- Undo: remove the `site-tokens` line from `CMS_ROUTES` and `SiteTokens` from Settings.
+- Status: closed (human decision)

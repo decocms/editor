@@ -73,7 +73,7 @@ const TOOLS = [
   {
     name: "cms_call",
     description:
-      "Low-level call to the site's hosted CMS, used by the editor app: drafts (GET/POST drafts, GET/DELETE drafts/<name>), the content JSON-RPC (POST drafts/<name>/rpc), publish (POST drafts/<name>/publish), releases and rollback, site tokens (GET/POST site-tokens; Studio checks the permission to issue).",
+      "Low-level call to the site's hosted CMS, used by the editor app: drafts (GET/POST drafts, GET/DELETE drafts/<name>), the content JSON-RPC (POST drafts/<name>/rpc), publish (POST drafts/<name>/publish), releases and rollback, the list of site tokens (GET site-tokens; key ids only).",
     inputSchema: {
       ...siteArgs,
       properties: {

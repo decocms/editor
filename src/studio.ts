@@ -231,8 +231,8 @@ export async function updateSiteSettings(env: Env, org: string, site: string, au
 
 /**
  * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes are left out on
- * purpose: they are the site's build, not editing. Site tokens (list, issue) are for Settings, like Studio › Settings ›
- * Site; Studio checks `CMS_SITE_TOKEN_ISSUE` for the issue, so a person who can't issue one in Studio can't here.
+ * purpose: they are the site's build, not editing. Site tokens are listed (key ids only) for Settings; issuing one is
+ * refused here and stays in Studio › Settings › Site.
  */
 const CMS_ROUTES: Array<[string, RegExp]> = [
   ["GET", /^drafts$/],
@@ -244,7 +244,6 @@ const CMS_ROUTES: Array<[string, RegExp]> = [
   ["GET", /^releases$/],
   ["POST", /^releases\/[^/]+\/rollback$/],
   ["GET", /^site-tokens$/],
-  ["POST", /^site-tokens$/],
 ];
 
 export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some(([m, re]) => m === method && re.test(path));

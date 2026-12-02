@@ -236,7 +236,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
                   <span className="text-sm font-medium">Project settings in deco Studio</span>
-                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch and content editing stay in deco Studio.</p>
+                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch, content editing and issuing site tokens stay in deco Studio.</p>
                 </div>
                 <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
                   Open
