@@ -40,6 +40,10 @@ export interface EditorState {
   blocks: Record<string, Loaded>;
   changes: Record<string, Change> | null;
   save: SaveState;
+  /** The preview's edit cycle (its pending bar) is running: save, swap or reload, until the bar's grace ends. */
+  previewCycle: boolean;
+  /** The draft preview reports its edit cycle here, so the bar and the toolbar end together. */
+  setPreviewCycle(on: boolean): void;
   error: string | null;
   selectDraft(name: string): void;
   /** Create the first draft of the site when it has none. */
@@ -60,6 +64,12 @@ export interface EditorState {
   releasesChanged(): void;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
+}
+
+/** Whether an edit is still under way for the toolbar ("Saving…", Publish disabled): the save itself, or the preview's
+ * edit cycle that follows it until its bar ends. A failed save ends it. */
+export function editCycleRunning(save: SaveState, previewCycle: boolean): boolean {
+  return save.kind === "saving" || (previewCycle && save.kind !== "error");
 }
 
 const Ctx = createContext<EditorState | null>(null);
@@ -304,6 +314,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     return p;
   }, []);
 
+  const [previewCycle, setPreviewCycle] = useState(false);
   const value = useMemo<EditorState>(
     () => ({
       client,
@@ -316,6 +327,8 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
       blocks,
       changes,
       save,
+      previewCycle,
+      setPreviewCycle,
       error,
       selectDraft(name) {
         void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
@@ -392,7 +405,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
+    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
