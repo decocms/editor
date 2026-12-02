@@ -7,6 +7,7 @@
     "build": "bun scripts/build.ts",
     "dev": "bun run build && wrangler dev --local --ip 127.0.0.1",
     "local": "bun run build && EDITOR_BACKEND=local bun src/local.ts",
+    "build:local": "bun run build && bun scripts/build-local.ts",
     "deploy": "bun run build && wrangler deploy",
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"

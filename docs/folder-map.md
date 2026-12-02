@@ -13,6 +13,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `src/local.ts` | The local backend (`bun run local`): a Bun server for one checkout of a legacy site. Not part of the Worker. |
+| `src/local-cli.ts` | The command of the local backend's executable: arguments, checks of the site folder, a free port, the browser. |
 | `src/local-cms.ts` | The content store of the local backend: blocks as files in `.deco/blocks`, versions and changes from git. |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
@@ -25,5 +26,6 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/app.css` | The Tailwind entry: imports `web/ui/styles/global.css`. |
 | `web/theme.ts` | Follows the system dark mode. |
 | `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
+| `scripts/build-local.ts` | Builds the executables of the local backend into `out/local/` (`bun run build:local`). |
 | `test/` | Unit tests. |
 | `docs/` | The documents that `AGENTS.md` lists. |
