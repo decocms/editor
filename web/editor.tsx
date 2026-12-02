@@ -6,7 +6,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity } from "@untitledui/icons";
+import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
@@ -18,6 +18,7 @@ import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
+import { HostingView, type HostingTransport } from "./editor/hosting";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -34,6 +35,8 @@ export interface Host {
   assets(org: string, site: string): AssetsApi;
   /** The site's monitoring reads. */
   monitor(org: string, site: string): MonitorTransport;
+  /** The site's hosting (Studio's Hosting routes). */
+  hosting(org: string, site: string): HostingTransport;
 }
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
@@ -52,7 +55,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
-// The sections of a site: CMS (editor, content, releases, experiments, calendar, blog, assets), Monitoring, Settings.
+// The sections of a site: CMS (editor, content, releases, experiments, calendar, blog, assets), Monitoring, Hosting, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
   { id: "editor", label: "Editor", icon: LayoutAlt01, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
@@ -62,9 +65,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "blog", label: "Blog", icon: Edit05, ready: true },
   { id: "assets", label: "Assets", icon: Image01, ready: true },
   { id: "monitoring", label: "Monitoring", icon: Activity, ready: true },
+  { id: "hosting", label: "Hosting", icon: Server01, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
-export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "settings";
+export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
@@ -108,6 +112,7 @@ export function SectionView({
     return (
       <AssetsView />
     );
+  if (section === "hosting") return <SiteHosting access={access} host={host} />;
   if (section === "releases") return <SiteReleases access={access} host={host} />;
   if (section === "settings")
     return (
@@ -125,6 +130,11 @@ export function SectionView({
   );
 }
 
+
+function SiteHosting({ access, host }: { access: SiteAccess; host: Host }) {
+  const call = useMemo(() => host.hosting(access.org.slug, access.site), [host, access.org.slug, access.site]);
+  return <HostingView call={call} />;
+}
 
 function SiteReleases({ access, host }: { access: SiteAccess; host: Host }) {
   const load = useCallback((cursor: string | null) => host.releases(access.org.slug, access.site, cursor), [host, access.org.slug, access.site]);
