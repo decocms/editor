@@ -85,11 +85,11 @@ export function DraftBar() {
           <button
             type="button"
             disabled={!ed.draft}
-            title={state.title ?? (ed.draft ? `Draft ${ed.draft.name}` : undefined)}
+            title={state.title ?? (ed.local ? "The working tree of the checkout" : ed.draft ? `Draft ${ed.draft.name}` : undefined)}
             className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-xs transition-colors hover:bg-accent disabled:opacity-60"
           >
             <span className={cn("size-2 shrink-0 rounded-full", ed.draft ? draftDot(ed.draft.name) : "bg-muted-foreground")} />
-            <span className="hidden min-w-0 font-medium lg:flex">{ed.draft ? <DraftName name={ed.draft.name} you={isMine(ed.draft)} /> : "Loading…"}</span>
+            <span className="hidden min-w-0 font-medium lg:flex">{ed.local ? "Working tree" : ed.draft ? <DraftName name={ed.draft.name} you={isMine(ed.draft)} /> : "Loading…"}</span>
             <span className={cn("hidden shrink-0 items-center gap-1 sm:inline-flex", state.cls)}>
               <span className="hidden lg:inline">·</span>
               {state.icon && <Check size={12} />}
@@ -118,7 +118,7 @@ export function DraftBar() {
                 <a href={live} target="_blank" rel="noreferrer">
                   <span className="size-2 shrink-0 rounded-full bg-success" />
                   <span className="flex-1">
-                    Production <span className="ml-1 text-xs text-muted-foreground">live</span>
+                    {ed.local ? "Dev server" : "Production"} <span className="ml-1 text-xs text-muted-foreground">{ed.local ? "local" : "live"}</span>
                   </span>
                   <LinkExternal01 size={14} className="text-muted-foreground" />
                 </a>
@@ -126,7 +126,7 @@ export function DraftBar() {
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Your drafts</DropdownMenuLabel>
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{ed.local ? "Checkout" : "Your drafts"}</DropdownMenuLabel>
           {mine.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
           {mine.map((d) => {
             const current = d.name === ed.draft?.name;
@@ -134,9 +134,9 @@ export function DraftBar() {
               <DropdownMenuItem key={d.name} onSelect={() => pick(d)} className={cn(current && "bg-accent/60")}>
                 <span className={cn("size-2.5 shrink-0 rounded-full", draftDot(d.name))} />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <DraftName name={d.name} you />
+                  {ed.local ? <span className="min-w-0 truncate">Working tree</span> : <DraftName name={d.name} you />}
                   <span className="truncate text-xs text-muted-foreground">
-                    {[draftNote(d), current && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")}
+                    {[ed.local ? "Files in .deco/blocks" : draftNote(d), current && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {current && <Check size={14} />}
@@ -170,17 +170,21 @@ export function DraftBar() {
               )}
             </>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void ed.newDraft()}>
-            <Plus size={14} /> New draft
-          </DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onSelect={() => void ed.discardDraft()} disabled={!ed.draft}>
-            <Trash01 size={14} /> Discard this draft
-          </DropdownMenuItem>
+          {!ed.local && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void ed.newDraft()}>
+                <Plus size={14} /> New draft
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => void ed.discardDraft()} disabled={!ed.draft}>
+                <Trash01 size={14} /> Discard this draft
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
-        Publish
+        {ed.local ? "Review" : "Publish"}
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
     </div>
@@ -225,8 +229,12 @@ function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: 
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Publish {ed.draft?.name}</DialogTitle>
-          <DialogDescription>These changes go live on the site. You can roll back from Releases.</DialogDescription>
+          <DialogTitle>{ed.local ? "Changes in the working tree" : `Publish ${ed.draft?.name}`}</DialogTitle>
+          <DialogDescription>
+            {ed.local
+              ? "The editor wrote these changes to the files in .deco/blocks of your checkout. To publish them, commit and push with your git tool (for example GitHub Desktop)."
+              : "These changes go live on the site. You can roll back from Releases."}
+          </DialogDescription>
         </DialogHeader>
         {state.kind === "done" ? (
           <p className="text-sm text-foreground">{state.text}</p>
@@ -235,7 +243,7 @@ function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: 
             <ul className="max-h-64 divide-y divide-border overflow-auto rounded-lg border border-border">
               {changes.length === 0 && (
                 <li>
-                  <Empty kind="none" size="inline" title="No changes in this draft" />
+                  <Empty kind="none" size="inline" title={ed.local ? "No changes in the working tree" : "No changes in this draft"} />
                 </li>
               )}
               {changes.map(([name, c]) => (
@@ -250,15 +258,15 @@ function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: 
                 </li>
               ))}
             </ul>
-            <Input placeholder="What changed? (optional)" value={message} onChange={(e) => setMessage(e.target.value)} />
+            {!ed.local && <Input placeholder="What changed? (optional)" value={message} onChange={(e) => setMessage(e.target.value)} />}
             {state.kind === "error" && <p className="text-sm text-destructive">{state.text}</p>}
           </div>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {state.kind === "done" ? "Close" : "Cancel"}
+            {state.kind === "done" || ed.local ? "Close" : "Cancel"}
           </Button>
-          {state.kind !== "done" && (
+          {state.kind !== "done" && !ed.local && (
             <Button onClick={() => void publish()} disabled={changes.length === 0 || state.kind === "publishing"}>
               {state.kind === "publishing" ? "Publishing…" : "Publish"}
             </Button>

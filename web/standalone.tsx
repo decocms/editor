@@ -19,7 +19,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@untitledui/icons";
 import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
-import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { sectionOf, sectionsOf, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -54,8 +54,11 @@ async function failure(r: Response, what: string): Promise<Error> {
 
 const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
 
+/** The local backend (src/local.ts) serves this app with a meta tag: one checkout, no sign-in, no deco Studio. */
+const LOCAL = document.querySelector('meta[name="editor-backend"]')?.getAttribute("content") === "local";
+
 const host: Host = {
-  kind: "standalone",
+  kind: LOCAL ? "local" : "standalone",
   async access(org, site) {
     const r = await fetch(`${base(org, site)}/access`);
     if (!r.ok) throw await failure(r, "open this site");
@@ -142,10 +145,11 @@ interface Route {
 
 function readRoute(): Route {
   const [org, site, section] = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const wanted = sectionOf(section);
   return {
     org: org ?? null,
     site: site ?? null,
-    section: sectionOf(section),
+    section: sectionsOf(host.kind).some((s) => s.id === wanted) ? wanted : "editor",
   };
 }
 
@@ -212,6 +216,11 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
     setMenuOpen(false);
     go(path);
   };
+  // The local backend has one site: open it.
+  const only = LOCAL && route.org && !route.site && sites.items?.length === 1 ? sites.items[0]!.site : null;
+  useEffect(() => {
+    if (only) go(`/${route.org}/${only}/editor`);
+  }, [only]);
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
@@ -318,7 +327,7 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · v8 sites</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{LOCAL ? "Local checkout" : `${org?.name ?? route.org} · v8 sites`}</DropdownMenuLabel>
             {sites.error ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>
             ) : !sites.items ? (
@@ -339,7 +348,7 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-3 pb-2">
         {route.site ? (
-          SECTIONS.map((s) => {
+          sectionsOf(host.kind).map((s) => {
             const active = s.id === route.section;
             const group = s.id === "editor" ? "CMS" : s.id === "monitoring" ? "Monitoring" : s.id === "hosting" ? "Site" : null;
             return (

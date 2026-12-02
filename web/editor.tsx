@@ -24,9 +24,10 @@ import { SiteTokens } from "./editor/site-tokens";
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 
-/** How the editor reaches the backend: fetch with the session cookie (standalone) or Studio-proxied tool calls (MCP). */
+/** How the editor reaches the backend: fetch with the session cookie (standalone), Studio-proxied tool calls (MCP), or
+ * fetch to the local backend of one checkout (local, src/local.ts). */
 export interface Host {
-  kind: "standalone" | "mcp";
+  kind: "standalone" | "mcp" | "local";
   access(org: string, site: string): Promise<SiteAccess>;
   releases(org: string, site: string, cursor?: string | null): Promise<{ live: string | null; revisions: Release[]; nextCursor: string | null }>;
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
@@ -48,7 +49,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
+    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} local={host.kind === "local"}>
       <AssetsProvider api={assets}>
         <MonitorProvider call={monitor}>{children}</MonitorProvider>
       </AssetsProvider>
@@ -72,6 +73,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
 ] as const;
 export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
+/** The local backend edits files of a checkout: it has the Editor and Content only. */
+const LOCAL_SECTIONS: ReadonlySet<string> = new Set(["editor", "content"]);
+/** The sections that a host has. */
+export const sectionsOf = (kind: Host["kind"]) => (kind === "local" ? SECTIONS.filter((s) => LOCAL_SECTIONS.has(s.id)) : SECTIONS);
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");

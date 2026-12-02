@@ -30,6 +30,8 @@ export function draftStatusOf({ picked, creating, draft }: { picked: boolean; cr
 
 export interface EditorState {
   client: CmsClient;
+  /** The local backend: the draft is the working tree of a checkout, and git publishes, not this app. */
+  local: boolean;
   drafts: DraftRow[] | null;
   /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
   prefix: string;
@@ -106,7 +108,7 @@ function nextDraftName(prefix: string): string {
   return `${prefix}-${rand}`;
 }
 
-export function EditorProvider({ org, site, client, person, children }: { org: string; site: string; client: CmsClient; person?: string | null; children: ReactNode }) {
+export function EditorProvider({ org, site, client, person, local = false, children }: { org: string; site: string; client: CmsClient; person?: string | null; local?: boolean; children: ReactNode }) {
   const prefix = draftPrefix(person);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
@@ -318,6 +320,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
   const value = useMemo<EditorState>(
     () => ({
       client,
+      local,
       drafts,
       prefix,
       draft,
@@ -401,11 +404,14 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
         const p = new URL(path || "/", u.origin);
-        p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
+        // The local backend on a site without a draft pull: a plain address that moves on every save (`__rev`).
+        const rev = u.searchParams.get("__rev");
+        if (rev !== null) p.searchParams.set("__rev", rev);
+        else p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
+    [client, local, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
