@@ -230,8 +230,9 @@ export async function updateSiteSettings(env: Env, org: string, site: string, au
 }
 
 /**
- * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes and site tokens are
- * left out on purpose: they are the site's build and an admin action, not editing.
+ * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes are left out on
+ * purpose: they are the site's build, not editing. Site tokens are listed (key ids only) for Settings; issuing one is
+ * refused here and stays in Studio › Settings › Site.
  */
 const CMS_ROUTES: Array<[string, RegExp]> = [
   ["GET", /^drafts$/],
@@ -242,6 +243,7 @@ const CMS_ROUTES: Array<[string, RegExp]> = [
   ["POST", /^drafts\/[^/]+\/publish$/],
   ["GET", /^releases$/],
   ["POST", /^releases\/[^/]+\/rollback$/],
+  ["GET", /^site-tokens$/],
 ];
 
 export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some(([m, re]) => m === method && re.test(path));
@@ -300,6 +302,8 @@ export interface SiteAccess {
   /** Assumed equal to canRead; Studio still refuses a write the person may not make. */
   canWrite: boolean;
   previewUrl: string | null;
+  /** Studio's settings page of the project (General, Views, Repository…), or null when the project is not known. */
+  studioSettingsUrl: string | null;
 }
 
 // A few seconds per isolate: a permission removed in Studio stops working within ACCESS_TTL_MS.
@@ -360,6 +364,7 @@ async function readSiteAccess(env: Env, org: string, site: string, auth: StudioA
     canWrite: true,
     // Like Studio: the preview server, then the production address, then a host of the live release.
     previewUrl: cleanSiteUrl(project?.settings.previewServerUrl) || cleanSiteUrl(project?.settings.productionUrl) || (await previewUrl(env, site)),
+    studioSettingsUrl: project ? `${studioOrigin(env)}/${encodeURIComponent(org)}/projects/${encodeURIComponent(project.id)}/settings` : null,
   };
   if (accessCache.size > 5_000) accessCache.clear();
   accessCache.set(key, { at: Date.now(), value });

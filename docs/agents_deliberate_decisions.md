@@ -189,3 +189,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: change `ExperimentRow` and `CampaignRow` in `web/editor/rules.tsx`.
 - Status: open
+
+### 2026-12-02 · feat/settings-site-tokens · Settings: list site tokens, other project settings stay in Studio
+
+- Agent: claude-opus-5-5
+- Context: With `editor_v8`, Studio's sidebar row "Settings" opens this app's Settings. Studio's project settings also have General, Views, Repository, the Blocks v8 switch, content editing and site tokens.
+- Decision: List the site tokens (key ids only, `GET site-tokens`). Do not issue tokens here (Gimenes, 2026-12-02): a token has no expiry and no revoke. Add a card that opens Studio's project settings page in a new tab for the rest, issuing a token included.
+- Other options: issue tokens here too (refused by Gimenes); copy every project setting.
+- Risk: low
+- Undo: remove the `site-tokens` line from `CMS_ROUTES` and `SiteTokens` from Settings.
+- Status: closed (human decision)
