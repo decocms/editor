@@ -89,6 +89,7 @@ const host: Host = {
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
+  openLink: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
   hosting: (org, site) => async (method, path, body, query) => {
     const q = query ? new URLSearchParams(query) : null;
     const r = await fetch(`${base(org, site)}/hosting/${path}${q?.size ? `?${q}` : ""}`, {

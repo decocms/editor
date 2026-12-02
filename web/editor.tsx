@@ -19,6 +19,7 @@ import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 import { HostingView, type HostingTransport } from "./editor/hosting";
+import { SiteTokens } from "./editor/site-tokens";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -37,6 +38,8 @@ export interface Host {
   monitor(org: string, site: string): MonitorTransport;
   /** The site's hosting (Studio's Hosting routes). */
   hosting(org: string, site: string): HostingTransport;
+  /** Open an http(s) address outside the editor (a new browser tab; inside Studio, through the host). */
+  openLink(url: string): void;
 }
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
@@ -143,6 +146,7 @@ function SiteReleases({ access, host }: { access: SiteAccess; host: Host }) {
 
 function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
   const initial = access.settings;
+  const cms = useMemo(() => host.cms(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
@@ -226,6 +230,20 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
               <code className="font-mono text-xs">{access.project?.id ?? "unknown"}</code>
             </Fact>
           </SettingsCard>
+          <SiteTokens cms={cms} />
+          {access.studioSettingsUrl && (
+            <SettingsCard>
+              <div className="flex items-start justify-between gap-4 p-4">
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-medium">Project settings in deco Studio</span>
+                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch and content editing stay in deco Studio.</p>
+                </div>
+                <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
+                  Open
+                </Button>
+              </div>
+            </SettingsCard>
+          )}
         </div>
       </div>
     </>
