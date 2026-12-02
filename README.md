@@ -29,6 +29,31 @@ bun run dev                      # http://127.0.0.1:8798
 bun test && bun run check
 ```
 
+## Local editor for a legacy site (prototype)
+
+A second server entry, `src/local.ts`, runs the same UI for one legacy site (Fresh/Deno, `deco-cx/deco` runtime) from a git checkout on your machine. It uses no deco Studio, no sign-in and no database. The hosted Worker does not use it.
+
+1. Start the dev server of the site: run `deno task dev` in the checkout (`http://localhost:8000`).
+2. Start the editor:
+
+```sh
+EDITOR_SITE_DIR=/path/to/checkout bun run local   # http://localhost:8799
+```
+
+3. Open `http://localhost:8799`. Use `localhost`, not `127.0.0.1`.
+4. Edit. The editor writes the files in `.deco/blocks` of the checkout.
+5. Commit and push with your git tool. The editor does not commit, push or publish.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EDITOR_BACKEND` | set by `bun run local` | Must be `local`. |
+| `EDITOR_SITE_DIR` | none | The checkout that has `.deco/blocks`. It must be a git repository. |
+| `EDITOR_PREVIEW_URL` | `http://localhost:8000` | The dev server of the site (preview and `/live/_meta`). |
+| `EDITOR_PORT` | `8799` | The port of the editor. It listens on loopback only. |
+| `EDITOR_PREVIEW_MODE` | `auto` | `draft`, `reload`, or `auto` (the server finds out). |
+
+The details are in [docs/architecture.md](docs/architecture.md), "Local backend".
+
 ## Deploy
 
 `main` deploys `sites` (Workers Builds); each branch gets a Worker Preview with its own KV. Secrets:
