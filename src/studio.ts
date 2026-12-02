@@ -305,7 +305,6 @@ export interface SiteAccess {
 // A few seconds per isolate: a permission removed in Studio stops working within ACCESS_TTL_MS.
 const ACCESS_TTL_MS = 10_000;
 const accessCache = new Map<string, { at: number; value: SiteAccess }>();
-const accessInflight = new Map<string, Promise<SiteAccess>>();
 
 /** Drop the cached access of a site (after a settings change), so the next read sees it. */
 function forgetAccess(org: string, site: string) {
@@ -335,13 +334,9 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
   const key = `${org}/${site}/${await sha256(who)}`;
   const hit = accessCache.get(key);
   if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
-  // Calls that miss together share one check: the editor sends a save's follow-up reads in parallel, and each paid
-  // the two Studio reads below on its own.
-  const flying = accessInflight.get(key);
-  if (flying) return flying;
-  const check = readSiteAccess(env, org, site, auth, key).finally(() => accessInflight.delete(key));
-  accessInflight.set(key, check);
-  return check;
+  // No sharing of an in-flight check between requests: a Worker request cannot await I/O started by another request
+  // ("Cannot perform I/O on behalf of a different request"), which turned concurrent cache misses into 502s.
+  return readSiteAccess(env, org, site, auth, key);
 }
 
 async function readSiteAccess(env: Env, org: string, site: string, auth: StudioAuth, key: string): Promise<SiteAccess> {

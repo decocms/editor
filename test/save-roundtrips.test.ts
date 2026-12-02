@@ -60,7 +60,7 @@ describe("siteAccess", () => {
   afterEach(() => {
     globalThis.fetch = real;
   });
-  test("calls that miss the cache together share one check", async () => {
+  test("calls that miss the cache together do not share an in-flight check (Workers forbid cross-request I/O)", async () => {
     let studio = 0;
     globalThis.fetch = (async (url: string) => {
       studio++;
@@ -74,8 +74,8 @@ describe("siteAccess", () => {
     studio = 0;
     const auth = { bearer: "together" };
     const [a, b] = await Promise.all([siteAccess(env, "o", "s", auth).catch((e) => e), siteAccess(env, "o", "s", auth).catch((e) => e)]);
-    expect(a).toBe(b);
     expect(one).toBeGreaterThan(0);
-    expect(studio).toBe(one);
+    // Each request runs its own check: a Promise from another request's I/O would throw in a Worker.
+    expect(studio).toBe(one * 2);
   });
 });
