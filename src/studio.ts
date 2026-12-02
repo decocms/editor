@@ -386,3 +386,63 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   });
   return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
 }
+
+/**
+ * Hosting of a site, as the person: the same `/api/:org/hosting/:site/*` routes Studio's own Hosting tab calls (a BFF
+ * over the deco control-plane). Allowlisted below (method + path). Studio checks that the org owns the site, lets
+ * every member read, and refuses writes to anyone but org owners and admins.
+ */
+const HOSTING_ROUTES: Array<[string, RegExp]> = [
+  ["GET", /^access$/],
+  ["GET", /^deployments$/],
+  ["GET", /^deployments\/history$/],
+  ["GET", /^deployments\/logs$/],
+  ["GET", /^domains$/],
+  ["GET", /^env$/],
+  ["GET", /^secrets$/],
+  ["PUT", /^domains$/],
+  ["DELETE", /^domains\/[^/]+$/],
+  ["PUT", /^env$/],
+  ["POST", /^deploy$/],
+];
+/** A dot segment (also percent-encoded) would let the URL climb out of the site's hosting routes. */
+const DOT_SEGMENT = /(^|\/)(\.|%2e){1,2}(\/|$)/i;
+export const hostingRouteAllowed = (method: string, path: string) => !DOT_SEGMENT.test(path) && HOSTING_ROUTES.some(([m, re]) => m === method && re.test(path));
+const HOSTING_PARAMS = new Set(["limit", "commit", "env"]);
+
+/** The body of a hosting write, or null when its shape is wrong (checked here so a bad call never reaches Studio). */
+export function hostingBody(method: string, path: string, body: unknown): unknown | null {
+  const o = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  if (method === "PUT" && path === "domains") return typeof o?.host === "string" && o.host.trim() ? { host: o.host.trim().toLowerCase() } : null;
+  if (method === "POST" && path === "deploy") return { mode: "current" };
+  if (method === "PUT" && path === "env") {
+    if (!Array.isArray(o?.vars)) return null;
+    const vars = [];
+    for (const v of o.vars as unknown[]) {
+      const e = v as { name?: unknown; value?: unknown; scope?: unknown };
+      if (typeof e?.name !== "string" || !e.name.trim() || typeof e.value !== "string") return null;
+      if (e.scope !== undefined && e.scope !== "runtime" && e.scope !== "build") return null;
+      vars.push({ name: e.name.trim(), value: e.value, ...(e.scope ? { scope: e.scope } : {}) });
+    }
+    return { vars };
+  }
+  return null;
+}
+
+export async function hostingCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: unknown): Promise<Response> {
+  if (!hostingRouteAllowed(method, path)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  let payload: string | null = null;
+  if (method === "PUT" || method === "POST") {
+    const clean = hostingBody(method, path, body);
+    if (clean === null) return Response.json({ error: "bad request", code: "bad_request" }, { status: 400 });
+    payload = JSON.stringify(clean);
+  }
+  const q = new URLSearchParams();
+  for (const [k, v] of new URLSearchParams(search)) if (HOSTING_PARAMS.has(k)) q.set(k, v.slice(0, 200));
+  const res = await fetch(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/hosting/${encodeURIComponent(site)}/${path}${q.size ? `?${q}` : ""}`, {
+    method,
+    headers: { ...authHeaders(auth), accept: "application/json", ...(payload !== null ? { "content-type": "application/json" } : {}) },
+    body: payload,
+  });
+  return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+}

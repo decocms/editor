@@ -82,6 +82,10 @@ Read only, from Studio's monitoring REST routes as the person (no MCP tool wraps
 
 Studio checks that the org owns the site and that monitoring is in the plan (403 `feature_not_in_plan`); `available:false` and `reason` (`no_telemetry`, `server_metric_missing`) are empty states. Alerts, experiment results and v7 CDN data are not here.
 
+## Hosting
+
+The site's domains, deployments, deploy history, build logs, environment variables and secret names, from the same Studio routes as Studio's Hosting tab (`/api/:org/hosting/:site/*`, a BFF over the deco control-plane), as the person: `/api/:org/:site/hosting/<path>` (standalone) or the MCP tool `hosting_call`, allowlisted with checked bodies in `hostingCall` (`src/studio.ts`). Reads: `access`, `deployments`, `deployments/history`, `deployments/logs`, `domains`, `env`, `secrets`. Writes: `PUT domains` / `DELETE domains/<host>`, `PUT env` (replaces the whole list), `POST deploy` (redeploy the current commit). Studio checks that the org owns the site, lets every member read and only org owners and admins write; the section shows write actions only when `access.canWrite`. Not ported: secret writes, redirects, E2E and analytics setup.
+
 ## Next phase (planned, not built)
 
 - Port the v8 editor from Studio behind the `Host` interface.

@@ -89,6 +89,16 @@ const host: Host = {
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
+  hosting: (org, site) => async (method, path, body, query) => {
+    const q = query ? new URLSearchParams(query) : null;
+    const r = await fetch(`${base(org, site)}/hosting/${path}${q?.size ? `?${q}` : ""}`, {
+      method,
+      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    if (r.status === 401) login();
+    return { status: r.status, body: await r.json().catch(() => null) };
+  },
   assets: (org, site) => {
     const url = (q: Record<string, string | null | undefined>) => {
       const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));
@@ -330,7 +340,7 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
         {route.site ? (
           SECTIONS.map((s) => {
             const active = s.id === route.section;
-            const group = s.id === "editor" ? "CMS" : s.id === "monitoring" ? "Monitoring" : s.id === "settings" ? "Site" : null;
+            const group = s.id === "editor" ? "CMS" : s.id === "monitoring" ? "Monitoring" : s.id === "hosting" ? "Site" : null;
             return (
               <Fragment key={s.id}>
                 {group && <p className="px-2 pt-3 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase first:pt-0">{group}</p>}
