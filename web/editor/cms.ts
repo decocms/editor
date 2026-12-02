@@ -148,6 +148,29 @@ export class CmsClient {
   apply = (draft: string, p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null> }) =>
     this.one<{ revision: string; versions: Record<string, string> }>(draft, "blocks.apply", p);
 
+  /**
+   * A save and what follows it, in one request: `blocks.apply`, then `changes.list` and `cms.draft` (the draft
+   * resource with its new preview pointer) read after it. `draft` is null when Studio has no `cms.draft` (the caller
+   * reads the draft itself then); `changes` is null when that read failed. The save's own error throws.
+   */
+  async save(
+    draft: string,
+    p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null> },
+  ): Promise<{ revision: string; versions: Record<string, string>; changes: Record<string, Change> | null; draft: DraftResource | null }> {
+    const [applied, changes, resource] = await this.rpc(draft, [
+      { method: "blocks.apply", params: p },
+      { method: "changes.list" },
+      { method: "cms.draft" },
+    ]);
+    if (applied instanceof CmsError) throw applied;
+    const r = applied as { revision: string; versions: Record<string, string> };
+    return {
+      ...r,
+      changes: changes instanceof CmsError ? null : (changes as { changes: Record<string, Change> }).changes,
+      draft: resource instanceof CmsError ? null : (resource as DraftResource),
+    };
+  }
+
   changes = (draft: string) => this.one<{ revision: string; changes: Record<string, Change> }>(draft, "changes.list", {});
   discard = (draft: string, names: string[]) => this.one<unknown>(draft, "changes.discard", { names });
 }

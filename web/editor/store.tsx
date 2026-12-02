@@ -235,7 +235,8 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, written.current.get(k) ?? idx?.draft[k]?.version ?? null]));
     setSave({ kind: "saving" });
     try {
-      const r = await client.apply(name, { set, ifMatch });
+      // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
+      const r = await client.save(name, { set, ifMatch });
       for (const [k, v] of Object.entries(r.versions)) written.current.set(k, v);
       setIndex((cur) => {
         if (!cur) return cur;
@@ -257,9 +258,14 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
       // answer never replaces a newer one.
       if (pending.current.size === 0) {
         const seq = ++draftSeq.current;
-        client.getDraft(name).then((d) => draftRef.current === name && seq === draftSeq.current && setDraft(d), () => {});
+        const show = (d: DraftResource) => draftRef.current === name && seq === draftSeq.current && setDraft(d);
+        // A Studio without cms.draft: read the draft on its own, as before.
+        if (r.draft) show(r.draft);
+        else client.getDraft(name).then(show, () => {});
       }
-      client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
+      if (r.changes) {
+        if (draftRef.current === name) setChanges(r.changes);
+      } else client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
     } catch (e) {
       const conflict = e instanceof CmsError && e.code === -32002;
       setSave({
