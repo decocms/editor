@@ -1071,3 +1071,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The script runs `SELECT` only. The rules change no runtime code.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-02 · feat/local-backend · Executable of the local backend: one pack file, no signature
+
+- Agent: claude-fable-5-2
+- Context: A human asked for one executable for each target (`bun build --compile`) with the built app inside, for a person who has no Bun and no clone.
+- Decision: `scripts/build-local.ts` writes every file of `dist/` (13 MB of Monaco too) into one pack file and embeds it. The entry file is made at build time in `out/local/`, so the type check needs no built file. macOS files get an ad hoc signature (`codesign --sign -`), because `codesign -v` refuses the file that Bun writes. If the dev server of the site does not answer, the command shows a warning and continues.
+- Other options: One embedded import for each file (not selected: 113 imports, and the loader of each file type can change the bytes). Leave Monaco out (not selected: the JSON view fails without it, and the file is 77 MB or more with Bun in any case). Stop if the dev server does not answer (not selected: the person can start the two programs in any order).
+- Risk: low
+- Undo: Remove `src/local-cli.ts`, `scripts/build-local.ts`, the `build:local` script and `LocalConfig.assets`.
+- Status: open

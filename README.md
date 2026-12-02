@@ -52,6 +52,14 @@ EDITOR_SITE_DIR=/path/to/checkout bun run local   # http://localhost:8799
 | `EDITOR_PORT` | `8799` | The port of the editor. It listens on loopback only. |
 | `EDITOR_PREVIEW_MODE` | `auto` | `draft`, `reload`, or `auto` (the server finds out). |
 
+To give the local editor to a person who has no clone of this repository, build the executables:
+
+```sh
+bun run build:local   # out/local/deco-editor-local-<os>-<arch>
+```
+
+Each file carries Bun and the built app. The person runs `deco-editor-local <site folder>`; the steps are in [docs/local-testing.md](docs/local-testing.md).
+
 The details are in [docs/architecture.md](docs/architecture.md), "Local backend".
 
 ## Deploy

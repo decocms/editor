@@ -18,6 +18,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `migrations/` | The D1 migrations of the `RUM` database (`wrangler d1 migrations apply editor-rum`). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `src/local.ts` | The local backend (`bun run local`): a Bun server for one checkout of a legacy site. Not part of the Worker. |
+| `src/local-cli.ts` | The command of the local backend's executable: arguments, checks of the site folder, a free port, the browser. |
 | `src/local-cms.ts` | The content store of the local backend: blocks as files in `.deco/blocks`, versions and changes from git. |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
@@ -34,5 +35,6 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
 | `scripts/rum-report.ts` | The loop's read of the RUM: p50 / p95 per flow and editor build over a window. |
 | `scripts/rum-loop.ts` | One round's read for the performance loop (`docs/perf-loop.md`): windows, builds and the verdict of the newest build. |
+| `scripts/build-local.ts` | Builds the executables of the local backend into `out/local/` (`bun run build:local`). |
 | `test/` | Unit tests. `test/cms/` has Studio's tests of the vendored code and the editor's own CMS tests. |
 | `docs/` | The documents that `AGENTS.md` lists. |
