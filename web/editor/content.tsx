@@ -718,6 +718,22 @@ export function previewBusy(s: { saving: boolean; swapping: boolean; frames: Pre
   return s.saving || s.swapping || !!s.frames.incoming || (!!s.frames.shown && s.frames.shown.key !== s.loadedKey);
 }
 
+/** How long the bar stays after the preview stops being pending: one edit's steps (save, then swap or reload) leave
+ * short gaps between them, and the bar must run through them as one, never restarting its ramp. */
+export const PREVIEW_BAR_GRACE_MS = 600;
+/** A save that ended waits this long at most for the draft's new pointer (a Studio without cms.draft reads it after). */
+export const PREVIEW_POINTER_WAIT_MS = 5_000;
+
+/** The bar's state: on, and since when the preview is no longer pending (null while it is). */
+export type BarState = { on: boolean; idleSince: number | null };
+/** One step of the bar: on as soon as the preview is pending, off only after it stayed idle for the grace period. */
+export function stepBar(s: BarState, busy: boolean, now: number, grace = PREVIEW_BAR_GRACE_MS): BarState {
+  if (busy) return s.on && s.idleSince === null ? s : { on: true, idleSince: null };
+  if (!s.on) return s;
+  const since = s.idleSince ?? now;
+  return now - since >= grace ? { on: false, idleSince: null } : since === s.idleSince ? s : { on: true, idleSince: since };
+}
+
 /** Studio's preview pending bar (apps/web/src/components/sandbox/preview/preview-progress-bar.tsx): a thin brand-lime
  * ramp at the top of the preview, over the page and out of the layout. */
 export function PreviewProgressBar() {
@@ -727,9 +743,9 @@ export function PreviewProgressBar() {
       aria-label="Loading the preview"
       aria-busy="true"
       data-testid="preview-progress"
-      className="pointer-events-none absolute inset-x-0 top-0 z-40 h-1 overflow-hidden"
+      className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 overflow-hidden"
     >
-      <div className="absolute inset-y-0 left-0 rounded-r-full bg-brand shadow-[0_0_6px] shadow-brand/60 animate-preview-ramp" />
+      <div className="absolute inset-y-0 left-0 rounded-r-full bg-brand shadow-[0_0_2px] shadow-brand/30 animate-preview-ramp" />
     </div>
   );
 }
@@ -833,7 +849,21 @@ export function DraftPreview({
     }, INCOMING_FRAME_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const busy = !!src && previewBusy({ saving: ed.save.kind === "saving", swapping, frames, loadedKey });
+  // A save that ended and whose new pointer has not reached the preview yet: the swap or load it starts is still to come.
+  const [awaitingPointer, setAwaitingPointer] = useState(false);
+  const srcAtSave = useRef(src);
+  useEffect(() => {
+    if (ed.save.kind === "saving") srcAtSave.current = live.current.src;
+    else if (ed.save.kind === "saved" && live.current.src === srcAtSave.current) {
+      setAwaitingPointer(true);
+      const t = setTimeout(() => setAwaitingPointer(false), PREVIEW_POINTER_WAIT_MS);
+      return () => clearTimeout(t);
+    }
+    setAwaitingPointer(false);
+  }, [ed.save.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setAwaitingPointer(false), [src]);
+  const busy =
+    !!src && (awaitingPointer || previewBusy({ saving: ed.save.kind === "saving", swapping, frames, loadedKey }));
   // A safety net: the bar never stays on forever (a load that never fires, a swap that never ends).
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
@@ -845,6 +875,15 @@ export function DraftPreview({
     }, PREVIEW_BUSY_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One edit is one bar: it stays mounted through the gaps between save, swap and reload, so its ramp never restarts.
+  const [bar, setBar] = useState<BarState>({ on: false, idleSince: null });
+  const pending = busy && !stuck;
+  useEffect(() => {
+    setBar((b) => stepBar(b, pending, Date.now()));
+    if (pending) return;
+    const t = setTimeout(() => setBar((b) => stepBar(b, false, Date.now())), PREVIEW_BAR_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [pending]);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -902,7 +941,7 @@ export function DraftPreview({
   );
   return (
     <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
-      {busy && !stuck && <PreviewProgressBar />}
+      {(bar.on || pending) && <PreviewProgressBar />}
       {!size ? (
         <div className="size-full">{frame}</div>
       ) : (

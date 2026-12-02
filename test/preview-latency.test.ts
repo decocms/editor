@@ -59,3 +59,21 @@ describe("preview pending bar", () => {
     expect(previewBusy({ ...idle, frames: { shown: a, incoming: b } })).toBe(true));
   test("no preview", () => expect(previewBusy({ ...idle, loadedKey: null, frames: empty })).toBe(false));
 });
+
+describe("preview pending bar: one edit is one bar", () => {
+  const { stepBar, PREVIEW_BAR_GRACE_MS: G } = require("../web/editor/content") as typeof import("../web/editor/content");
+  const run = (steps: [number, boolean][]) => {
+    let s = { on: false, idleSince: null as number | null };
+    const on: boolean[] = [];
+    for (const [t, busy] of steps) on.push((s = stepBar(s, busy, t)).on);
+    return on;
+  };
+  test("the gap between the save's answer and html-swap:start keeps the bar", () =>
+    // saving, saved (the swap is asked for in the next render), swapping, html-swap:end, then the grace runs out
+    expect(run([[0, true], [300, false], [316, true], [900, false], [900 + G, false]])).toEqual([true, true, true, true, false]));
+  test("a failed swap's fallback reload continues the same bar", () =>
+    expect(run([[0, true], [400, false], [410, true], [2000, false], [2000 + G - 1, false], [2000 + G, false]])).toEqual([
+      true, true, true, true, true, false,
+    ]));
+  test("it ends after the grace once idle", () => expect(run([[0, true], [10, false], [10 + G, false]])).toEqual([true, true, false]));
+});
