@@ -1,0 +1,140 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { blobHash, blockNameFromFile, CONFLICT, fileNameOfBlock, LocalBlocks, RpcError, serializeBlock, TOMBSTONE } from "../src/local-cms";
+import { localApp, siteSlug } from "../src/local";
+
+const PAGE = { name: "Home", path: "/", sections: [{ __resolveType: "Header" }], __resolveType: "website/pages/Page.tsx" };
+const pretty = (v: unknown) => JSON.stringify(v, null, 2);
+
+let root: string;
+const dir = () => join(root, ".deco", "blocks");
+const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" }).toString();
+const read = (file: string) => readFileSync(join(dir(), file), "utf8");
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "local-cms-"));
+  mkdirSync(dir(), { recursive: true });
+  writeFileSync(join(dir(), "pages-home.json"), pretty(PAGE));
+  writeFileSync(join(dir(), "Header.json"), '{"__resolveType":"site/sections/Header.tsx","title":"Hi"}');
+  writeFileSync(join(dir(), "pages-Category%2520Page-1.json"), pretty({ ...PAGE, path: "/c" }) + "\n");
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe("block files", () => {
+  test("names decode once and encode back", () => {
+    expect(blockNameFromFile("pages-Category%2520Page-1.json")).toBe("pages-Category%20Page-1");
+    expect(fileNameOfBlock("pages-Category%20Page-1")).toBe("pages-Category%2520Page-1.json");
+    expect(fileNameOfBlock("Preview /sections/Footer.tsx")).toBe("Preview%20%2Fsections%2FFooter.tsx.json");
+    expect(blockNameFromFile("notes.txt")).toBeNull();
+  });
+  test("a name can never leave the folder", () => {
+    for (const bad of ["", ".", "..", ".hidden", "a\0b"]) expect(fileNameOfBlock(bad)).toBeNull();
+    expect(fileNameOfBlock("a/../../etc/passwd")).toBe("a%2F..%2F..%2Fetc%2Fpasswd.json");
+  });
+  test("a file keeps its style", () => {
+    expect(serializeBlock({ a: 1 }, null)).toBe('{\n  "a": 1\n}');
+    expect(serializeBlock({ a: 2 }, '{\n  "a": 1\n}\n')).toBe('{\n  "a": 2\n}\n');
+    expect(serializeBlock({ a: 2 }, '{"a":1}')).toBe('{"a":2}');
+    expect(serializeBlock({ a: 2 }, '{\n\t"a": 1\n}')).toBe('{\n\t"a": 2\n}');
+  });
+  test("versions are git blob hashes", () => {
+    expect(blobHash(readFileSync(join(dir(), "Header.json")))).toBe(git("hash-object", ".deco/blocks/Header.json").trim());
+  });
+});
+
+describe("the working tree as the draft", () => {
+  test("a clean checkout has no changes", async () => {
+    const blocks = new LocalBlocks(root);
+    const index = await blocks.index();
+    expect(Object.keys(index.entries).sort()).toEqual(["Header", "pages-Category%20Page-1", "pages-home"]);
+    expect(index.entries["pages-home"]!.meta).toEqual({ type: "website/pages/Page.tsx", path: "/", refs: ["Header"] });
+    expect(index.draft).toEqual({});
+    expect(index.resolvedRef).toBe(git("rev-parse", "HEAD").trim());
+    expect(await blocks.decofile()).toHaveProperty("pages-Category%20Page-1");
+  });
+
+  test("a save writes only the edit, guards with ifMatch, and discard restores HEAD", async () => {
+    const blocks = new LocalBlocks(root);
+    const before = await blocks.revision();
+    const saved = await blocks.apply({ set: { Header: { __resolveType: "site/sections/Header.tsx", title: "Hello" } }, ifMatch: { Header: null } });
+    expect(read("Header.json")).toBe('{"__resolveType":"site/sections/Header.tsx","title":"Hello"}');
+    expect(saved.revision).not.toBe(before);
+    expect(git("status", "--porcelain").trim()).toBe("M .deco/blocks/Header.json");
+    const { changes } = await blocks.changes();
+    expect(changes.Header).toMatchObject({ kind: "set", version: saved.versions.Header });
+    expect(changes.Header!.baseVersion).toBeString();
+
+    // A stale guard is a conflict; the draft's version passes.
+    const stale = await blocks.apply({ set: { Header: { title: "x" } }, ifMatch: { Header: null } }).catch((e) => e);
+    expect(stale).toBeInstanceOf(RpcError);
+    expect((stale as RpcError).code).toBe(CONFLICT);
+    await blocks.apply({ set: { Header: { __resolveType: "site/sections/Header.tsx", title: "Hello 2" } }, ifMatch: { Header: saved.versions.Header! } });
+
+    await blocks.discard(["Header"]);
+    expect(git("status", "--porcelain").trim()).toBe("");
+    expect(readdirSync(join(root, ".deco"))).toEqual(["blocks"]); // no temporary file left
+  });
+
+  test("a new page is a new file; deleting and discarding it and a committed block", async () => {
+    const blocks = new LocalBlocks(root);
+    const r = await blocks.apply({ set: { "pages-New%20Page-9": { ...PAGE, path: "/new" } }, ifMatch: { "pages-New%20Page-9": null } });
+    expect(read("pages-New%2520Page-9.json")).toBe(pretty({ ...PAGE, path: "/new" }));
+    expect((await blocks.changes()).changes["pages-New%20Page-9"]).toEqual({ kind: "set", version: r.versions["pages-New%20Page-9"]!, baseVersion: null });
+    await blocks.discard(["pages-New%20Page-9"]);
+    expect(existsSync(join(dir(), "pages-New%2520Page-9.json"))).toBe(false);
+
+    const del = await blocks.apply({ delete: ["pages-home"], ifMatch: { "pages-home": null } });
+    expect(del.versions["pages-home"]).toBe(TOMBSTONE);
+    const index = await blocks.index();
+    expect(index.entries["pages-home"]).toBeUndefined();
+    expect(index.draft["pages-home"]).toEqual({ operation: "delete", version: TOMBSTONE, editor: null });
+    await blocks.discard(["pages-home"]);
+    expect(read("pages-home.json")).toBe(pretty(PAGE));
+    expect(git("status", "--porcelain").trim()).toBe("");
+  });
+});
+
+describe("the local server", () => {
+  const make = () => localApp({ siteDir: root, previewUrl: "http://localhost:1", port: 8799, previewMode: "reload", distDir: join(root, "no-dist") });
+  const ok = { host: "localhost:8799" };
+
+  test("slug of the checkout folder", () => expect(siteSlug("/x/My Site_1/")).toBe("my-site-1"));
+
+  test("refuses another Host and a write from another origin", async () => {
+    const { app, site } = make();
+    expect((await app.request("/api/me", { headers: { host: "evil.example:8799" } })).status).toBe(403);
+    expect((await app.request("/decofile", { headers: { host: "evil.example" } })).status).toBe(403);
+    const rpc = (origin: string | null) =>
+      app.request(`/api/local/${site}/cms/drafts/local-worktree/rpc`, {
+        method: "POST",
+        headers: { ...ok, "content-type": "application/json", ...(origin ? { origin } : {}) },
+        body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "cms.index" }]),
+      });
+    expect((await rpc("http://evil.example")).status).toBe(403);
+    expect((await rpc(null)).status).toBe(403);
+    const good = await rpc("http://localhost:8799");
+    expect(good.status).toBe(200);
+    expect(((await good.json()) as Array<{ result: { entries: object } }>)[0]!.result.entries).toHaveProperty("Header");
+  });
+
+  test("one site, one draft, no publish", async () => {
+    const { app, site } = make();
+    const get = (path: string) => app.request(path, { headers: ok });
+    expect(await (await get("/api/local/sites")).json()).toEqual({ sites: [{ id: site, title: expect.any(String), icon: null, site }] });
+    expect((await get("/api/local/other/access")).status).toBe(404);
+    const drafts = (await (await get(`/api/local/${site}/cms/drafts`)).json()) as { drafts: Array<{ name: string }> };
+    expect(drafts.drafts.map((d) => d.name)).toEqual(["local-worktree"]);
+    const draft = (await (await get(`/api/local/${site}/cms/drafts/local-worktree`)).json()) as { previewUrl: string; pointer: string | null };
+    expect(draft.pointer).toBeNull();
+    expect(draft.previewUrl).toMatch(/^http:\/\/localhost:1\/\?__rev=[0-9a-f]+$/);
+    const publish = await app.request(`/api/local/${site}/cms/drafts/local-worktree/publish`, { method: "POST", headers: { ...ok, origin: "http://localhost:8799" } });
+    expect(publish.status).toBe(409);
+    expect(Object.keys((await (await get("/decofile")).json()) as object).sort()).toEqual(["Header", "pages-Category%20Page-1", "pages-home"]);
+  });
+});
