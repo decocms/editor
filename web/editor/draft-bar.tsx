@@ -17,7 +17,7 @@ import { Check, ChevronDown, LinkExternal01, Plus, SearchMd, Trash01 } from "@un
 import type { DraftRow } from "./cms";
 import { useState } from "react";
 import { blockLabel } from "./cms";
-import { useEditor } from "./store";
+import { editCycleRunning, useEditor } from "./store";
 
 /** Studio's draft palette; green is left for Production (the live site), as in Studio. */
 const DRAFT_DOTS = ["bg-orange-500", "bg-violet-500", "bg-blue-500", "bg-pink-500", "bg-amber-500", "bg-teal-500"];
@@ -56,7 +56,7 @@ export function DraftBar() {
   const state =
     save.kind === "error"
       ? { text: "Not saved", cls: "text-destructive", title: save.message }
-      : save.kind === "saving"
+      : editCycleRunning(save, ed.previewCycle)
         ? { text: "Saving…", cls: "text-muted-foreground animate-pulse" }
         : count > 0
           ? { text: `${count} ${count === 1 ? "change" : "changes"}`, cls: "text-muted-foreground" }
@@ -179,7 +179,7 @@ export function DraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || save.kind === "saving"} onClick={() => setOpen(true)}>
+      <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
         Publish
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />

@@ -77,3 +77,12 @@ describe("preview pending bar: one edit is one bar", () => {
     ]));
   test("it ends after the grace once idle", () => expect(run([[0, true], [10, false], [10 + G, false]])).toEqual([true, true, false]));
 });
+
+describe("the toolbar follows the preview's edit cycle", () => {
+  const { editCycleRunning } = require("../web/editor/store") as typeof import("../web/editor/store");
+  test("saving", () => expect(editCycleRunning({ kind: "saving" }, false)).toBe(true));
+  test("saved, while the bar still runs (swap, reload, grace): Publish stays disabled", () =>
+    expect(editCycleRunning({ kind: "saved", at: 1 }, true)).toBe(true));
+  test("ends with the bar", () => expect(editCycleRunning({ kind: "saved", at: 1 }, false)).toBe(false));
+  test("a failed save ends it", () => expect(editCycleRunning({ kind: "error", message: "x" }, true)).toBe(false));
+});

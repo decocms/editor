@@ -884,6 +884,15 @@ export function DraftPreview({
     const t = setTimeout(() => setBar((b) => stepBar(b, false, Date.now())), PREVIEW_BAR_GRACE_MS);
     return () => clearTimeout(t);
   }, [pending]);
+  // The toolbar (Saving…, Publish) reads the same cycle, so it ends with the bar.
+  // Only a cycle a save started: a page navigation or a manual reload runs the bar but is not an edit.
+  const cycle = bar.on || pending;
+  const fromSave = useRef(false);
+  if (!cycle) fromSave.current = false;
+  else if (ed.save.kind === "saving") fromSave.current = true;
+  const editCycle = cycle && fromSave.current;
+  useEffect(() => ed.setPreviewCycle(editCycle), [editCycle]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => ed.setPreviewCycle(false), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -941,7 +950,7 @@ export function DraftPreview({
   );
   return (
     <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
-      {(bar.on || pending) && <PreviewProgressBar />}
+      {cycle && <PreviewProgressBar />}
       {!size ? (
         <div className="size-full">{frame}</div>
       ) : (
