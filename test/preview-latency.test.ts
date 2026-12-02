@@ -47,3 +47,15 @@ describe("releases", () => {
     expect(viaLabel("cli")).toBe("cli");
   });
 });
+
+describe("preview pending bar", () => {
+  const { previewBusy } = require("../web/editor/content") as typeof import("../web/editor/content");
+  const idle = { saving: false, swapping: false, loadedKey: "a#0#0", frames: { shown: a, incoming: null } };
+  test("idle once the shown frame loaded", () => expect(previewBusy(idle)).toBe(false));
+  test("the shown frame's first load", () => expect(previewBusy({ ...idle, loadedKey: null })).toBe(true));
+  test("a save in flight", () => expect(previewBusy({ ...idle, saving: true })).toBe(true));
+  test("an HTML swap until html-swap:end", () => expect(previewBusy({ ...idle, swapping: true })).toBe(true));
+  test("a frame loading behind the shown one", () =>
+    expect(previewBusy({ ...idle, frames: { shown: a, incoming: b } })).toBe(true));
+  test("no preview", () => expect(previewBusy({ ...idle, loadedKey: null, frames: empty })).toBe(false));
+});

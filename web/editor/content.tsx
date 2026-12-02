@@ -709,6 +709,31 @@ export function promoteFrame(f: PreviewFrames): PreviewFrames {
   return f.incoming ? { shown: f.incoming, incoming: null } : f;
 }
 
+/** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
+export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
+
+/** Whether the preview is pending (Studio's progress bar): a save in flight, an HTML swap asked for and not yet ended,
+ * a frame loading behind the shown one, or the shown frame's first load. A failed save is not pending. */
+export function previewBusy(s: { saving: boolean; swapping: boolean; frames: PreviewFrames; loadedKey: string | null }): boolean {
+  return s.saving || s.swapping || !!s.frames.incoming || (!!s.frames.shown && s.frames.shown.key !== s.loadedKey);
+}
+
+/** Studio's preview pending bar (apps/web/src/components/sandbox/preview/preview-progress-bar.tsx): a thin brand-lime
+ * ramp at the top of the preview, over the page and out of the layout. */
+export function PreviewProgressBar() {
+  return (
+    <div
+      role="progressbar"
+      aria-label="Loading the preview"
+      aria-busy="true"
+      data-testid="preview-progress"
+      className="pointer-events-none absolute inset-x-0 top-0 z-40 h-1 overflow-hidden"
+    >
+      <div className="absolute inset-y-0 left-0 rounded-r-full bg-brand shadow-[0_0_6px] shadow-brand/60 animate-preview-ramp" />
+    </div>
+  );
+}
+
 /** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. The top bar
  * holds its controls (size, reload, open). */
 export type WireSections = { labels: string[]; kinds: WireframeSectionKind[]; keys: (string[] | null)[] };
@@ -743,6 +768,10 @@ export function DraftPreview({
   const live = useRef({ src, sections, editing, onPick });
   live.current = { src, sections, editing, onPick };
   const hostRef = useRef<StudioChannelHost | null>(null);
+  // An HTML swap asked for and not yet ended (or failed: the reload that follows takes over).
+  const [swapping, setSwapping] = useState(false);
+  // The shown frame's key once its document loaded.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -762,7 +791,9 @@ export function DraftPreview({
       frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
       onWireframeReady: sync,
       onWireframe: (m) => m.type === "wireframe:select" && live.current.onPick?.(m.sectionIndex),
+      onSwapEnd: () => setSwapping(false),
       onSwapFailed: () => {
+        setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);
       },
@@ -784,7 +815,7 @@ export function DraftPreview({
   useEffect(() => {
     if (!src || src === frameSrc) return;
     const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
-    if (samePage && hostRef.current?.refresh(src)) return;
+    if (samePage && hostRef.current?.refresh(src)) return setSwapping(true);
     setFrameSrc(src);
   }, [src]);
   // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
@@ -795,9 +826,25 @@ export function DraftPreview({
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!frames.incoming) return;
-    const t = setTimeout(() => setFrames(promoteFrame), INCOMING_FRAME_TIMEOUT_MS);
+    const key = frames.incoming.key;
+    const t = setTimeout(() => {
+      setLoadedKey(key);
+      setFrames(promoteFrame);
+    }, INCOMING_FRAME_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const busy = !!src && previewBusy({ saving: ed.save.kind === "saving", swapping, frames, loadedKey });
+  // A safety net: the bar never stays on forever (a load that never fires, a swap that never ends).
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    setStuck(false);
+    if (!busy) return;
+    const t = setTimeout(() => {
+      setStuck(true);
+      setSwapping(false);
+    }, PREVIEW_BUSY_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -824,6 +871,8 @@ export function DraftPreview({
           key={frames.shown.key}
           src={frames.shown.url}
           title="Draft preview"
+          onLoad={() => setLoadedKey(frames.shown?.key ?? null)}
+          onError={() => setLoadedKey(frames.shown?.key ?? null)}
           onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
           className={frameClass}
         />
@@ -835,7 +884,14 @@ export function DraftPreview({
             title="Draft preview (loading)"
             aria-hidden
             tabIndex={-1}
-            onLoad={() => setFrames(promoteFrame)}
+            onLoad={() => {
+              setLoadedKey(frames.incoming?.key ?? null);
+              setFrames(promoteFrame);
+            }}
+            onError={() => {
+              setLoadedKey(frames.incoming?.key ?? null);
+              setFrames(promoteFrame);
+            }}
             className={cn(frameClass, "pointer-events-none absolute inset-0 opacity-0")}
           />
         )}
@@ -846,6 +902,7 @@ export function DraftPreview({
   );
   return (
     <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
+      {busy && !stuck && <PreviewProgressBar />}
       {!size ? (
         <div className="size-full">{frame}</div>
       ) : (
