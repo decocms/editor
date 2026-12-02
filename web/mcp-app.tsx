@@ -1,14 +1,17 @@
 // The same editor as an MCP app inside deco Studio. Studio renders this page in a sandboxed iframe and proxies every
 // tool call with the user's identity, so the page never holds a token or the Worker URL.
-import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
+import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
+import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
+/** Follows the system theme until the host sends its own (Studio does, light or dark). */
+const followHostTheme = hostThemeFollower();
 
 /** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
@@ -63,10 +66,7 @@ app.ontoolresult = (result) => {
     setView(view);
   }
 };
-app.onhostcontextchanged = (ctx) => {
-  if (ctx.theme) applyDocumentTheme(ctx.theme);
-  if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
-};
+app.onhostcontextchanged = followHostTheme;
 
 function Root() {
   const [opened, set] = useState<State | null>(pending);
@@ -147,8 +147,6 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
 
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
-  const ctx = app.getHostContext();
-  if (ctx?.theme) applyDocumentTheme(ctx.theme);
-  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  followHostTheme(app.getHostContext());
   setStudio(inStudio());
 });
