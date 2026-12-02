@@ -17,6 +17,8 @@ export interface LocalConfig {
   previewMode: "auto" | "draft" | "reload";
   /** The built standalone app. */
   distDir: string;
+  /** The built app as bytes by path (`/app.js`), when it is inside the compiled binary (src/local-cli.ts) and not on disk. */
+  assets?: ReadonlyMap<string, Blob>;
 }
 
 export const LOCAL_ORG = "local";
@@ -271,16 +273,22 @@ export function localApp(config: LocalConfig) {
   app.route("/api", api);
 
   // The built app. `index.html` says which backend it runs on (web/standalone.tsx reads the meta tag).
+  app.get("/favicon.ico", (c) => c.body(null, 204)); // the app has no icon file; a browser asks for one
+  async function asset(path: string): Promise<Blob | null> {
+    if (config.assets) return config.assets.get(path) ?? null;
+    const file = resolve(join(config.distDir, path));
+    return file.startsWith(config.distDir + sep) && (await stat(file).then((s) => s.isFile(), () => false)) ? Bun.file(file) : null;
+  }
   let indexHtml: string | null = null;
   app.get("*", async (c) => {
     const path = decodeURIComponent(new URL(c.req.url).pathname);
-    const file = resolve(join(config.distDir, path));
-    if (path !== "/" && file.startsWith(config.distDir + sep) && (await stat(file).then((s) => s.isFile(), () => false))) {
-      const type = TYPES[file.slice(file.lastIndexOf(".") + 1)] ?? "application/octet-stream";
-      return new Response(Bun.file(file), { headers: { "content-type": type, "cache-control": "no-cache" } });
+    const file = path === "/" ? null : await asset(path);
+    if (file) {
+      const type = TYPES[path.slice(path.lastIndexOf(".") + 1)] ?? "application/octet-stream";
+      return new Response(file, { headers: { "content-type": type, "cache-control": "no-cache" } });
     }
     if (/\.[a-z0-9]{1,5}$/i.test(path)) return c.text("not found", 404);
-    indexHtml ??= (await Bun.file(join(config.distDir, "index.html")).text()).replace("</head>", '<meta name="editor-backend" content="local">\n</head>');
+    indexHtml ??= (await (await asset("/index.html"))!.text()).replace("</head>", '<meta name="editor-backend" content="local">\n</head>');
     return c.html(indexHtml);
   });
 
