@@ -131,8 +131,8 @@ export function DeletePageDialog({ page, onClose, onDeleted }: { page: PageToDel
           <AlertDialogDescription>
             {tr("deletePage.willBeRemoved", { name: shown?.label ?? "", path: shown?.path ?? "" })}{" "}
             {facts.neverPublished
-              ? tr("deletePage.neverPublished")
-              : tr("deletePage.untilPublish")}
+              ? tr(ed.local ? "local.deleteUncommitted" : "deletePage.neverPublished")
+              : tr(ed.local ? "local.deleteUntilCommit" : "deletePage.untilPublish")}
             {facts.unpublishedEdits && ` ${tr("deletePage.editsLost")}`}
             {facts.hasVariants && ` ${tr("deletePage.variantsGo")}`}
             {used.length > 0 && ` ${used.length > 3 ? tr("deletePage.usedByMore", { names: used.slice(0, 3).join(", "), count: used.length - 3 }) : tr("deletePage.usedBy", { names: used.join(", ") })}`}

@@ -195,6 +195,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   }, [draftName, namesKey]);
 
   useEffect(() => {
+    // The local backend has no releases: git keeps the history.
+    if (ed.local) return;
     let live = true;
     ed.client.releases(null).then(
       (r) => {
@@ -240,7 +242,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     }
   };
 
-  const title = count === 0 ? tr("common.publish") : count === 1 ? tr("publishDialog.publish1Change") : tr("publishDialog.publishChanges", { count });
+  const title = ed.local ? trn("local.changes", count) : count === 0 ? tr("common.publish") : count === 1 ? tr("publishDialog.publish1Change") : tr("publishDialog.publishChanges", { count });
   const lastBy = lastPublished ? authorLabel(lastPublished.author, people) : null;
   const subLine = lastPublished ? (lastBy ? tr("publishDialog.lastPublishedBy", { when: lastPublished.when, name: lastBy }) : tr("publishDialog.lastPublished", { when: lastPublished.when })) : null;
   const busy = publishing || discarding;
@@ -275,8 +277,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   ) : count === 0 ? (
     <div className="flex flex-col items-center gap-1 py-10 text-center">
       <CheckCircle className="mb-1 size-5 text-success" />
-      <p className="text-sm font-medium">{tr("publishDialog.everythingIsPublished")}</p>
-      <p className="text-xs text-muted-foreground">{tr("publishDialog.yourLatestChangesAreAlreadyLive")}</p>
+      <p className="text-sm font-medium">{ed.local ? tr("local.noChanges") : tr("publishDialog.everythingIsPublished")}</p>
+      <p className="text-xs text-muted-foreground">{ed.local ? tr("local.matchesHead") : tr("publishDialog.yourLatestChangesAreAlreadyLive")}</p>
     </div>
   ) : (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-2 [scrollbar-width:thin]">
@@ -320,7 +322,12 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
           <div className="border-t" />
           <div className="flex min-h-0 flex-1 flex-col">
             {body}
-            {count > 0 && !done && (
+            {ed.local && count > 0 && (
+              <p className="border-t px-4 py-3 text-xs text-muted-foreground">
+                {tr("local.publishWithGit")}
+              </p>
+            )}
+            {count > 0 && !done && !ed.local && (
               <div className="space-y-1.5 border-t px-4 py-3">
                 <span className="text-sm font-medium">{tr("publishDialog.releaseNote")}</span>
                 <Textarea
@@ -342,7 +349,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
                 <Eye className="size-4" />
                 {tr("publishDialog.openPreview")}
               </Button>
-              {done ? (
+              {done || ed.local ? (
                 <Button type="button" variant="outline" className="flex-1" onClick={() => onOpenChange(false)}>
                   {tr("common.close")}
                 </Button>
@@ -516,7 +523,8 @@ export function compareUrls(previewOf: (path: string) => string | null, path: st
 /** The review pane (Studio's PublishCompare): the change's page as published and with the changes, or its JSON. */
 function PublishCompare({ change, sides, sidesPending }: { change: PublishChange; sides: Sides | undefined; sidesPending: boolean }) {
   const ed = useEditor();
-  const canRender = !!ed.draft?.previewUrl;
+  // Local: the dev server reads the working tree's files, so `__draft=off` is not the committed page; only the code compares.
+  const canRender = !!ed.draft?.previewUrl && !ed.local;
   const [picked, setView] = useState<View | null>(null);
   const view: View = !canRender ? "code" : (picked ?? "split");
   const [device, setDevice] = useState<Device>("desktop");

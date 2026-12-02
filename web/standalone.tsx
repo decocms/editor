@@ -53,7 +53,7 @@ import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
 import { SiteGrid, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { sectionOf, sectionsOf, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -162,8 +162,11 @@ if (pageSite) {
   for (const p of ahead.values()) p.catch(() => {});
 }
 
+/** The local backend (src/local.ts) serves this app with a meta tag: one checkout, no sign-in, no deco Studio. */
+const LOCAL = document.querySelector('meta[name="editor-backend"]')?.getAttribute("content") === "local";
+
 const host: Host = {
-  kind: "standalone",
+  kind: LOCAL ? "local" : "standalone",
   async access(org, site) {
     const r = await getOnce(`${base(org, site)}/access`);
     if (!r.ok) throw await failure(r, tr("standalone.openThisSite"));
@@ -242,10 +245,12 @@ interface Route {
 
 function readRoute(): Route {
   const [org, site, section] = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const wanted = sectionOf(section);
   return {
     org: org ?? null,
     site: site ?? null,
-    section: sectionOf(section),
+    // A section this host does not have (the local backend has a few) opens the Editor.
+    section: sectionsOf(host.kind).some((s) => s.id === wanted) ? wanted : "editor",
   };
 }
 
@@ -338,7 +343,13 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     const site = await createSite(org, name);
     go(`/${org}/${site.site}/editor`);
   };
-  const sites = useSites(route.org);
+  // The local backend has one org and one site (the checkout): every page without a site opens it.
+  const localOrg = LOCAL ? (route.org ?? me.organizations[0]?.slug ?? null) : null;
+  const sites = useSites(localOrg ?? route.org);
+  const onlySite = localOrg && !route.site && sites.items?.length === 1 ? sites.items[0]!.site : null;
+  useEffect(() => {
+    if (onlySite) go(`/${localOrg}/${onlySite}/editor`);
+  }, [onlySite]);
   const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
   const siteName = sites.items?.find((s) => s.site === route.site)?.title;
   const locale = useLocale();
@@ -383,7 +394,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     />
   );
   // "/": the first-run wizard (no organization yet, or one in progress), else the home, in the same shell as org pages.
-  if (!route.org) {
+  if (!route.org && !LOCAL) {
     const onboarding = readOnboarding();
     if (me.organizations.length === 0 || (onboarding && me.organizations.some((o) => o.slug === onboarding.org)))
       return <Wizard orgs={me.organizations} account={<AccountMenu me={me} side="bottom" />} loadSites={loadSites} createOrg={createOrg} createSite={createSite} go={go} />;
@@ -412,12 +423,14 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
           </Button>
           <span className="flex min-w-0 items-baseline gap-1.5 truncate text-sm">
             <span className="truncate font-medium">{siteName ?? "deco Editor"}</span>
-            {route.site && <span className="shrink-0 text-muted-foreground">{SECTIONS.find((s) => s.id === route.section)?.label}</span>}
+            {route.site && <span className="shrink-0 text-muted-foreground">{sectionsOf(host.kind).find((s) => s.id === route.section)?.label}</span>}
           </span>
           <div ref={setDraftSlot} className="ml-auto flex min-w-0 shrink-0" />
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
-          {!route.org ? (
+          {LOCAL && !route.site ? (
+            sites.error ? <Empty kind="error" title={tr("local.couldntOpenCheckout")} body={sites.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} /> : <SectionSkeleton section="editor" />
+          ) : !route.org ? (
             <Home
               me={me}
               selector={selector}
@@ -777,17 +790,18 @@ function MobileNav({ open, onOpenChange, me, route, sites, go, onSwitch }: { ope
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="left" hideCloseButton className="w-[min(300px,85vw)] gap-0 bg-sidebar p-0 md:hidden">
         <SheetTitle className="sr-only">{tr("standalone.openTheMenu")}</SheetTitle>
-        <button type="button" onClick={onSwitch} className="flex min-w-0 items-center gap-3 border-b border-border px-4 py-3 text-left focus-ring">
+        {/* The local backend has one site, the checkout: the row names it and switches nothing. */}
+        <button type="button" onClick={onSwitch} disabled={LOCAL} className="flex min-w-0 items-center gap-3 border-b border-border px-4 py-3 text-left focus-ring">
           {current ? <SiteMark icon={current.icon} title={current.title} size="sm" /> : route.org ? <OrgAvatar logo={org?.logo} name={orgName} size="sm" /> : <span className="flex size-8 items-center justify-center rounded-[0.625rem] bg-muted text-muted-foreground"><Building02 size={16} /></span>}
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-medium">{current?.title ?? (route.org ? orgName : tr("common.organizationsAndSites"))}</span>
             {route.org && <span className="truncate text-xs text-muted-foreground">{orgName}</span>}
           </span>
-          <ChevronSelectorVertical size={16} className="shrink-0 text-muted-foreground" />
+          {!LOCAL && <ChevronSelectorVertical size={16} className="shrink-0 text-muted-foreground" />}
         </button>
         <nav aria-label={route.site ? tr("common.site") : tr("common.sites")} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
           {route.site &&
-            SECTIONS.map((s) => {
+            sectionsOf(host.kind).map((s) => {
               const href = `/${route.org}/${route.site}/${s.id}`;
               const active = s.id === route.section;
               return (
@@ -849,7 +863,7 @@ function Rail({
         className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {route.site
-          ? SECTIONS.map((s) => (
+          ? sectionsOf(host.kind).map((s) => (
               <Fragment key={s.id}>
                 {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-6 shrink-0 bg-border" />}
                 <RailItem
@@ -911,10 +925,14 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" | "top" })
           <DropdownMenuRadioItem value="en">English</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="pt-BR">Português (Brasil)</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={logout}>
-          <LogOut01 size={16} /> {tr("standalone.signOut")}
-        </DropdownMenuItem>
+        {!LOCAL && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={logout}>
+              <LogOut01 size={16} /> {tr("standalone.signOut")}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -931,6 +949,19 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
   const siteName = current?.title ?? (route.site || tr("common.selectASite"));
   // On "/" no org is open: a neutral icon, and the popover lists the recent sites and the orgs.
   const label = route.org ? `${orgName} / ${siteName}` : tr("common.organizationsAndSites");
+  // The local backend has one site, the checkout: no switcher, a "Local" mark under its avatar.
+  if (LOCAL)
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className="flex flex-col items-center gap-1" aria-label={tr("local.checkoutName", { name: siteName })}>
+            <SiteMark icon={current?.icon ?? null} title={siteName} size="sm" />
+            <span className="rounded bg-muted px-1 text-[10px] leading-tight font-medium text-muted-foreground">{tr("local.mark")}</span>
+          </div>
+        </TooltipTrigger>
+        <TooltipContent side="right">{tr("local.checkoutName", { name: siteName })}</TooltipContent>
+      </Tooltip>
+    );
   return (
     <Popover open={open} onOpenChange={onOpen}>
       <Tooltip>
@@ -1049,7 +1080,7 @@ function SitePage({ org, site, section, go, person, draftSlot }: { org: string; 
     <SiteEditor access={state.access} host={host} person={person}>
       {/* 640px or less: focus mode, as in the MCP app (the tab bar and its drawers at the bottom). */}
       <FocusProvider on={narrow}>
-        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false} draftSlot={draftSlot}>
+        <FocusFrame sections={sectionsOf(host.kind)} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false} draftSlot={draftSlot}>
           <SectionView
             access={state.access}
             host={host}
@@ -1066,6 +1097,6 @@ function SitePage({ org, site, section, go, person, draftSlot }: { org: string; 
 if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
 startBrowserLocale();
-// The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts).
-startEditorRum(location.origin);
+// The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts). The local backend sends none.
+startEditorRum(LOCAL ? null : location.origin);
 createRoot(document.getElementById("root")!).render(<App />);

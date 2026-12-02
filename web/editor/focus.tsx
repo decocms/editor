@@ -140,7 +140,7 @@ export function FocusFrame({
 function TopbarDraft({ section }: { section: string }) {
   const f = useFocus();
   const ed = useEditor();
-  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
+  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels, ed.local), [ed.drafts, ed.draft, ed.labels, ed.local]);
   const current = ed.draft ? shown.get(ed.draft.name) : undefined;
   if (!focusSlots(section, { hasAction: false, canPublish: false }).draft || !current) return null;
   return (
@@ -165,7 +165,7 @@ function TabBar({ section, draftTab = true }: { section: string; draftTab?: bool
   const f = useFocus();
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
-  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
+  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels, ed.local), [ed.drafts, ed.draft, ed.labels, ed.local]);
   const current = ed.draft ? shown.get(ed.draft.name) : undefined;
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
@@ -194,7 +194,7 @@ function TabBar({ section, draftTab = true }: { section: string; draftTab?: bool
         <Tab label={f.action?.label ?? tr("common.edit")} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
           <ActionIcon size={22} />
         </Tab>
-        <Tab label={tr("common.publish")} on={f.sheet === "review"} off={!slots.review} aria={count ? trn("focus.reviewAndPublishChanges", count) : tr("focus.reviewAndPublish")} onClick={() => f.setSheet("review")}>
+        <Tab label={ed.local ? tr("local.review") : tr("common.publish")} on={f.sheet === "review"} off={!slots.review} aria={ed.local ? trn("draftPill.reviewChanges", count) : count ? trn("focus.reviewAndPublishChanges", count) : tr("focus.reviewAndPublish")} onClick={() => f.setSheet("review")}>
           <span className="relative">
             <Rocket01 size={22} />
             {slots.draft && count > 0 && (
@@ -239,7 +239,7 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
   const people = usePeople(open ? monitor : null);
   const list = ed.drafts ?? [];
   const all = ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list;
-  const shown = useMemo(() => displayDrafts(all, ed.labels), [all, ed.labels]);
+  const shown = useMemo(() => displayDrafts(all, ed.labels, ed.local), [all, ed.labels, ed.local]);
   const needle = q.trim();
   const match = (d: (typeof all)[number]) => draftMatches(needle, shown.get(d.name)?.label, d.name, authorLabel(d.createdBy, people));
   const current = ed.draft && match(ed.draft) ? all.find((d) => d.name === ed.draft!.name) : undefined;
@@ -251,7 +251,7 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
     f.setSheet(null);
   };
   // The desktop menu's line: who made it · how · when · preview host.
-  const sub = (d: (typeof all)[number]) => draftLine(d, people);
+  const sub = (d: (typeof all)[number]) => (ed.local ? tr("local.filesInBlocks") : draftLine(d, people));
   const row = (d: (typeof all)[number], chip?: number) => {
     const s = shown.get(d.name);
     return (
@@ -281,30 +281,35 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
           <a href={live} target="_blank" rel="noreferrer" className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-[15px] active:bg-accent">
             <span className="size-2.5 shrink-0 rounded-full bg-success" />
             <span className="flex-1">
-              {tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{tr("draftBar.live")}</span>
+              {ed.local ? tr("local.devServer") : tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{ed.local ? "local" : tr("draftBar.live")}</span>
             </span>
             <LinkExternal01 size={16} className="shrink-0 text-muted-foreground" />
           </a>
         </Group>
       )}
-      {current && <SheetLabel>{tr("draftBar.currentDraft2")}</SheetLabel>}
+      {current && <SheetLabel>{ed.local ? tr("local.checkout") : tr("draftBar.currentDraft2")}</SheetLabel>}
       {current && <Group>{row(current, count)}</Group>}
-      <SheetLabel>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</SheetLabel>
-      <Group>
-        {others.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
-        {others.map((d) => row(d))}
-      </Group>
-      <Group>
-        <Row
-          onClick={() => {
-            close();
-            void ed.newDraft();
-          }}
-        >
-          <Plus size={18} className="shrink-0 text-primary" />
-          <span className="flex-1 text-primary">{tr("common.newDraft")}</span>
-        </Row>
-      </Group>
+      {/* The local backend has one draft (the working tree): no other drafts, no new one. */}
+      {!ed.local && (
+        <>
+          <SheetLabel>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</SheetLabel>
+          <Group>
+            {others.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
+            {others.map((d) => row(d))}
+          </Group>
+          <Group>
+            <Row
+              onClick={() => {
+                close();
+                void ed.newDraft();
+              }}
+            >
+              <Plus size={18} className="shrink-0 text-primary" />
+              <span className="flex-1 text-primary">{tr("common.newDraft")}</span>
+            </Row>
+          </Group>
+        </>
+      )}
     </FocusSheetFrame>
   );
 }

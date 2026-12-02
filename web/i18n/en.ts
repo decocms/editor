@@ -471,6 +471,22 @@ export const editorEn = {
   "jsonPanel.notValidJson": "Not valid JSON",
   "jsonPanel.readOnly": "Read only",
 
+  // local (the local backend, src/local.ts)
+  "local.changes.one": "{count} change in the working tree",
+  "local.changes.other": "{count} changes in the working tree",
+  "local.checkout": "Checkout",
+  "local.checkoutName": "Local checkout: {name}",
+  "local.couldntOpenCheckout": "Couldn't open the checkout",
+  "local.deleteUncommitted": "It was never committed, so once removed it can't be brought back.",
+  "local.deleteUntilCommit": "Its file leaves the working tree. Until you commit, you can bring it back by discarding this change in the review.",
+  "local.devServer": "Dev server",
+  "local.filesInBlocks": "Files in .deco/blocks",
+  "local.mark": "Local",
+  "local.matchesHead": "The files in .deco/blocks match the last commit.",
+  "local.noChanges": "No changes in the working tree",
+  "local.publishWithGit": "The editor wrote these changes to the files in .deco/blocks of your checkout. To publish them, commit and push with your git tool.",
+  "local.review": "Review",
+  "local.workingTree": "Working tree",
   // mcpApp
   "mcpApp.couldNotOpenTheSite": "Could not open the site.",
   "mcpApp.couldntOpen": "Couldn't open {what}: {error}",

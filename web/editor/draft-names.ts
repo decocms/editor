@@ -67,8 +67,10 @@ export interface DraftDisplay {
 /**
  * Every draft's display name and color: its stored label, else "Draft N" by creation order (the oldest unlabeled
  * draft takes the lowest number that no stored "Draft N" uses, the next one the following free number, and so on).
+ * `local`: the local backend, whose one draft is the working tree of the checkout.
  */
-export function displayDrafts(drafts: readonly DraftRow[], labels: readonly DraftLabel[]): Map<string, DraftDisplay> {
+export function displayDrafts(drafts: readonly DraftRow[], labels: readonly DraftLabel[], local = false): Map<string, DraftDisplay> {
+  if (local) return new Map(drafts.map((d) => [d.name, { label: tr("local.workingTree"), dot: dotClass(undefined, d.name), stored: false }]));
   const byBranch = new Map(labels.map((l) => [l.branch, l]));
   const taken = new Set<number>();
   for (const d of drafts) {

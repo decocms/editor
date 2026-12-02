@@ -36,9 +36,10 @@ import { useFocusAction } from "./editor/focus";
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 
-/** How the editor reaches the backend: fetch with the session cookie (standalone) or Studio-proxied tool calls (MCP). */
+/** How the editor reaches the backend: fetch with the session cookie (standalone), Studio-proxied tool calls (MCP), or
+ * fetch to the local backend of one checkout (local, src/local.ts). */
 export interface Host {
-  kind: "standalone" | "mcp";
+  kind: "standalone" | "mcp" | "local";
   access(org: string, site: string): Promise<SiteAccess>;
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
   /** Calls to the site's hosted CMS (drafts and their labels, content RPC, publish, releases, rollback). */
@@ -56,7 +57,8 @@ export interface Host {
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
-  const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
+  // The local backend has no watch channel (src/local.ts): nobody else edits this checkout through the editor.
+  const watch = useMemo(() => (host.kind === "local" ? null : watchOf(location.origin, access.org.slug, access.site, client.watchTicket)), [host, client, access.org.slug, access.site]);
   const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
@@ -64,7 +66,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} local={host.kind === "local"}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}
@@ -114,6 +116,10 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
     }, icon: Settings01, ready: true },
 ] as const;
 export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
+/** The local backend edits the files of a checkout: the sections that are blocks of the site (Editor, Content, Blog). */
+const LOCAL_SECTIONS: ReadonlySet<string> = new Set(["editor", "content", "blog"]);
+/** The sections that a host has. */
+export const sectionsOf = (kind: Host["kind"]) => (kind === "local" ? SECTIONS.filter((s) => LOCAL_SECTIONS.has(s.id)) : SECTIONS);
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");

@@ -92,6 +92,8 @@ export interface EditorState {
   client: CmsClient;
   /** The person may change the site's drafts (the server checks it too). */
   canWrite: boolean;
+  /** The local backend: the draft is the working tree of a checkout, and git publishes, not this app. */
+  local: boolean;
   drafts: DraftRow[] | null;
   /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
   prefix: string;
@@ -230,6 +232,7 @@ export function EditorProvider({
   productionUrl = null,
   canWrite = true,
   watch = null,
+  local = false,
   children,
 }: {
   org: string;
@@ -241,6 +244,7 @@ export function EditorProvider({
   canWrite?: boolean;
   /** The site's watch channel; null where there is none. Keep it the same between renders. */
   watch?: Watch | null;
+  local?: boolean;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
@@ -873,6 +877,7 @@ export function EditorProvider({
     () => ({
       client,
       canWrite,
+      local,
       drafts,
       prefix,
       draft,
@@ -1176,13 +1181,16 @@ export function EditorProvider({
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
         const p = new URL(path || "/", u.origin);
-        p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
+        // The local backend on a site without a draft pull: a plain address that moves on every save (`__rev`).
+        const rev = u.searchParams.get("__rev");
+        if (rev !== null) p.searchParams.set("__rev", rev);
+        else p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, canWrite, local, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
