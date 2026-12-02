@@ -1,7 +1,8 @@
 // Monitoring of a v8 site, from Studio's monitoring routes (see src/studio.ts monitorCall): the site's own telemetry
 // (requests, status codes, latency, cache, routes, errors, upstream calls, releases, logs), and traffic and Core Web
 // Vitals when the site has Deco Analytics. Read only.
-import { Empty as EmptyBox, type EmptyKind } from "./empty";
+import { Empty } from "./empty";
+import { SectionHeader } from "./ui/section";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -82,10 +83,6 @@ function Card({ title, children, className, action }: { title: string; children:
   );
 }
 
-function Empty({ children, kind = "results" }: { children: string; kind?: EmptyKind }) {
-  return <EmptyBox kind={kind} size="inline" title={children} />;
-}
-
 function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data: T): ReactNode; rows?: number }) {
   if (state.kind === "loading")
     return (
@@ -95,9 +92,9 @@ function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data:
         ))}
       </div>
     );
-  if (state.kind === "off") return <Empty kind="setup">{state.why}</Empty>;
-  if (state.kind === "error") return <Empty kind="error">{state.message}</Empty>;
-  if (state.reason) return <Empty kind={state.reason === "no_requests" ? "results" : "setup"}>{REASONS[state.reason] ?? state.reason}</Empty>;
+  if (state.kind === "off") return <Empty size="inline" kind="setup" title={state.why} />;
+  if (state.kind === "error") return <Empty size="inline" kind="error" title={state.message} />;
+  if (state.reason) return <Empty size="inline" kind={state.reason === "no_requests" ? "results" : "setup"} title={REASONS[state.reason] ?? state.reason} />;
   return <>{children(state.data)}</>;
 }
 
@@ -221,7 +218,7 @@ function Timeline({ points, releases, range }: { points: Point[]; releases: Arra
 }
 
 function Table<T>({ rows, cols, empty }: { rows: T[]; cols: Array<{ label: string; cell(r: T): ReactNode; right?: boolean; grow?: boolean }>; empty: string }) {
-  if (rows.length === 0) return <Empty>{empty}</Empty>;
+  if (rows.length === 0) return <Empty size="inline" kind="results" title={empty} />;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -270,14 +267,20 @@ export function MonitorView() {
   }, [range]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-2">
+      <SectionHeader
+        title="Monitoring"
+        description="Requests, latency, errors and logs of the live site"
+        actions={
+          <>
+            <Segmented<Range> value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+            <Button variant="ghost" size="icon-sm" aria-label="Refresh" onClick={() => setNonce(nonce + 1)}>
+              <RefreshCw01 size={14} />
+            </Button>
+          </>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Segmented<Tab> value={tab} onChange={setTab} options={[["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
-        <div className="ml-auto flex items-center gap-2">
-          <Segmented<Range> value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
-          <Button variant="ghost" size="icon-sm" aria-label="Refresh" onClick={() => setNonce(nonce + 1)}>
-            <RefreshCw01 size={14} />
-          </Button>
-        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
@@ -310,7 +313,7 @@ function Health({ range, nonce }: { range: Range; nonce: number }) {
   const errors = useMonitor<Array<{ message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number }>>("site/data", { view: "errors", range }, nonce);
   const upstreams = useMonitor<Array<{ provider: string; operation: string; calls: number; p95Ms: number; errorRate: number; cachedRate: number }>>("site/data", { view: "upstreams", range }, nonce);
   const rels = releases.kind === "ok" && Array.isArray(releases.data) ? releases.data : [];
-  if (summary.kind === "off") return <Empty kind="setup">{summary.why}</Empty>;
+  if (summary.kind === "off") return <Empty size="inline" kind="setup" title={summary.why} />;
   return (
     <>
       <Kpis state={summary} />
@@ -484,7 +487,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
           <span>{state.page ? `${fmt.n(state.page.total)} events` : ""}</span>
         </div>
         {state.error ? (
-          <Empty kind="error">{state.error}</Empty>
+          <Empty size="inline" kind="error" title={state.error} />
         ) : !state.page && state.loading ? (
           <div className="flex flex-col gap-2 p-4">
             {Array.from({ length: 6 }, (_, i) => (
@@ -492,7 +495,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
             ))}
           </div>
         ) : state.page?.events.length === 0 ? (
-          <Empty>No events match.</Empty>
+          <Empty size="inline" kind="results" title="No events match." />
         ) : (
           <ul className="divide-y divide-border font-mono text-xs">
             {state.page?.events.map((e) => (
@@ -581,7 +584,7 @@ function Traffic({ range, nonce }: { range: Range; nonce: number }) {
         {status.kind === "loading" ? (
           <Skeleton className="h-16" />
         ) : !registered ? (
-          <Empty kind="setup">This site doesn't send Deco Analytics yet. Install it from Studio to see Web Vitals.</Empty>
+          <Empty size="inline" kind="setup" title="This site doesn't send Deco Analytics yet. Install it from Studio to see Web Vitals." />
         ) : (
           <Body state={vitals}>
             {(d) => {
@@ -633,7 +636,7 @@ function useVitals(enabled: boolean, range: "24h" | "7d", nonce: number): Load<{
 
 function Ranked({ rows, mono }: { rows: Array<{ key: string; count: number }>; mono?: boolean }) {
   const max = Math.max(1, ...rows.map((r) => r.count));
-  if (rows.length === 0) return <Empty>Nothing yet.</Empty>;
+  if (rows.length === 0) return <Empty size="inline" kind="results" title="Nothing yet." />;
   return (
     <ul className="flex flex-col gap-1">
       {rows.slice(0, 10).map((r) => (

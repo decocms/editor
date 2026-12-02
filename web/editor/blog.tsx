@@ -6,12 +6,14 @@ import { Empty } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowLeft, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useEffect, useMemo, useState } from "react";
+import { DraftBar } from "./draft-bar";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
+import { List, ListSkeleton, Row } from "./ui/list";
+import { SectionBody, SectionHeader } from "./ui/section";
 
 type Kind = "posts" | "authors" | "categories";
 const KINDS: Kind[] = ["posts", "authors", "categories"];
@@ -51,25 +53,56 @@ export function BlogView() {
     if (missing.length) void ed.load(missing).catch(() => {});
   }, [missing.join("|")]);
 
-  if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!ed.index || !ed.meta)
+  const status = ed.draftStatus;
+  const loading = status === "loading" || status === "creating" || (status === "ready" && (!ed.index || !ed.meta));
+  const kindLabel = kind === "posts" ? "post" : kind === "authors" ? "author" : "category";
+  const ready = !ed.error && !loading && status === "ready" && hasBlog;
+  const create = () => {
+    const key = `collections/blog/${kind}/${hex(8)}`;
+    ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
+    setOpen(key);
+  };
+  const header = (
+    <SectionHeader
+      title="Blog"
+      description="Posts, authors and categories"
+      actions={
+        <>
+          <DraftBar />
+          {ready && !open && (
+            <Button size="sm" onClick={create}>
+              <Plus size={14} /> New {kindLabel}
+            </Button>
+          )}
+        </>
+      }
+    />
+  );
+  if (!ready || !ed.draft || !ed.index || !ed.meta)
     return (
-      <div className="p-6">
-        <Skeleton className="h-32" />
-      </div>
-    );
-  if (!hasBlog) return <Empty kind="setup" title="No blog on this site" body="Add the deco blog app to the site to write posts here." />;
-  if (!ed.draft)
-    return (
-      <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
+      <>
+        {header}
+        <SectionBody
+          error={ed.error}
+          loading={loading}
+          skeleton={<ListSkeleton thumb rows={5} />}
+          empty={
+            status === "none" ? (
+              <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
+            ) : (
+              <Empty kind="setup" title="No blog on this site" body="Add the deco blog app to the site to write posts here." />
+            )
+          }
+        />
+      </>
     );
 
   if (open && ed.blocks[open]) {
     const body = isObj(ed.blocks[open]!.body) ? (ed.blocks[open]!.body as Obj) : {};
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-          <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={() => setOpen(null)}>
+        {header}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">          <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={() => setOpen(null)}>
             <ArrowLeft size={16} />
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{titleOf(kind, body)}</span>
@@ -108,14 +141,10 @@ export function BlogView() {
       const d = (x: unknown) => String((isObj(x) && isObj(x.post) && (x.post as Obj).date) || "");
       return d(b.body).localeCompare(d(a.body)) || a.title.localeCompare(b.title);
     });
-  const create = () => {
-    const key = `collections/blog/${kind}/${hex(8)}`;
-    ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
-    setOpen(key);
-  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-6 py-3">
+      {header}
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
         <div className="flex rounded-lg bg-muted p-0.5 text-sm">
           {KINDS.map((k) => (
             <button key={k} className={cn("rounded-md px-3 py-1 capitalize", kind === k ? "bg-background font-medium shadow-xs" : "text-muted-foreground")} onClick={() => setKind(k)}>
@@ -127,32 +156,35 @@ export function BlogView() {
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
           <Input className="h-8 pl-8" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <Button size="sm" onClick={create}>
-          <Plus size={14} /> New {kind === "posts" ? "post" : kind === "authors" ? "author" : "category"}
-        </Button>
       </div>
-      <ul className="min-h-0 flex-1 divide-y divide-border overflow-auto">
-        {rows.map((r) => {
-          const p = isObj(r.body) && isObj(r.body[WRAP[kind]]) ? (r.body[WRAP[kind]] as Obj) : {};
-          return (
-            <li key={r.n}>
-              <button className="flex w-full items-center gap-3 px-6 py-3 text-left hover:bg-accent/60" onClick={() => setOpen(r.n)} disabled={!r.body}>
-                {typeof p.image === "string" && p.image ? <img src={p.image} alt="" className="size-10 rounded-md object-cover" /> : <span className="size-10 rounded-md bg-muted" />}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{r.body ? r.title : "Loading…"}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{[p.date, p.slug].filter(Boolean).join(" · ")}</span>
-                </span>
-                {ed.changes?.[r.n] && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
-              </button>
-            </li>
-          );
-        })}
-        {rows.length === 0 && (
-          <li>
-            <Empty kind="none" size="inline" title="Nothing here yet" />
-          </li>
-        )}
-      </ul>
+      <SectionBody
+        empty={
+          rows.length === 0 &&
+          (q ? (
+            <Empty kind="results" title="Nothing matches your search." />
+          ) : (
+            <Empty kind="none" title="Nothing here yet" actions={[{ label: `New ${kindLabel}`, primary: true, onClick: create }]} />
+          ))
+        }
+      >
+        <List label={kind}>
+          {rows.map((r) => {
+            const p = isObj(r.body) && isObj(r.body[WRAP[kind]]) ? (r.body[WRAP[kind]] as Obj) : {};
+            const img = typeof p.image === "string" && p.image ? p.image : typeof p.avatar === "string" && p.avatar ? p.avatar : null;
+            return (
+              <Row
+                key={r.n}
+                onClick={() => setOpen(r.n)}
+                disabled={!r.body}
+                thumb={img ? <img src={img} alt="" className="size-full object-cover" /> : <span />}
+                title={r.body ? r.title : "Loading…"}
+                pill={ed.changes?.[r.n] && <Badge size="sm" variant="warning">Changed</Badge>}
+                meta={[p.date, p.slug].filter(Boolean).join(" · ") || undefined}
+              />
+            );
+          })}
+        </List>
+      </SectionBody>
     </div>
   );
 }

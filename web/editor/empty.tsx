@@ -1,4 +1,5 @@
 import { Button } from "@decocms/ui/components/button.tsx";
+import { EmptyState } from "@decocms/ui/components/empty-state.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertCircle, Clock, CursorClick01, PlusSquare, SearchMd, Tool02 } from "@untitledui/icons";
 import type { ReactNode } from "react";
@@ -8,12 +9,12 @@ export type EmptyKind = "pick" | "none" | "results" | "setup" | "error" | "soon"
 
 const ICONS = { pick: CursorClick01, none: PlusSquare, results: SearchMd, setup: Tool02, error: AlertCircle, soon: Clock } as const;
 
-export type EmptyAction = { label: string; onClick?(): void; href?: string; primary?: boolean };
+export type EmptyAction = { label: string; onClick?(): void; href?: string; primary?: boolean; disabled?: boolean };
 
-/** The one empty state of the editor. `page`: the empty place fills its area (icon, title, one sentence, actions).
- * `inline`: inside a card, list or table (small icon, one line, actions as links). The title says the state in a few
- * words; the body says why or what to do; an action is the next step when there is one (a button here, a link
- * elsewhere). */
+/** The one empty state of the editor, on the design system's EmptyState. `page` (the default): centered in the whole
+ * area under the section header (icon tile, title, one sentence, actions). `inline`: only for "nothing found" inside a
+ * panel (Monitoring cards, the draft bar): small icon, one line, actions as links. The title says the state in a few
+ * words; the body says why or what to do; an action is the next step when there is one. */
 export function Empty({
   kind,
   size = "page",
@@ -30,11 +31,10 @@ export function Empty({
   className?: string;
 }) {
   const I = ICONS[kind];
-  const tile = cn("flex shrink-0 items-center justify-center", kind === "error" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground");
   if (size === "inline")
     return (
       <div className={cn("flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 py-4 text-sm", className)}>
-        <span className={cn(tile, "size-6 rounded-md")}>
+        <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", kind === "error" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>
           <I size={13} />
         </span>
         <span className="font-medium text-foreground">{title}</span>
@@ -48,30 +48,32 @@ export function Empty({
       </div>
     );
   return (
-    <div className={cn("flex flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-center", className)}>
-      <span className={cn(tile, "size-9 rounded-[10px]")}>
-        <I size={18} />
-      </span>
-      <p className="text-sm font-semibold text-foreground">{title}</p>
-      {body && <p className="max-w-xs text-[13px] text-muted-foreground">{body}</p>}
-      {actions.length > 0 && (
-        <div className="mt-1 flex gap-2">
-          {actions.map((a) =>
-            a.href ? (
-              <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} asChild>
-                <a href={a.href} target="_blank" rel="noreferrer">
+    <EmptyState
+      icon={<I />}
+      tone={kind === "error" ? "error" : "default"}
+      title={title}
+      description={body}
+      className={cn("min-h-[300px] flex-1 px-4", className)}
+      buttonComponent={
+        actions.length > 0 ? (
+          <div className="flex flex-wrap justify-center gap-2">
+            {actions.map((a) =>
+              a.href ? (
+                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} asChild>
+                  <a href={a.href} target="_blank" rel="noreferrer">
+                    {a.label}
+                  </a>
+                </Button>
+              ) : (
+                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} disabled={a.disabled} onClick={a.onClick}>
                   {a.label}
-                </a>
-              </Button>
-            ) : (
-              <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} onClick={a.onClick}>
-                {a.label}
-              </Button>
-            ),
-          )}
-        </div>
-      )}
-    </div>
+                </Button>
+              ),
+            )}
+          </div>
+        ) : undefined
+      }
+    />
   );
 }
 

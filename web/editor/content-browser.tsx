@@ -77,7 +77,7 @@ export function ContentBrowser() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           {openKey && screen.kind !== "list" && (
             <button
@@ -164,7 +164,11 @@ export function ContentBrowser() {
                 </li>
               );
             })}
-            {shown.length === 0 && <li className="px-2.5 py-3 text-sm text-muted-foreground">{q ? "Nothing matches your search." : "Nothing here yet."}</li>}
+            {shown.length === 0 && (
+              <li>
+                <Empty size="inline" kind={q ? "results" : "none"} title={q ? "Nothing matches your search." : "Nothing here yet."} />
+              </li>
+            )}
           </ul>
         </div>
         <section className="flex min-w-0 flex-1">
@@ -197,9 +201,9 @@ export function ContentBrowser() {
 export function ContentSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <div className="flex flex-1">
-          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-3.5 w-32" />
         </div>
         <Skeleton className="h-8 w-56 rounded-full" />
       </header>

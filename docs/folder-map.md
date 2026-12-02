@@ -16,7 +16,8 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
 | `web/host-transport.ts` | The App SDK transport pinned to the Studio origin when the app runs at `/app`. |
-| `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), form (`schema-form.tsx`), Content view, draft bar. |
+| `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), form (`schema-form.tsx`), Content view, draft bar, Releases timeline (`releases.tsx`). |
+| `web/editor/ui/` | The frame of every section: `SectionHeader` and `SectionBody` (`section.tsx`), `List`, `Row` and `ListSkeleton` (`list.tsx`). |
 | `web/studio/` | Studio's schema logic, copied unchanged (see its README); imported as `@/...` and `@decocms/shared/...`. |
 | `web/ui/` | deco Studio's UI kit, vendored (components, tokens, fonts). Do not edit; copy again from Studio to update. |
 | `web/app.css` | The Tailwind entry: imports `web/ui/styles/global.css`. |

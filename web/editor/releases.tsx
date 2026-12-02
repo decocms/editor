@@ -1,0 +1,181 @@
+// Releases: the published versions of the site as a timeline. The live release sits at the top, highlighted; the
+// others follow grouped by day, newest first. Each one can be made live again (Roll back).
+import { Badge } from "@decocms/ui/components/badge.tsx";
+import { Button } from "@decocms/ui/components/button.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { useEffect, useState } from "react";
+import type { Release } from "../../src/studio";
+import { Empty } from "./empty";
+import { useEditor } from "./store";
+import { SectionBody, SectionHeader } from "./ui/section";
+
+export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
+
+/** The day of a release in the viewer's zone (`YYYY-MM-DD`), or null when it has no date. */
+const dayOf = (r: Release): string | null => {
+  const t = r.meta ? Date.parse(r.meta.publishedAt) : NaN;
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** The timeline: the live release apart, then the other releases grouped by day in the order they came (newest first).
+ * Releases without a date share one group at the end. */
+export function releaseTimeline(rows: Release[], live: string | null): { live: Release | null; days: Array<{ day: string | null; items: Release[] }> } {
+  const top = rows.find((r) => r.id === live) ?? null;
+  const days: Array<{ day: string | null; items: Release[] }> = [];
+  const undated: Release[] = [];
+  for (const r of rows) {
+    if (r === top) continue;
+    const day = dayOf(r);
+    if (day === null) undated.push(r);
+    else if (days.at(-1)?.day === day) days.at(-1)!.items.push(r);
+    else days.push({ day, items: [r] });
+  }
+  if (undated.length) days.push({ day: null, items: undated });
+  return { live: top, days };
+}
+
+function dayLabel(day: string | null): string {
+  if (!day) return "No date";
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const date = new Date(y, m - 1, d);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+const titleOf = (r: Release) => r.meta?.message || (r.status === "unreadable" ? "Unreadable release" : "No message");
+const timeOf = (r: Release) => (r.meta ? new Date(r.meta.publishedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null);
+
+export function Releases({ load: fetchPage }: { load(cursor: string | null): Promise<ReleasesPage> }) {
+  const ed = useEditor();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
+  const load = (cursor: string | null) => {
+    setState((s) => ({ ...s, loading: true, error: undefined }));
+    fetchPage(cursor).then(
+      (page) => setState((s) => ({ live: page.live, rows: cursor ? [...s.rows, ...page.revisions] : page.revisions, next: page.nextCursor, loading: false })),
+      (e: Error) => setState((s) => ({ ...s, loading: false, error: e.message })),
+    );
+  };
+  useEffect(() => load(null), [fetchPage]);
+  const rollback = async (id: string) => {
+    setBusy(id);
+    setNote(null);
+    try {
+      const r = await ed.client.rollback(id, `Rolled back to ${id.slice(0, 10)}`);
+      setNote(r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.");
+      load(null);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const t = releaseTimeline(state.rows, state.live);
+  const item = (r: Release, isLive: boolean) => (
+    <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => void rollback(r.id)} />
+  );
+  return (
+    <>
+      <SectionHeader
+        title="Releases"
+        description="Published versions of the site. Roll back to any of them."
+        actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
+      />
+      <SectionBody
+        error={state.rows.length === 0 ? state.error : undefined}
+        errorTitle="Couldn't load releases"
+        onRetry={() => load(null)}
+        loading={state.loading && state.rows.length === 0}
+        skeleton={<TimelineSkeleton />}
+        empty={state.rows.length === 0 && <Empty kind="none" title="No releases yet" body="Publish a draft to make the first release." />}
+      >
+        <div className="px-4 py-4">
+          {t.live && <ol aria-label="Live release">{item(t.live, true)}</ol>}
+          {t.days.map((g) => (
+            <section key={g.day ?? "none"} aria-label={dayLabel(g.day)}>
+              <h2 className="relative py-2 pl-7 text-xs font-medium text-muted-foreground">
+                <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
+                {dayLabel(g.day)}
+              </h2>
+              <ol>{g.items.map((r) => item(r, false))}</ol>
+            </section>
+          ))}
+          {state.error && <p className="pt-2 pl-7 text-xs text-destructive">{state.error}</p>}
+          {state.next && (
+            <div className="pt-2 pl-7">
+              <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
+                {state.loading ? "Loading…" : "Load more"}
+              </Button>
+            </div>
+          )}
+        </div>
+      </SectionBody>
+    </>
+  );
+}
+
+/** One release on the line: a dot, title over "time · via studio", the short id, and Roll back. Roll back shows on
+ * hover or focus; it stays in the tab order, so the keyboard always reaches it (and touch screens always show it). */
+function Item({ release: r, live, busy, onRollback }: { release: Release; live: boolean; busy: string | null; onRollback(): void }) {
+  const canRollback = !live && r.status !== "unreadable";
+  return (
+    <li className={cn("group relative flex min-h-14 items-center gap-3 py-2.5 pl-7", live && "mb-1 rounded-lg bg-success/5 pr-3")}>
+      <span aria-hidden className={cn("absolute left-[7px] w-px bg-border", live ? "top-1/2 bottom-0" : "top-0 bottom-0")} />
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full border-2 border-background",
+          live ? "bg-success ring-4 ring-success/15" : "bg-muted-foreground/40",
+        )}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-medium text-foreground">{titleOf(r)}</span>
+          {live && <Badge size="sm" variant="success">Live</Badge>}
+        </span>
+        <span className="truncate text-xs text-muted-foreground">{r.meta ? `${live ? dayLabel(dayOf(r)) + ", " : ""}${timeOf(r)} · via ${r.meta.via}` : r.id}</span>
+      </div>
+      <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:block">{r.id.slice(0, 10)}</code>
+      {canRollback && (
+        <Button
+          variant="outline"
+          size="xs"
+          disabled={busy !== null}
+          className={cn(
+            "shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+            busy === r.id && "opacity-100",
+          )}
+          aria-label={`Roll back to ${titleOf(r)}`}
+          onClick={onRollback}
+        >
+          {busy === r.id ? "Rolling back…" : "Roll back"}
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function TimelineSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading" className="px-4 py-4">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="relative flex min-h-14 items-center gap-3 py-2.5 pl-7">
+          <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
+          <Skeleton className="absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5" style={{ width: `${40 + ((i * 17) % 30)}%` }} />
+            <Skeleton className="h-3 w-40" />
+          </div>
+          <Skeleton className="hidden h-3 w-20 sm:block" />
+        </div>
+      ))}
+    </div>
+  );
+}
