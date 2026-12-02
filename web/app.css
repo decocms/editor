@@ -35,3 +35,22 @@
     stroke-width: 1.75;
   }
 }
+
+/* From Studio's packages/ui/src/styles/global.css (preview-ramp): the preview's pending bar, an asymptotic ramp that
+   never reaches the end on its own; it goes away when the load, swap or save it shows is done. */
+@theme {
+  --animate-preview-ramp: preview-ramp 20s var(--ease-out-cubic, cubic-bezier(0.215, 0.61, 0.355, 1)) forwards;
+}
+@keyframes preview-ramp {
+  0% { width: 0%; }
+  4% { width: 58%; }
+  15% { width: 78%; }
+  40% { width: 88%; }
+  100% { width: 96%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* A static near-full bar: still says loading, no motion. */
+  @keyframes preview-ramp {
+    0%, 100% { width: 96%; }
+  }
+}
