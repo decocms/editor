@@ -169,3 +169,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ## The app is deco Editor, at editor.decocms.com
 - Context: the CEO asked to rename the app and its domain (2026-11-27). Nobody depended on blocks.decocms.com yet.
 - Decision: the product is "deco Editor", the repository is decocms/editor, the Worker is `editor` with the only custom domain editor.decocms.com. The Worker `sites` (blocks.decocms.com, sites.deco-cx.workers.dev) is deleted, with no redirect. The new Worker has its own SESSION_SECRET, so people sign in again. MCP connections must point to https://editor.decocms.com/mcp.
+
+### 2026-12-01 · feat/uniform-section-ui · Rules without a draft show the empty state
+
+- Agent: claude-opus-5-5
+- Context: Experiments and Calendar read their block from a draft. With no draft ("none"), the values are not known. The approved proposal asks for one empty state with "New test" / "New campaign" that creates the draft first.
+- Decision: When the person has no draft, show the one empty state with the "New …" action. The action opens the name dialog, creates the draft, waits for the block (skeleton), then adds the entry. While a draft is loading or being created, show a skeleton, never an empty state.
+- Other options: create a draft automatically when the section opens (like Content); keep a separate "No draft yet" state.
+- Risk: low. A site with published tests and no draft of this person shows "No tests yet" until a draft opens.
+- Undo: in `web/editor/rules.tsx`, call `ed.ensureDraft()` on mount when `draftStatus` is "none".
+- Status: open
+
+### 2026-12-01 · feat/uniform-section-ui · Delete in a row menu, dates in a popover
+
+- Agent: claude-opus-5-5
+- Context: The proposal puts the destructive action in a "⋯" menu and the campaign dates in a popover, so every row has the same height.
+- Decision: Experiments and Calendar rows have a "⋯" menu with Delete. Campaign dates are edited in an "Edit dates" popover; the row meta shows start → end. The share slider stays in the row.
+- Other options: keep the trash button and the inline date inputs.
+- Risk: low
+- Undo: change `ExperimentRow` and `CampaignRow` in `web/editor/rules.tsx`.
+- Status: open

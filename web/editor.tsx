@@ -1,20 +1,19 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 // Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
 import { Empty } from "./editor/empty";
-import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
-import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity } from "@untitledui/icons";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { CmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
 import { ContentBrowser } from "./editor/content-browser";
-import { DraftBar } from "./editor/draft-bar";
-import { EditorProvider, useEditor } from "./editor/store";
+import { Releases } from "./editor/releases";
+import { SectionHeader } from "./editor/ui/section";
+import { EditorProvider } from "./editor/store";
 import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
@@ -70,19 +69,6 @@ export const isSection = (s: string | undefined): s is Section => SECTIONS.some(
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
 
-/** The page header of the main panel: title on the left, actions on the right (Studio's route page header). */
-export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
-  return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-      <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        <h1 className="truncate text-sm font-medium text-foreground">{title}</h1>
-        {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}
-      </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-    </header>
-  );
-}
-
 /** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). */
 export function SectionView({
   access,
@@ -108,37 +94,21 @@ export function SectionView({
     );
   if (section === "experiments" || section === "calendar")
     return (
-      <>
-        <PageHeader
-          title={section === "experiments" ? "Experiments" : "Calendar"}
-          subtitle={section === "experiments" ? "A/B tests: share of visitors per test" : "Campaigns: time windows for scheduled content"}
-          actions={<DraftBar />}
-        />
-        <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
-      </>
+      <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
     );
   if (section === "monitoring")
     return (
-      <>
-        <PageHeader title="Monitoring" subtitle="Requests, latency, errors and logs of the live site" />
-        <MonitorView />
-      </>
+      <MonitorView />
     );
   if (section === "blog")
     return (
-      <>
-        <PageHeader title="Blog" subtitle="Posts, authors and categories" actions={<DraftBar />} />
-        <BlogView />
-      </>
+      <BlogView />
     );
   if (section === "assets")
     return (
-      <>
-        <PageHeader title="Assets" subtitle="Images, videos and files of the site" />
-        <AssetsView />
-      </>
+      <AssetsView />
     );
-  if (section === "releases") return <Releases access={access} host={host} />;
+  if (section === "releases") return <SiteReleases access={access} host={host} />;
   if (section === "settings")
     return (
       <Settings
@@ -149,97 +119,16 @@ export function SectionView({
     );
   return (
     <>
-      <PageHeader title={meta.label} />
+      <SectionHeader title={meta.label} description="This part is still in deco Studio for now." />
       <Empty kind="soon" title={`${meta.label} is coming`} body="This part is still in deco Studio for now." />
     </>
   );
 }
 
 
-function Releases({ access, host }: { access: SiteAccess; host: Host }) {
-  const ed = useEditor();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const rollback = async (id: string) => {
-    setBusy(id);
-    setNote(null);
-    try {
-      const r = await ed.client.rollback(id, `Rolled back to ${id.slice(0, 10)}`);
-      setNote(r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.");
-      load(null);
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({
-    live: null,
-    rows: [],
-    next: null,
-    loading: true,
-  });
-  const load = (cursor: string | null) => {
-    setState((s) => ({ ...s, loading: true }));
-    host.releases(access.org.slug, access.site, cursor).then(
-      (page) => setState((s) => ({ live: page.live, rows: cursor ? [...s.rows, ...page.revisions] : page.revisions, next: page.nextCursor, loading: false })),
-      (e: Error) => setState((s) => ({ ...s, loading: false, error: e.message })),
-    );
-  };
-  useEffect(() => load(null), [access.org.slug, access.site]);
-  return (
-    <>
-      <PageHeader
-        title="Releases"
-        subtitle={state.rows.length ? `${state.rows.length}${state.next ? "+" : ""}` : undefined}
-        actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
-      />
-      <div className="min-h-0 flex-1 overflow-auto">
-        {state.error ? (
-          <Empty kind="error" title="Couldn't load releases" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => load(null) }]} />
-        ) : state.loading && state.rows.length === 0 ? (
-          <div className="flex flex-col gap-2 p-4">
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-12 w-full" />
-            ))}
-          </div>
-        ) : state.rows.length === 0 ? (
-          <Empty kind="none" title="No releases yet" body="Publish a draft to make the first release." />
-        ) : (
-          <ul className="divide-y divide-border">
-            {state.rows.map((r) => (
-              <li key={r.id} className="flex items-center gap-3 px-4 py-3 hover:bg-accent/50">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {r.meta?.message || (r.status === "unreadable" ? "Unreadable release" : "No message")}
-                    </span>
-                    {r.id === state.live && <Badge variant="success">Live</Badge>}
-                  </div>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {r.meta ? `${new Date(r.meta.publishedAt).toLocaleString()} · via ${r.meta.via}` : r.id}
-                  </p>
-                </div>
-                <code className="shrink-0 font-mono text-xs text-muted-foreground">{r.id.slice(0, 10)}</code>
-                {r.id !== state.live && r.status !== "unreadable" && (
-                  <Button variant="outline" size="xs" disabled={busy !== null} onClick={() => void rollback(r.id)}>
-                    {busy === r.id ? "Rolling back…" : "Roll back"}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {state.next && !state.error && (
-          <div className="p-4">
-            <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
-              {state.loading ? "Loading…" : "Load more"}
-            </Button>
-          </div>
-        )}
-      </div>
-    </>
-  );
+function SiteReleases({ access, host }: { access: SiteAccess; host: Host }) {
+  const load = useCallback((cursor: string | null) => host.releases(access.org.slug, access.site, cursor), [host, access.org.slug, access.site]);
+  return <Releases load={load} />;
 }
 
 function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
@@ -250,7 +139,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   if (!initial)
     return (
       <>
-        <PageHeader title="Settings" />
+        <SectionHeader title="Settings" description="Preview server and facts of the site" />
         <Empty kind="error" title="Couldn't load settings" body="The settings of this site could not be read from deco Studio." actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />
       </>
     );
@@ -272,8 +161,9 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   };
   return (
     <>
-      <PageHeader
+      <SectionHeader
         title="Settings"
+        description="Saved in the deco Studio project of this site, so Studio and deco Editor use the same values."
         actions={
           <>
             {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
@@ -286,7 +176,6 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
       />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
-          <p className="text-sm text-muted-foreground">Saved in the deco Studio project of this site, so Studio and deco Editor use the same values.</p>
           <SettingsCard>
             <div className="flex flex-col gap-2 p-4">
               <Label htmlFor="preview-server">Preview server</Label>

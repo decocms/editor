@@ -14,14 +14,22 @@ import {
 } from "@/components/sections-editor/named-rules";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
-import { Plus, Trash01 } from "@untitledui/icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
+import { DotsHorizontal, Plus, Trash01 } from "@untitledui/icons";
 import { useEffect, useState } from "react";
+import { DraftBar } from "./draft-bar";
 import { useEditor } from "./store";
+import { List, Row } from "./ui/list";
+import { SectionBody, SectionHeader } from "./ui/section";
 
 const COPY = {
   experiments: {
+    title: "Experiments",
+    description: "A/B tests: share of visitors per test",
+    newLabel: "New test",
     emptyTitle: "No tests yet",
     emptyBody: "A test splits visitors: the share you set sees the variants that use it.",
     missingTitle: "No A/B tests on this site",
@@ -29,6 +37,9 @@ const COPY = {
     missing: "This site's schema has no built-in experiments (split-traffic). Update @decocms/blocks and run deco schema.",
   },
   campaigns: {
+    title: "Calendar",
+    description: "Campaigns: time windows for scheduled content",
+    newLabel: "New campaign",
     emptyTitle: "No campaigns yet",
     emptyBody: "A campaign is a time window; variants that use it show only inside the window.",
     missingTitle: "No campaigns on this site",
@@ -63,122 +74,245 @@ function campaignStatus(w: CampaignWindow, now = Date.now()): "scheduled" | "run
   return "running";
 }
 
+/** Experiments or Calendar, with its header. The body is a skeleton until the draft and the block are known (also
+ * while a draft is being created), then one empty state or the list. */
 export function RulesView({ kind }: { kind: NamedRuleKind }) {
   const ed = useEditor();
+  const copy = COPY[kind];
   const info = namedRuleKindInfo(kind);
   const key = info.blockKey;
   const inIndex = !!ed.index?.entries[key] && ed.index.draft[key]?.operation !== "delete";
   useEffect(() => {
     if (inIndex && !ed.blocks[key]) void ed.load([key]).catch(() => {});
   }, [inIndex, key, ed.blocks[key]]);
-  const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+  /** A name to add once the draft that "New …" created is open. */
+  const [queued, setQueued] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
 
-  if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!ed.draft || !ed.index || (inIndex && !ed.blocks[key]))
-    return (
-      <div className="flex flex-col gap-2 p-6">
-        {!ed.draft && ed.drafts !== null ? <OpenDraft /> : <Skeleton className="h-24" />}
-      </div>
-    );
-  const support = namedRuleSupport(ed.meta, kind);
-  if (support === "missing") return <Empty kind="setup" title={COPY[kind].missingTitle} body={COPY[kind].missing} />;
-  const decofile = inIndex ? { [key]: ed.blocks[key]!.body } : {};
-  const read = readNamedRuleBlock(decofile, kind);
-  if (read.kind === "conflict")
-    return (
-      <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
-    );
-  const names = Object.keys(read.values);
+  const status = ed.draftStatus;
+  const loading = status === "loading" || status === "creating" || (status === "ready" && (!ed.index || (inIndex && !ed.blocks[key])));
+  const ready = status === "ready" && !loading;
+  const support = ready ? namedRuleSupport(ed.meta, kind) : null;
+  const read = ready && support !== "missing" ? readNamedRuleBlock(inIndex ? { [key]: ed.blocks[key]!.body } : {}, kind) : null;
+  const values = read && read.kind !== "conflict" ? read : null;
+  const names = values ? Object.keys(values.values) : [];
+  const taken = (n: string) => n === "__resolveType" || (!!values && Object.hasOwn(values.values, n));
   const save = (block: Record<string, unknown>) => ed.edit(key, block);
-  const add = () => {
-    const n = name.trim();
-    if (!n || n === "__resolveType" || Object.hasOwn(read.values, n)) return;
-    save(withNamedRuleEntry(read.block, kind, n, kind === "experiments" ? 50 : ({} as never)));
-    setName("");
+  const addNow = (n: string) => values && !taken(n) && save(withNamedRuleEntry(values.block, kind, n, kind === "experiments" ? 50 : ({} as never)));
+
+  // The draft that "New …" asked for is open and its block is read: add the queued name.
+  useEffect(() => {
+    if (queued && values) {
+      addNow(queued);
+      setQueued(null);
+    }
+  }, [queued, values]);
+
+  const add = async (n: string) => {
+    setAdding(false);
+    if (status === "ready") return void addNow(n);
+    setQueued(n);
+    try {
+      await ed.ensureDraft();
+    } catch (e) {
+      setQueued(null);
+      setFailed(e instanceof Error ? e.message : String(e));
+    }
   };
+  const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
-        {support === "replaced" && (
-          <p className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-            This site defines {info.resolveType} or {info.matcher} itself, so its code decides what these values mean.
-          </p>
+    <>
+      <SectionHeader
+        title={copy.title}
+        description={copy.description}
+        actions={
+          <>
+            <DraftBar />
+            <Button size="sm" variant="outline" disabled={!canAdd || queued !== null} onClick={() => setAdding(true)}>
+              <Plus size={14} /> {copy.newLabel}
+            </Button>
+          </>
+        }
+      />
+      <SectionBody
+        error={ed.error ?? failed}
+        loading={loading || queued !== null}
+        empty={
+          status === "none" ? (
+            <EmptyRules kind={kind} onNew={() => setAdding(true)} />
+          ) : support === "missing" ? (
+            <Empty kind="setup" title={copy.missingTitle} body={copy.missing} />
+          ) : read?.kind === "conflict" ? (
+            <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
+          ) : (
+            names.length === 0 && <EmptyRules kind={kind} onNew={() => setAdding(true)} />
+          )
+        }
+      >
+        {values && (
+          <>
+            {support === "replaced" && (
+              <p className="border-b border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+                This site defines {info.resolveType} or {info.matcher} itself, so its code decides what these values mean.
+              </p>
+            )}
+            <List label={copy.title}>
+              {names.map((n) =>
+                kind === "experiments" ? (
+                  <ExperimentRow key={n} name={n} share={values.values[n] as number} onChange={(v) => save(withNamedRuleEntry(values.block, "experiments", n, v))} onDelete={() => save(withoutNamedRuleEntry(values.block, n))} />
+                ) : (
+                  <CampaignRow key={n} name={n} window={values.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))} onDelete={() => save(withoutNamedRuleEntry(values.block, n))} />
+                ),
+              )}
+            </List>
+            {values.invalid.length > 0 && (
+              <p className="px-4 py-3 text-xs text-muted-foreground">
+                Not shown, the saved value can't be read: {values.invalid.join(", ")}. Fix them in Content → Blocks → {key}.
+              </p>
+            )}
+            {ed.changes?.[key] && <p className="px-4 py-3 text-xs text-muted-foreground">Changed in this draft. Publish to make it live.</p>}
+          </>
         )}
+      </SectionBody>
+      <NewNameDialog open={adding} onOpenChange={setAdding} kind={kind} taken={taken} onAdd={(n) => void add(n)} />
+    </>
+  );
+}
+
+function EmptyRules({ kind, onNew }: { kind: NamedRuleKind; onNew(): void }) {
+  return <Empty kind="none" title={COPY[kind].emptyTitle} body={COPY[kind].emptyBody} actions={[{ label: COPY[kind].newLabel, primary: true, onClick: onNew }]} />;
+}
+
+/** The name of a new test or campaign. Without a draft, adding creates one first (Changes are made in a draft). */
+function NewNameDialog({ open, onOpenChange, kind, taken, onAdd }: { open: boolean; onOpenChange(v: boolean): void; kind: NamedRuleKind; taken(n: string): boolean; onAdd(n: string): void }) {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    if (open) setName("");
+  }, [open]);
+  const n = name.trim();
+  const bad = !n || taken(n);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
         <form
-          className="flex gap-2"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            add();
+            if (!bad) onAdd(n);
           }}
         >
-          <Input placeholder={COPY[kind].placeholder} value={name} onChange={(e) => setName(e.target.value)} />
-          <Button type="submit" variant="outline" disabled={!name.trim() || Object.hasOwn(read.values, name.trim())}>
-            <Plus size={14} /> Add
-          </Button>
+          <DialogHeader>
+            <DialogTitle>{COPY[kind].newLabel}</DialogTitle>
+            <DialogDescription>{COPY[kind].emptyBody}</DialogDescription>
+          </DialogHeader>
+          <Input autoFocus placeholder={COPY[kind].placeholder} aria-label={COPY[kind].placeholder} value={name} onChange={(e) => setName(e.target.value)} />
+          {n && taken(n) && <p className="text-xs text-destructive">That name is already used.</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={bad}>
+              <Plus size={14} /> Add
+            </Button>
+          </DialogFooter>
         </form>
-        {names.length === 0 && <Empty kind="none" size="inline" title={COPY[kind].emptyTitle} body={COPY[kind].emptyBody} className="rounded-xl border border-dashed border-border" />}
-        <ul className="divide-y divide-border rounded-xl border border-border">
-          {names.map((n) => (
-            <li key={n} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{n}</span>
-              {kind === "experiments" ? (
-                <ShareEditor share={read.values[n] as number} onChange={(v) => save(withNamedRuleEntry(read.block, "experiments", n, v))} />
-              ) : (
-                <WindowEditor window={read.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(read.block, "campaigns", n, v))} />
-              )}
-              <Button variant="ghost" size="icon-sm" aria-label={`Delete ${n}`} onClick={() => save(withoutNamedRuleEntry(read.block, n))}>
-                <Trash01 size={14} />
-              </Button>
-            </li>
-          ))}
-        </ul>
-        {read.invalid.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            Not shown, the saved value can't be read: {read.invalid.join(", ")}. Fix them in Content → Blocks → {key}.
-          </p>
-        )}
-        {ed.changes?.[key] && <p className="text-xs text-muted-foreground">Changed in this draft. Publish to make it live.</p>}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function OpenDraft() {
-  const ed = useEditor();
+function RowMenu({ name, onDelete }: { name: string; onDelete(): void }) {
   return (
-    <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`More for ${name}`}>
+          <DotsHorizontal size={14} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+          <Trash01 size={14} /> Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-function ShareEditor({ share, onChange }: { share: number; onChange(v: number): void }) {
+function ExperimentRow({ name, share, onChange, onDelete }: { name: string; share: number; onChange(v: number): void; onDelete(): void }) {
   const status = experimentStatus(share);
   return (
-    <div className="flex items-center gap-3">
-      <input type="range" min={0} max={100} step={1} value={share} onChange={(e) => onChange(Number(e.target.value))} className="w-36 accent-primary" aria-label="Share of visitors" />
-      <span className="w-10 text-right text-sm tabular-nums">{share}%</span>
-      <Badge size="sm" variant={status === "running" ? "success" : status === "everyone" ? "info" : "secondary"}>
-        {status === "running" ? "Running" : status === "everyone" ? "Everyone" : "Off"}
-      </Badge>
-    </div>
+    <Row
+      title={name}
+      pill={
+        <Badge size="sm" variant={status === "running" ? "success" : status === "everyone" ? "info" : "secondary"}>
+          {status === "running" ? "Running" : status === "everyone" ? "Everyone" : "Off"}
+        </Badge>
+      }
+      meta={`${share}% of visitors`}
+      end={
+        <>
+          <input type="range" min={0} max={100} step={1} value={share} onChange={(e) => onChange(Number(e.target.value))} className="w-28 accent-primary sm:w-36" aria-label={`Share of visitors for ${name}`} />
+          <span className="w-10 text-right font-mono text-xs text-muted-foreground tabular-nums">{share}%</span>
+          <RowMenu name={name} onDelete={onDelete} />
+        </>
+      }
+    />
+  );
+}
+
+const fmtWhen = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null);
+
+function CampaignRow({ name, window: w, onChange, onDelete }: { name: string; window: CampaignWindow; onChange(v: CampaignWindow): void; onDelete(): void }) {
+  const status = campaignStatus(w);
+  const bad = !!w.start && !!w.end && Date.parse(w.end) <= Date.parse(w.start);
+  const start = fmtWhen(w.start);
+  const end = fmtWhen(w.end);
+  return (
+    <Row
+      title={name}
+      pill={
+        <Badge size="sm" variant={bad ? "destructive" : status === "running" ? "success" : status === "scheduled" ? "info" : "secondary"}>
+          {bad ? "Ends before it starts" : status === "running" ? "Running" : status === "scheduled" ? "Scheduled" : status === "ended" ? "Ended" : "Always"}
+        </Badge>
+      }
+      meta={start || end ? `${start ?? "…"} → ${end ?? "…"}` : "No start or end"}
+      end={
+        <>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="xs">
+                Edit dates
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-auto">
+              <WindowEditor window={w} onChange={onChange} />
+            </PopoverContent>
+          </Popover>
+          <RowMenu name={name} onDelete={onDelete} />
+        </>
+      }
+    />
   );
 }
 
 function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChange(v: CampaignWindow): void }) {
-  const status = campaignStatus(w);
   const set = (bound: "start" | "end", v: string) => {
     const next = { ...w, [bound]: fromLocalInput(v) };
     if (!next[bound]) delete next[bound];
     onChange(next);
   };
-  const bad = !!w.start && !!w.end && Date.parse(w.end) <= Date.parse(w.start);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Input type="datetime-local" className="h-8 w-48" aria-label="Start" value={toLocalInput(w.start)} onChange={(e) => set("start", e.target.value)} />
-      <span className="text-xs text-muted-foreground">to</span>
-      <Input type="datetime-local" className="h-8 w-48" aria-label="End" value={toLocalInput(w.end)} onChange={(e) => set("end", e.target.value)} />
-      <Badge size="sm" variant={bad ? "destructive" : status === "running" ? "success" : status === "scheduled" ? "info" : "secondary"}>
-        {bad ? "Ends before it starts" : status === "running" ? "Running" : status === "scheduled" ? "Scheduled" : status === "ended" ? "Ended" : "Always"}
-      </Badge>
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        Start
+        <Input type="datetime-local" className="h-8 w-56" value={toLocalInput(w.start)} onChange={(e) => set("start", e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        End
+        <Input type="datetime-local" className="h-8 w-56" value={toLocalInput(w.end)} onChange={(e) => set("end", e.target.value)} />
+      </label>
     </div>
   );
 }

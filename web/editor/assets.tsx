@@ -7,6 +7,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
+import { SectionBody, SectionHeader } from "./ui/section";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface AssetStorage {
@@ -93,8 +94,21 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
     if (onPick && last && arr.length === 1 && !failed.length) onPick({ key: last.key, publicUrl: last.publicUrl, size: arr[0]!.size, lastModified: null });
   };
 
+  const pickFiles = () => input.current?.click();
+  const uploadButton = (
+    <Button size="sm" onClick={pickFiles} disabled={uploading.length > 0}>
+      <UploadCloud02 size={14} /> {uploading.length ? `Uploading ${uploading.length}…` : "Upload"}
+    </Button>
+  );
+  const header = !compact && <SectionHeader title="Assets" description="Images, videos and files of the site" actions={list.page?.storage !== null && uploadButton} />;
+
   if (list.page && !list.page.storage)
-    return <Empty kind="setup" title="No asset storage" body="Link the project to its site in deco Studio to upload images." />;
+    return (
+      <>
+        {header}
+        <Empty kind="setup" title="No asset storage" body="Link the project to its site in deco Studio to upload images." />
+      </>
+    );
 
   return (
     <div
@@ -110,28 +124,39 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
         if (e.dataTransfer.files.length) void upload(e.dataTransfer.files);
       }}
     >
-      <div className={cn("flex items-center gap-2", compact ? "pb-3" : "border-b border-border px-6 py-3")}>
+      {header}
+      <div className={cn("flex items-center gap-2", compact ? "pb-3" : "border-b border-border px-4 py-2")}>
         <div className="relative flex-1">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
           <Input className="h-8 pl-8" placeholder="Search files" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <input ref={input} type="file" multiple={!onPick} accept={ACCEPT} className="hidden" onChange={(e) => e.target.files && void upload(e.target.files)} />
-        <Button size="sm" onClick={() => input.current?.click()} disabled={uploading.length > 0}>
-          <UploadCloud02 size={14} /> {uploading.length ? `Uploading ${uploading.length}…` : "Upload"}
-        </Button>
+        {compact && uploadButton}
       </div>
-      {note && <p className={cn("text-xs text-destructive", compact ? "pb-2" : "px-6 pt-3")}>{note}</p>}
-      {list.error && <p className={cn("text-sm text-destructive", compact ? "" : "px-6 pt-3")}>{list.error}</p>}
-      <div className={cn("min-h-0 flex-1 overflow-auto", compact ? "max-h-[60vh]" : "p-6")}>
-        {!list.page && list.loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      {note && <p className={cn("text-xs text-destructive", compact ? "pb-2" : "px-4 pt-3")}>{note}</p>}
+      {list.error && list.page && <p className={cn("text-sm text-destructive", compact ? "" : "px-4 pt-3")}>{list.error}</p>}
+      <SectionBody
+        className={cn(compact ? "max-h-[60vh]" : "p-4")}
+        error={!list.page && list.error}
+        errorTitle="Couldn't load files"
+        onRetry={() => void list.load(null)}
+        loading={!list.page && list.loading}
+        skeleton={
+          <div className={cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5")}>
             {Array.from({ length: 10 }, (_, i) => (
-              <Skeleton key={i} className="aspect-square" />
+              <Skeleton key={i} className="aspect-square rounded-lg" />
             ))}
           </div>
-        ) : list.page?.items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{search ? "No file matches." : "No files yet. Drop files here or use Upload."}</p>
-        ) : (
+        }
+        empty={
+          list.page?.items.length === 0 &&
+          (search ? (
+            <Empty kind="results" title="No file matches." />
+          ) : (
+            <Empty kind="none" title="No files yet" body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: uploading.length > 0 }]} />
+          ))
+        }
+      >
           <ul className={cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5")}>
             {list.page?.items.map((a) => (
               <li key={a.key} className="group overflow-hidden rounded-lg border border-border bg-card">
@@ -174,13 +199,12 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
               </li>
             ))}
           </ul>
-        )}
         {list.page?.next && (
           <Button variant="outline" size="sm" className="mt-4" disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
             {list.loading ? "Loading…" : "Load more"}
           </Button>
         )}
-      </div>
+      </SectionBody>
       <Dialog open={!!confirm} onOpenChange={(v) => !v && setConfirm(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -215,7 +239,13 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
 
 export function AssetsView() {
   const api = useAssets();
-  if (!api) return <Empty kind="setup" title="No assets here" body="Assets are not available in this view." />;
+  if (!api)
+    return (
+      <>
+        <SectionHeader title="Assets" description="Images, videos and files of the site" />
+        <Empty kind="setup" title="No assets here" body="Assets are not available in this view." />
+      </>
+    );
   return <Gallery api={api} />;
 }
 

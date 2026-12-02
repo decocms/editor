@@ -15,12 +15,24 @@ interface Loaded {
   version: string;
 }
 
+/** Where the person's draft is: still being picked, being created, none yet, or open. "creating" is never "none": a
+ * section must not show "no draft" (or an empty list) while a draft is on its way. */
+export type DraftStatus = "loading" | "creating" | "none" | "ready";
+
+export function draftStatusOf({ picked, creating, draft }: { picked: boolean; creating: boolean; draft: unknown }): DraftStatus {
+  if (draft) return "ready";
+  if (creating) return "creating";
+  if (!picked) return "loading";
+  return "none";
+}
+
 export interface EditorState {
   client: CmsClient;
   drafts: DraftRow[] | null;
   /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
   prefix: string;
   draft: DraftResource | null;
+  draftStatus: DraftStatus;
   meta: LiveMeta | null;
   index: ContentIndex | null;
   blocks: Record<string, Loaded>;
@@ -90,6 +102,10 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
   const [error, setError] = useState<string | null>(null);
   /** The first draft choice finished (an existing draft was opened, or there is none to open). */
   const [picked, setPicked] = useState(false);
+  /** A draft is being created (ensureDraft, newDraft, discardDraft). */
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef<Promise<void> | null>(null);
+  const draftStatus = draftStatusOf({ picked, creating, draft });
 
   const draftName = draft?.name ?? null;
   const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
@@ -240,12 +256,24 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     return () => removeEventListener("pagehide", on);
   }, [flush]);
 
+  /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
+  const creatingDraft = useCallback(async (run: () => Promise<void>) => {
+    setCreating(true);
+    const p = run().finally(() => {
+      creatingRef.current = null;
+      setCreating(false);
+    });
+    creatingRef.current = p;
+    return p;
+  }, []);
+
   const value = useMemo<EditorState>(
     () => ({
       client,
       drafts,
       prefix,
       draft,
+      draftStatus,
       meta,
       index,
       blocks,
@@ -256,26 +284,34 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
       },
       async ensureDraft() {
+        if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
         if (!picked || draft || drafts === null) return;
-        const res = await client.createDraft(nextDraftName(prefix));
-        setDrafts([...drafts, res]);
-        setDraft(res);
+        const list = drafts;
+        await creatingDraft(async () => {
+          const res = await client.createDraft(nextDraftName(prefix));
+          setDrafts([...list, res]);
+          setDraft(res);
+        });
       },
       async newDraft() {
         await flush();
         const list = drafts ?? [];
-        const res = await client.createDraft(nextDraftName(prefix));
-        setDrafts([...list.filter((d) => d.name !== res.name), res]);
-        setDraft(res);
+        await creatingDraft(async () => {
+          const res = await client.createDraft(nextDraftName(prefix));
+          setDrafts([...list.filter((d) => d.name !== res.name), res]);
+          setDraft(res);
+        });
       },
       async discardDraft() {
         if (!draft) return;
         pending.current.clear();
         await client.deleteDraft(draft.name);
         const list = (drafts ?? []).filter((d) => d.name !== draft.name);
-        const res = await client.createDraft(nextDraftName(prefix));
-        setDrafts([...list, res]);
-        setDraft(res);
+        await creatingDraft(async () => {
+          const res = await client.createDraft(nextDraftName(prefix));
+          setDrafts([...list, res]);
+          setDraft(res);
+        });
       },
       load,
       edit,
@@ -316,7 +352,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked],
+    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
