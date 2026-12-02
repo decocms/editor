@@ -40,3 +40,22 @@ describe("protected resource metadata", () => {
     expect(await res.json()).toEqual({ error: "not_found" });
   });
 });
+
+describe("/mcp with only an x-studio-token (deco Studio's built-in Editor connection)", () => {
+  const rpc = (headers: Record<string, string>, body: unknown) =>
+    worker.fetch(new Request("https://editor.test/mcp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }), env, ctx);
+  const jwt = "aaa.bbb.ccc";
+
+  test("is served without an OAuth grant", async () => {
+    const res = await rpc({ "x-studio-token": jwt }, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe("deco-editor");
+  });
+
+  test("still needs OAuth with no token, a non-JWT token, or an Authorization header", async () => {
+    const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
+    expect((await rpc({}, init)).status).toBe(401);
+    expect((await rpc({ "x-studio-token": "not a jwt" }, init)).status).toBe(401);
+    expect((await rpc({ "x-studio-token": jwt, authorization: "Bearer expired" }, init)).status).toBe(401);
+  });
+});

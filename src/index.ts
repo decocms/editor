@@ -4,6 +4,7 @@ import { appPage } from "./app-page";
 import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
+import { handleMcp } from "./mcp";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -36,6 +37,17 @@ export default {
     } else if (url.pathname.startsWith("/mcp/")) {
       return Response.json({ error: "not_found" }, { status: 404 });
     }
+    // deco Studio's built-in Editor connection holds no OAuth grant: its proxy sends the viewing person's short-lived
+    // x-studio-token and no Authorization. Such a call skips the OAuth provider; every tool call still acts only through
+    // that token, which Studio verifies on each request (src/mcp.ts). A request with Authorization keeps the OAuth path.
+    if (url.pathname === "/mcp" && isStudioTokenCall(request)) return handleMcp(request, env, null);
     return providerFor(url.origin, appHandler).fetch(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
+
+/** A Studio proxy call authenticated only by its x-studio-token: a JWT-shaped value and no Authorization header. */
+export function isStudioTokenCall(request: Request): boolean {
+  if (request.headers.has("authorization")) return false;
+  const token = request.headers.get("x-studio-token");
+  return !!token && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token);
+}
