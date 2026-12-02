@@ -4,7 +4,7 @@ import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
 import { useEditor } from "./store";
@@ -48,6 +48,18 @@ function dayLabel(day: string | null): string {
   return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
+/** How a release was made, for its line. Studio's own editor (this app inside Studio, the Studio agent) calls with a
+ * Studio JWT, which Studio records as `studio-agent` (apps/api/src/hosted/via.ts); to a person both are "studio". */
+export function viaLabel(via: string): string {
+  return via === "studio-agent" ? "studio" : via;
+}
+
+/** The page after a rollback or publish made `live` the live release: a listing that still names the old one (read
+ * before the write showed) keeps `live`. */
+export function withLive(page: ReleasesPage, live: string | null): ReleasesPage {
+  return live && page.live !== live && page.revisions.some((r) => r.id === live) ? { ...page, live } : page;
+}
+
 const titleOf = (r: Release) => r.meta?.message || (r.status === "unreadable" ? "Unreadable release" : "No message");
 const timeOf = (r: Release) => (r.meta ? new Date(r.meta.publishedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null);
 
@@ -56,21 +68,42 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
-  const load = (cursor: string | null) => {
-    setState((s) => ({ ...s, loading: true, error: undefined }));
+  const seq = useRef(0);
+  /** `expect`: the release a rollback or publish just made live; until a listing names it, refetch a few times. */
+  const load = (cursor: string | null, expect: string | null = null, tries = 0) => {
+    const mine = cursor ? seq.current : ++seq.current;
+    setState((s) => ({ ...s, ...(expect ? { live: expect } : {}), loading: true, error: undefined }));
     fetchPage(cursor).then(
-      (page) => setState((s) => ({ live: page.live, rows: cursor ? [...s.rows, ...page.revisions] : page.revisions, next: page.nextCursor, loading: false })),
-      (e: Error) => setState((s) => ({ ...s, loading: false, error: e.message })),
+      (raw) => {
+        if (mine !== seq.current) return;
+        const page = withLive(raw, expect);
+        setState((s) => ({ live: page.live, rows: cursor ? [...s.rows, ...page.revisions] : page.revisions, next: page.nextCursor, loading: false }));
+        if (expect && raw.live !== expect && tries < 3) setTimeout(() => mine === seq.current && load(null, expect, tries + 1), 1000 * (tries + 1));
+      },
+      (e: Error) => mine === seq.current && setState((s) => ({ ...s, loading: false, error: e.message })),
     );
   };
   useEffect(() => load(null), [fetchPage]);
+  // A publish elsewhere in the editor (the draft bar) made a release: show it.
+  const tick = useRef(ed.releasesTick);
+  useEffect(() => {
+    if (tick.current === ed.releasesTick) return;
+    tick.current = ed.releasesTick;
+    load(null);
+  }, [ed.releasesTick]);
   const rollback = async (id: string) => {
     setBusy(id);
     setNote(null);
     try {
       const r = await ed.client.rollback(id, `Rolled back to ${id.slice(0, 10)}`);
       setNote(r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.");
-      load(null);
+      // The listing may still name the old release for a moment: show the new one live at once, and refetch until it agrees.
+      if (r.result === "published") tick.current = ed.releasesTick + 1;
+      load(null, r.revision ?? id);
+      if (r.result === "published") {
+        ed.releasesChanged();
+        void ed.refresh().catch(() => {});
+      }
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
     } finally {
@@ -140,7 +173,7 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
           <span className="truncate text-sm font-medium text-foreground">{titleOf(r)}</span>
           {live && <Badge size="sm" variant="success">Live</Badge>}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{r.meta ? `${live ? dayLabel(dayOf(r)) + ", " : ""}${timeOf(r)} · via ${r.meta.via}` : r.id}</span>
+        <span className="truncate text-xs text-muted-foreground">{r.meta ? `${live ? dayLabel(dayOf(r)) + ", " : ""}${timeOf(r)} · via ${viaLabel(r.meta.via)}` : r.id}</span>
       </div>
       <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:block">{r.id.slice(0, 10)}</code>
       {canRollback && (

@@ -688,6 +688,27 @@ const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?
   mobile: { label: "iPhone 18 Pro · 402×874", icon: Phone01, size: { w: 402, h: 874 } },
 };
 
+/** One preview frame: what it loads, and its React key (a new key is a new document). */
+export type PreviewFrame = { url: string; key: string };
+/** The frame on screen, and the one loading behind it (it replaces the shown one once loaded). */
+export type PreviewFrames = { shown: PreviewFrame | null; incoming: PreviewFrame | null };
+/** A frame that never says it loaded still replaces the shown one after this long. */
+export const INCOMING_FRAME_TIMEOUT_MS = 15_000;
+
+/** Ask for `want`: shown at once when nothing is, else loaded behind the shown frame (a newer ask replaces it). */
+export function requestFrame(f: PreviewFrames, want: PreviewFrame | null): PreviewFrames {
+  if (!want) return { shown: null, incoming: null };
+  if (!f.shown) return { shown: want, incoming: null };
+  if (want.key === f.shown.key) return f.incoming ? { shown: f.shown, incoming: null } : f;
+  if (want.key === f.incoming?.key) return f;
+  return { shown: f.shown, incoming: want };
+}
+
+/** The incoming frame loaded: it is the shown one now. */
+export function promoteFrame(f: PreviewFrames): PreviewFrames {
+  return f.incoming ? { shown: f.incoming, incoming: null } : f;
+}
+
 /** The site on the current draft (`?__draft=<pointer>`); it reloads after each save, when the pointer moves. The top bar
  * holds its controls (size, reload, open). */
 export type WireSections = { labels: string[]; kinds: WireframeSectionKind[]; keys: (string[] | null)[] };
@@ -715,6 +736,7 @@ export function DraftPreview({
   const ed = useEditor();
   const src = ed.previewOf(path);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const incomingRef = useRef<HTMLIFrameElement | null>(null);
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
   const [reloads, setReloads] = useState(0);
@@ -736,7 +758,8 @@ export function DraftPreview({
     const host = new StudioChannelHost({
       studioOrigin,
       build: process.env.EDITOR_BUILD ?? "",
-      frame: () => frameRef.current?.contentWindow ?? null,
+      // The newest document: a frame loading behind the shown one says deco:ready first, so its modules load.
+      frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
       onWireframeReady: sync,
       onWireframe: (m) => m.type === "wireframe:select" && live.current.onPick?.(m.sectionIndex),
       onSwapFailed: () => {
@@ -764,6 +787,17 @@ export function DraftPreview({
     if (samePage && hostRef.current?.refresh(src)) return;
     setFrameSrc(src);
   }, [src]);
+  // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
+  // loaded: the preview never blanks, and the old page stays readable for the second or two the new one takes.
+  const [frames, setFrames] = useState<PreviewFrames>({ shown: null, incoming: null });
+  const wantUrl = frameSrc ?? src;
+  const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
+  useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!frames.incoming) return;
+    const t = setTimeout(() => setFrames(promoteFrame), INCOMING_FRAME_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -781,16 +815,31 @@ export function DraftPreview({
   const bezel = phone ? 12 : 6;
   const label = 24;
   const scale = size && room.w && room.h ? Math.min(1, room.w / (size.w + bezel * 2), (room.h - label) / (size.h + bezel * 2)) : 1;
+  const frameClass = cn("size-full bg-white", size ? "" : "rounded-lg border border-border");
   const frame = (
-    src ? (
-      <iframe
-        ref={frameRef}
-        key={`${frameSrc ?? src}#${nonce}#${reloads}`}
-        src={frameSrc ?? src}
-        title="Draft preview"
-        onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
-        className={cn("size-full bg-white", size ? "" : "rounded-lg border border-border")}
-      />
+    src && frames.shown ? (
+      <div className="relative size-full">
+        <iframe
+          ref={frameRef}
+          key={frames.shown.key}
+          src={frames.shown.url}
+          title="Draft preview"
+          onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
+          className={frameClass}
+        />
+        {frames.incoming && (
+          <iframe
+            ref={incomingRef}
+            key={frames.incoming.key}
+            src={frames.incoming.url}
+            title="Draft preview (loading)"
+            aria-hidden
+            tabIndex={-1}
+            onLoad={() => setFrames(promoteFrame)}
+            className={cn(frameClass, "pointer-events-none absolute inset-0 opacity-0")}
+          />
+        )}
+      </div>
     ) : (
       <Skeleton className="size-full rounded-lg" />
     )

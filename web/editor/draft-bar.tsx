@@ -187,7 +187,7 @@ export function DraftBar() {
   );
 }
 
-const VIA: Record<string, string> = { studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio agent" };
+const VIA: Record<string, string> = { studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 
 /** When a draft was made: "today", "yesterday", "2 days ago". */
 function draftWhen(d: DraftRow): string {

@@ -4,7 +4,9 @@ import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 
-const AUTOSAVE_MS = 1000;
+/** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
+ * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
+export const AUTOSAVE_MS = 300;
 const POLL_MS = 30_000;
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
@@ -52,6 +54,10 @@ export interface EditorState {
   publish(message: string): Promise<string | null>;
   discardChanges(names: string[]): Promise<void>;
   refresh(): Promise<void>;
+  /** Moves after every publish or rollback, so the releases list refetches. */
+  releasesTick: number;
+  /** A release was made or rolled back to: lists of releases reload. */
+  releasesChanged(): void;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
 }
@@ -110,6 +116,13 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
   const draftName = draft?.name ?? null;
   const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The save in flight: the next one waits for it, so its ifMatch carries the versions this one wrote. */
+  const inflight = useRef<Promise<void> | null>(null);
+  /** Versions this tab wrote since the index was last read (the index state lags a render behind). */
+  const written = useRef(new Map<string, string>());
+  const draftSeq = useRef(0);
+  const [releasesTick, setReleasesTick] = useState(0);
+  const releasesChanged = useCallback(() => setReleasesTick((n) => n + 1), []);
   const indexRef = useRef<ContentIndex | null>(null);
   indexRef.current = index;
   const draftRef = useRef<string | null>(null);
@@ -147,6 +160,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     if (!name) return;
     const [idx, ch] = await Promise.all([client.index(name), client.changes(name)]);
     if (draftRef.current !== name) return;
+    if (!inflight.current) written.current.clear();
     setIndex(idx);
     setChanges(ch.changes);
     // Drop loaded bodies that moved (someone else saved them); they reload on demand.
@@ -200,16 +214,29 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     [client, blocks],
   );
 
-  const flush = useCallback(async () => {
+  const flush = useCallback(async (): Promise<void> => {
+    // One save at a time: a second one sent before the first answers would guard on the old versions (a conflict).
+    while (inflight.current) await inflight.current;
     const name = draftRef.current;
     if (!name || pending.current.size === 0) return;
+    const run = saveNow(name);
+    inflight.current = run;
+    try {
+      await run;
+    } finally {
+      inflight.current = null;
+    }
+  }, [client]); // saveNow reads refs, setters and client only
+
+  async function saveNow(name: string) {
     const set = Object.fromEntries(pending.current);
     pending.current.clear();
     const idx = indexRef.current;
-    const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, idx?.draft[k]?.version ?? null]));
+    const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, written.current.get(k) ?? idx?.draft[k]?.version ?? null]));
     setSave({ kind: "saving" });
     try {
       const r = await client.apply(name, { set, ifMatch });
+      for (const [k, v] of Object.entries(r.versions)) written.current.set(k, v);
       setIndex((cur) => {
         if (!cur) return cur;
         const entries = { ...cur.entries };
@@ -226,8 +253,12 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return next;
       });
       setSave({ kind: "saved", at: Date.now() });
-      // The preview follows the draft's new token.
-      client.getDraft(name).then((d) => draftRef.current === name && setDraft(d), () => {});
+      // The preview follows the draft's new token. Skipped while more edits wait (their save fetches it), and an older
+      // answer never replaces a newer one.
+      if (pending.current.size === 0) {
+        const seq = ++draftSeq.current;
+        client.getDraft(name).then((d) => draftRef.current === name && seq === draftSeq.current && setDraft(d), () => {});
+      }
       client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
     } catch (e) {
       const conflict = e instanceof CmsError && e.code === -32002;
@@ -237,7 +268,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         message: conflict ? "Someone else changed this in the same draft. Reload to see their version." : e instanceof Error ? e.message : String(e),
       });
     }
-  }, [client]);
+  }
 
   const edit = useCallback(
     (name: string, body: unknown) => {
@@ -327,6 +358,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         if (!d) return null;
         await flush();
         const r = await client.publish(d, message);
+        if (r.result === "published") releasesChanged();
         await refresh();
         client.getDraft(d).then(setDraft, () => {});
         return r.result === "published" ? r.revision : null;
@@ -344,6 +376,8 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         client.getDraft(d).then(setDraft, () => {});
       },
       refresh,
+      releasesTick,
+      releasesChanged,
       previewOf(path) {
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
@@ -352,7 +386,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft],
+    [client, drafts, draft, meta, index, blocks, changes, save, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

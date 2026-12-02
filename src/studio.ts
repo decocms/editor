@@ -334,10 +334,14 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
   const key = `${org}/${site}/${await sha256(who)}`;
   const hit = accessCache.get(key);
   if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
-  await studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth);
+  // The two reads in parallel: on a cache miss (each new isolate, every ACCESS_TTL_MS) they sat in front of every editor
+  // call, a save included, one after the other.
   // The project gives the title; it also proves the site is in this org. Best effort: with x-studio-token a plain
   // member may not list projects, and then the site still opens without a title.
-  const project = await projects(env, org, auth).then((all) => all.find((p) => p.site === site) ?? null, () => undefined);
+  const [, project] = await Promise.all([
+    studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth),
+    projects(env, org, auth).then((all) => all.find((p) => p.site === site) ?? null, () => undefined),
+  ]);
   if (project === null) throw new StudioError(404, "Site not found in this organization.");
   const value: SiteAccess = {
     org: { slug: org },
