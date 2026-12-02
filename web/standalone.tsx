@@ -1,7 +1,8 @@
 // editor.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
 // navigation, and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
-import "./theme";
+import { followSystemTheme } from "./theme";
+followSystemTheme();
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import {
