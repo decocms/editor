@@ -199,3 +199,33 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: remove the `site-tokens` line from `CMS_ROUTES` and `SiteTokens` from Settings.
 - Status: closed (human decision)
+
+### 2026-12-02 · feat/local-backend · Local backend for legacy sites, against rule 5
+
+- Agent: claude-fable-5-2
+- Context: A human asked for a prototype that edits a legacy (v7) site from a local checkout, in a branch. `AGENTS.md` rule 5 says the scope is v8 only, and rule 1 allows tests only on `demo-storefront`.
+- Decision: Add the prototype as a separate server entry (`src/local.ts`, `src/local-cms.ts`) and a `local` host kind. The Worker path does not change. The test ran on a local checkout of a public template site, with its dev server on loopback; no hosted site was opened.
+- Other options: Change the Worker to serve legacy sites (not selected: it changes the hosted path). A separate repository (not selected: the prototype must reuse this UI).
+- Risk: medium
+- Undo: Delete the branch. Nothing was pushed or deployed.
+- Status: open
+
+### 2026-12-02 · feat/local-backend · Own file layer, not `@decocms/blocks` storage
+
+- Agent: claude-fable-5-2
+- Context: The local backend needs atomic writes, git blob hashes and the `HEAD` base for files in `.deco/blocks`.
+- Decision: Write that small layer in `src/local-cms.ts` with `node:fs` and the `git` command.
+- Other options: Add `@decocms/blocks` as a dependency for `protocol/storage/fs` (not selected: a new dependency for approximately 100 lines, and legacy files need their own JSON style kept).
+- Risk: low
+- Undo: Replace `LocalBlocks` with the package's storage.
+- Status: open
+
+### 2026-12-02 · feat/local-backend · Preview mode found by one request
+
+- Agent: claude-fable-5-2
+- Context: Only newer runtimes of legacy sites have the draft pull (`?__draft=`). Older ones show an edit only after the dev server reads the files again.
+- Decision: In `auto` mode the server sends one request with a draft pointer to the site and looks if the runtime asked `/decofile`. If not, it uses the reload mode. `EDITOR_PREVIEW_MODE` overrides the result.
+- Other options: Compare the runtime version from `/live/_meta` (not selected: the first version with the draft pull on local hosts is not recorded here). Reload mode only (not selected: the draft pull shows a save without a wait for the file watcher).
+- Risk: low
+- Undo: Set `EDITOR_PREVIEW_MODE=reload`, or remove `probeDraft`.
+- Status: open

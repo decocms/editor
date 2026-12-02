@@ -12,6 +12,8 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
+| `src/local.ts` | The local backend (`bun run local`): a Bun server for one checkout of a legacy site. Not part of the Worker. |
+| `src/local-cms.ts` | The content store of the local backend: blocks as files in `.deco/blocks`, versions and changes from git. |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
