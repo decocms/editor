@@ -199,3 +199,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: remove the `site-tokens` line from `CMS_ROUTES` and `SiteTokens` from Settings.
 - Status: closed (human decision)
+
+### 2026-12-04 · main · The /app page frames any https preview
+
+- Agent: claude-opus-5-5
+- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (pague-menos: `paguemenos.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
+- Decision: `frame-src https:` on `/app` (`APP_FRAME_SRC` in `src/app-page.ts`). The srcdoc resource keeps `FRAME_DOMAINS`.
+- Other options: add each store's domain to the list (breaks on every new custom domain); a per-site `/app?site=` with that site's origin (Studio loads one fixed URL).
+- Risk: low. The page has `connect-src 'none'` and frames only the draft's `previewUrl` from Studio; the site's own `frame-ancestors` still decide.
+- Undo: set `APP_FRAME_SRC` back to `FRAME_DOMAINS.join(" ")`.
+- Status: open

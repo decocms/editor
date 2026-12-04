@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
-const { appPage, appPageCsp, studioOrigins, STUDIO_ORIGINS_META } = await import("../src/app-page");
+const { APP_FRAME_SRC, appPage, appPageCsp, studioOrigins, STUDIO_ORIGINS_META } = await import("../src/app-page");
 const { FRAME_DOMAINS, handleMcp } = await import("../src/mcp");
 const hostTransport = await import("../web/host-transport");
 
@@ -23,7 +23,9 @@ describe("GET /app", () => {
     expect(csp).toBe(appPageCsp(studioOrigins(env)));
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src 'none'");
-    expect(csp).toContain(`frame-src ${FRAME_DOMAINS.join(" ")}`);
+    // Any https preview host: a site's own domain (paguemenos.vtex.app) is not on a fixed list.
+    expect(APP_FRAME_SRC).toBe("https:");
+    expect(csp).toContain("frame-src https:;");
     expect(csp).toContain("frame-ancestors https://studio.decocms.com https://studio-stg.decocms.com https://studio.test");
     expect(csp).not.toContain("frame-ancestors *");
   });

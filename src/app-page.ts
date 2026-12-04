@@ -4,7 +4,7 @@
 // editor.decocms.com. The page still talks to Studio only over postMessage (ext-apps App SDK): no cookies, no tokens.
 import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
-import { FRAME_DOMAINS, withEditorOrigin } from "./mcp";
+import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
 
 export const STUDIO_ORIGINS = ["https://studio.decocms.com", "https://studio-stg.decocms.com"];
@@ -16,6 +16,14 @@ export function studioOrigins(env: Pick<Env, "STUDIO_ORIGIN">): string[] {
   return [...new Set([...STUDIO_ORIGINS, studioOrigin(env)])];
 }
 
+/**
+ * A site's preview is on the host its project names (previewServerUrl or productionUrl), often the store's own domain
+ * (paguemenos.vtex.app), which no fixed list can know. This page is served before the site is known and a CSP cannot be
+ * widened later, so it allows any https frame. The srcdoc resource keeps `FRAME_DOMAINS` (Studio's csp-injector takes
+ * hosts and *.wildcards only).
+ */
+export const APP_FRAME_SRC = "https:";
+
 /** The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors. */
 export function appPageCsp(ancestors: string[]): string {
   return [
@@ -26,7 +34,7 @@ export function appPageCsp(ancestors: string[]): string {
     "media-src * data: blob:",
     "font-src data:",
     "connect-src 'none'",
-    `frame-src ${FRAME_DOMAINS.join(" ")}`,
+    `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",
     "base-uri 'none'",
