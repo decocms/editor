@@ -334,7 +334,28 @@ export async function directCmsCall(env: Env, org: string, site: string, auth: S
   if (!env.DELIVERY) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY).");
   const name = draftNameOf(path);
   if (!name) return fail(404, "draft_not_found", "Draft not found");
-  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY), checks: studioChecks(env, org, site, auth), site, via: viaOf(auth) };
-  if (method === "GET") return getDraft(deps, name);
-  return draftRpc(deps, name, body ?? "{}");
+  const started = performance.now();
+  const timing: string[] = [];
+  const checks = timedChecks(studioChecks(env, org, site, auth), timing);
+  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY), checks, site, via: viaOf(auth) };
+  const res = method === "GET" ? await getDraft(deps, name) : await draftRpc(deps, name, body ?? "{}");
+  // Where the time went (the browser's devtools show it): each Studio check, and the whole call.
+  const out = new Response(res.body, res);
+  out.headers.set("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+  return out;
+}
+
+/** `checks`, with each one's duration written into `timing` (Server-Timing entries). */
+function timedChecks(checks: Checks, timing: string[]): Checks {
+  const time =
+    <A extends unknown[], T>(label: string, fn: (...a: A) => Promise<T>) =>
+    async (...a: A): Promise<T> => {
+      const t = performance.now();
+      try {
+        return await fn(...a);
+      } finally {
+        timing.push(`${label};dur=${Math.round(performance.now() - t)}`);
+      }
+    };
+  return { drafts: time("studio-read", checks.drafts), write: time("studio-write", checks.write), project: time("studio-org", checks.project), userId: time("studio-user", checks.userId) };
 }
