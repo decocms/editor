@@ -138,7 +138,10 @@ export interface Project {
   icon: string | null;
   /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
   site: string | null;
-  /** `metadata.blocksV8 === true`: the project runs on Blocks v8. */
+  /**
+   * `metadata.blocksV8 === true`: the project's "Blocks v8 site" switch in Studio is on. This app opens a site with the
+   * switch off too; of the Studio routes it calls, only `deco schema push` (not called here) is refused while it is off.
+   */
   blocksV8: boolean;
   settings: SiteSettings;
   /** `metadata.assetStorageConfigId`: an explicit asset storage, else the site's managed one is matched by slug. */
@@ -427,6 +430,7 @@ export interface SiteAccess {
   project: { id: string; title: string; assetStorageConfigId: string | null } | null;
   /** The site settings from the project, or null when the project could not be read. */
   settings: SiteSettings | null;
+  /** The project's "Blocks v8 site" switch (true when the project is not known). Off: Studio refuses the schema push. */
   blocksV8: boolean;
   /** Not known without a Studio change. */
   role: string | null;

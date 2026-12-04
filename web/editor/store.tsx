@@ -71,6 +71,8 @@ export interface EditorState {
   releasesChanged(): void;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
+  /** The project's "Blocks v8 site" switch in Studio. Off: the site still opens, but Studio refuses a schema push. */
+  blocksV8: boolean;
 }
 
 /** Whether an edit is still under way for the toolbar ("Saving…", Publish disabled): the save itself, or the preview's
@@ -125,6 +127,7 @@ export function EditorProvider({
   client,
   person,
   labelsApi,
+  blocksV8 = true,
   children,
 }: {
   org: string;
@@ -132,6 +135,7 @@ export function EditorProvider({
   client: CmsClient;
   person?: string | null;
   labelsApi?: DraftLabelsApi;
+  blocksV8?: boolean;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
@@ -504,8 +508,9 @@ export function EditorProvider({
         p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
+      blocksV8,
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, labelsApi, nameNew],
+    [blocksV8, client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, labelsApi, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

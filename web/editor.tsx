@@ -51,7 +51,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const labels = useMemo(() => host.draftLabels(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} labelsApi={labels}>
+    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} labelsApi={labels} blocksV8={access.blocksV8}>
       <AssetsProvider api={assets}>
         <MonitorProvider call={monitor}>{children}</MonitorProvider>
       </AssetsProvider>
@@ -232,6 +232,11 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
             <Fact label="Project">
               <code className="font-mono text-xs">{access.project?.id ?? "unknown"}</code>
             </Fact>
+            {access.project && (
+              <Fact label="Blocks v8 site switch">
+                {access.blocksV8 ? <span>On</span> : <span className="text-muted-foreground">Off in deco Studio: edit and publish work here; deco schema push is refused</span>}
+              </Fact>
+            )}
           </SettingsCard>
           <SiteTokens cms={cms} />
           {access.studioSettingsUrl && (

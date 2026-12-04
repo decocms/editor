@@ -25,8 +25,9 @@ Limits (Gimenes, 2026-11-27: no Studio change):
 ## Organizations and sites
 
 - Organizations: `GET /api/_me/organizations` with the person's token.
-- Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a v8 site when `metadata.siteSlug` is set and `metadata.blocksV8` is `true`. Studio applies the person's project scope.
-- `open_site_editor` without `site` (Studio's project app view calls it with no arguments): the org comes from `x-studio-token` (`metadata.organizationSlug`). The token names the org, user and connection, not the Studio project, so the Worker opens the org's only v8 site, or returns `{ org, site: null, sites }` and the app shows a site picker.
+- Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a site when `metadata.siteSlug` is set. The "Blocks v8 site" switch (`metadata.blocksV8`) is not necessary (Gimenes, 2026-12-04: sites that move from v7 to v8 are edited here while Studio's v7 editor still writes them). Studio applies the person's project scope.
+- With the switch off, Studio's CMS routes that this app calls (drafts, content RPC, publish, rollback, releases, site tokens), the monitor routes, the hosting routes and `COLLECTION_VIRTUAL_MCP_UPDATE` (without the `blocksV8` key) work as with the switch on. Only `PUT /api/cms/:site/schema` (`deco schema push`) is refused with `409 not_blocks_v8_site`. This app does not call it, but a site that has no schema yet cannot get one: the editor then shows "No schema yet" and tells why (`NoSchema`, `web/editor/empty.tsx`). Settings shows the state of the switch (`SiteAccess.blocksV8`).
+- `open_site_editor` without `site` (Studio's project app view calls it with no arguments): the org comes from `x-studio-token` (`metadata.organizationSlug`). The token names the org, user and connection, not the Studio project, so the Worker opens the org's only site, or returns `{ org, site: null, sites }` and the app shows a site picker.
 
 ## Site settings and releases
 

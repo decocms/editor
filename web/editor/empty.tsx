@@ -89,3 +89,17 @@ function ActionLink({ a }: { a: EmptyAction }) {
     </button>
   );
 }
+
+/** The draft has no schema. With the "Blocks v8 site" switch off, Studio refuses `deco schema push`
+ * (409 `not_blocks_v8_site`), so running it again does not help: say who can fix it. */
+export function NoSchema({ blocksV8 }: { blocksV8: boolean }) {
+  return blocksV8 ? (
+    <Empty kind="setup" title="No schema yet" body="Run deco publish in the site's repository to edit its content here." />
+  ) : (
+    <Empty
+      kind="setup"
+      title="No schema yet"
+      body={`The "Blocks v8 site" switch of this project is off in deco Studio, and Studio refuses deco schema push while it is off. The content is read, but the forms need a schema: an org admin turns the switch on, then the site pushes its schema.`}
+    />
+  );
+}

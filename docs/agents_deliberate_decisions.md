@@ -230,3 +230,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: in `web/editor/store.tsx`, read with `client.schema`, `client.index` and `client.changes` again.
 - Status: open
+
+### 2026-12-04 · feat/open-sites-without-blocks-v8-switch · Explain a switch-off site, do not hide it
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked the editor to list and open every project with a site slug, also when its "Blocks v8 site" switch is off. Of the Studio routes this app calls, only the schema push is refused while the switch is off.
+- Decision: Show all sections as for a switch-on site. When the draft has no schema and the switch is off, "No schema yet" (Editor, Experiments, Calendar) says that Studio refuses `deco schema push` until an org admin turns the switch on. Settings shows the state of the switch. The site picker shows no mark.
+- Other options: hide sections for a switch-off site (they work, so this removes features for no reason); show a banner on every page (noise during the migration of about 44 sites).
+- Risk: low
+- Undo: remove `NoSchema` (`web/editor/empty.tsx`), the `blocksV8` prop of `EditorProvider` and the "Blocks v8 site switch" fact in Settings.
+- Status: open

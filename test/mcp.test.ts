@@ -51,7 +51,7 @@ const selfMcpAnswer = () => {
   const items = [
     { id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } },
     { id: "vir_2", title: "Docs 2", icon: null, metadata: { siteSlug: "docs2", blocksV8: true } },
-    { id: "vir_3", title: "Old v7", icon: null, metadata: { siteSlug: "old" } },
+    { id: "vir_3", title: "Switch off", icon: null, metadata: { siteSlug: "old" } },
     { id: "vir_4", title: "Agent", icon: null, metadata: {} },
   ];
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
@@ -67,11 +67,11 @@ const selfMcpAnswer = () => {
       return Response.json({ drafts: [] });
     }) as typeof fetch;
 
-  test("list_sites keeps only v8 projects with a site slug (SSE answer from Studio's management MCP)", async () => {
+  test("list_sites keeps every project with a site slug, Blocks v8 switch on or off (SSE answer from Studio's management MCP)", async () => {
     const calls: Array<{ url: string; auth: string | null }> = [];
     globalThis.fetch = fakeStudio(calls);
     const out = (await (await rpc("tools/call", { name: "list_sites", arguments: { org: "acme" } })).json()) as any;
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+    expect(out.result.structuredContent.sites.map((s: any) => [s.site, s.blocksV8])).toEqual([["docs", true], ["docs2", true], ["old", false]]);
     expect(calls[0]!.url).toBe("https://studio.test/api/acme/mcp/self");
   });
 
@@ -159,20 +159,20 @@ const selfMcpAnswer = () => {
     expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs2/drafts", auth: `Bearer ${studioToken}` });
   });
 
-  test("inside Studio, open_site_editor with no arguments returns the org's v8 sites to pick from", async () => {
+  test("inside Studio, open_site_editor with no arguments returns the org's sites to pick from", async () => {
     globalThis.fetch = fakeStudio([]);
     const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent.org).toBe("acme");
     expect(out.result.structuredContent.site).toBeNull();
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "old"]);
   });
 
-  test("inside Studio, open_site_editor with no site opens the org's only v8 site", async () => {
+  test("inside Studio, open_site_editor with no site opens the org's only site", async () => {
     globalThis.fetch = (async (url: string) => {
       if (String(url).startsWith("https://delivery.decocms.com/")) return Response.json({ previewHosts: ["www.decocms.com"] });
       if (String(url).endsWith("/mcp/self")) {
-        const items = [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }, { id: "vir_3", title: "Old", metadata: { siteSlug: "old" } }];
+        const items = [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }, { id: "vir_4", title: "Agent", metadata: {} }];
         return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
       }
       return Response.json({ drafts: [] });
@@ -181,6 +181,22 @@ const selfMcpAnswer = () => {
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent).toMatchObject({ org: "acme", site: "docs" });
     expect(out.result.structuredContent.access.canRead).toBe(true);
+  });
+
+  test("inside Studio, open_site_editor with no site opens the org's only site even with its Blocks v8 switch off", async () => {
+    globalThis.fetch = (async (url: string) => {
+      if (String(url).startsWith("https://delivery.decocms.com/")) return Response.json({ previewHosts: ["www.decocms.com"] });
+      if (String(url).endsWith("/mcp/self")) {
+        const items = [{ id: "vir_5", title: "Migrating", icon: null, metadata: { siteSlug: "migrating" } }, { id: "vir_4", title: "Agent", metadata: {} }];
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
+      }
+      return Response.json({ drafts: [] });
+    }) as typeof fetch;
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken })).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent).toMatchObject({ org: "acme", site: "migrating" });
+    expect(out.result.structuredContent.access.canRead).toBe(true);
+    expect(out.result.structuredContent.access.blocksV8).toBe(false);
   });
 
   test("outside Studio, open_site_editor with no arguments still asks for the org", async () => {

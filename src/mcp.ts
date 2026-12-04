@@ -57,7 +57,7 @@ const TOOLS = [
   },
   {
     name: "list_sites",
-    description: "The v8 sites of an organization (projects with a site slug and Blocks v8 on).",
+    description: "The sites of an organization (projects with a site slug; the \"Blocks v8 site\" switch is not required).",
     inputSchema: { type: "object", properties: { org: siteArgs.properties.org } },
   },
   {
@@ -192,14 +192,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   if (name === "list_sites") {
     const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
-    return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
+    return { org, sites: (await projects(env, org, auth)).filter((p) => p.site) };
   }
   if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "list_draft_labels", "update_draft_label", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The x-studio-token names the org (not the project),
-    // so open the org's only v8 site, or hand the app the list to pick from.
-    const sites = (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8);
+    // so open the org's only site, or hand the app the list to pick from.
+    const sites = (await projects(env, org, auth)).filter((p) => p.site);
     if (sites.length !== 1) return { org, site: null, sites };
     args = { ...args, site: sites[0]!.site };
   }

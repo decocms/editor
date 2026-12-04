@@ -36,7 +36,7 @@ api.get("/me", async (c) => {
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/i;
 
-/** The org's v8 sites (projects with a site slug and Blocks v8 on), for the site picker. */
+/** The org's sites (projects with a site slug, whatever their "Blocks v8 site" switch), for the site picker. */
 api.get("/:org/sites", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
@@ -44,7 +44,7 @@ api.get("/:org/sites", async (c) => {
   if (!SLUG.test(org)) return c.json({ error: "bad_request" }, 400);
   try {
     const all = await projects(c.env, org, { bearer: s.accessToken });
-    return c.json({ sites: all.filter((p) => p.site && p.blocksV8).map(({ settings: _, ...p }) => p) });
+    return c.json({ sites: all.filter((p) => p.site).map(({ settings: _, ...p }) => p) });
   } catch (e) {
     return studioFail(c, e);
   }
