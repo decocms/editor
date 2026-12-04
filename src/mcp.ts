@@ -14,7 +14,7 @@ import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { cmsCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
+import { cmsCall, draftLabels, organizations, parseDraftLabelOp, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateDraftLabel, updateSiteSettings, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -148,6 +148,26 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "list_draft_labels",
+    description: "The display names and colors of a v8 site's drafts (Studio's metadata.releases; branch is the draft's name).",
+    inputSchema: siteArgs,
+  },
+  {
+    name: "update_draft_label",
+    description: "Rename or recolor one draft of a v8 site (its display name; the draft's own name never changes), or remove its label.",
+    inputSchema: {
+      ...siteArgs,
+      properties: {
+        ...siteArgs.properties,
+        branch: { type: "string", description: "The draft's name." },
+        name: { type: "string", description: "The new display name." },
+        color: { type: "string", enum: ["orange", "violet", "blue", "pink", "amber", "teal"] },
+        remove: { type: "boolean", description: "true drops the label." },
+      },
+      required: ["site", "branch"],
+    },
+  },
 ];
 
 /** About 4 MB of file, as base64. */
@@ -174,7 +194,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
   }
-  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "list_draft_labels", "update_draft_label", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The x-studio-token names the org (not the project),
@@ -189,6 +209,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   const { site: _s, org: _o, ...rest } = args;
   const patch = name === "update_site_settings" ? parseSettingsPatch(rest) : null;
   if (name === "update_site_settings" && !patch) throw new Error("previewServerUrl must be an http(s) address or null; fastPreviewInPlace a boolean.");
+  const labelOp = name === "update_draft_label" ? parseDraftLabelOp(rest) : null;
+  if (name === "update_draft_label" && !labelOp) throw new Error("A draft label needs a branch, and a name (1-80 characters) or a color, or remove: true.");
   let upload: Uint8Array | null = null;
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
@@ -204,6 +226,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
   const access = await siteAccess(env, org, site, auth);
   if (!access.canRead) throw new StudioError(403, "No access to this site.");
   if (name === "list_releases") return { org, site, ...(await releases(env, site, auth, typeof args.cursor === "string" ? args.cursor : null)) };
+  if (name === "list_draft_labels") return { labels: await draftLabels(env, org, site, auth) };
+  if (labelOp) return { labels: await updateDraftLabel(env, org, site, auth, labelOp) };
   if (name === "cms_call") {
     const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
     const method = String(args.method ?? "GET");

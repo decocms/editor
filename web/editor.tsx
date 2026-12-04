@@ -13,7 +13,7 @@ import { ContentView } from "./editor/content";
 import { ContentBrowser } from "./editor/content-browser";
 import { Releases } from "./editor/releases";
 import { SectionHeader } from "./editor/ui/section";
-import { EditorProvider } from "./editor/store";
+import { EditorProvider, type DraftLabelsApi } from "./editor/store";
 import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
@@ -30,6 +30,8 @@ export interface Host {
   access(org: string, site: string): Promise<SiteAccess>;
   releases(org: string, site: string, cursor?: string | null): Promise<{ live: string | null; revisions: Release[]; nextCursor: string | null }>;
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
+  /** The drafts' display names and colors (the Studio project's `metadata.releases`). */
+  draftLabels(org: string, site: string): DraftLabelsApi;
   /** Calls to Studio's hosted CMS for this site (drafts, content RPC, publish, rollback). */
   cms(org: string, site: string): CmsTransport;
   /** The site's files in Studio's storage. */
@@ -47,8 +49,9 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
+  const labels = useMemo(() => host.draftLabels(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
+    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} labelsApi={labels}>
       <AssetsProvider api={assets}>
         <MonitorProvider call={monitor}>{children}</MonitorProvider>
       </AssetsProvider>

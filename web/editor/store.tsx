@@ -2,6 +2,8 @@
 // saved into the draft after a short pause (like Studio's autosave), with the draft's version as the guard.
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { DraftLabel, DraftLabelOp } from "../../src/studio";
+import { displayDrafts, dotClass, DRAFT_COLORS, nextDraftColor, nextDraftName as nextDraftLabel } from "./draft-names";
 import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -49,7 +51,12 @@ export interface EditorState {
   /** Create the first draft of the site when it has none. */
   ensureDraft(): Promise<void>;
   newDraft(): Promise<void>;
-  discardDraft(): Promise<void>;
+  /** The drafts' stored display names and colors (Studio's `metadata.releases`); empty until read. */
+  labels: DraftLabel[];
+  /** Give a draft a new display name (its own name never changes). */
+  renameDraft(name: string, label: string): Promise<void>;
+  /** Delete a draft and its label. Deleting the open draft opens the person's newest other draft (or a new one). */
+  deleteDraft(name: string): Promise<void>;
   load(names: string[]): Promise<void>;
   /** Change a block body locally; it is saved into the draft after a pause. */
   edit(name: string, body: unknown): void;
@@ -100,14 +107,44 @@ export function draftPrefix(person: string | null | undefined): string {
   return local || "sites";
 }
 
+/** The drafts' display names and colors, through the host (see src/studio.ts, DraftLabel). */
+export interface DraftLabelsApi {
+  list(): Promise<DraftLabel[]>;
+  save(op: DraftLabelOp): Promise<DraftLabel[]>;
+}
+
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
 function nextDraftName(prefix: string): string {
   const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
   return `${prefix}-${rand}`;
 }
 
-export function EditorProvider({ org, site, client, person, children }: { org: string; site: string; client: CmsClient; person?: string | null; children: ReactNode }) {
+export function EditorProvider({
+  org,
+  site,
+  client,
+  person,
+  labelsApi,
+  children,
+}: {
+  org: string;
+  site: string;
+  client: CmsClient;
+  person?: string | null;
+  labelsApi?: DraftLabelsApi;
+  children: ReactNode;
+}) {
   const prefix = draftPrefix(person);
+  const [labels, setLabels] = useState<DraftLabel[]>([]);
+  useEffect(() => {
+    let live = true;
+    setLabels([]);
+    // Names are a nicety: without them (an older Studio, no permission) every draft shows its "Draft N" fallback.
+    labelsApi?.list().then((l) => live && setLabels(l), () => {});
+    return () => {
+      live = false;
+    };
+  }, [labelsApi]);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
@@ -314,6 +351,18 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
     return p;
   }, []);
 
+  /** Name a new draft "Draft N" (one above the highest shown) with the next color, as Studio does. Best effort. */
+  const nameNew = useCallback(
+    (name: string, before: DraftRow[]) => {
+      if (!labelsApi) return;
+      const shown = [...displayDrafts(before, labels).values()].map((d) => d.label);
+      const label = { branch: name, name: nextDraftLabel(shown), color: nextDraftColor(before.length) };
+      setLabels((ls) => [...ls.filter((l) => l.branch !== name), label]);
+      labelsApi.save(label).then(setLabels, () => {});
+    },
+    [labelsApi, labels],
+  );
+
   const [previewCycle, setPreviewCycle] = useState(false);
   const value = useMemo<EditorState>(
     () => ({
@@ -341,6 +390,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
           setDraft(res);
+          nameNew(res.name, list);
         });
       },
       async newDraft() {
@@ -350,17 +400,49 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list.filter((d) => d.name !== res.name), res]);
           setDraft(res);
+          nameNew(res.name, list);
         });
       },
-      async discardDraft() {
-        if (!draft) return;
-        pending.current.clear();
-        await client.deleteDraft(draft.name);
-        const list = (drafts ?? []).filter((d) => d.name !== draft.name);
+      labels,
+      async renameDraft(name, label) {
+        const next = label.trim();
+        if (!next || !labelsApi) return;
+        const before = labels;
+        setLabels((ls) => (ls.some((l) => l.branch === name) ? ls.map((l) => (l.branch === name ? { ...l, name: next } : l)) : [...ls, { branch: name, name: next, color: "" }]));
+        try {
+          const shown = displayDrafts(drafts ?? [], before).get(name);
+          // A draft with no label yet keeps the color it showed.
+          const color = before.some((l) => l.branch === name) ? undefined : DRAFT_COLORS.find((c) => shown && dotClass(c, name) === shown.dot);
+          setLabels(await labelsApi.save({ branch: name, name: next, ...(color ? { color } : {}) }));
+        } catch (e) {
+          setLabels(before);
+          throw e;
+        }
+      },
+      async deleteDraft(name) {
+        const open = draftRef.current === name;
+        if (open) {
+          pending.current.clear();
+          if (timer.current) clearTimeout(timer.current);
+        }
+        await client.deleteDraft(name);
+        const list = (drafts ?? []).filter((d) => d.name !== name);
+        setDrafts(list);
+        if (labelsApi && labels.some((l) => l.branch === name)) {
+          setLabels((ls) => ls.filter((l) => l.branch !== name));
+          labelsApi.save({ branch: name, remove: true }).then(setLabels, () => {});
+        }
+        if (!open) return;
+        const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        if (mine[0]) {
+          setDraft(await client.getDraft(mine[0].name));
+          return;
+        }
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
           setDraft(res);
+          nameNew(res.name, list);
         });
       },
       load,
@@ -405,7 +487,7 @@ export function EditorProvider({ org, site, client, person, children }: { org: s
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged],
+    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, labelsApi, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
