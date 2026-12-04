@@ -56,7 +56,11 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
  * block as forms only, with no preview (bulk content). */
 export function ContentView({ mode = "content" }: { mode?: "editor" | "content" }) {
   const ed = useEditor();
-  const [selected, setSelected] = useState<string | null>(null);
+  // The page the person picked; until then, the home page (derived, not set in an effect, so the first render with the
+  // index already shows it instead of "Pick a page").
+  const [chosen, setSelected] = useState<string | null>(null);
+  const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
+  const selected = chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
@@ -89,7 +93,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     setScreen({ kind: "list" });
   };
   const withPreview = mode === "editor";
-  const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
   const others = useMemo(() => {
     if (!ed.index) return [];
     const pageNames = new Set(pages.map((p) => p.name));
@@ -103,72 +106,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     void ed.ensureDraft().catch(() => {});
   }, [ed.ensureDraft]);
 
-  // Open the home page first.
-  useEffect(() => {
-    if (!selected && pages[0]) setSelected(pages.find((p) => p.path === "/")?.name ?? pages[0].name);
-  }, [pages, selected]);
-
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!ed.index)
-    return withPreview ? (
-      <div className="flex min-h-0 flex-1">
-        <div className="flex w-[400px] shrink-0 flex-col border-r border-border">
-          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-7 w-28 rounded-lg" />
-          </header>
-          <div className="flex flex-col gap-2 p-4">
-            <Skeleton className="h-4 w-20" />
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
-          </div>
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-            <div className="flex flex-1">
-              <Skeleton className="size-8 rounded-lg" />
-            </div>
-            <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />
-            <div className="flex flex-1 justify-end">
-              <Skeleton className="h-8 w-56 rounded-full" />
-            </div>
-          </header>
-          <div className="min-h-0 flex-1 bg-muted/40 p-2">
-            <Skeleton className="size-full rounded-lg" />
-          </div>
-        </div>
-      </div>
-    ) : (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-          <div className="flex flex-1">
-            <Skeleton className="h-4 w-32" />
-          </div>
-          <div className="flex flex-1 justify-end">
-            <Skeleton className="h-8 w-56 rounded-full" />
-          </div>
-        </header>
-        {(
-
-        <div className="flex min-h-0 flex-1">
-          <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-10" />
-            ))}
-          </div>
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 p-4">
-            <Skeleton className="h-5 w-32" />
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
-          </div>
-        </div>
-        )}
-      </div>
-    );
+  if (!ed.index) return <ContentSkeleton mode={mode} />;
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
@@ -396,6 +335,70 @@ export type Trail = {
   /** The saved block the open level edits (a global section), so JSON shows that block instead of the page. */
   key: string | null;
 };
+
+/** The loading state of the Editor (`editor`) and Content (`content`) views, also shown while the site opens. */
+export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
+  const withPreview = mode === "editor";
+  return withPreview ? (
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-[400px] shrink-0 flex-col border-r border-border">
+          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-7 w-28 rounded-lg" />
+          </header>
+          <div className="flex flex-col gap-2 p-4">
+            <Skeleton className="h-4 w-20" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="h-7" />
+            ))}
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+            <div className="flex flex-1">
+              <Skeleton className="size-8 rounded-lg" />
+            </div>
+            <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />
+            <div className="flex flex-1 justify-end">
+              <Skeleton className="h-8 w-56 rounded-full" />
+            </div>
+          </header>
+          <div className="min-h-0 flex-1 bg-muted/40 p-2">
+            <Skeleton className="size-full rounded-lg" />
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+          <div className="flex flex-1">
+            <Skeleton className="h-4 w-32" />
+          </div>
+          <div className="flex flex-1 justify-end">
+            <Skeleton className="h-8 w-56 rounded-full" />
+          </div>
+        </header>
+        {(
+
+        <div className="flex min-h-0 flex-1">
+          <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
+            <Skeleton className="h-8" />
+            <Skeleton className="h-8" />
+            {Array.from({ length: 6 }, (_, i) => (
+              <Skeleton key={i} className="h-10" />
+            ))}
+          </div>
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 p-4">
+            <Skeleton className="h-5 w-32" />
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className="h-7" />
+            ))}
+          </div>
+        </div>
+        )}
+      </div>
+    );
+}
 
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
  * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,

@@ -201,12 +201,12 @@ export function EditorProvider({
     };
   }, [client, org, site, prefix]);
 
-  // Load the schema and the index of the draft.
-  const refresh = useCallback(async () => {
-    const name = draftRef.current;
-    if (!name) return;
-    const [idx, ch] = await Promise.all([client.index(name), client.changes(name)]);
-    if (draftRef.current !== name) return;
+  // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
+  // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
+  // between, when the index lands before the schema that says which blocks are pages).
+  const readIndex = useCallback((name: string) => Promise.all([client.index(name), client.changes(name)]), [client]);
+  const apply = useCallback((name: string, idx: ContentIndex, ch: { changes: Record<string, Change> }) => {
+    if (draftRef.current !== name) return false;
     if (!inflight.current) written.current.clear();
     setIndex(idx);
     setChanges(ch.changes);
@@ -222,7 +222,14 @@ export function EditorProvider({
       }
       return changed ? next : b;
     });
-  }, [client]);
+    return true;
+  }, []);
+  const refresh = useCallback(async () => {
+    const name = draftRef.current;
+    if (!name) return;
+    const [idx, ch] = await readIndex(name);
+    apply(name, idx, ch);
+  }, [readIndex, apply]);
 
   useEffect(() => {
     if (!draftName) return;
@@ -232,8 +239,13 @@ export function EditorProvider({
     setChanges(null);
     setError(null);
     writeStored(storeKey(org, site), draftName);
-    Promise.all([client.schema(draftName), refresh()]).then(
-      ([schema]) => live && setMeta(schema),
+    Promise.all([client.schema(draftName), readIndex(draftName)]).then(
+      ([schema, [idx, ch]]) => {
+        if (!live) return;
+        // One render: the schema and the index arrive together.
+        setMeta(schema);
+        apply(draftName, idx, ch);
+      },
       (e) => live && setError(e instanceof Error ? e.message : String(e)),
     );
     const t = setInterval(() => {
@@ -243,7 +255,7 @@ export function EditorProvider({
       live = false;
       clearInterval(t);
     };
-  }, [client, draftName, org, site, refresh]);
+  }, [client, draftName, org, site, refresh, readIndex, apply]);
 
   const load = useCallback(
     async (names: string[]) => {

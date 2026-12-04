@@ -8,6 +8,7 @@ import { hostTransport } from "./host-transport";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { ContentSkeleton } from "./editor/content";
 import type { DraftLabel } from "../src/studio";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
@@ -85,7 +86,14 @@ function Root() {
     setView = setSection;
     setStudio = setStudioState;
   }, []);
-  if (!opened) return <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>;
+  if (!opened)
+    return section === "editor" ? (
+      <div className="flex h-dvh min-h-[520px] flex-col bg-background">
+        <ContentSkeleton mode="editor" />
+      </div>
+    ) : (
+      <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>
+    );
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
   if (opened.site === null) return <SitePicker picking={opened} onOpen={set} />;
   return (

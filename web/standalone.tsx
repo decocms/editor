@@ -1,6 +1,7 @@
 // editor.decocms.com: sign in with deco Studio. The layout follows Studio: an org rail, a site sidebar with the section
 // navigation, and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
+import { ContentSkeleton } from "./editor/content";
 import { followSystemTheme } from "./theme";
 followSystemTheme();
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
@@ -450,7 +451,9 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
   }, [org, site]);
   if (state.error) return <Empty kind="error" title="Couldn't open this site" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
-    return (
+    return section === "editor" ? (
+      <ContentSkeleton mode="editor" />
+    ) : (
       <div className="flex flex-col gap-3 p-4">
         <Skeleton className="h-6 w-48" />
         <Skeleton className="h-full min-h-64 w-full" />
