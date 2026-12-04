@@ -48,17 +48,34 @@ function timeout<T>(ms: number, key: string, run: Promise<T>): Promise<T> {
 
 export function createR2DeliveryStore(
   bucket: R2Bucket,
-  options: { conditionalTimeoutMs?: number; /** The CDN of the bucket for immutable reads; null reads R2 only. */ publicOrigin?: string | null; fetch?: typeof fetch } = {},
+  options: {
+    conditionalTimeoutMs?: number;
+    /** The CDN of the bucket for immutable reads; null reads R2 only. */
+    publicOrigin?: string | null;
+    fetch?: typeof fetch;
+    /** Called after each bucket operation (`get`, `put`, `cdn`) with its duration, for Server-Timing. */
+    trace?: (op: string, ms: number) => void;
+  } = {},
 ): DeliveryStore {
   const timeoutMs = options.conditionalTimeoutMs ?? CONDITIONAL_PUT_TIMEOUT_MS;
   const cdn = options.publicOrigin === undefined ? "https://delivery.decocms.com" : options.publicOrigin;
   const doFetch = options.fetch ?? fetch;
+  const trace = options.trace;
+  const timed = async <T>(op: string, run: () => Promise<T>): Promise<T> => {
+    if (!trace) return run();
+    const t = performance.now();
+    try {
+      return await run();
+    } finally {
+      trace(op, performance.now() - t);
+    }
+  };
 
   /** An immutable object from the CDN, or null to read it from R2. */
   const fromCdn = async (key: string): Promise<StoredObject | null> => {
     if (!cdn || !IMMUTABLE_KEY.test(key)) return null;
     try {
-      const res = await doFetch(`${cdn}/${key}`, { cf: { cacheEverything: true } } as RequestInit);
+      const res = await timed("cdn", () => doFetch(`${cdn}/${key}`, { cf: { cacheEverything: true } } as RequestInit));
       if (res.status !== 200) {
         await res.body?.cancel();
         return null;
@@ -78,7 +95,7 @@ export function createR2DeliveryStore(
     const run = (async () => {
       let written: R2Object | null;
       try {
-        written = await bucket.put(key, text, { httpMetadata: { contentType: CONTENT_TYPE, cacheControl }, ...(onlyIf ? { onlyIf } : {}) });
+        written = await timed("put", () => bucket.put(key, text, { httpMetadata: { contentType: CONTENT_TYPE, cacheControl }, ...(onlyIf ? { onlyIf } : {}) }));
       } catch (error) {
         if (condition && isConditionError(error)) throw new ObjectChangedError(key);
         throw new DeliveryUnavailableError(key, error);
@@ -99,7 +116,7 @@ export function createR2DeliveryStore(
     }
     let object: R2Object | R2ObjectBody | null;
     try {
-      object = await bucket.get(key, options?.ifNoneMatch ? { onlyIf: { etagDoesNotMatch: unquote(options.ifNoneMatch) } } : undefined);
+      object = await timed("get", () => bucket.get(key, options?.ifNoneMatch ? { onlyIf: { etagDoesNotMatch: unquote(options.ifNoneMatch) } } : undefined));
     } catch (error) {
       throw new DeliveryUnavailableError(key, error);
     }
@@ -110,7 +127,8 @@ export function createR2DeliveryStore(
       throw new DeliveryUnavailableError(key, new Error("no body"));
     }
     try {
-      return { text: await (object as R2ObjectBody).text(), etag: object.httpEtag };
+      const body = object as R2ObjectBody;
+      return { text: await timed("body", () => body.text()), etag: object.httpEtag };
     } catch (error) {
       throw new DeliveryUnavailableError(key, error);
     }

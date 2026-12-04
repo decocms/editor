@@ -351,11 +351,18 @@ export async function directCmsCall(env: Env, org: string, site: string, auth: S
   const started = performance.now();
   const timing: string[] = [];
   const checks = timedChecks(studioChecks(env, org, site, auth), timing);
-  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY), checks, site, via: viaOf(auth) };
+  const ops = new Map<string, { n: number; ms: number; max: number }>();
+  const trace = (op: string, ms: number) => {
+    const o = ops.get(op) ?? { n: 0, ms: 0, max: 0 };
+    ops.set(op, { n: o.n + 1, ms: o.ms + ms, max: Math.max(o.max, ms) });
+  };
+  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: viaOf(auth) };
   const res = method === "GET" ? await getDraft(deps, name) : await draftRpc(deps, name, body ?? "{}");
   // Where the time went (the browser's devtools show it): each Studio check, and the whole call.
   const out = new Response(res.body, res);
-  out.headers.set("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+  // R2 and CDN operations: count, summed and longest duration (they overlap, so the sum is not wall time).
+  const r2 = [...ops].map(([op, o]) => `r2-${op};desc="${o.n}x max ${Math.round(o.max)}";dur=${Math.round(o.ms)}`);
+  out.headers.set("server-timing", [...timing, ...r2, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
   return out;
 }
 
