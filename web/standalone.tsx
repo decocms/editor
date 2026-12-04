@@ -56,10 +56,30 @@ async function failure(r: Response, what: string): Promise<Error> {
 
 const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
 
+// The first reads of a site page start with the page's script, beside /api/me, instead of after it answers (each is a
+// Studio round trip). Each one is used once, by the first caller of that URL.
+const ahead = new Map<string, Promise<Response>>();
+const getOnce = (url: string) => {
+  const p = ahead.get(url);
+  ahead.delete(url);
+  return p ?? fetch(url);
+};
+{
+  const [, org, site] = location.pathname.split("/");
+  const slug = /^[a-z0-9][a-z0-9-]{0,62}$/i;
+  if (org && site && slug.test(org) && slug.test(site)) {
+    for (const url of [`${base(org, site)}/access`, `${base(org, site)}/cms/drafts`]) {
+      const p = fetch(url);
+      p.catch(() => {});
+      ahead.set(url, p);
+    }
+  }
+}
+
 const host: Host = {
   kind: "standalone",
   async access(org, site) {
-    const r = await fetch(`${base(org, site)}/access`);
+    const r = await getOnce(`${base(org, site)}/access`);
     if (!r.ok) throw await failure(r, "open this site");
     return r.json();
   },
@@ -90,11 +110,12 @@ const host: Host = {
     return { list: () => call("GET"), save: (op) => call("PATCH", op) };
   },
   cms: (org, site) => async (method, path, body) => {
-    const r = await fetch(`${base(org, site)}/cms/${path}`, {
+    const url = `${base(org, site)}/cms/${path}`;
+    const r = await (method === "GET" && body === undefined ? getOnce(url) : fetch(url, {
       method,
       headers: body !== undefined ? { "content-type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    }));
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
