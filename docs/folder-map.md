@@ -11,7 +11,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
-| `src/cms/` | The hosted CMS's draft routes over R2 (`direct.ts`), the R2 store (`r2-store.ts`), the per-site Durable Object for saves (`site-object.ts`), and Studio's hosted CMS code, vendored (`studio/`, see its README). |
+| `src/cms/` | The hosted CMS of the owned sites: Studio's checks and the call to the site's object (`direct.ts`), the per-site Durable Object that runs the routes (`site-object.ts`), its drafts index in SQLite (`drafts-table.ts`), the R2 store (`r2-store.ts`), the path of the sites on hold (`legacy.ts`), and Studio's hosted CMS code and routes, vendored (`studio/`, see its README). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
@@ -24,5 +24,5 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/app.css` | The Tailwind entry: imports `web/ui/styles/global.css`. |
 | `web/theme.ts` | Follows the system dark mode. |
 | `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
-| `test/` | Unit tests. |
+| `test/` | Unit tests. `test/cms/` has Studio's tests of the vendored code and the editor's own CMS tests. |
 | `docs/` | The documents that `AGENTS.md` lists. |

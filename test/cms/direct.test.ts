@@ -1,195 +1,224 @@
-// The direct routes (src/cms/direct.ts): nothing written and nothing answered before Studio's checks pass on the same
-// request; Studio's refusals go back as they are; a draft whose slug moved is written on the new slug only.
-import { beforeEach, describe, expect, it } from "bun:test";
-import { draftRpc, forgetDraft, gatedStore, getDraft, previewOrigin, Refused, rememberDrafts, runRpcJob, type Checks, type RpcJob } from "../../src/cms/direct";
-import { createR2DeliveryStore } from "../../src/cms/r2-store";
-import { clearRevisionCache } from "../../src/cms/studio/cms-release";
-import { clearSchemaCache } from "../../src/cms/studio/cms-storage";
-import { CACHE_DRAFT, deliveryKeys } from "../../src/cms/studio/delivery-store";
-import type { CmsDraftRow } from "../../src/cms/studio/shared";
-import type { Project } from "../../src/studio";
-import { seedRelease } from "./cms-test-helpers";
-import { fakeR2 } from "./fake-r2";
+// The owned path's checks (src/cms/direct.ts): every route asks Studio for its checks, only the accepted answers pass,
+// and nothing reaches the site's Durable Object after a refusal. Plus the Bearer entry of `/api/:org/:site/cms/*`.
+import { describe, expect, test } from "bun:test";
+import { bearerOf, isBearerCmsCall } from "../../src/api";
+import { CHECK_DRAFT, checksOf, directCmsCall, ownsSite } from "../../src/cms/direct";
 
-const SITE = "acme";
-const SLUG = "AAAAAAAAAAAAAAAAAAAAAA";
-const SLUG2 = "BBBBBBBBBBBBBBBBBBBBBB";
-const R1 = "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55";
-const row = (slug = SLUG): CmsDraftRow => ({ site: SITE, name: "d1", slug, createdBy: "usr_ana", via: "cli", createdAt: "2026-12-04T00:00:00.000Z" });
-const project: Project = {
-  id: "p1",
-  title: "Acme",
-  icon: null,
-  site: SITE,
-  blocksV8: true,
-  settings: { previewServerUrl: "https://acme.deco.site/", productionUrl: null, fastPreviewInPlace: false },
-  assetStorageConfigId: null,
+type Answer = () => Response | Promise<Response>;
+type CheckName = "read" | "write" | "org" | "meta" | "domains" | "user";
+
+const ok: Record<CheckName, Answer> = {
+  read: () => Response.json({ error: "Draft not found", code: "draft_not_found" }, { status: 404 }),
+  write: () => Response.json({ error: "Draft not found", code: "draft_not_found" }, { status: 404 }),
+  org: () => Response.json({ owned: true, canWrite: false }),
+  meta: () =>
+    Response.json({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: "{}" }], structuredContent: { items: [{ id: "vir_1", title: "Acme", organization_id: "org_1", metadata: { siteSlug: "acme", blocksV8: true, previewServerUrl: "https://preview.acme.com" } }] } },
+    }),
+  domains: () => Response.json({ items: [{ host: "www.acme.com", canonical: true }] }),
+  user: () => Response.json({ sub: "usr_ana" }),
 };
 
-const refuse = (status: number, code: string) => new Refused(Response.json({ error: code, code }, { status }));
-
-function checks(over: Partial<Checks> & { rows?: CmsDraftRow[] } = {}): Checks & { calls: string[] } {
-  const calls: string[] = [];
-  return {
-    calls,
-    drafts: over.drafts ?? (async () => (calls.push("drafts"), over.rows ?? [row()])),
-    write: over.write ?? (async () => void calls.push("write")),
-    project: over.project ?? (async () => (calls.push("project"), project)),
-    userId: over.userId ?? (async () => "usr_ana"),
-  };
+function which(url: string): CheckName {
+  if (url.includes(`/drafts/${CHECK_DRAFT}/rpc`)) return "write";
+  if (url.includes(`/drafts/${CHECK_DRAFT}`)) return "read";
+  if (url.endsWith("/hosting/acme/access")) return "org";
+  if (url.endsWith("/hosting/acme/domains")) return "domains";
+  if (url.endsWith("/mcp/self")) return "meta";
+  if (url.endsWith("/api/auth/mcp/userinfo")) return "user";
+  throw new Error(`unexpected Studio call ${url}`);
 }
 
-const save = (title: string, guard: string | null = null) =>
-  JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { Home: { __resolveType: "page", path: "/", title } }, ifMatch: { Home: guard } } }]);
-const index = JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "cms.index", params: {} }]);
-
-async function setup() {
-  const r2 = fakeR2();
-  const store = createR2DeliveryStore(r2.bucket, { publicOrigin: null });
-  await seedRelease(store, SITE, R1, { Home: { __resolveType: "page", path: "/", title: "old" } });
-  for (const slug of [SLUG, SLUG2]) await store.putJson(deliveryKeys.draftIndex(SITE, slug), { names: [] }, CACHE_DRAFT, { ifNoneMatch: "*" });
-  r2.log.length = 0;
-  return { r2, store };
+function harness(overrides: Partial<Record<CheckName, Answer>> = {}) {
+  const studio: string[] = [];
+  const objectCalls: Array<{ url: string; method: string; ctx: unknown; body: string | null }> = [];
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const c = which(url);
+    studio.push(c);
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer tok");
+    return (overrides[c] ?? ok[c])();
+  }) as typeof fetch;
+  const env = {
+    STUDIO_ORIGIN: "https://studio.test",
+    DELIVERY: {} as R2Bucket,
+    CMS_SITE: {
+      idFromName: (n: string) => n,
+      get: () => ({
+        fetch: async (url: string, init: RequestInit) => {
+          objectCalls.push({ url, method: init.method ?? "GET", ctx: JSON.parse(decodeURIComponent(new Headers(init.headers).get("x-editor-ctx")!)), body: (init.body as string) ?? null });
+          return Response.json({ ok: true });
+        },
+      }),
+    },
+  } as never;
+  const call = (method: string, path: string, body: string | null = null) => directCmsCall(env, "acme-org", "acme", { bearer: "tok" }, method, path, "", body, { f });
+  return { call, studio, objectCalls };
 }
 
-beforeEach(() => {
-  clearRevisionCache();
-  clearSchemaCache();
-  forgetDraft(SITE, "d1");
-});
+const ROUTES: Array<[string, string]> = [
+  ["GET", "drafts"],
+  ["POST", "drafts"],
+  ["GET", "drafts/d1"],
+  ["DELETE", "drafts/d1"],
+  ["PATCH", "drafts/d1"],
+  ["POST", "drafts/d1/rpc"],
+  ["POST", "drafts/d1/publish"],
+  ["GET", "releases"],
+  ["POST", "releases/r1/rollback"],
+];
 
-describe("draftRpc", () => {
-  it("saves after the checks pass, and the save is Studio's", async () => {
-    const { r2, store } = await setup();
-    const res = await draftRpc({ store, checks: checks(), site: SITE, via: "cli" }, "d1", save("new"));
-    expect(res.status).toBe(200);
-    const [a] = (await res.json()) as Array<{ result?: unknown; error?: unknown }>;
-    expect(a!.error).toBeUndefined();
-    expect(JSON.parse(r2.objects.get(deliveryKeys.draftFile(SITE, SLUG, "Home"))!.text).via).toBe("cli");
+describe("checks per route", () => {
+  test("reads ask read + org; writes ask write + org + the project; publish and rollback also the domains", () => {
+    expect(checksOf("GET", "drafts")).toEqual(["read", "org", "user"]);
+    expect(checksOf("POST", "drafts/d1/publish")).toEqual(["write", "org", "meta", "domains", "user"]);
+    expect(checksOf("PUT", "schema")).toBeNull();
+    expect(checksOf("POST", "site-tokens")).toBeNull();
   });
 
-  for (const [what, over] of [
-    ["the write check", { write: async () => Promise.reject(refuse(403, "forbidden")) }],
-    ["the read check", { drafts: async () => Promise.reject(refuse(404, "site_not_found")) }],
-    ["the org check", { project: async () => Promise.reject(refuse(404, "site_not_found")) }],
-  ] as const) {
-    it(`writes nothing and answers Studio's refusal when ${what} fails, also with the slug known ahead`, async () => {
-      const { r2, store } = await setup();
-      rememberDrafts(SITE, [row()]);
-      const res = await draftRpc({ store, checks: checks(over), site: SITE, via: "cli" }, "d1", save("evil"));
-      expect(res.status).toBeGreaterThanOrEqual(403);
-      expect(r2.log.filter((l) => !l.startsWith("get"))).toEqual([]);
-      // A read is refused too (Studio's RPC route needs CMS write for every call).
-      const read = await draftRpc({ store, checks: checks(over), site: SITE, via: "cli" }, "d1", index);
-      expect(read.status).toBeGreaterThanOrEqual(403);
-      expect(await read.text()).not.toContain("entries");
-    });
+  test.each(ROUTES)("%s %s: all checks pass -> the object gets the request with the proven context", async (method, path) => {
+    const t = harness();
+    const res = await t.call(method, path, method === "GET" ? null : "{}");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("server-timing")).toContain("total;dur=");
+    expect(t.objectCalls).toHaveLength(1);
+    const ctx = t.objectCalls[0]!.ctx as Record<string, unknown>;
+    expect(ctx.userId).toBe("usr_ana");
+    expect(ctx.via).toBe("cli");
+    const needs = checksOf(method, path)!;
+    // userinfo is kept per token for 10 minutes (identity, not a permission), so it may not be asked again.
+    expect(new Set(t.studio.filter((c) => c !== "user"))).toEqual(new Set(needs.filter((c) => c !== "user")));
+    if (needs.includes("meta")) {
+      expect(ctx.owner).toBe("org_1");
+      expect(ctx.project).toEqual({ id: "vir_1", metadata: { previewServerUrl: "https://preview.acme.com", productionUrl: null } });
+    } else expect(ctx.owner).toBe("acme-org");
+    expect(ctx.domains).toEqual(needs.includes("domains") ? ["www.acme.com"] : null);
+  });
+});
+
+/** Answers that must refuse a check, and the status the caller then gets. */
+const REFUSALS: Array<[string, Answer, number]> = [
+  ["401", () => Response.json({ error: "Unauthorized" }, { status: 401 }), 401],
+  ["403 forbidden", () => Response.json({ error: "no", code: "forbidden" }, { status: 403 }), 403],
+  ["404 site_not_found", () => Response.json({ error: "Site not found", code: "site_not_found" }, { status: 404 }), 404],
+  ["404 with another body", () => Response.json({ error: "Draft not found", code: "draft_not_found", extra: 1 }, { status: 404 }), 404],
+  ["404 not JSON", () => new Response("Draft not found", { status: 404 }), 404],
+  ["500", () => new Response("boom", { status: 500 }), 502],
+  ["503", () => new Response("down", { status: 503 }), 502],
+];
+
+describe("a refused check is the answer, and the object is never called", () => {
+  for (const [method, path] of ROUTES) {
+    for (const check of checksOf(method, path)!.filter((c) => c !== "user" && c !== "meta" && c !== "domains")) {
+      test.each(REFUSALS)(`${method} ${path}: ${check} answering %s`, async (_label, answer, status) => {
+        const t = harness({ [check]: answer });
+        const res = await t.call(method, path, method === "GET" ? null : "{}");
+        expect(res.status).toBe(status);
+        expect(t.objectCalls).toHaveLength(0);
+      });
+      test(`${method} ${path}: ${check} failing on the network`, async () => {
+        const t = harness({ [check]: () => Promise.reject(new TypeError("network")) });
+        await expect(t.call(method, path, method === "GET" ? null : "{}")).rejects.toThrow("network");
+        expect(t.objectCalls).toHaveLength(0);
+      });
+    }
   }
 
-  it("holds a write until the write check answers", async () => {
-    const { r2, store } = await setup();
-    rememberDrafts(SITE, [row()]);
-    let allow!: () => void;
-    const pending = draftRpc({ store, checks: checks({ write: () => new Promise<void>((r) => (allow = r)) }), site: SITE, via: "cli" }, "d1", save("new"));
-    await new Promise((r) => setTimeout(r, 30));
-    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
-    allow();
-    expect((await pending).status).toBe(200);
-    expect(r2.log.filter((l) => l.startsWith("put")).length).toBeGreaterThan(0);
-  });
-
-  it("a save batch with cms.draft reads ahead, writes after the checks, and answers the resource", async () => {
-    const { r2, store } = await setup();
-    rememberDrafts(SITE, [row()]);
-    let allow!: () => void;
-    const body = JSON.stringify([
-      { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { Home: { __resolveType: "page", path: "/", title: "n" } }, ifMatch: { Home: null } } },
-      { jsonrpc: "2.0", id: 2, method: "changes.list", params: {} },
-      { jsonrpc: "2.0", id: 3, method: "cms.draft" },
-    ]);
-    const pending = draftRpc({ store, checks: checks({ write: () => new Promise<void>((r) => (allow = r)) }), site: SITE, via: "cli" }, "d1", body);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(r2.log.some((l) => l.startsWith("get"))).toBe(true);
-    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
-    allow();
-    const answers = (await (await pending).json()) as Array<{ result?: { previewUrl?: string; slug?: string } }>;
-    expect(answers[2]!.result!.slug).toBe(SLUG);
-    expect(answers[2]!.result!.previewUrl).toStartWith("https://acme.deco.site/?__draft=");
-  });
-
-  it("answers draft_not_found when Studio's list has no such draft", async () => {
-    const { r2, store } = await setup();
-    rememberDrafts(SITE, [row()]);
-    const res = await draftRpc({ store, checks: checks({ rows: [] }), site: SITE, via: "cli" }, "d1", save("x"));
+  test("the org check refuses owned: false", async () => {
+    const t = harness({ org: () => Response.json({ owned: false, canWrite: false }) });
+    const res = await t.call("GET", "drafts");
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Draft not found", code: "draft_not_found" });
-    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
+    expect(((await res.json()) as { code: string }).code).toBe("site_not_found");
+    expect(t.objectCalls).toHaveLength(0);
   });
 
-  it("writes on the slug Studio gives now, never on the one known ahead", async () => {
-    const { r2, store } = await setup();
-    rememberDrafts(SITE, [row(SLUG)]);
-    const res = await draftRpc({ store, checks: checks({ rows: [row(SLUG2)] }), site: SITE, via: "cli" }, "d1", save("new"));
-    expect(res.status).toBe(200);
-    expect(r2.objects.has(deliveryKeys.draftFile(SITE, SLUG2, "Home"))).toBe(true);
-    expect(r2.objects.has(deliveryKeys.draftFile(SITE, SLUG, "Home"))).toBe(false);
+  test("a write check of 200 passes (the draft exists and the no-op ran after the gates)", async () => {
+    const t = harness({ write: () => Response.json({ jsonrpc: "2.0", id: 0, error: { code: -32602 } }) });
+    expect((await t.call("POST", "drafts/d1/rpc", "{}")).status).toBe(200);
   });
 
-  it("refuses a save without a guard, after the checks, as Studio does", async () => {
-    const { store } = await setup();
-    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { Home: {} } } });
-    const res = await draftRpc({ store, checks: checks(), site: SITE, via: "cli" }, "d1", body);
-    expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32602);
-  });
-});
-
-describe("saves in the site's Durable Object", () => {
-  it("sends a save there only after the checks pass, with the slug, user and origin they gave", async () => {
-    const { r2, store } = await setup();
-    const jobs: RpcJob[] = [];
-    const remote = async (job: RpcJob) => (jobs.push(job), runRpcJob(store, job));
-    const res = await draftRpc({ store, checks: checks({ rows: [row(SLUG2)] }), site: SITE, via: "studio-agent", remote }, "d1", save("new"));
-    expect(res.status).toBe(200);
-    expect(jobs.map((j) => [j.slug, j.userId, j.via, j.origin])).toEqual([[SLUG2, "usr_ana", "studio-agent", "https://acme.deco.site"]]);
-    expect(JSON.parse(r2.objects.get(deliveryKeys.draftFile(SITE, SLUG2, "Home"))!.text).via).toBe("studio-agent");
-    // A read batch stays in the Worker.
-    await draftRpc({ store, checks: checks({ rows: [row(SLUG2)] }), site: SITE, via: "cli", remote }, "d1", index);
-    expect(jobs).toHaveLength(1);
+  test("the project must be in the org's list", async () => {
+    const t = harness({ meta: () => Response.json({ jsonrpc: "2.0", id: 1, result: { content: [], structuredContent: { items: [] } } }) });
+    const res = await t.call("POST", "drafts", "{}");
+    expect(res.status).toBe(404);
+    expect(t.objectCalls).toHaveLength(0);
   });
 
-  it("never sends a refused save", async () => {
-    const { r2, store } = await setup();
-    const jobs: RpcJob[] = [];
-    const res = await draftRpc({ store, checks: checks({ write: async () => Promise.reject(refuse(403, "forbidden")) }), site: SITE, via: "cli", remote: async (j) => (jobs.push(j), new Response("[]")) }, "d1", save("x"));
-    expect(res.status).toBe(403);
-    expect(jobs).toEqual([]);
-    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
+  test("userinfo refusing a Bearer token is api_key_unsupported", async () => {
+    const studio: string[] = [];
+    const f = (async (input: RequestInfo | URL) => {
+      const c = which(String(input));
+      studio.push(c);
+      return c === "user" ? new Response("no", { status: 401 }) : ok[c]();
+    }) as typeof fetch;
+    const objectCalls: unknown[] = [];
+    const env = { STUDIO_ORIGIN: "https://studio.test", DELIVERY: {}, CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async () => (objectCalls.push(1), Response.json({})) }) } } as never;
+    const res = await directCmsCall(env, "acme-org", "acme", { bearer: "an-api-key" }, "GET", "drafts", "", null, { f, bearer: true });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { code: string }).code).toBe("api_key_unsupported");
+    expect(objectCalls).toHaveLength(0);
   });
 });
 
-describe("getDraft", () => {
-  it("answers Studio's draft resource after the read and org checks", async () => {
-    const { store } = await setup();
-    const res = await getDraft({ store, checks: checks(), site: SITE, via: "cli" }, "d1");
-    const body = (await res.json()) as Record<string, unknown>;
-    expect(Object.keys(body)).toEqual(["name", "slug", "createdBy", "via", "createdAt", "etag", "pointer", "previewUrl"]);
-    expect(body.previewUrl).toStartWith("https://acme.deco.site/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F");
-    const refused = await getDraft({ store, checks: checks({ drafts: async () => Promise.reject(refuse(401, "unauthorized")) }), site: SITE, via: "cli" }, "d1");
-    expect(refused.status).toBe(401);
+describe("domains (previewHosts)", () => {
+  test("404: the site is outside the control plane, publish goes on with the live hosts", async () => {
+    const t = harness({ domains: () => Response.json({ error: "Site not found in organization" }, { status: 404 }) });
+    expect((await t.call("POST", "drafts/d1/publish", "{}")).status).toBe(200);
+    expect((t.objectCalls[0]!.ctx as { domains: unknown }).domains).toBeNull();
+  });
+
+  test("a 5xx refuses a publish before it writes (502 studio_domains)", async () => {
+    const t = harness({ domains: () => new Response("down", { status: 503 }) });
+    const res = await t.call("POST", "drafts/d1/publish", "{}");
+    expect(res.status).toBe(502);
+    expect(((await res.json()) as { code: string }).code).toBe("studio_domains");
+    expect(t.objectCalls).toHaveLength(0);
+  });
+
+  test("a rollback goes on with the live hosts when domains fail", async () => {
+    const t = harness({ domains: () => new Response("down", { status: 503 }) });
+    expect((await t.call("POST", "releases/r1/rollback", "{}")).status).toBe(200);
+    expect((t.objectCalls[0]!.ctx as { domains: unknown }).domains).toBeNull();
   });
 });
 
-describe("helpers", () => {
-  it("previewOrigin follows Studio's resolvePreviewServerUrl", () => {
-    expect(previewOrigin({ previewServerUrl: "https://a.com/x", productionUrl: "https://b.com", fastPreviewInPlace: false })).toBe("https://a.com");
-    expect(previewOrigin({ previewServerUrl: "not a url", productionUrl: "https://b.com", fastPreviewInPlace: false })).toBe("https://b.com");
-    expect(previewOrigin({ previewServerUrl: null, productionUrl: null, fastPreviewInPlace: false })).toBeNull();
+describe("an interrupted publish (the object threw)", () => {
+  test("502 publish_unknown with the live revision", async () => {
+    const env = {
+      STUDIO_ORIGIN: "https://studio.test",
+      DELIVERY: { get: async () => null } as unknown as R2Bucket,
+      CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async () => Promise.reject(new Error("reset")) }) },
+    } as never;
+    const f = (async (input: RequestInfo | URL) => ok[which(String(input))]()) as typeof fetch;
+    const res = await directCmsCall(env, "acme-org", "acme", { bearer: "tok2" }, "POST", "drafts/d1/publish", "", "{}", { f });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({ code: "publish_unknown", live: null });
+  });
+});
+
+describe("which sites the editor owns", () => {
+  test("a comma list, or * for all", () => {
+    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "demo-storefront")).toBe(true);
+    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "pague-menos")).toBe(false);
+    expect(ownsSite({ CMS_EDITOR_SITES: " a , b " }, "b")).toBe(true);
+    expect(ownsSite({ CMS_EDITOR_SITES: "*" }, "x")).toBe(true);
+    expect(ownsSite({}, "x")).toBe(false);
+  });
+});
+
+describe("Bearer on /api/:org/:site/cms/*", () => {
+  test("only the CMS routes take a Bearer token", () => {
+    const h = { authorization: "Bearer t" };
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/cms/drafts", { headers: h }))).toBe(true);
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/settings", { headers: h }))).toBe(false);
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/cms/drafts"))).toBe(false);
   });
 
-  it("gatedStore holds writes, not reads", async () => {
-    const { store } = await setup();
-    const gated = gatedStore(store, Promise.reject(new Error("no")).catch((e) => Promise.reject(e)));
-    expect(await gated.get(deliveryKeys.latest(SITE))).not.toBeNull();
-    await expect(gated.putText("sites/acme/x.json", "{}", "x")).rejects.toThrow("no");
+  test("this Worker's own OAuth tokens (x:y:z) are refused and never become a Studio credential", () => {
+    expect(bearerOf("Bearer user:grant:secret")).toHaveProperty("refuse");
+    expect(bearerOf("Basic abc")).toHaveProperty("refuse");
+    expect(bearerOf("Bearer studio-token")).toEqual({ auth: { bearer: "studio-token" } });
   });
 });

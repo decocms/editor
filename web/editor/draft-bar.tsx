@@ -31,7 +31,7 @@ import type { DraftRow } from "./cms";
 import { useMemo, useState } from "react";
 import { displayDrafts, dotClass, draftAuthor } from "./draft-names";
 import { blockLabel } from "./cms";
-import { editCycleRunning, useEditor } from "./store";
+import { editCycleRunning, PURGE_WARNING, useEditor } from "./store";
 
 const OTHERS_SHOWN = 3;
 
@@ -287,8 +287,9 @@ function PublishDialog({ open, onOpenChange, title }: { open: boolean; onOpenCha
   const publish = async () => {
     setState({ kind: "publishing" });
     try {
-      const rev = await ed.publish(message.trim() || `Changed ${changes.map(([n]) => blockLabel(n)).slice(0, 3).join(", ")}`);
-      setState({ kind: "done", text: rev ? `Published release ${rev.slice(0, 10)}.` : "Nothing new to publish." });
+      const { revision: rev, purgeFailed } = await ed.publish(message.trim() || `Changed ${changes.map(([n]) => blockLabel(n)).slice(0, 3).join(", ")}`);
+      const text = rev ? `Published release ${rev.slice(0, 10)}.` : "Nothing new to publish.";
+      setState({ kind: "done", text: purgeFailed ? `${rev ? "Published." : text} ${PURGE_WARNING}` : text });
       setMessage("");
     } catch (e) {
       setState({ kind: "error", text: e instanceof Error ? e.message : String(e) });

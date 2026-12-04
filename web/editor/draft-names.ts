@@ -1,9 +1,19 @@
 // Drafts' display names and colors, the way deco Studio does them (use-releases.ts: nextDraftName, nextReleaseColor).
-// A draft's own name (its R2 key, e.g. `tavano-bta0bjsm`) never changes; its display name and color are a label stored
-// beside it in the Studio project's `metadata.releases` (see src/studio.ts, DraftLabel). A draft without a label gets
-// "Draft N" by creation order.
-import type { DraftLabel } from "../../src/studio";
+// A draft's own name (its R2 key, e.g. `tavano-bta0bjsm`) never changes; its display name and color are the `label` and
+// `color` of its row in the drafts list (`PATCH drafts/:name` changes them). A draft without a label gets "Draft N" by
+// creation order.
 import type { DraftRow } from "./cms";
+
+/** A draft's display name and color (`branch` is the draft's name). */
+export interface DraftLabel {
+  branch: string;
+  name: string;
+  color: string;
+}
+
+/** The labels the drafts rows carry. */
+export const labelsOfRows = (rows: readonly DraftRow[]): DraftLabel[] =>
+  rows.flatMap((r) => (r.label ? [{ branch: r.name, name: r.label, color: r.color ?? "" }] : []));
 
 /** Studio's draft palette; green is left for Production (the live site). */
 export const DRAFT_COLORS = ["orange", "violet", "blue", "pink", "amber", "teal"] as const;

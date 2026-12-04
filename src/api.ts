@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { CMS_MAX_BODY, cmsCall, draftLabels, hostingCall, monitorCall, organizations, parseDraftLabelOp, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateDraftLabel, updateSiteSettings } from "./studio";
+import { CMS_MAX_BODY, cmsCall, hostingCall, monitorCall, organizations, parseSettingsPatch, projects, siteAccess, StudioError, updateSiteSettings, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -12,9 +12,14 @@ api.use("*", async (c, next) => {
   await next();
 });
 
-// A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest.
+/** A CMS call that carries its own credential (the `deco` CLI): `Authorization` on `/api/:org/:site/cms/*` only. */
+const CMS_PATH = /^\/api\/[^/]+\/[^/]+\/cms\//;
+export const isBearerCmsCall = (req: Request) => req.headers.has("authorization") && CMS_PATH.test(new URL(req.url).pathname);
+
+// A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest. A
+// Bearer CMS call is not an ambient credential (no cookie is used for it), so it needs no Origin (AGENTS.md, rule 4).
 api.use("*", async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !isBearerCmsCall(c.req.raw) && c.req.header("origin") !== new URL(c.req.url).origin) {
     return c.json({ error: "bad_origin" }, 403);
   }
   await next();
@@ -62,20 +67,6 @@ api.get("/:org/:site/access", async (c) => {
   }
 });
 
-api.get("/:org/:site/releases", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth); // the site must be in this org
-    return c.json(await releases(c.env, site, auth, c.req.query("cursor")));
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
 api.patch("/:org/:site/settings", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
@@ -91,43 +82,35 @@ api.patch("/:org/:site/settings", async (c) => {
   }
 });
 
-/** The drafts' display names and colors (Studio's `metadata.releases`). */
-api.get("/:org/:site/draft-labels", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  try {
-    return c.json({ labels: await draftLabels(c.env, org, site, { bearer: s.accessToken }) });
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
-/** Rename, recolor or forget one draft's label. */
-api.patch("/:org/:site/draft-labels", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  const op = parseDraftLabelOp(await c.req.json().catch(() => null));
-  if (!op) return c.json({ error: "bad_request", message: "A draft label needs a branch, and a name (1-80 characters) or a color, or remove: true." }, 400);
-  try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth); // the site must be in this org
-    return c.json({ labels: await updateDraftLabel(c.env, org, site, auth, op) });
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
+/**
+ * The Bearer token of a CMS call, or a refusal. Only a Studio OAuth access token is passed on: the tokens this Worker's
+ * own OAuth provider issues (`<user>:<grant>:<secret>`) are refused and never sent to Studio.
+ */
+export function bearerOf(header: string): { auth: StudioAuth } | { refuse: string } {
+  const m = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  if (!m) return { refuse: "Authorization must be `Bearer <deco Studio access token>`." };
+  if (/^[^:]+:[^:]+:[^:]+$/.test(m[1]!)) return { refuse: "This token is deco Editor's own MCP token; send a deco Studio access token." };
+  return { auth: { bearer: m[1]! } };
+}
 
 /**
  * The editor's calls to the hosted CMS: drafts, the content RPC, publish, releases, rollback (see cmsCall). Every call
- * checks, uncached, the person's access to the site in this org and their CMS read/write.
+ * checks, uncached, the person's access to the site in this org and their CMS read/write. The `deco` CLI calls the same
+ * routes with `Authorization: Bearer <its Studio token>` (Gimenes, 2026-12-04, an exception to AGENTS.md rule 4): when
+ * the header is there it is the only credential (no cookie fallback). No CORS.
  */
 api.all("/:org/:site/cms/*", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  let auth: StudioAuth;
+  const authorization = c.req.header("authorization");
+  if (authorization !== undefined) {
+    const b = bearerOf(authorization);
+    if ("refuse" in b) return c.json({ error: b.refuse, code: "unauthenticated" }, 401);
+    auth = b.auth;
+  } else {
+    const s = await currentSession(c);
+    if (!s) return c.json({ error: "unauthenticated" }, 401);
+    auth = { bearer: s.accessToken };
+  }
   const { org, site } = c.req.param();
   if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
   const url = new URL(c.req.url);
@@ -135,14 +118,14 @@ api.all("/:org/:site/cms/*", async (c) => {
   const path = url.pathname.slice(prefix.length);
   const method = c.req.method;
   let body: string | null = null;
-  if (method === "POST") {
+  if (method === "POST" || method === "PATCH") {
     body = await c.req.text();
     if (body.length > CMS_MAX_BODY) return c.json({ error: "too large", code: "too_large" }, 413);
     if (!body) body = "{}";
   }
   try {
     // No cached siteAccess here: cmsCall asks Studio for the person's access on every call.
-    return await cmsCall(c.env, org, site, { bearer: s.accessToken }, method, path, url.search, body);
+    return await cmsCall(c.env, org, site, auth, method, path, url.search, body, { bearer: authorization !== undefined });
   } catch (e) {
     return studioFail(c, e);
   }

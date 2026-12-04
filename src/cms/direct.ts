@@ -1,99 +1,91 @@
-// The hosted CMS's hot routes, served by this Worker straight from the delivery bucket (R2 binding `DELIVERY`) with
-// Studio's own code (src/cms/studio, vendored): `GET drafts/:name` and `POST drafts/:name/rpc` (cms.index, cms.blocks,
-// cms.draft, schema.get, blocks.apply, changes.*). Everything that lives in Studio's Postgres stays Studio's route
-// (src/studio.ts, cmsCall): the drafts table (list, create, discard), publish and rollback (they also write the CDN
-// purge and the deco.cx preview hosts), releases and site tokens.
+// The hosted CMS of the sites this editor owns: every route of `/api/cms/:site/*` that Studio's editor uses (drafts,
+// the content JSON-RPC, publish, releases, rollback, plus `PATCH drafts/:name` for a draft's label), served by the
+// site's Durable Object (./site-object.ts) with Studio's own route code over the delivery bucket and a drafts index in
+// the object's SQLite. Nothing is written to Studio's Postgres (Gimenes, 2026-12-04).
 //
-// Permissions are asked to Studio on every request, never cached (Gimenes, 2026-12-04):
-// - read: `GET /api/cms/:site/drafts` (CMS_READ). Its rows are also the draft's name → slug map.
-// - write: a `POST /api/cms/:site/drafts/:name/rpc` that Studio refuses for a person without CMS_WRITE (or a blocked
-//   org, or a plan without the CMS) and that does nothing when allowed: `cms.draft` with an unknown param, which Studio
-//   answers with InvalidParams before any read. Studio's RPC route needs CMS_WRITE for every call, reads included, so
-//   this route needs it too.
-// - the site is in the org of the URL: the org's project list (also the preview server of the draft links). This one is
-//   not a CMS permission and is kept 60 s per person (see projectCache).
-// The bucket is read while the checks run; nothing is written, and nothing read is answered, until all of them pass.
-// There is no fallback to Studio: a failure here is the answer (Gimenes, 2026-12-04).
-import { createContentHandler } from "@decocms/blocks-npm/protocol/server";
-import { StorageUnavailableError } from "@decocms/blocks-npm/protocol";
+// The Worker only authenticates, asks Studio for the checks of the route (in parallel, as the person, never cached,
+// failing closed) and, when every one passes, forwards the request to the object with what they proved
+// (`x-editor-ctx`). There is no fallback to Studio's proxy: a refusal or a failure is the answer.
+//
+// - read / write: `GET` / `POST rpc` on a draft that never exists (`editor-check-7c1e2b9d4f3a`). Studio runs its gates
+//   (site, org membership, project scope, CMS_READ / CMS_WRITE, plan, blocked org) before it looks the row up, so only
+//   a caller who passed them gets the row's 404. Only that exact 404 (or a 200) passes; any other answer is a refusal.
+// - org: `GET /api/:org/hosting/:site/access` must say `owned: true` (Studio's `org_sites`: the URL's org owns the site).
+// - meta: the site's project in that org (`COLLECTION_VIRTUAL_MCP_LIST`): its preview server and the org's id.
+// - domains: the site's deco.cx domains (`GET /api/:org/hosting/:site/domains`), for a release's `previewHosts`.
+// - user: the person's Studio user id (OAuth userinfo, kept per token for 10 minutes; or the x-studio-token's `sub`).
 import type { Env } from "../env";
 import { authHeaders, projects, studioOrigin, StudioError, type Project, type StudioAuth } from "../studio";
+import { CTX_HEADER, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
-import { draftResource, draftToken, isValidDraftName, readDraftState } from "./studio/cms-drafts";
-import { MalformedObjectError, readLatest } from "./studio/cms-release";
-import { applyNamesOf, dispatchCmsRpc } from "./studio/cms-rpc";
-import { createCmsStorage } from "./studio/cms-storage";
-import { DeliveryUnavailableError, type DeliveryStore } from "./studio/delivery-store";
-import { refuseUnguardedSave } from "./studio/save-guards";
-import type { CmsDraftRow, CmsVia } from "./studio/shared";
+import { readLatest } from "./studio/cms-release";
+import { createDeliveryPurge } from "./studio/delivery-purge";
+import { deliveryKeys } from "./studio/delivery-store";
+import type { CmsVia } from "./studio/shared";
+import { viaOf } from "./studio/via";
 
-/** The routes this file answers (after `/api/cms/:site/`). */
-export const DIRECT_ROUTES: Array<[string, RegExp]> = [
-  ["GET", /^drafts\/[^/]+$/],
-  ["POST", /^drafts\/[^/]+\/rpc$/],
+/** A draft name that is valid and never created: Studio answers its lookup only after its gates. */
+export const CHECK_DRAFT = "editor-check-7c1e2b9d4f3a";
+
+/** The routes the site's object serves, below `cms/` (method + path), and the checks each one needs. */
+type Check = "read" | "write" | "org" | "meta" | "domains" | "user";
+const ROUTES: Array<[string, RegExp, Check[]]> = [
+  ["GET", /^drafts$/, ["read", "org", "user"]],
+  ["POST", /^drafts$/, ["write", "org", "meta", "user"]],
+  ["GET", /^drafts\/[^/]+$/, ["read", "org", "meta", "user"]],
+  ["DELETE", /^drafts\/[^/]+$/, ["write", "org", "meta", "user"]],
+  ["PATCH", /^drafts\/[^/]+$/, ["write", "org", "meta", "user"]],
+  ["POST", /^drafts\/[^/]+\/rpc$/, ["write", "org", "meta", "user"]],
+  ["POST", /^drafts\/[^/]+\/publish$/, ["write", "org", "meta", "domains", "user"]],
+  ["GET", /^releases$/, ["read", "org", "user"]],
+  ["POST", /^releases\/[^/]+\/rollback$/, ["write", "org", "meta", "domains", "user"]],
 ];
-export const isDirectRoute = (method: string, path: string) => DIRECT_ROUTES.some(([m, re]) => m === method && re.test(path));
+export const checksOf = (method: string, path: string): Check[] | null => ROUTES.find(([m, re]) => m === method && re.test(path))?.[2] ?? null;
+
+/** Does this editor own the site's drafts and releases (`CMS_EDITOR_SITES`)? The others stay on Studio's routes. */
+export function ownsSite(env: Pick<Env, "CMS_EDITOR_SITES">, site: string): boolean {
+  const list = (env.CMS_EDITOR_SITES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return list.includes("*") || list.includes(site);
+}
 
 /** Studio's error answer (`{ error, code }`). */
-const fail = (status: number, code: string, error: string) =>
-  Response.json({ error, code }, { status, headers: { "cache-control": "no-store" } });
+export const fail = (status: number, code: string, error: string) => Response.json({ error, code }, { status, headers: { "cache-control": "no-store" } });
 
-/** A check that Studio refused: its answer goes back to the caller as Studio gave it. */
+/** A check that did not pass: its answer goes back to the caller. */
 export class Refused extends Error {
   constructor(readonly response: Response) {
     super(`refused: HTTP ${response.status}`);
   }
 }
 
-/** The draft name of a route path (`drafts/<encoded name>[/rpc]`), or null. */
-export function draftNameOf(path: string): string | null {
-  const seg = path.split("/")[1] ?? "";
-  try {
-    const name = decodeURIComponent(seg);
-    return isValidDraftName(name) ? name : null;
-  } catch {
-    return null;
+/** A Studio answer that refused: a 4xx as Studio gave it, anything else as 502 (with `code`). */
+async function refusal(res: Response, code: string): Promise<Refused> {
+  if (res.status >= 400 && res.status < 500) {
+    const text = await res.text();
+    return new Refused(new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } }));
   }
+  await res.body?.cancel();
+  return new Refused(fail(502, code, `Studio answered HTTP ${res.status}`));
 }
 
-/** `via` as Studio derives it from how the caller signed in (Studio's via.ts): MCP OAuth is `cli`, Studio's JWT `studio-agent`. */
-export const viaOf = (auth: StudioAuth): CmsVia => ("bearer" in auth ? "cli" : "studio-agent");
-
-/** Studio's origin of the site's preview server (`resolvePreviewServerUrl`), or null. */
-export function previewOrigin(settings: Project["settings"]): string | null {
-  for (const raw of [settings.previewServerUrl, settings.productionUrl]) {
-    const v = raw?.trim();
-    if (!v) continue;
-    try {
-      const url = new URL(v);
-      if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
-    } catch {}
-  }
-  return null;
+/** The one 404 a check accepts: Studio's draft lookup, after its gates. */
+async function isDraftNotFound(res: Response): Promise<boolean> {
+  if (res.status !== 404 || !(res.headers.get("content-type") ?? "").includes("application/json")) return false;
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  return !!body && Object.keys(body).length === 2 && body.error === "Draft not found" && body.code === "draft_not_found";
 }
 
-// The draft's name → slug, from the last drafts list this isolate saw (Studio's `drafts` table). A slug never changes
-// for a name; a deleted and re-created draft gets a new one. Used only to start reading the bucket before Studio's
-// list answers: the list read on the same request decides, and no write starts before it has.
-const slugs = new Map<string, string>();
-export function rememberDrafts(site: string, rows: ReadonlyArray<{ name: string; slug: string }>) {
-  if (slugs.size > 20_000) slugs.clear();
-  for (const r of rows) slugs.set(`${site}\0${r.name}`, r.slug);
-}
-export const forgetDraft = (site: string, name: string) => slugs.delete(`${site}\0${name}`);
-const knownSlug = (site: string, name: string) => slugs.get(`${site}\0${name}`) ?? null;
-
-// The person's Studio user id (written into each draft file as `user`, as Studio does). Identity, not a permission:
-// kept per token for 10 minutes.
+// The person's Studio user id (written into drafts, revisions and the drafts index, as Studio does). Identity, not a
+// permission: kept per token for 10 minutes.
 const users = new Map<string, { id: string; at: number }>();
 const USER_TTL_MS = 10 * 60_000;
 
-async function sha256(s: string) {
+export async function sha256(s: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The `sub` of Studio's JWT. Its signature is checked by Studio on the same request (the write check). */
+/** The `sub` of Studio's JWT. Its signature is checked by Studio on the same request (the read or write check). */
 function jwtSub(token: string): string | null {
   try {
     const part = token.split(".")[1] ?? "";
@@ -122,65 +114,57 @@ export async function studioUserId(env: Env, auth: StudioAuth, f: typeof fetch =
   return sub;
 }
 
-/** Studio's answer as a Response we can send on (body read, so it can be read again). */
-async function relay(res: Response): Promise<Response> {
-  const text = await res.text();
-  return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
-}
+/** `via` as Studio derives it from the sign-in (via.ts): this app's OAuth tokens are MCP OAuth, x-studio-token Studio's JWT. */
+export const editorVia = (auth: StudioAuth): CmsVia => viaOf({ method: "bearer" in auth ? "mcpOAuth" : "studioJwt" });
 
-// The site's project as this person lists it (the site is in the org of the URL, and its preview server). Not a CMS
-// permission (Studio's read and write checks run on every request): kept 60 s, because the org's project list is
-// Studio's slowest call (~0.6 s) and sat in front of every editor request.
-const projectCache = new Map<string, { project: Project; at: number }>();
-const PROJECT_TTL_MS = 60_000;
-
-/** The checks Studio answers, one request each. The CMS read and write checks are never cached. */
+/** The checks Studio answers, one request each, never cached. Each throws Refused. */
 export interface Checks {
-  /** CMS read: the site's drafts (Studio's `GET drafts`). Throws Refused. */
-  drafts(): Promise<CmsDraftRow[]>;
-  /** CMS write on the site (the no-op RPC). Throws Refused. */
-  write(draft: string): Promise<void>;
-  /** The site's project in the org of the URL. Throws Refused. */
-  project(): Promise<Project>;
-  /** The person's Studio user id. */
+  read(): Promise<void>;
+  write(): Promise<void>;
+  /** The URL's org owns the site. */
+  org(): Promise<void>;
+  /** The site's project in the URL's org. */
+  meta(): Promise<Project>;
+  /** The site's deco.cx domains; null when the control plane does not know the site (404). */
+  domains(): Promise<string[] | null>;
   userId(): Promise<string>;
 }
 
-export function studioChecks(env: Env, org: string, site: string, auth: StudioAuth, f: typeof fetch = fetch): Checks {
-  const cms = `${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}`;
+export function studioChecks(env: Env, org: string, site: string, auth: StudioAuth, f: typeof fetch = fetch, bearerPath = false): Checks {
+  const studio = studioOrigin(env);
+  const cms = `${studio}/api/cms/${encodeURIComponent(site)}/drafts/${CHECK_DRAFT}`;
+  const hosting = `${studio}/api/${encodeURIComponent(org)}/hosting/${encodeURIComponent(site)}`;
+  const headers = { ...authHeaders(auth), accept: "application/json" };
+  const draftCheck = async (res: Response, code: string) => {
+    if (res.ok) {
+      await res.body?.cancel();
+      return;
+    }
+    if (res.status === 404 && (await isDraftNotFound(res.clone()))) return;
+    throw await refusal(res, code);
+  };
   return {
-    async drafts() {
-      const res = await f(`${cms}/drafts`, { headers: { ...authHeaders(auth), accept: "application/json" } });
-      if (!res.ok) throw new Refused(await relay(res));
-      const body = (await res.json()) as { drafts?: CmsDraftRow[] };
-      const rows = Array.isArray(body.drafts) ? body.drafts : [];
-      rememberDrafts(site, rows);
-      return rows;
+    async read() {
+      await draftCheck(await f(cms, { headers }), "studio_read");
     },
-    async write(draft) {
-      const res = await f(`${cms}/drafts/${encodeURIComponent(draft)}/rpc`, {
+    async write() {
+      const res = await f(`${cms}/rpc`, {
         method: "POST",
-        headers: { ...authHeaders(auth), accept: "application/json", "content-type": "application/json" },
-        // Studio's gates check CMS_WRITE (and the plan, a blocked org) before anything; then `cms.draft` refuses the
-        // unknown param (InvalidParams) before it reads the bucket. 200 = may write.
+        headers: { ...headers, "content-type": "application/json" },
+        // Never run: the draft does not exist. Were it found, `cms.draft` refuses the unknown param before any read.
         body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "cms.draft", params: { writeCheck: true } }),
       });
-      if (res.ok) {
-        await res.body?.cancel();
-        return;
-      }
-      throw new Refused(await relay(res));
+      await draftCheck(res, "studio_write");
     },
-    async project() {
-      const key = `${org}/${site}/${await sha256("bearer" in auth ? `b:${auth.bearer}` : `s:${auth.studioToken}`)}`;
-      const hit = projectCache.get(key);
-      if (hit && Date.now() - hit.at < PROJECT_TTL_MS) return hit.project;
+    async org() {
+      const res = await f(`${hosting}/access`, { headers });
+      if (!res.ok) throw await refusal(res, "studio_org");
+      const body = (await res.json().catch(() => null)) as { owned?: unknown } | null;
+      if (body?.owned !== true) throw new Refused(fail(404, "site_not_found", "Site not found in this organization."));
+    },
+    async meta() {
       try {
-        const found = (await projects(env, org, auth)).find((p) => p.site === site);
-        if (found) {
-          if (projectCache.size > 5_000) projectCache.clear();
-          projectCache.set(key, { project: found, at: Date.now() });
-        }
+        const found = (await projects(env, org, auth, f)).find((p) => p.site === site);
         if (!found) throw new Refused(fail(404, "site_not_found", "Site not found in this organization."));
         return found;
       } catch (e) {
@@ -189,275 +173,157 @@ export function studioChecks(env: Env, org: string, site: string, auth: StudioAu
         throw new Refused(fail(status === 401 || status === 403 || status === 404 ? status : 502, "studio_projects", e instanceof Error ? e.message : String(e)));
       }
     },
-    userId: () => studioUserId(env, auth, f),
-  };
-}
-
-/** Studio's `cmsError` for what the bucket answers. */
-function storageError(err: unknown): Response {
-  if (err instanceof Refused) return err.response;
-  if (err instanceof MalformedObjectError) return fail(500, "malformed", err.message);
-  if (err instanceof DeliveryUnavailableError || err instanceof StorageUnavailableError) {
-    console.warn("cms direct: delivery bucket unavailable", { error: err.message });
-    return fail(503, "unavailable", "The CMS storage is unavailable; try again");
-  }
-  if (err instanceof StudioError) return fail(err.status === 401 || err.status === 403 ? err.status : 502, "studio", err.message);
-  const message = err instanceof Error ? err.message : String(err);
-  console.error("cms direct: request failed", { error: message });
-  return Response.json({ error: message }, { status: 500 });
-}
-
-/** The order Studio answers in (§4.1): permission first, then the site, then the draft. */
-async function settle<T extends unknown[]>(promises: { [K in keyof T]: Promise<T[K]> }): Promise<T> {
-  const results = await Promise.allSettled(promises);
-  for (const r of results) if (r.status === "rejected") throw r.reason;
-  return results.map((r) => (r as PromiseFulfilledResult<unknown>).value) as T;
-}
-
-/** `p`, with a no-op handler, so a refusal nobody ends up awaiting is not an unhandled rejection. Awaiting still throws. */
-function quiet<T>(p: Promise<T>): Promise<T> {
-  p.catch(() => {});
-  return p;
-}
-
-/** Thrown into a write that would land on a slug the drafts list no longer gives this name: the request runs again. */
-class SlugMoved extends Error {}
-
-/** `store`, with every write held until `gate` resolves (and refused when it rejects). Reads go through at once. */
-export function gatedStore(store: DeliveryStore, gate: Promise<unknown>): DeliveryStore {
-  return {
-    get: store.get,
-    listPage: store.listPage,
-    putJson: async (key, value, cacheControl, condition) => {
-      await gate;
-      return store.putJson(key, value, cacheControl, condition);
-    },
-    putText: async (key, text, cacheControl, condition) => {
-      await gate;
-      return store.putText(key, text, cacheControl, condition);
-    },
-    delete: async (key) => {
-      await gate;
-      return store.delete(key);
-    },
-  };
-}
-
-export interface DirectDeps {
-  store: DeliveryStore;
-  checks: Checks;
-  site: string;
-  via: CmsVia;
-  /** Runs a checked save next to the bucket (the site's Durable Object); absent, the save runs here. */
-  remote?: (job: RpcJob) => Promise<Response>;
-}
-
-/** `GET drafts/:name`: the draft resource, as Studio answers it. */
-export async function getDraft(deps: DirectDeps, name: string): Promise<Response> {
-  const { store, checks, site } = deps;
-  const guess = knownSlug(site, name);
-  const early = guess ? Promise.all([readDraftState(store, site, guess), readLatest(store, site)]) : null;
-  early?.catch(() => {});
-  try {
-    const [rows, project] = await settle<[CmsDraftRow[], Project]>([checks.drafts(), checks.project()]);
-    const row = rows.find((r) => r.name === name);
-    if (!row) return fail(404, "draft_not_found", "Draft not found");
-    const [state, live] = early && guess === row.slug ? await early : await Promise.all([readDraftState(store, site, row.slug), readLatest(store, site)]);
-    const token = draftToken(live?.latest.revision ?? null, state);
-    return Response.json(draftResource(row, state.index.etag, token, previewOrigin(project.settings)), { headers: { "cache-control": "no-store" } });
-  } catch (err) {
-    return storageError(err);
-  }
-}
-
-const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-
-/** `POST drafts/:name/rpc`: Studio's route (cms.ts) over the bucket, with the checks above. */
-export async function draftRpc(deps: DirectDeps, name: string, text: string): Promise<Response> {
-  const { store, checks, site } = deps;
-  // Studio's `saveRequestBody`: not JSON, or over the limit, goes to the handler whole.
-  let body: unknown;
-  if (new TextEncoder().encode(text).length <= MAX_REQUEST_BYTES) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = undefined;
-    }
-  }
-  const verdict = settle<[CmsDraftRow[], void, Project]>([checks.drafts(), checks.write(name), checks.project()]).then(([rows, , project]) => {
-    const row = rows.find((r) => r.name === name);
-    return { row: row ?? null, project };
-  });
-  verdict.catch(() => {});
-  const run = async (slug: string, origin: string | null, row: CmsDraftRow | null, gate: Promise<unknown>) =>
-    runRpc({
-      store: gatedStore(store, gate),
-      site,
-      name,
-      slug,
-      userId: await checks.userId(),
-      via: deps.via,
-      origin,
-      // `cms.draft` comes last in a save; read ahead, it takes the row and the preview origin from the checks.
-      known: row ? Promise.resolve({ row, origin }) : quiet(verdict.then((v) => ({ row: v.row!, origin: previewOrigin(v.project.settings) }))),
-      text,
-      body,
-    });
-  try {
-    const unguarded = body === undefined ? null : refuseUnguardedSave(body, "draft");
-    // A save goes, after the checks, to the site's Durable Object next to the bucket: its many small R2 round trips
-    // cost ~20 ms there instead of ~200 ms from an edge far from the bucket's region.
-    if (deps.remote && body !== undefined && !unguarded && hasWrites(body)) {
-      const [v, userId] = await Promise.all([verdict, checks.userId()]);
-      if (!v.row) return fail(404, "draft_not_found", "Draft not found");
-      return await deps.remote({ site, name, slug: v.row.slug, userId, via: deps.via, origin: previewOrigin(v.project.settings), row: v.row, text });
-    }
-    const guess = knownSlug(site, name);
-    // `describe` reports the preview origin, which only the checks give: such a batch waits for them.
-    if (guess && !unguarded && body !== undefined && !hasDescribe(body)) {
-      // Read while Studio checks; a write waits for the checks, and for the list to give this very slug.
-      const gate = verdict.then((v) => {
-        if (v.row?.slug !== guess) throw new SlugMoved();
+    async domains() {
+      const res = await f(`${hosting}/domains`, { headers });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return null;
+      }
+      if (!res.ok) throw await refusal(res, "studio_domains");
+      const body = (await res.json().catch(() => null)) as { items?: unknown } | unknown[] | null;
+      const items = Array.isArray(body) ? body : Array.isArray((body as { items?: unknown } | null)?.items) ? ((body as { items: unknown[] }).items) : null;
+      if (!items) throw new Refused(fail(502, "studio_domains", "Studio's domains answer has no items."));
+      return items.flatMap((d) => {
+        const host = (d as { host?: unknown } | null)?.host;
+        return typeof host === "string" && host.trim() ? [host.trim()] : [];
       });
-      gate.catch(() => {});
-      const early = run(guess, null, null, gate).then(
-        (r) => ({ ok: r }),
-        (e: unknown) => ({ err: e }),
-      );
-      const v = await verdict;
-      if (!v.row) return fail(404, "draft_not_found", "Draft not found");
-      const r = await early;
-      if (v.row.slug === guess) {
-        if ("ok" in r) return r.ok;
-        throw r.err;
+    },
+    async userId() {
+      try {
+        return await studioUserId(env, auth, f);
+      } catch (e) {
+        const status = e instanceof StudioError ? e.status : 502;
+        if (status === 401 && bearerPath) {
+          throw new Refused(
+            fail(401, "api_key_unsupported", "Only a deco Studio sign-in (an OAuth access token) works here. API keys are not supported yet; an expired token must be refreshed."),
+          );
+        }
+        throw new Refused(fail(status === 401 ? 401 : 502, "studio_user", e instanceof Error ? e.message : String(e)));
       }
-      // The name has another slug now (deleted and made again): nothing was written; run it on the right one.
-      return await run(v.row.slug, previewOrigin(v.project.settings), v.row, Promise.resolve());
-    }
-    const v = await verdict;
-    if (!v.row) return fail(404, "draft_not_found", "Draft not found");
-    if (unguarded) return unguarded;
-    return await run(v.row.slug, previewOrigin(v.project.settings), v.row, Promise.resolve());
-  } catch (err) {
-    return storageError(err);
-  }
-}
-
-/** A content RPC whose checks passed (or whose writes are gated), as Studio's route runs it. */
-export interface RpcJob {
-  site: string;
-  name: string;
-  slug: string;
-  userId: string;
-  via: CmsVia;
-  origin: string | null;
-  row: CmsDraftRow;
-  text: string;
-}
-
-/** Studio's RPC route body (cms.ts): its storage, its handler, its dispatcher. */
-export async function runRpc(o: {
-  store: DeliveryStore;
-  site: string;
-  name: string;
-  slug: string;
-  userId: string;
-  via: CmsVia;
-  origin: string | null;
-  known: Promise<{ row: CmsDraftRow; origin: string | null }>;
-  text: string;
-  body: unknown;
-}): Promise<Response> {
-  const { site, body } = o;
-  const storage = createCmsStorage({ store: o.store, site, slug: o.slug, userId: o.userId, via: o.via, applyNames: applyNamesOf(body) });
-  const onError = (error: unknown) =>
-    // A write held by the gate whose checks failed: the request answers the refusal, not this.
-    error instanceof Refused ||
-    error instanceof SlugMoved ||
-    console.error("cms content protocol: internal error", { site, error: error instanceof Error ? error.message : String(error) });
-  const handler = createContentHandler(storage, { server: { name: "studio-cms", version: "1" }, maxCommitAttempts: 1, bodyCacheBytes: 0, preview: o.origin ? { url: o.origin } : null, onError });
-  const request = new Request(`https://editor.decocms.com/api/cms/${site}/drafts/${encodeURIComponent(o.name)}/rpc`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: o.text,
-  });
-  if (body === undefined) return handler(request);
-  const draftOf = async () => {
-    const [{ etag, token }, known] = await Promise.all([storage.pointerState(), o.known]);
-    return draftResource(known.row, etag, token, known.origin);
+    },
   };
-  return dispatchCmsRpc(storage, handler, request, body, onError, draftOf);
-}
-
-/** A job run where its checks already passed (the site's Durable Object). */
-export function runRpcJob(store: DeliveryStore, job: RpcJob): Promise<Response> {
-  let body: unknown;
-  try {
-    body = JSON.parse(job.text);
-  } catch {
-    body = undefined;
-  }
-  return runRpc({ ...job, store, known: Promise.resolve({ row: job.row, origin: job.origin }), body });
-}
-
-/** A batch that writes the draft (`blocks.apply`, `changes.discard`). */
-export function hasWrites(body: unknown): boolean {
-  const calls = Array.isArray(body) ? body : [body];
-  return calls.some((c) => {
-    const m = (c as { method?: unknown } | null)?.method;
-    return m === "blocks.apply" || m === "changes.discard";
-  });
-}
-
-/** A batch with `describe`, whose answer reports the preview origin. */
-function hasDescribe(body: unknown): boolean {
-  const calls = Array.isArray(body) ? body : [body];
-  return calls.some((c) => (c as { method?: unknown } | null)?.method === "describe");
-}
-
-/** One direct call: the R2 binding, Studio's checks, then the route. */
-export async function directCmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, body: string | null): Promise<Response> {
-  if (!env.DELIVERY) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY).");
-  const name = draftNameOf(path);
-  if (!name) return fail(404, "draft_not_found", "Draft not found");
-  const started = performance.now();
-  const timing: string[] = [];
-  const checks = timedChecks(studioChecks(env, org, site, auth), timing);
-  const ops = new Map<string, { n: number; ms: number; max: number }>();
-  const trace = (op: string, ms: number) => {
-    const o = ops.get(op) ?? { n: 0, ms: 0, max: 0 };
-    ops.set(op, { n: o.n + 1, ms: o.ms + ms, max: Math.max(o.max, ms) });
-  };
-  const ns = env.CMS_SITE;
-  const remote = ns
-    ? async (job: RpcJob) => {
-        const t = performance.now();
-        const res = await ns.get(ns.idFromName(job.site), { locationHint: "enam" }).fetch("https://cms-site/rpc", { method: "POST", body: JSON.stringify(job) });
-        timing.push(`do;desc="${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
-        return new Response(res.body, { status: res.status, headers: { "content-type": "application/json" } });
-      }
-    : undefined;
-  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: viaOf(auth), remote };
-  const res = method === "GET" ? await getDraft(deps, name) : await draftRpc(deps, name, body ?? "{}");
-  // Where the time went (the browser's devtools show it): each Studio check, and the whole call.
-  const out = new Response(res.body, res);
-  // R2 and CDN operations: count, summed and longest duration (they overlap, so the sum is not wall time).
-  const r2 = [...ops].map(([op, o]) => `r2-${op};desc="${o.n}x max ${Math.round(o.max)}";dur=${Math.round(o.ms)}`);
-  out.headers.set("server-timing", [...timing, ...r2, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
-  return out;
 }
 
 /** `checks`, with each one's duration written into `timing` (Server-Timing entries). */
-function timedChecks(checks: Checks, timing: string[]): Checks {
+function timed(checks: Checks, timing: string[]): Checks {
   const time =
-    <A extends unknown[], T>(label: string, fn: (...a: A) => Promise<T>) =>
-    async (...a: A): Promise<T> => {
+    <T>(label: string, fn: () => Promise<T>) =>
+    async (): Promise<T> => {
       const t = performance.now();
       try {
-        return await fn(...a);
+        return await fn();
       } finally {
-        timing.push(`${label};dur=${Math.round(performance.now() - t)}`);
+        timing.push(`studio-${label};dur=${Math.round(performance.now() - t)}`);
       }
     };
-  return { drafts: time("studio-read", checks.drafts), write: time("studio-write", checks.write), project: time("studio-org", checks.project), userId: time("studio-user", checks.userId) };
+  return {
+    read: time("read", checks.read),
+    write: time("write", checks.write),
+    org: time("org", checks.org),
+    meta: time("meta", checks.meta),
+    domains: time("domains", checks.domains),
+    userId: time("user", checks.userId),
+  };
+}
+
+const isReleaseRoute = (method: string, path: string) => method === "POST" && (/^drafts\/[^/]+\/publish$/.test(path) || /^releases\/[^/]+\/rollback$/.test(path));
+
+/** Runs the route's checks together; the first refusal (in the order below) is the answer. */
+export async function decide(checks: Checks, needs: Check[], opts: { rollback: boolean }): Promise<{ project: Project | null; domains: string[] | null; userId: string }> {
+  const run = <T>(c: Check, fn: () => Promise<T>): Promise<T | undefined> => {
+    if (!needs.includes(c)) return Promise.resolve(undefined);
+    const p = fn();
+    p.catch(() => {});
+    return p;
+  };
+  const read = run("read", checks.read);
+  const write = run("write", checks.write);
+  const inOrg = run("org", checks.org);
+  const meta = run("meta", checks.meta);
+  // A rollback never waits on domains that fail: it keeps the hosts the live release has (logged).
+  const domains = run("domains", () =>
+    opts.rollback
+      ? checks.domains().catch((e: unknown) => {
+          console.warn(JSON.stringify({ event: "cms.rollback.domains_failed", error: e instanceof Refused ? e.response.status : String(e) }));
+          return null;
+        })
+      : checks.domains(),
+  );
+  const user = run("user", checks.userId);
+  const settled = await Promise.allSettled([read, write, inOrg, meta, domains, user]);
+  for (const r of settled) if (r.status === "rejected") throw r.reason;
+  return { project: (await meta) ?? null, domains: (await domains) ?? null, userId: (await user)! };
+}
+
+/** One call to an owned site's CMS: the checks, then the site's object. `path` is below `cms/`, URL-encoded. */
+export async function directCmsCall(
+  env: Env,
+  org: string,
+  site: string,
+  auth: StudioAuth,
+  method: string,
+  path: string,
+  search: string,
+  body: string | null,
+  opts: { bearer?: boolean; f?: typeof fetch } = {},
+): Promise<Response> {
+  const needs = checksOf(method, path);
+  if (!needs) return fail(404, "route_not_allowed", "not allowed");
+  if (!env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY, CMS_SITE).");
+  const started = performance.now();
+  const timing: string[] = [];
+  const checks = timed(studioChecks(env, org, site, auth, opts.f ?? fetch, !!opts.bearer), timing);
+  let verdict: Awaited<ReturnType<typeof decide>>;
+  try {
+    verdict = await decide(checks, needs, { rollback: /^releases\//.test(path) });
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e;
+    console.warn(JSON.stringify({ event: "cms.refused", site, method, route: path.replace(/^drafts\/[^/]+/, "drafts/:name").replace(/^releases\/[^/]+/, "releases/:id"), status: e.response.status }));
+    return withTiming(e.response, timing, started);
+  }
+  const ctx: EditorContext = {
+    userId: verdict.userId,
+    via: editorVia(auth),
+    owner: verdict.project?.organizationId ?? org,
+    project: verdict.project ? { id: verdict.project.id, metadata: { previewServerUrl: verdict.project.settings.previewServerUrl, productionUrl: verdict.project.settings.productionUrl } } : null,
+    domains: verdict.domains,
+  };
+  const ns = env.CMS_SITE;
+  const t = performance.now();
+  let res: Response;
+  try {
+    res = await ns.get(ns.idFromName(site), { locationHint: "enam" }).fetch(`https://cms-site/${encodeURIComponent(site)}/${path}${search}`, {
+      method,
+      headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), ...(body !== null ? { "content-type": "application/json" } : {}) },
+      body,
+    });
+  } catch (e) {
+    timing.push(`do;desc="threw";dur=${Math.round(performance.now() - t)}`);
+    if (isReleaseRoute(method, path)) return withTiming(await publishUnknown(env, site, e), timing, started);
+    throw e;
+  }
+  timing.push(`do;desc="${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
+  return withTiming(new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } }), timing, started);
+}
+
+/**
+ * A publish or rollback whose object call broke (a deploy or a reset of the object): it may or may not have moved
+ * latest.json. Purge it (best effort), read what is live and say so: the client reloads Releases.
+ */
+async function publishUnknown(env: Env, site: string, error: unknown): Promise<Response> {
+  console.error(JSON.stringify({ event: "cms.release.unknown", site, error: error instanceof Error ? error.message : String(error) }));
+  await createDeliveryPurge({ zoneId: env.CF_DELIVERY_ZONE_ID, apiToken: env.CF_PURGE_API_TOKEN })
+    .purge(deliveryKeys.latest(site))
+    .catch(() => {});
+  const live = env.DELIVERY ? await readLatest(createR2DeliveryStore(env.DELIVERY), site).catch(() => null) : null;
+  return Response.json(
+    { error: "The publish was interrupted. Check Releases to see what is live.", code: "publish_unknown", live: live?.latest.revision ?? null },
+    { status: 502, headers: { "cache-control": "no-store" } },
+  );
+}
+
+function withTiming(res: Response, timing: string[], started: number): Response {
+  const out = new Response(res.body, res);
+  out.headers.set("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+  return out;
 }

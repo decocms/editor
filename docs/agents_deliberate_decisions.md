@@ -230,3 +230,30 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: in `web/editor/store.tsx`, read with `client.schema`, `client.index` and `client.changes` again.
 - Status: open
+
+### 2026-12-04 · main · The editor owns drafts, publish, rollback, releases
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the plan "o deco Editor é dono de drafts, labels, publish, rollback e releases" (decisions D1–D16) as it is, with its proposals for the open questions: the CLI refuses API keys for now; a rollback goes on with the live hosts when the domains fail; the owner is the org's id when the project list gives it; the drafts index relies on the Durable Object's 30-day point-in-time recovery. This entry records the choices the plan left to the agent.
+- Decision:
+  - The owner of a site's drafts is the org's id (`organization_id`, which `COLLECTION_VIRTUAL_MCP_LIST` returns). So every write route reads the project (not only the routes that build links), and only writes are checked against the owner. Reads (`GET drafts`, `GET releases`) are not, as the plan says.
+  - Without the purge configuration, only publish and rollback answer 503 `hosted_delivery_unconfigured` (before they write); drafts, saves and labels still work. The plan's text could be read as "every route".
+  - A content RPC joins its draft's lock only when it writes (`blocks.apply`, `changes.discard`): the boot batch and reads never wait behind a publish.
+  - `CmsSite` builds the vendored Hono app for each request (it needs the request's purge state and context).
+  - The vendored `cms-lifecycle.test.ts` waits 2 ms between its two publishes: revision ids sort by millisecond, and the test was flaky (Studio's too).
+  - `siteAccess` refuses when the project list fails (before: the site opened without a title). It uses the same checks as the CMS routes, as the plan says.
+  - The CLI's Bearer path reaches only owned sites; a site on hold answers 409 `site_not_on_editor`.
+- Other options: the org slug as the owner (no project read on deletes and renames, but it breaks when an org is renamed); 503 on every route without the purge (nothing testable until the token exists); every RPC in the lock (a save would wait behind a long publish for reads too).
+- Risk: medium
+- Undo: `src/cms/direct.ts` (`ROUTES`, the owner), `src/cms/site-object.ts` (`buckets`, `lockName`).
+- Status: open
+
+### 2026-12-04 · main · The cutover is held to demo-storefront
+
+- Agent: claude-opus-5-5
+- Context: The Cloudflare token for the purge (Zone › Cache Purge on decocms.com) could not be made with the credentials the agent has (wrangler's OAuth token has no API-token permission), and the plan says to tell the teams before their Postgres drafts leave the editor. Gimenes said: do not deploy the switch-over in a state that breaks publishing for real sites; keep publish and rollback on Studio's routes until the secret is set.
+- Decision: The var `CMS_EDITOR_SITES` lists the sites the editor owns (today `demo-storefront`; `*` is all). Every other site keeps the path of 4e2a761 (`src/cms/legacy.ts`): Studio's drafts table, publish, rollback and releases, labels in `metadata.releases`. The server gives the UI the same answers on both paths (labels in the drafts rows, `PATCH drafts/:name`, releases through `cms/`), so the UI has one path. A draft cannot move between the two paths, so the whole drafts ownership is held, not only publish.
+- Other options: lift the hold automatically when the secret exists (no time to tell the teams, and publish with a real purge would be untested); keep publish on Studio's route while drafts live in the editor (Studio's publish looks the draft up in Postgres and would not find it).
+- Risk: low
+- Undo: set `CMS_EDITOR_SITES` to `*` in `wrangler.jsonc` (both blocks) and deploy; then delete `src/cms/legacy.ts` and its branches.
+- Status: open

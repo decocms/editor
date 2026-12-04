@@ -20,13 +20,19 @@
   // OAuth client ids per origin and the Studio tokens of each session (sealed per session id).
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "469ad2b747404aac939a0ad8ae95ef1b" }],
   // The hosted CMS's delivery bucket (delivery.decocms.com), the one Studio writes with the S3 API: the editor reads and
-  // writes drafts in it directly (src/cms). Publish, rollback and the drafts table stay Studio's.
+  // writes drafts, revisions and latest.json in it directly (src/cms) for the sites it owns (CMS_EDITOR_SITES).
   "r2_buckets": [{ "binding": "DELIVERY", "bucket_name": "deco-delivery" }],
-  // One per site, next to the bucket (location hint enam): runs a save after the Worker's Studio checks pass.
+  // One per site, next to the bucket (location hint enam): the site's drafts index (SQLite) and every CMS route, after
+  // the Worker's Studio checks pass (src/cms/site-object.ts).
   "durable_objects": { "bindings": [{ "name": "CMS_SITE", "class_name": "CmsSite" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CmsSite"] }],
+  // CF_DELIVERY_ZONE_ID: the decocms.com zone, for the purge of latest.json (with the secret CF_PURGE_API_TOKEN).
+  // CMS_EDITOR_SITES: the sites whose drafts, publish, rollback and releases the editor owns ("*" = all); the others
+  // stay on Studio's routes (src/cms/legacy.ts). docs/workflow.md has the steps to widen it.
   "vars": {
-    "STUDIO_ORIGIN": "https://studio.decocms.com"
+    "STUDIO_ORIGIN": "https://studio.decocms.com",
+    "CF_DELIVERY_ZONE_ID": "7c0c9108752c61081764faa3e8874202",
+    "CMS_EDITOR_SITES": "demo-storefront"
   },
   "observability": { "enabled": true },
   // Worker Previews (one per branch) get their own KV, so a branch never touches production sessions.
@@ -34,7 +40,7 @@
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bceebfebcbee4e32b8679313e3d0fde5" }],
     "r2_buckets": [{ "binding": "DELIVERY", "bucket_name": "deco-delivery" }],
     "durable_objects": { "bindings": [{ "name": "CMS_SITE", "class_name": "CmsSite" }] },
-    "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com" }
+    "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com", "CF_DELIVERY_ZONE_ID": "7c0c9108752c61081764faa3e8874202", "CMS_EDITOR_SITES": "demo-storefront" }
   },
   // Local dev serves as http://127.0.0.1:8798 (Studio's OAuth accepts http only on a loopback IP).
   "dev": { "port": 8798, "host": "127.0.0.1:8798", "upstream_protocol": "http" }

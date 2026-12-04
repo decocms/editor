@@ -157,6 +157,8 @@ test("hosting_call goes to Studio's hosting route as the person, after the acces
       const items = [{ id: "vir_1", title: "Docs", metadata: { siteSlug: "hdocs", blocksV8: true } }];
       return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
     }
+    if (String(url).endsWith("/hosting/hdocs/access")) return Response.json({ owned: true, canWrite: true });
+    if (String(url).includes("/drafts/editor-check-")) return Response.json({ error: "Draft not found", code: "draft_not_found" }, { status: 404 });
     if (String(url).includes("/hosting/")) return Response.json({ ok: true }, { status: 202 });
     return Response.json({ drafts: [] });
   }) as typeof fetch;
@@ -169,7 +171,7 @@ test("hosting_call goes to Studio's hosting route as the person, after the acces
       ).then((r) => r.json() as Promise<any>);
     const out = await req({ org: "acme", site: "hdocs", method: "POST", path: "deploy", body: { mode: "x" } });
     expect(out.result.structuredContent).toEqual({ status: 202, body: { ok: true } });
-    const hit = calls.find((c) => c.url.includes("/hosting/"))!;
+    const hit = calls.find((c) => c.url.endsWith("/hosting/hdocs/deploy"))!;
     expect(hit).toEqual({ url: "https://studio.test/api/acme/hosting/hdocs/deploy", method: "POST", body: '{"mode":"current"}', auth: "Bearer grant-token" });
     expect(calls.findIndex((c) => c.url.includes("/api/cms/hdocs/drafts"))).toBeLessThan(calls.indexOf(hit));
     const q = await req({ org: "acme", site: "hdocs", method: "GET", path: "deployments/history", query: { limit: "50", evil: "1" } });

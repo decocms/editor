@@ -2,8 +2,7 @@
 // saved into the draft after a short pause (like Studio's autosave), with the draft's version as the guard.
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DraftLabel, DraftLabelOp } from "../../src/studio";
-import { displayDrafts, dotClass, DRAFT_COLORS, nextDraftColor, nextDraftName as nextDraftLabel } from "./draft-names";
+import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -51,7 +50,7 @@ export interface EditorState {
   /** Create the first draft of the site when it has none. */
   ensureDraft(): Promise<void>;
   newDraft(): Promise<void>;
-  /** The drafts' stored display names and colors (Studio's `metadata.releases`); empty until read. */
+  /** The drafts' stored display names and colors (the drafts rows' `label` and `color`); empty until read. */
   labels: DraftLabel[];
   /** Give a draft a new display name (its own name never changes). */
   renameDraft(name: string, label: string): Promise<void>;
@@ -62,7 +61,8 @@ export interface EditorState {
   edit(name: string, body: unknown): void;
   /** Delete a saved block in the draft. */
   remove(name: string): Promise<void>;
-  publish(message: string): Promise<string | null>;
+  /** The new release (null: nothing new), and whether the CDN purge of latest.json failed (the edge may lag 1 h). */
+  publish(message: string): Promise<{ revision: string | null; purgeFailed: boolean }>;
   discardChanges(names: string[]): Promise<void>;
   refresh(): Promise<void>;
   /** Moves after every publish or rollback, so the releases list refetches. */
@@ -107,11 +107,8 @@ export function draftPrefix(person: string | null | undefined): string {
   return local || "sites";
 }
 
-/** The drafts' display names and colors, through the host (see src/studio.ts, DraftLabel). */
-export interface DraftLabelsApi {
-  list(): Promise<DraftLabel[]>;
-  save(op: DraftLabelOp): Promise<DraftLabel[]>;
-}
+/** What the person reads after a publish or rollback whose CDN purge failed. */
+export const PURGE_WARNING = "The CDN may show the previous version for up to 1 hour. Publish again to try the purge again.";
 
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
 function nextDraftName(prefix: string): string {
@@ -124,27 +121,20 @@ export function EditorProvider({
   site,
   client,
   person,
-  labelsApi,
   children,
 }: {
   org: string;
   site: string;
   client: CmsClient;
   person?: string | null;
-  labelsApi?: DraftLabelsApi;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
   const [labels, setLabels] = useState<DraftLabel[]>([]);
-  useEffect(() => {
-    let live = true;
-    setLabels([]);
-    // Names are a nicety: without them (an older Studio, no permission) every draft shows its "Draft N" fallback.
-    labelsApi?.list().then((l) => live && setLabels(l), () => {});
-    return () => {
-      live = false;
-    };
-  }, [labelsApi]);
+  /** One draft's label, as its row now has it. */
+  const takeLabel = useCallback((row: DraftRow) => {
+    setLabels((ls) => [...ls.filter((l) => l.branch !== row.name), ...labelsOfRows([row])]);
+  }, []);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
@@ -195,6 +185,7 @@ export function EditorProvider({
         const res = pick ? await (ahead && pick.name === stored ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null;
         if (!live) return;
         setDrafts(list);
+        setLabels(labelsOfRows(list));
         if (res) setDraft(res);
         setPicked(true);
       } catch (e) {
@@ -372,13 +363,12 @@ export function EditorProvider({
   /** Name a new draft "Draft N" (one above the highest shown) with the next color, as Studio does. Best effort. */
   const nameNew = useCallback(
     (name: string, before: DraftRow[]) => {
-      if (!labelsApi) return;
       const shown = [...displayDrafts(before, labels).values()].map((d) => d.label);
       const label = { branch: name, name: nextDraftLabel(shown), color: nextDraftColor(before.length) };
       setLabels((ls) => [...ls.filter((l) => l.branch !== name), label]);
-      labelsApi.save(label).then(setLabels, () => {});
+      client.labelDraft(name, { label: label.name, color: label.color }).then(takeLabel, () => {});
     },
-    [labelsApi, labels],
+    [client, labels, takeLabel],
   );
 
   const [previewCycle, setPreviewCycle] = useState(false);
@@ -424,14 +414,14 @@ export function EditorProvider({
       labels,
       async renameDraft(name, label) {
         const next = label.trim();
-        if (!next || !labelsApi) return;
+        if (!next) return;
         const before = labels;
         setLabels((ls) => (ls.some((l) => l.branch === name) ? ls.map((l) => (l.branch === name ? { ...l, name: next } : l)) : [...ls, { branch: name, name: next, color: "" }]));
         try {
           const shown = displayDrafts(drafts ?? [], before).get(name);
           // A draft with no label yet keeps the color it showed.
           const color = before.some((l) => l.branch === name) ? undefined : DRAFT_COLORS.find((c) => shown && dotClass(c, name) === shown.dot);
-          setLabels(await labelsApi.save({ branch: name, name: next, ...(color ? { color } : {}) }));
+          takeLabel(await client.labelDraft(name, { label: next, ...(color ? { color } : {}) }));
         } catch (e) {
           setLabels(before);
           throw e;
@@ -446,10 +436,8 @@ export function EditorProvider({
         await client.deleteDraft(name);
         const list = (drafts ?? []).filter((d) => d.name !== name);
         setDrafts(list);
-        if (labelsApi && labels.some((l) => l.branch === name)) {
-          setLabels((ls) => ls.filter((l) => l.branch !== name));
-          labelsApi.save({ branch: name, remove: true }).then(setLabels, () => {});
-        }
+        // The label goes with the row.
+        setLabels((ls) => ls.filter((l) => l.branch !== name));
         if (!open) return;
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (mine[0]) {
@@ -474,13 +462,20 @@ export function EditorProvider({
       },
       async publish(message) {
         const d = draftRef.current;
-        if (!d) return null;
+        if (!d) return { revision: null, purgeFailed: false };
         await flush();
-        const r = await client.publish(d, message);
+        let r: Awaited<ReturnType<CmsClient["publish"]>>;
+        try {
+          r = await client.publish(d, message);
+        } catch (e) {
+          // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
+          if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
+          throw e;
+        }
         if (r.result === "published") releasesChanged();
         await refresh();
         client.getDraft(d).then(setDraft, () => {});
-        return r.result === "published" ? r.revision : null;
+        return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false };
       },
       async discardChanges(names) {
         const d = draftRef.current;
@@ -505,7 +500,7 @@ export function EditorProvider({
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, labelsApi, nameNew],
+    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

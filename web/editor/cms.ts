@@ -4,7 +4,7 @@
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 
 /** How the editor reaches `/api/cms/:site/<path>` (the Host gives one per transport). */
-export type CmsTransport = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
+export type CmsTransport = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
 
 export interface DraftRow {
   name: string;
@@ -12,6 +12,22 @@ export interface DraftRow {
   createdBy: string;
   via: string;
   createdAt: string;
+  /** The display name and color (deco Editor's drafts index), when someone set them. */
+  label?: string | null;
+  color?: string | null;
+}
+
+/** A publish or rollback whose purge of latest.json at the CDN failed: the edge may show the old release for up to 1 h. */
+export interface PurgeFailure {
+  ok: false;
+  error: string;
+}
+
+/** One page of releases (`GET releases`). */
+export interface ReleasesPage {
+  live: string | null;
+  revisions: Array<{ id: string; status: "current" | "listed" | "unreadable"; meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string } }>;
+  nextCursor: string | null;
 }
 
 export interface DraftResource extends DraftRow {
@@ -113,7 +129,7 @@ export class CmsClient {
     this.cache = new ConditionalCache(scope);
   }
 
-  private async json<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  private async json<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
     const r = await this.call(method, path, body);
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string };
@@ -126,12 +142,15 @@ export class CmsClient {
   createDraft = (name: string) => this.json<DraftResource & { created: boolean }>("POST", "drafts", { name });
   getDraft = (name: string) => this.json<DraftResource>("GET", `drafts/${enc(name)}`);
   deleteDraft = (name: string) => this.json<{ discarded: true }>("DELETE", `drafts/${enc(name)}`);
+  /** Rename or recolor a draft (its display name; the draft's own name never changes). */
+  labelDraft = (name: string, patch: { label?: string; color?: string }) => this.json<DraftRow>("PATCH", `drafts/${enc(name)}`, patch);
   publish = (name: string, message: string) =>
-    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean }>("POST", `drafts/${enc(name)}/publish`, {
+    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("POST", `drafts/${enc(name)}/publish`, {
       message,
     });
   rollback = (revision: string, message: string) =>
-    this.json<{ result: "published" | "up-to-date"; revision: string }>("POST", `releases/${enc(revision)}/rollback`, { message });
+    this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("POST", `releases/${enc(revision)}/rollback`, { message });
+  releases = (cursor: string | null) => this.json<ReleasesPage>("GET", `releases${cursor ? `?cursor=${enc(cursor)}` : ""}`);
 
   /** One JSON-RPC batch on a draft (at most 10 calls). Each answer is a result, or a CmsError. */
   async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>): Promise<Array<unknown | CmsError>> {

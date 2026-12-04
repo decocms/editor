@@ -7,7 +7,8 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { useEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
-import { useEditor } from "./store";
+import { PURGE_WARNING, useEditor } from "./store";
+import { CmsError } from "./cms";
 import { SectionBody, SectionHeader } from "./ui/section";
 
 export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
@@ -96,7 +97,8 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
     setNote(null);
     try {
       const r = await ed.client.rollback(id, `Rolled back to ${id.slice(0, 10)}`);
-      setNote(r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.");
+      const done = r.result === "published" ? `Release ${id.slice(0, 10)} is live again.` : "That release is already live.";
+      setNote(r.purge?.ok === false ? `${done} ${PURGE_WARNING}` : done);
       // The listing may still name the old release for a moment: show the new one live at once, and refetch until it agrees.
       if (r.result === "published") tick.current = ed.releasesTick + 1;
       load(null, r.revision ?? id);
@@ -106,6 +108,8 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
       }
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
+      // Interrupted (the server cannot tell whether it went live): show what is live now.
+      if (e instanceof CmsError && e.code === "publish_unknown") load(null);
     } finally {
       setBusy(null);
     }
