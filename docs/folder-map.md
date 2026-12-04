@@ -11,7 +11,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
-| `src/cms/` | The hosted CMS's draft routes over R2 (`direct.ts`), the R2 store (`r2-store.ts`), and Studio's hosted CMS code, vendored (`studio/`, see its README). |
+| `src/cms/` | The hosted CMS's draft routes over R2 (`direct.ts`), the R2 store (`r2-store.ts`), the per-site Durable Object for saves (`site-object.ts`), and Studio's hosted CMS code, vendored (`studio/`, see its README). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
