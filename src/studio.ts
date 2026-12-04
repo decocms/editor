@@ -1,7 +1,7 @@
 // deco Studio is the identity provider and the source of truth for orgs, members, projects and site access.
 // This Worker stores no org or member: every decision asks Studio, on every request (no cache of permissions).
 import * as z from "zod/mini";
-import { directCmsCall, fail, ownsSite, Refused, studioChecks } from "./cms/direct";
+import { directCmsCall, fail, ownsSite, Refused, studioChecks, timed } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
 import { resolvePreviewServerUrl } from "./cms/studio/shared";
 import type { Env } from "./env";
@@ -344,9 +344,13 @@ export const deliveryOrigin = (env: Pick<Env, "DELIVERY_ORIGIN">) => (env.DELIVE
 /**
  * May this person open this v8 site? The CMS read check and the org check (src/cms/direct.ts, `studioChecks`), and the
  * site's project in the org (title, settings, preview server), in parallel, as the person, on every call (no cache).
+ * The live release (the preview fallback, a public CDN read) is read beside them, not after; it is used only when the
+ * project has no preview server. `timing` gets each one's duration (Server-Timing entries).
  */
-export async function siteAccess(env: Env, org: string, site: string, auth: StudioAuth): Promise<SiteAccess> {
-  const checks = studioChecks(env, org, site, auth);
+export async function siteAccess(env: Env, org: string, site: string, auth: StudioAuth, timing: string[] = []): Promise<SiteAccess> {
+  const checks = timed(studioChecks(env, org, site, auth), timing);
+  const t = performance.now();
+  const live = previewUrl(env, site).finally(() => timing.push(`cdn-latest;dur=${Math.round(performance.now() - t)}`));
   let project: Awaited<ReturnType<typeof checks.meta>>;
   try {
     const [, , meta] = await Promise.all([checks.read(), checks.org(), checks.meta()]);
@@ -365,7 +369,7 @@ export async function siteAccess(env: Env, org: string, site: string, auth: Stud
     canRead: true,
     canWrite: true,
     // As Studio: the preview server, then the production address (`resolvePreviewServerUrl`), then a host of the live release.
-    previewUrl: originOf(resolvePreviewServerUrl(project.settings)) ?? (await previewUrl(env, site)),
+    previewUrl: originOf(resolvePreviewServerUrl(project.settings)) ?? (await live),
     studioSettingsUrl: `${studioOrigin(env)}/${encodeURIComponent(org)}/projects/${encodeURIComponent(project.id)}/settings`,
   };
 }

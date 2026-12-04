@@ -128,7 +128,7 @@ const checkAnswer = (url: string): Response | null => {
     expect(missingOrg.error.message).toContain("org is required");
     const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs", org: "acme" } })).json()) as any;
     expect(out.result.isError).toBe(false);
-    expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs/drafts/editor-check-7c1e2b9d4f3a", auth: "Bearer grant-token" });
+    expect(calls.find((c) => c.url.startsWith("https://studio.test/api/cms/"))).toEqual({ url: "https://studio.test/api/cms/docs/drafts/editor-check-7c1e2b9d4f3a", auth: "Bearer grant-token" });
     expect(out.result.structuredContent.access.previewUrl).toBe("https://www.decocms.com");
     expect(out.result.structuredContent.access.project).toEqual({ id: "vir_1", title: "Docs", assetStorageConfigId: null });
   });
@@ -139,7 +139,7 @@ const checkAnswer = (url: string): Response | null => {
     const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: { site: "docs2" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent.org).toBe("acme");
-    expect(calls[0]).toEqual({ url: "https://studio.test/api/cms/docs2/drafts/editor-check-7c1e2b9d4f3a", auth: `Bearer ${studioToken}` });
+    expect(calls.find((c) => c.url.startsWith("https://studio.test/api/cms/"))).toEqual({ url: "https://studio.test/api/cms/docs2/drafts/editor-check-7c1e2b9d4f3a", auth: `Bearer ${studioToken}` });
   });
 
   test("inside Studio, open_site_editor with no arguments returns the org's v8 sites to pick from", async () => {

@@ -88,13 +88,15 @@ export function useEditor(): EditorState {
 }
 
 const storeKey = (org: string, site: string) => `sites:draft:${org}/${site}`;
-const readStored = (k: string) => {
+/** The draft this browser used last on the site (the likely pick), or null. */
+export const storedDraft = (org: string, site: string) => readStored(storeKey(org, site));
+function readStored(k: string) {
   try {
     return localStorage.getItem(k);
   } catch {
     return null;
   }
-};
+}
 const writeStored = (k: string, v: string) => {
   try {
     localStorage.setItem(k, v);
@@ -173,7 +175,7 @@ export function EditorProvider({
         setPicked(false);
         // The draft used last on this site is the likely pick: read it (the draft and its schema, index and changes)
         // while the drafts list loads, instead of after it.
-        const stored = readStored(storeKey(org, site));
+        const stored = storedDraft(org, site);
         const ahead = stored ? client.getDraft(stored) : null;
         ahead?.catch(() => {});
         if (stored) client.prefetchBoot(stored);

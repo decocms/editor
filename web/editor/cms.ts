@@ -117,6 +117,18 @@ class ConditionalCache {
   }
 }
 
+/**
+ * The page's client of a site (`scope` = `<org>/<site>`), shared: the standalone page starts the last draft's boot
+ * read with its script (web/standalone.tsx), and the editor that mounts later takes that read from the same client.
+ * The transport of the first caller is kept (one Host per page).
+ */
+const clients = new Map<string, CmsClient>();
+export function cmsClient(call: CmsTransport, scope: string): CmsClient {
+  let c = clients.get(scope);
+  if (!c) clients.set(scope, (c = new CmsClient(call, scope)));
+  return c;
+}
+
 export class CmsClient {
   private seq = 0;
   private readonly cache: ConditionalCache;

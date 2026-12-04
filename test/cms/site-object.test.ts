@@ -196,6 +196,14 @@ describe("read-ahead", () => {
     expect((await ahead("drafts/d/rpc", { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: {} })).status).toBe(400);
     expect((await ahead("drafts/d/rpc", [{ jsonrpc: "2.0", id: 1, method: "cms.draft" }])).status).toBe(400);
     expect((await ahead("drafts/d/publish", [{ jsonrpc: "2.0", id: 1, method: "cms.index" }])).status).toBe(400);
+    // Reads by GET: the list, a draft (no link: the Worker builds it), releases. A GET of anything else is refused.
+    const get = (path: string) => t.object.fetch(new Request(`https://cms-site/acme/${path}`, { headers: { "x-editor-read-ahead": "1" } }));
+    expect(((await (await get("drafts")).json()) as { drafts: Array<{ name: string }> }).drafts.map((d) => d.name)).toEqual(["d"]);
+    const draft = (await (await get("drafts/d")).json()) as { name: string; previewUrl: string | null };
+    expect(draft.name).toBe("d");
+    expect(draft.previewUrl).toBeNull();
+    expect((await get("releases")).status).toBe(200);
+    expect((await get("drafts/d/rpc")).status).toBe(400);
     // The owner recorded by the real write is still org_1.
     expect((await t.call("POST", "drafts", { name: "e" }, ctx({ owner: "org_2" }))).status).toBe(409);
   });

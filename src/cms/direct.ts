@@ -16,12 +16,12 @@
 // - user: the person's Studio user id (OAuth userinfo, kept per token for 10 minutes; or the x-studio-token's `sub`).
 import type { Env } from "../env";
 import { authHeaders, projects, studioOrigin, StudioError, type Project, type StudioAuth } from "../studio";
-import { CTX_HEADER, isReadAhead, READ_AHEAD_HEADER, type EditorContext } from "./site-object";
+import { CTX_HEADER, READ_AHEAD_HEADER, readAheadOf, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge } from "./studio/delivery-purge";
 import { deliveryKeys } from "./studio/delivery-store";
-import type { CmsVia } from "./studio/shared";
+import { resolvePreviewServerUrl, type CmsVia } from "./studio/shared";
 import { viaOf } from "./studio/via";
 
 /** A draft name that is valid and never created: Studio answers its lookup only after its gates. */
@@ -205,7 +205,7 @@ export function studioChecks(env: Env, org: string, site: string, auth: StudioAu
 }
 
 /** `checks`, with each one's duration written into `timing` (Server-Timing entries). */
-function timed(checks: Checks, timing: string[]): Checks {
+export function timed(checks: Checks, timing: string[]): Checks {
   const time =
     <T>(label: string, fn: () => Promise<T>) =>
     async (): Promise<T> => {
@@ -267,20 +267,24 @@ export async function directCmsCall(
   body: string | null,
   opts: { bearer?: boolean; f?: typeof fetch } = {},
 ): Promise<Response> {
-  const needs = checksOf(method, path);
-  if (!needs) return fail(404, "route_not_allowed", "not allowed");
+  const routeNeeds = checksOf(method, path);
+  if (!routeNeeds) return fail(404, "route_not_allowed", "not allowed");
+  // Reads start in the object while Studio checks (below). A content RPC of pure reads builds no link and writes
+  // nothing, so it does not wait for the project list (meta: the preview server and the owner, not a permission).
+  const readAhead = readAheadOf(method, path, body);
+  const needs = readAhead && method === "POST" ? routeNeeds.filter((c) => c !== "meta") : routeNeeds;
   if (!env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY, CMS_SITE).");
   const started = performance.now();
   const timing: string[] = [];
   const ns = env.CMS_SITE;
   const object = () => ns.get(ns.idFromName(site), { locationHint: "enam" });
   const url = `https://cms-site/${encodeURIComponent(site)}/${path}${search}`;
-  // The boot batch's read-ahead (the latency gate of the plan, D3): a batch of pure reads starts in the object while
-  // Studio checks, and its answer is used only when every check passed; on a refusal it is dropped unread.
-  const ahead =
-    method === "POST" && /^drafts\/[^/]+\/rpc$/.test(path) && isReadAhead(body)
-      ? object().fetch(url, { method, headers: { [READ_AHEAD_HEADER]: "1", "content-type": "application/json" }, body })
-      : null;
+  // Read-ahead (the latency gate of the plan, D3): a pure read (the drafts list, a draft, releases, a content RPC of
+  // reads) starts in the object while Studio checks, and its answer is used only when every check passed; on a
+  // refusal it is dropped unread.
+  const ahead = readAhead
+    ? object().fetch(url, { method, headers: { [READ_AHEAD_HEADER]: "1", ...(body !== null ? { "content-type": "application/json" } : {}) }, body })
+    : null;
   ahead?.catch(() => {});
   const t0 = performance.now();
   const checks = timed(studioChecks(env, org, site, auth, opts.f ?? fetch, !!opts.bearer), timing);
@@ -316,7 +320,27 @@ export async function directCmsCall(
     throw e;
   }
   timing.push(`do;desc="${ahead ? "read-ahead " : ""}${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
+  if (ahead && method === "GET" && /^drafts\/[^/]+$/.test(path) && res.ok) {
+    // The object read the draft without the project: its link is built here, as Studio's `draftResource` does.
+    const draft = (await res.json()) as { pointer?: string | null; previewUrl?: string | null };
+    draft.previewUrl = draftPreviewUrl(ctx.project?.metadata ?? null, draft.pointer ?? null);
+    return withTiming(Response.json(draft, { headers: { "cache-control": "no-store" } }), timing, started);
+  }
   return withTiming(new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } }), timing, started);
+}
+
+/** A draft's preview link, as Studio's `draftResource` builds it: the preview server's origin (`previewOrigin` in
+ * routes-cms.ts: `resolvePreviewServerUrl`) and the `?__draft=` pointer; null without either. */
+export function draftPreviewUrl(metadata: { previewServerUrl?: string | null; productionUrl?: string | null } | null, pointer: string | null): string | null {
+  const url = resolvePreviewServerUrl(metadata);
+  if (!url || !pointer) return null;
+  let origin: string;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return null;
+  }
+  return `${origin}/?__draft=${encodeURIComponent(pointer)}`;
 }
 
 /**

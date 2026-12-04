@@ -8,7 +8,7 @@ import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { CmsClient, type CmsTransport } from "./editor/cms";
+import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
 import { ContentBrowser } from "./editor/content-browser";
 import { Releases } from "./editor/releases";
@@ -43,7 +43,7 @@ export interface Host {
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
-  const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
+  const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (

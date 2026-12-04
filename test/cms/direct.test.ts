@@ -2,7 +2,8 @@
 // and nothing reaches the site's Durable Object after a refusal. Plus the Bearer entry of `/api/:org/:site/cms/*`.
 import { describe, expect, test } from "bun:test";
 import { bearerOf, isBearerCmsCall } from "../../src/api";
-import { CHECK_DRAFT, checksOf, directCmsCall, ownsSite } from "../../src/cms/direct";
+import { CHECK_DRAFT, checksOf, directCmsCall, draftPreviewUrl, ownsSite } from "../../src/cms/direct";
+import { draftResource } from "../../src/cms/studio/cms-drafts";
 
 type Answer = () => Response | Promise<Response>;
 type CheckName = "read" | "write" | "org" | "meta" | "domains" | "user";
@@ -51,7 +52,7 @@ function harness(overrides: Partial<Record<CheckName, Answer>> = {}) {
           const h = new Headers(init.headers);
           const raw = h.get("x-editor-ctx");
           objectCalls.push({ url, method: init.method ?? "GET", ctx: raw ? JSON.parse(decodeURIComponent(raw)) : null, body: (init.body as string) ?? null, readAhead: h.get("x-editor-read-ahead") === "1" });
-          return Response.json({ ok: true, readAhead: h.get("x-editor-read-ahead") === "1" });
+          return Response.json({ ok: true, readAhead: h.get("x-editor-read-ahead") === "1", ...(/\/drafts\/[^/]+$/.test(url) ? { pointer: "p 1", previewUrl: null } : {}) });
         },
       }),
     },
@@ -86,12 +87,19 @@ describe("checks per route", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("server-timing")).toContain("total;dur=");
     expect(t.objectCalls).toHaveLength(1);
+    const needs = checksOf(method, path)!;
+    expect(new Set(t.studio.filter((c) => c !== "user"))).toEqual(new Set(needs.filter((c) => c !== "user")));
+    if (method === "GET") {
+      // A read starts in the object before the checks (read-ahead), with no context; a draft's link is built here.
+      expect(t.objectCalls[0]).toEqual(expect.objectContaining({ readAhead: true, ctx: null }));
+      const out = (await res.json()) as Record<string, unknown>;
+      if (path === "drafts/d1") expect(out.previewUrl).toBe("https://preview.acme.com/?__draft=p%201");
+      return;
+    }
     const ctx = t.objectCalls[0]!.ctx as Record<string, unknown>;
     expect(ctx.userId).toBe("usr_ana");
     expect(ctx.via).toBe("cli");
-    const needs = checksOf(method, path)!;
     // userinfo is kept per token for 10 minutes (identity, not a permission), so it may not be asked again.
-    expect(new Set(t.studio.filter((c) => c !== "user"))).toEqual(new Set(needs.filter((c) => c !== "user")));
     if (needs.includes("meta")) {
       expect(ctx.owner).toBe("org_1");
       expect(ctx.project).toEqual({ id: "vir_1", metadata: { previewServerUrl: "https://preview.acme.com", productionUrl: null } });
@@ -118,12 +126,14 @@ describe("a refused check is the answer, and the object is never called", () => 
         const t = harness({ [check]: answer });
         const res = await t.call(method, path, method === "GET" ? null : "{}");
         expect(res.status).toBe(status);
-        expect(t.objectCalls).toHaveLength(0);
+        // Only a read-ahead reaches the object, and its answer is dropped.
+        expect(t.objectCalls.filter((c) => !c.readAhead)).toHaveLength(0);
+        expect(await res.text()).not.toContain("readAhead");
       });
       test(`${method} ${path}: ${check} failing on the network`, async () => {
         const t = harness({ [check]: () => Promise.reject(new TypeError("network")) });
         await expect(t.call(method, path, method === "GET" ? null : "{}")).rejects.toThrow("network");
-        expect(t.objectCalls).toHaveLength(0);
+        expect(t.objectCalls.filter((c) => !c.readAhead)).toHaveLength(0);
       });
     }
   }
@@ -133,7 +143,7 @@ describe("a refused check is the answer, and the object is never called", () => 
     const res = await t.call("GET", "drafts");
     expect(res.status).toBe(404);
     expect(((await res.json()) as { code: string }).code).toBe("site_not_found");
-    expect(t.objectCalls).toHaveLength(0);
+    expect(t.objectCalls.filter((c) => !c.readAhead)).toHaveLength(0);
   });
 
   test("a write check of 200 passes (the draft exists and the no-op ran after the gates)", async () => {
@@ -157,7 +167,7 @@ describe("a refused check is the answer, and the object is never called", () => 
     }) as typeof fetch;
     const objectCalls: unknown[] = [];
     const env = { STUDIO_ORIGIN: "https://studio.test", DELIVERY: {}, CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async () => (objectCalls.push(1), Response.json({})) }) } } as never;
-    const res = await directCmsCall(env, "acme-org", "acme", { bearer: "an-api-key" }, "GET", "drafts", "", null, { f, bearer: true });
+    const res = await directCmsCall(env, "acme-org", "acme", { bearer: "an-api-key" }, "POST", "drafts", "", "{}", { f, bearer: true });
     expect(res.status).toBe(401);
     expect(((await res.json()) as { code: string }).code).toBe("api_key_unsupported");
     expect(objectCalls).toHaveLength(0);
@@ -177,6 +187,9 @@ describe("the boot batch's read-ahead", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, readAhead: true });
     expect(t.objectCalls).toEqual([expect.objectContaining({ readAhead: true, ctx: null })]);
+    // It builds no link and writes nothing: no project list, only the permission checks.
+    expect(t.studio).not.toContain("meta");
+    expect(t.studio).toEqual(expect.arrayContaining(["write", "org"]));
   });
 
   test.each(REFUSALS)("a refused check (%s) drops the read-ahead's answer", async (_label, answer, status) => {
@@ -253,5 +266,16 @@ describe("Bearer on /api/:org/:site/cms/*", () => {
     expect(bearerOf("Bearer user:grant:secret")).toHaveProperty("refuse");
     expect(bearerOf("Basic abc")).toHaveProperty("refuse");
     expect(bearerOf("Bearer studio-token")).toEqual({ auth: { bearer: "studio-token" } });
+  });
+});
+
+describe("draftPreviewUrl", () => {
+  test("is the link Studio's draftResource builds from the same preview server", () => {
+    const row = { site: "acme", name: "d1", slug: "1t8_vYXx0sx3h3dA7Y9MLA", createdBy: "u", via: "cli" as const, createdAt: "2026-12-04T00:00:00.000Z" };
+    const studio = draftResource(row, '"e1"', "tok", "https://preview.acme.com");
+    expect(draftPreviewUrl({ previewServerUrl: "https://preview.acme.com/some/path", productionUrl: "https://www.acme.com" }, studio.pointer)).toBe(studio.previewUrl);
+    expect(draftPreviewUrl({ previewServerUrl: null, productionUrl: "https://preview.acme.com" }, studio.pointer)).toBe(studio.previewUrl);
+    expect(draftPreviewUrl(null, studio.pointer)).toBeNull();
+    expect(draftPreviewUrl({ previewServerUrl: "https://preview.acme.com" }, null)).toBeNull();
   });
 });

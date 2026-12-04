@@ -37,3 +37,19 @@ test("boot: one batch; the second boot sends ifNoneMatch and reuses the copies o
   expect(b.schema).toEqual(a.schema);
   expect(b.index).toEqual(a.index);
 });
+
+test("cmsClient: one client per site, so a boot started with the page script is the editor's boot", async () => {
+  const { cmsClient } = await import("../web/editor/cms");
+  let calls = 0;
+  const transport = async (_m: string, _p: string, body?: unknown) => {
+    calls++;
+    const b = body as Array<{ id: number; method: string }>;
+    return { status: 200, body: b.map((c) => ({ jsonrpc: "2.0", id: c.id, result: c.method === "schema.get" ? { version: "s", schema: null } : { revision: "r", entries: {}, changes: {} } })) };
+  };
+  const page = cmsClient(transport, "o/shared");
+  page.prefetchBoot("d1");
+  const editor = cmsClient(async () => ({ status: 500, body: null }), "o/shared");
+  expect(editor).toBe(page);
+  await editor.boot("d1");
+  expect(calls).toBe(1);
+});

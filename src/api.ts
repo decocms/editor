@@ -61,7 +61,11 @@ api.get("/:org/:site/access", async (c) => {
   const { org, site } = c.req.param();
   if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
   try {
-    return c.json(await siteAccess(c.env, org, site, { bearer: s.accessToken }));
+    const started = performance.now();
+    const timing: string[] = [];
+    const access = await siteAccess(c.env, org, site, { bearer: s.accessToken }, timing);
+    c.header("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+    return c.json(access);
   } catch (e) {
     return studioFail(c, e);
   }

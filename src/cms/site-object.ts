@@ -35,8 +35,10 @@ export interface EditorContext {
 export const CTX_HEADER = "x-editor-ctx";
 
 /**
- * A read-ahead (src/cms/direct.ts): a content RPC of pure reads that the Worker starts before Studio's checks answer,
- * and whose answer it drops unless they all pass. It has no context: it reads only, the draft and the bucket.
+ * A read-ahead (src/cms/direct.ts): a pure read that the Worker starts here before Studio's checks answer, and whose
+ * answer it drops unless they all pass. It has no context: it reads only, the drafts index and the bucket. The reads
+ * are `GET drafts`, `GET drafts/:name` (its `previewUrl` is null here; the Worker sets it from the project), `GET
+ * releases` and a content RPC of pure reads.
  */
 export const READ_AHEAD_HEADER = "x-editor-read-ahead";
 const READ_AHEAD_METHODS = new Set(["schema.get", "cms.index", "cms.blocks", "changes.list"]);
@@ -51,6 +53,12 @@ export function isReadAhead(text: string | null): boolean {
   }
   const calls = Array.isArray(body) ? body : [body];
   return calls.length > 0 && calls.length <= 10 && calls.every((c) => READ_AHEAD_METHODS.has((c as { method?: unknown } | null)?.method as string));
+}
+
+/** Is this request (`path` below `cms/`, without the site) a read that may start before the checks? */
+export function readAheadOf(method: string, path: string, body: string | null): boolean {
+  if (method === "GET") return /^drafts$/.test(path) || /^drafts\/[^/]+$/.test(path) || /^releases$/.test(path);
+  return method === "POST" && /^drafts\/[^/]+\/rpc$/.test(path) && isReadAhead(body);
 }
 
 /** The context of a read-ahead: nothing it reads depends on it, and it writes nothing. */
@@ -85,10 +93,10 @@ export class CmsSite {
     // Bodies are read once here (the lock needs the name of `POST drafts`), then given to the routes as text.
     const text = method === "GET" || method === "HEAD" ? null : await request.text();
     if (request.headers.get(READ_AHEAD_HEADER) === "1") {
-      if (method !== "POST" || !/^\/[^/]+\/drafts\/[^/]+\/rpc$/.test(url.pathname) || !isReadAhead(text)) {
+      if (!readAheadOf(method, url.pathname.split("/").slice(2).join("/"), text)) {
         return Response.json({ error: "not a read-ahead", code: "bad_request" }, { status: 400 });
       }
-      return this.route(new Request(url, { method, headers: { "content-type": "application/json" }, body: text }), READ_AHEAD_CTX, url.pathname);
+      return this.route(new Request(url, { method, headers: text !== null ? { "content-type": "application/json" } : {}, body: text }), READ_AHEAD_CTX, url.pathname);
     }
     const raw = request.headers.get(CTX_HEADER);
     if (!raw) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });

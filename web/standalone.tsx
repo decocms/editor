@@ -2,6 +2,8 @@
 // navigation, and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { ContentSkeleton } from "./editor/content";
+import { cmsClient } from "./editor/cms";
+import { storedDraft } from "./editor/store";
 import { followSystemTheme } from "./theme";
 followSystemTheme();
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
@@ -63,15 +65,23 @@ const getOnce = (url: string) => {
   ahead.delete(url);
   return p ?? fetch(url);
 };
-{
+/** The site of this page (`/:org/:site/...`), when the path names one. */
+const pageSite = (() => {
   const [, org, site] = location.pathname.split("/");
   const slug = /^[a-z0-9][a-z0-9-]{0,62}$/i;
-  if (org && site && slug.test(org) && slug.test(site)) {
-    for (const url of [`${base(org, site)}/access`, `${base(org, site)}/cms/drafts`]) {
-      const p = fetch(url);
-      p.catch(() => {});
-      ahead.set(url, p);
-    }
+  return org && site && slug.test(org) && slug.test(site) ? { org, site } : null;
+})();
+// The draft used last on the site: it is read too (the draft, and its boot batch below, once `host` exists), so the
+// editor does not wait for access before it starts them.
+const pageDraft = pageSite ? storedDraft(pageSite.org, pageSite.site) : null;
+if (pageSite) {
+  const { org, site } = pageSite;
+  const urls = [`${base(org, site)}/access`, `${base(org, site)}/cms/drafts`];
+  if (pageDraft) urls.push(`${base(org, site)}/cms/drafts/${encodeURIComponent(pageDraft)}`);
+  for (const url of urls) {
+    const p = fetch(url);
+    p.catch(() => {});
+    ahead.set(url, p);
   }
 }
 
@@ -474,5 +484,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
     </SiteEditor>
   );
 }
+
+if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
 createRoot(document.getElementById("root")!).render(<App />);
