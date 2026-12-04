@@ -9,6 +9,10 @@
 //   lost race, never a success). Nothing is retried here, as in Studio.
 // - A conditional PUT of a draft object waits at most `CONDITIONAL_PUT_TIMEOUT_MS`, as Studio's S3 store does.
 // - Content-Type and Cache-Control are the ones Studio sends.
+// - Immutable objects (a block body by its hash, a revision's index or meta) are read through the delivery CDN first
+//   (delivery.decocms.com serves this bucket and caches them for a year at the edge near the person), then from R2 when
+//   the CDN does not answer 200. A Worker request has only six connections at a time, and each R2 read crosses to the
+//   bucket's region, so 50 bodies from R2 took ~3 s; from the edge cache they take a few ms each.
 import {
   CONDITIONAL_PUT_TIMEOUT_MS,
   DeliveryUnavailableError,
@@ -22,6 +26,9 @@ import {
 } from "./studio/delivery-store";
 
 const CONTENT_TYPE = "application/json; charset=utf-8";
+
+/** Keys whose object never changes once written (content-addressed bodies, revisions). */
+const IMMUTABLE_KEY = /^sites\/[a-z0-9][a-z0-9-]{0,59}\/(blocks\/[A-Za-z0-9_-]{22}\.json|revisions\/[0-9a-f-]{49}\/(index|meta)\.json)$/;
 
 const unquote = (etag: string) => etag.replace(/^W\//, "").replace(/^"|"$/g, "");
 
@@ -39,8 +46,28 @@ function timeout<T>(ms: number, key: string, run: Promise<T>): Promise<T> {
   return Promise.race([run, limit]).finally(() => clearTimeout(timer));
 }
 
-export function createR2DeliveryStore(bucket: R2Bucket, options: { conditionalTimeoutMs?: number } = {}): DeliveryStore {
+export function createR2DeliveryStore(
+  bucket: R2Bucket,
+  options: { conditionalTimeoutMs?: number; /** The CDN of the bucket for immutable reads; null reads R2 only. */ publicOrigin?: string | null; fetch?: typeof fetch } = {},
+): DeliveryStore {
   const timeoutMs = options.conditionalTimeoutMs ?? CONDITIONAL_PUT_TIMEOUT_MS;
+  const cdn = options.publicOrigin === undefined ? "https://delivery.decocms.com" : options.publicOrigin;
+  const doFetch = options.fetch ?? fetch;
+
+  /** An immutable object from the CDN, or null to read it from R2. */
+  const fromCdn = async (key: string): Promise<StoredObject | null> => {
+    if (!cdn || !IMMUTABLE_KEY.test(key)) return null;
+    try {
+      const res = await doFetch(`${cdn}/${key}`, { cf: { cacheEverything: true } } as RequestInit);
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        return null;
+      }
+      return { text: await res.text(), etag: res.headers.get("etag") };
+    } catch {
+      return null;
+    }
+  };
 
   const put = async (key: string, text: string, cacheControl: string, condition: PutCondition | undefined) => {
     const onlyIf: R2Conditional | Headers | undefined = !condition
@@ -66,6 +93,10 @@ export function createR2DeliveryStore(bucket: R2Bucket, options: { conditionalTi
   function get(key: string): Promise<StoredObject | null>;
   function get(key: string, options: GetOptions): Promise<StoredObject | NotModified | null>;
   async function get(key: string, options?: GetOptions): Promise<StoredObject | NotModified | null> {
+    if (!options?.ifNoneMatch) {
+      const hit = await fromCdn(key);
+      if (hit) return hit;
+    }
     let object: R2Object | R2ObjectBody | null;
     try {
       object = await bucket.get(key, options?.ifNoneMatch ? { onlyIf: { etagDoesNotMatch: unquote(options.ifNoneMatch) } } : undefined);

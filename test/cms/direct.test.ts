@@ -45,7 +45,7 @@ const index = JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "cms.index", para
 
 async function setup() {
   const r2 = fakeR2();
-  const store = createR2DeliveryStore(r2.bucket);
+  const store = createR2DeliveryStore(r2.bucket, { publicOrigin: null });
   await seedRelease(store, SITE, R1, { Home: { __resolveType: "page", path: "/", title: "old" } });
   for (const slug of [SLUG, SLUG2]) await store.putJson(deliveryKeys.draftIndex(SITE, slug), { names: [] }, CACHE_DRAFT, { ifNoneMatch: "*" });
   r2.log.length = 0;

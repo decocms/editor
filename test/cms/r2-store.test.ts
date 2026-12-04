@@ -24,7 +24,7 @@ beforeEach(() => {
 describe("createR2DeliveryStore", () => {
   it("writes create-only and If-Match like S3, with S3-shaped (quoted) ETags and Studio's headers", async () => {
     const r2 = fakeR2();
-    const store = createR2DeliveryStore(r2.bucket);
+    const store = createR2DeliveryStore(r2.bucket, { publicOrigin: null });
     const key = deliveryKeys.draftIndex(SITE, SLUG);
     const a = await store.putJson(key, { names: [] }, CACHE_DRAFT, { ifNoneMatch: "*" });
     expect(a.etag).toMatch(/^"[0-9a-f]{32}"$/);
@@ -40,7 +40,7 @@ describe("createR2DeliveryStore", () => {
 
   it("answers Unavailable (never a lost race) when R2 fails, and a precondition error as a lost race", async () => {
     const r2 = fakeR2();
-    const store = createR2DeliveryStore(r2.bucket);
+    const store = createR2DeliveryStore(r2.bucket, { publicOrigin: null });
     r2.beforePut = () => {
       throw new Error("put: We encountered an internal error. Please try again. (10001)");
     };
@@ -53,9 +53,29 @@ describe("createR2DeliveryStore", () => {
 
   it("gives up on a stalled conditional draft write as Unavailable", async () => {
     const r2 = fakeR2();
-    const store = createR2DeliveryStore(r2.bucket, { conditionalTimeoutMs: 20 });
+    const store = createR2DeliveryStore(r2.bucket, { conditionalTimeoutMs: 20, publicOrigin: null });
     r2.beforePut = () => new Promise((resolve) => setTimeout(resolve, 200));
     await expect(store.putJson(deliveryKeys.draftIndex(SITE, SLUG), { names: [] }, CACHE_DRAFT, { ifNoneMatch: "*" })).rejects.toBeInstanceOf(DeliveryUnavailableError);
+  });
+});
+
+describe("immutable reads", () => {
+  it("read block bodies and revisions through the CDN, the rest (and a CDN miss) from R2", async () => {
+    const r2 = fakeR2();
+    const urls: string[] = [];
+    const store = createR2DeliveryStore(r2.bucket, {
+      publicOrigin: "https://cdn.test",
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return url.endsWith("AAAAAAAAAAAAAAAAAAAAAA.json") ? new Response('{"cdn":1}', { headers: { etag: '"e"' } }) : new Response("no", { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    await r2.bucket.put("sites/acme/blocks/BBBBBBBBBBBBBBBBBBBBBB.json", '{"r2":1}');
+    expect(await store.get("sites/acme/blocks/AAAAAAAAAAAAAAAAAAAAAA.json")).toEqual({ text: '{"cdn":1}', etag: '"e"' });
+    expect((await store.get("sites/acme/blocks/BBBBBBBBBBBBBBBBBBBBBB.json"))!.text).toBe('{"r2":1}');
+    await store.get("sites/acme/latest.json");
+    await store.get(deliveryKeys.draftIndex(SITE, SLUG));
+    expect(urls).toEqual(["https://cdn.test/sites/acme/blocks/AAAAAAAAAAAAAAAAAAAAAA.json", "https://cdn.test/sites/acme/blocks/BBBBBBBBBBBBBBBBBBBBBB.json"]);
   });
 });
 
@@ -74,7 +94,7 @@ async function rpc(store: ReturnType<typeof createR2DeliveryStore>, body: unknow
 describe("Studio's content protocol over R2", () => {
   it("saves into the draft with Studio's layout and shapes, and reads latest ⊕ draft", async () => {
     const r2 = fakeR2();
-    const store = createR2DeliveryStore(r2.bucket);
+    const store = createR2DeliveryStore(r2.bucket, { publicOrigin: null });
     await seedRelease(store, SITE, R1, { Home: { __resolveType: "page", path: "/", title: "old" }, Header: { __resolveType: "header" } });
     // The draft exists (Studio's ensure writes an empty index).
     await store.putJson(deliveryKeys.draftIndex(SITE, SLUG), { names: [] }, CACHE_DRAFT, { ifNoneMatch: "*" });
