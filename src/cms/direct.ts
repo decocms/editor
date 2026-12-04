@@ -295,17 +295,18 @@ export async function draftRpc(deps: DirectDeps, name: string, text: string): Pr
       body: text,
     });
     if (body === undefined) return handler(request);
+    // `cms.draft` comes last in a save; read ahead, it takes the row and the preview origin from the checks.
     const draftOf = async () => {
-      const { etag, token } = await storage.pointerState();
-      return draftResource(row!, etag, token, origin);
+      const [{ etag, token }, known] = await Promise.all([storage.pointerState(), row ? { row, origin } : verdict.then((v) => ({ row: v.row!, origin: previewOrigin(v.project.settings) }))]);
+      return draftResource(known.row, etag, token, known.origin);
     };
     return dispatchCmsRpc(storage, handler, request, body, onError, draftOf);
   };
   try {
     const unguarded = body === undefined ? null : refuseUnguardedSave(body, "draft");
     const guess = knownSlug(site, name);
-    // `cms.draft` needs the draft's row and `describe` the preview origin: such a batch waits for the checks.
-    if (guess && !unguarded && body !== undefined && !needsChecks(body)) {
+    // `describe` reports the preview origin, which only the checks give: such a batch waits for them.
+    if (guess && !unguarded && body !== undefined && !hasDescribe(body)) {
       // Read while Studio checks; a write waits for the checks, and for the list to give this very slug.
       const gate = verdict.then((v) => {
         if (v.row?.slug !== guess) throw new SlugMoved();
@@ -334,13 +335,10 @@ export async function draftRpc(deps: DirectDeps, name: string, text: string): Pr
   }
 }
 
-/** Calls whose answer needs what only the checks give: the draft's row (`cms.draft`) or the preview origin (`describe`). */
-function needsChecks(body: unknown): boolean {
+/** A batch with `describe`, whose answer reports the preview origin. */
+function hasDescribe(body: unknown): boolean {
   const calls = Array.isArray(body) ? body : [body];
-  return calls.some((c) => {
-    const m = (c as { method?: unknown } | null)?.method;
-    return m === "cms.draft" || m === "describe";
-  });
+  return calls.some((c) => (c as { method?: unknown } | null)?.method === "describe");
 }
 
 /** One direct call: the R2 binding, Studio's checks, then the route. */

@@ -98,6 +98,25 @@ describe("draftRpc", () => {
     expect(r2.log.filter((l) => l.startsWith("put")).length).toBeGreaterThan(0);
   });
 
+  it("a save batch with cms.draft reads ahead, writes after the checks, and answers the resource", async () => {
+    const { r2, store } = await setup();
+    rememberDrafts(SITE, [row()]);
+    let allow!: () => void;
+    const body = JSON.stringify([
+      { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { Home: { __resolveType: "page", path: "/", title: "n" } }, ifMatch: { Home: null } } },
+      { jsonrpc: "2.0", id: 2, method: "changes.list", params: {} },
+      { jsonrpc: "2.0", id: 3, method: "cms.draft" },
+    ]);
+    const pending = draftRpc({ store, checks: checks({ write: () => new Promise<void>((r) => (allow = r)) }), site: SITE, via: "cli" }, "d1", body);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(r2.log.some((l) => l.startsWith("get"))).toBe(true);
+    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
+    allow();
+    const answers = (await (await pending).json()) as Array<{ result?: { previewUrl?: string; slug?: string } }>;
+    expect(answers[2]!.result!.slug).toBe(SLUG);
+    expect(answers[2]!.result!.previewUrl).toStartWith("https://acme.deco.site/?__draft=");
+  });
+
   it("answers draft_not_found when Studio's list has no such draft", async () => {
     const { r2, store } = await setup();
     rememberDrafts(SITE, [row()]);
