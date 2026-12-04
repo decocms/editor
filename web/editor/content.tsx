@@ -682,14 +682,27 @@ export function PaneToggle({ json, onChange }: { json: boolean; onChange(json: b
   );
 }
 
-/** The preview sizes: the panel as it is, a 14" MacBook Pro (its default 1512×982 points) and the newest iPhone
- * (iPhone 18 Pro, 402×874 points). The device sizes render at their real size, scaled down to fit. */
+/** The preview sizes: the panel as it is, desktop and the newest iPhone (iPhone 18 Pro, 402×874 points). Desktop is
+ * the legacy admin's (v7) 1280px layout, scaled down to the panel's width and filling its height (see desktopFit); the
+ * phone renders at its real size, scaled down to fit. */
 export type Viewport = "full" | "desktop" | "mobile";
 const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?: { w: number; h: number } }> = {
   full: { label: "Full width", icon: Expand06 },
-  desktop: { label: "MacBook Pro 14″ · 1512×982", icon: Laptop01, size: { w: 1512, h: 982 } },
+  desktop: { label: "Desktop · 1280px", icon: Laptop01 },
   mobile: { label: "iPhone 18 Pro · 402×874", icon: Phone01, size: { w: 402, h: 874 } },
 };
+
+/** The desktop width, as the legacy admin (v7) and Studio's preview render it. */
+export const DESKTOP_WIDTH = 1280;
+
+/** Desktop in a panel of `room`: the page lays out at DESKTOP_WIDTH and is scaled down (transform-origin top left)
+ * to the panel's width, as tall as the panel over the scale so it fills it and scrolls inside. A panel at least as wide
+ * never scales up: the page just takes the panel's natural size. */
+export function desktopFit(room: { w: number; h: number }, width = DESKTOP_WIDTH): { scale: number; w: number; h: number } | null {
+  if (!room.w || !room.h || room.w >= width) return null;
+  const scale = room.w / width;
+  return { scale, w: width, h: room.h / scale };
+}
 
 /** One preview frame: what it loads, and its React key (a new key is a new document). */
 export type PreviewFrame = { url: string; key: string };
@@ -908,11 +921,11 @@ export function DraftPreview({
   if (!src && ed.draft)
     return <Empty kind="setup" title="No preview server" body="Set one in Settings to see drafts as you edit." />;
   const size = VIEWPORTS[viewport].size;
-  const phone = viewport === "mobile";
-  // The device frame's border around the page: a phone's bezel, a laptop's thin lid edge.
-  const bezel = phone ? 12 : 6;
+  // The phone's bezel around the page.
+  const bezel = 12;
   const label = 24;
   const scale = size && room.w && room.h ? Math.min(1, room.w / (size.w + bezel * 2), (room.h - label) / (size.h + bezel * 2)) : 1;
+  const fit = viewport === "desktop" ? desktopFit(room) : null;
   const frameClass = cn("size-full bg-white", size ? "" : "rounded-lg border border-border");
   const frame = (
     src && frames.shown ? (
@@ -954,16 +967,27 @@ export function DraftPreview({
   return (
     <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
       {cycle && <PreviewProgressBar />}
-      {!size ? (
+      {fit ? (
+        // The page's desktop layout, scaled to the panel: the wireframe runs inside the frame, in its own coordinates,
+        // so its outlines and clicks scale with the page.
+        <div className="absolute inset-2 overflow-hidden" data-testid="preview-desktop-fit">
+          <div
+            className="origin-top-left"
+            style={{ width: fit.w, height: fit.h, transform: `scale(${fit.scale})` }}
+          >
+            {frame}
+          </div>
+        </div>
+      ) : !size ? (
         <div className="size-full">{frame}</div>
       ) : (
         <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>
           <div style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>
             <div
-              className={cn("origin-top-left bg-neutral-900 shadow-lg dark:bg-neutral-700", phone ? "rounded-[56px]" : "rounded-[14px]")}
+              className="origin-top-left rounded-[56px] bg-neutral-900 shadow-lg dark:bg-neutral-700"
               style={{ width: size.w + bezel * 2, height: size.h + bezel * 2, padding: bezel, transform: `scale(${scale})` }}
             >
-              <div className={cn("size-full overflow-hidden bg-white", phone ? "rounded-[44px]" : "rounded-[8px]")}>{frame}</div>
+              <div className="size-full overflow-hidden rounded-[44px] bg-white">{frame}</div>
             </div>
           </div>
           <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
