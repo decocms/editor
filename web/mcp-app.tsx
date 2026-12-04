@@ -8,6 +8,7 @@ import { hostTransport } from "./host-transport";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import type { DraftLabel } from "../src/studio";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -30,6 +31,10 @@ const host: Host = {
   access: async (org, site) => (await call<Opened>("site_access", { org, site })).access,
   releases: (org, site, cursor) => call<{ live: string | null; revisions: Release[]; nextCursor: string | null }>("list_releases", { org, site, ...(cursor ? { cursor } : {}) }),
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
+  draftLabels: (org, site) => ({
+    list: async () => (await call<{ labels: DraftLabel[] }>("list_draft_labels", { org, site })).labels,
+    save: async (op) => (await call<{ labels: DraftLabel[] }>("update_draft_label", { org, site, ...op })).labels,
+  }),
   monitor: (org, site) => (path, query) => call<{ status: number; body: unknown }>("monitor_call", { org, site, path, query }),
   openLink: (url) => void app.openLink({ url }),
   hosting: (org, site) => (method, path, body, query) =>

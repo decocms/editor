@@ -230,6 +230,94 @@ export async function updateSiteSettings(env: Env, org: string, site: string, au
 }
 
 /**
+ * A draft's display name and color, the way Studio stores them: an entry of the project's `metadata.releases`
+ * (`{ branch, name, color, createdBy?, createdAt? }`), whose `branch` is the CMS draft's name. The draft's name in R2
+ * never changes, so a rename only rewrites this entry, and Studio's version switcher shows the same name and color.
+ */
+export interface DraftLabel {
+  branch: string;
+  name: string;
+  color: string;
+}
+
+/** Studio's cap on `metadata.releases` (RELEASES_MAX). */
+export const DRAFT_LABELS_MAX = 300;
+
+/** A change to one draft's label: set its name and/or color (an entry is added when missing), or remove it. */
+export type DraftLabelOp = { branch: string; name?: string; color?: string } | { branch: string; remove: true };
+
+const LABEL_COLORS = new Set(["orange", "violet", "blue", "pink", "amber", "teal"]);
+
+/** The body of a label change, or null when it is wrong. */
+export function parseDraftLabelOp(body: unknown): DraftLabelOp | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  if (typeof b.branch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9/._-]{0,254}$/.test(b.branch)) return null;
+  for (const k of Object.keys(b)) if (!["branch", "name", "color", "remove"].includes(k)) return null;
+  if (b.remove === true) return Object.keys(b).length === 2 ? { branch: b.branch, remove: true } : null;
+  if (b.remove !== undefined) return null;
+  const op: { branch: string; name?: string; color?: string } = { branch: b.branch };
+  if (b.name !== undefined) {
+    if (typeof b.name !== "string" || !b.name.trim() || b.name.trim().length > 80) return null;
+    op.name = b.name.trim();
+  }
+  if (b.color !== undefined) {
+    if (typeof b.color !== "string" || !LABEL_COLORS.has(b.color)) return null;
+    op.color = b.color;
+  }
+  return op.name !== undefined || op.color !== undefined ? op : null;
+}
+
+/** The labels in a project's raw `metadata.releases` (entries that are not well formed are skipped). */
+export function labelsOf(releases: unknown): DraftLabel[] {
+  if (!Array.isArray(releases)) return [];
+  return releases.flatMap((r) => {
+    const e = r as Record<string, unknown> | null;
+    return e && typeof e.branch === "string" && typeof e.name === "string" ? [{ branch: e.branch, name: e.name, color: typeof e.color === "string" ? e.color : "" }] : [];
+  });
+}
+
+/** Apply a label change to the raw `metadata.releases`, keeping every other entry and field as Studio wrote it. */
+export function applyDraftLabel(releases: unknown, op: DraftLabelOp, who: string | null, now = new Date().toISOString()): unknown[] {
+  const list = Array.isArray(releases) ? [...releases] : [];
+  const at = list.findIndex((r) => (r as { branch?: unknown } | null)?.branch === op.branch);
+  if ("remove" in op) return at < 0 ? list : list.filter((_, i) => i !== at);
+  if (at >= 0) {
+    list[at] = { ...(list[at] as object), ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}) };
+    return list;
+  }
+  if (list.length >= DRAFT_LABELS_MAX) throw new StudioError(400, `A site holds at most ${DRAFT_LABELS_MAX} named drafts.`);
+  const entry: Record<string, unknown> = { branch: op.branch, name: op.name ?? op.branch, color: op.color ?? "orange", createdAt: now };
+  if (who) entry.createdBy = who;
+  return [...list, entry];
+}
+
+/** The site's project as Studio lists it, with its raw metadata. */
+async function rawProject(env: Env, org: string, site: string, auth: StudioAuth): Promise<{ id: string; metadata: Record<string, unknown> }> {
+  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 })) as { items?: unknown[] };
+  const raw = (out.items ?? []).find((r) => toProject(r)?.site === site) as { id: string; metadata?: Record<string, unknown> | null } | undefined;
+  if (!raw) throw new StudioError(404, "Site not found in this organization.");
+  return { id: raw.id, metadata: raw.metadata ?? {} };
+}
+
+/** The site's draft labels (Studio's `metadata.releases`). */
+export async function draftLabels(env: Env, org: string, site: string, auth: StudioAuth): Promise<DraftLabel[]> {
+  return labelsOf((await rawProject(env, org, site, auth)).metadata.releases);
+}
+
+/**
+ * Change one draft's label: read the project's `metadata.releases` fresh, change that entry and write the whole list
+ * back with Studio's update tool (Studio merges metadata by key, so `releases` is replaced as a whole, as Studio does).
+ */
+export async function updateDraftLabel(env: Env, org: string, site: string, auth: StudioAuth, op: DraftLabelOp, who: string | null = null): Promise<DraftLabel[]> {
+  const project = await rawProject(env, org, site, auth);
+  const next = applyDraftLabel(project.metadata.releases, op, who);
+  await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: project.id, data: { metadata: { releases: next } } });
+  forgetAccess(org, site); // the project changed: the next access read sees it
+  return labelsOf(next);
+}
+
+/**
  * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes are left out on
  * purpose: they are the site's build, not editing. Site tokens are listed (key ids only) for Settings; issuing one is
  * refused here and stays in Studio › Settings › Site.

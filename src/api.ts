@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { CMS_MAX_BODY, cmsCall, hostingCall, monitorCall, organizations, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateSiteSettings } from "./studio";
+import { CMS_MAX_BODY, cmsCall, draftLabels, hostingCall, monitorCall, organizations, parseDraftLabelOp, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateDraftLabel, updateSiteSettings } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -86,6 +86,36 @@ api.patch("/:org/:site/settings", async (c) => {
   try {
     const project = await updateSiteSettings(c.env, org, site, { bearer: s.accessToken }, patch);
     return c.json({ settings: project.settings });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/** The drafts' display names and colors (Studio's `metadata.releases`). */
+api.get("/:org/:site/draft-labels", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  try {
+    return c.json({ labels: await draftLabels(c.env, org, site, { bearer: s.accessToken }) });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/** Rename, recolor or forget one draft's label. */
+api.patch("/:org/:site/draft-labels", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, site } = c.req.param();
+  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  const op = parseDraftLabelOp(await c.req.json().catch(() => null));
+  if (!op) return c.json({ error: "bad_request", message: "A draft label needs a branch, and a name (1-80 characters) or a color, or remove: true." }, 400);
+  try {
+    const auth = { bearer: s.accessToken };
+    await siteAccess(c.env, org, site, auth); // the site must be in this org
+    return c.json({ labels: await updateDraftLabel(c.env, org, site, auth, op) });
   } catch (e) {
     return studioFail(c, e);
   }

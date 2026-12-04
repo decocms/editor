@@ -99,6 +99,30 @@ const selfMcpAnswer = () => {
     expect(update.params.arguments).toEqual({ id: "vir_1", data: { metadata: { previewServerUrl: "https://docs.example.com" } } });
   });
 
+  test("update_draft_label rewrites metadata.releases through Studio's update tool, keeping Studio's other entries", async () => {
+    const bodies: any[] = [];
+    const releases = [{ branch: "rui-aa11bb22", name: "Menu copy", color: "orange", createdBy: "u2", runtime: "cms" }];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("https://delivery.decocms.com/")) return new Response("", { status: 404 });
+      if (String(url).endsWith("/mcp/self")) {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        const items = [{ id: "vir_1", title: "Docs", metadata: { siteSlug: "docs", blocksV8: true, releases } }];
+        const out = body.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE" ? { item: items[0] } : { items };
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: out } });
+      }
+      return Response.json({ drafts: [] });
+    }) as typeof fetch;
+    const out = (await (await rpc("tools/call", { name: "update_draft_label", arguments: { org: "acme", site: "docs", branch: "rui-aa11bb22", name: "Footer" } })).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent.labels).toEqual([{ branch: "rui-aa11bb22", name: "Footer", color: "orange" }]);
+    const update = bodies.find((b) => b.params.name === "COLLECTION_VIRTUAL_MCP_UPDATE");
+    expect(update.params.arguments).toEqual({ id: "vir_1", data: { metadata: { releases: [{ ...releases[0], name: "Footer" }] } } });
+
+    const bad = (await (await rpc("tools/call", { name: "update_draft_label", arguments: { org: "acme", site: "docs", branch: "rui-aa11bb22", color: "green" } })).json()) as any;
+    expect(bad.error?.message ?? bad.result?.content?.[0]?.text).toContain("A draft label needs");
+  });
+
   test("update_site_settings refuses a key it does not own and a non-http address", async () => {
     globalThis.fetch = fakeStudio([]);
     for (const extra of [{ siteSlug: "other" }, { previewServerUrl: "javascript:alert(1)" }, { fastPreviewInPlace: "yes" }]) {

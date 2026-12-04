@@ -20,6 +20,7 @@ import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@unti
 import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import type { DraftLabel } from "../src/studio";
 
 interface Org {
   id: string;
@@ -74,6 +75,18 @@ const host: Host = {
     });
     if (!r.ok) throw await failure(r, "change the settings of this site");
     return ((await r.json()) as { settings: SiteSettings }).settings;
+  },
+  draftLabels: (org, site) => {
+    const call = async (method: "GET" | "PATCH", body?: unknown) => {
+      const r = await fetch(`${base(org, site)}/draft-labels`, {
+        method,
+        headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      if (!r.ok) throw await failure(r, method === "GET" ? "read the draft names" : "rename this draft");
+      return ((await r.json()) as { labels: DraftLabel[] }).labels;
+    };
+    return { list: () => call("GET"), save: (op) => call("PATCH", op) };
   },
   cms: (org, site) => async (method, path, body) => {
     const r = await fetch(`${base(org, site)}/cms/${path}`, {

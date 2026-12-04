@@ -9,49 +9,44 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@decocms/ui/components/alert-dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
+import { Check, ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import type { DraftRow } from "./cms";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { displayDrafts, dotClass, draftAuthor } from "./draft-names";
 import { blockLabel } from "./cms";
 import { editCycleRunning, useEditor } from "./store";
 
-/** Studio's draft palette; green is left for Production (the live site), as in Studio. */
-const DRAFT_DOTS = ["bg-orange-500", "bg-violet-500", "bg-blue-500", "bg-pink-500", "bg-amber-500", "bg-teal-500"];
-/** A draft's color, from its name: the same for everyone, on every screen. */
-export function draftDot(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return DRAFT_DOTS[h % DRAFT_DOTS.length]!;
-}
-/** `tavano-bta0bjsm` → { who: "tavano", code: "bta0bjsm" }; other names stay whole. */
-function splitName(name: string): { who: string; code: string | null } {
-  const m = /^(.+)-([a-z0-9]{8})$/.exec(name);
-  return m ? { who: m[1]!, code: m[2]! } : { who: name, code: null };
-}
-function DraftName({ name, you }: { name: string; you?: boolean }) {
-  const { who, code } = splitName(name);
-  return (
-    <span className="min-w-0 truncate">
-      {you && code ? "You" : who}
-      {code && <span className="ml-1 text-xs font-normal text-muted-foreground">{code}</span>}
-    </span>
-  );
-}
-
 const OTHERS_SHOWN = 3;
 
-/** The draft pill: the draft's color and name with the save state ("2 changes" / "Saved"), its menu (search,
- * Production, your drafts, other people's drafts folded to the latest three, new, discard), and Publish. */
+/** The draft pill: the draft's color and display name with the save state ("2 changes" / "Saved"), its menu (search,
+ * Production, your drafts, other people's drafts folded to the latest three, new; ⋮ on each row to rename or delete),
+ * and Publish. */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [all, setAll] = useState(false);
+  const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const save = ed.save;
   const state =
     save.kind === "error"
@@ -62,15 +57,107 @@ export function DraftBar() {
           ? { text: `${count} ${count === 1 ? "change" : "changes"}`, cls: "text-muted-foreground" }
           : { text: "Saved", cls: "text-muted-foreground", icon: true };
   const list = ed.drafts ?? [];
+  const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
+  const show = (name: string) => shown.get(name) ?? { label: name, dot: dotClass(undefined, name), stored: false };
   const isMine = (d: DraftRow) => d.name.startsWith(`${ed.prefix}-`);
   const needle = q.trim().toLowerCase();
-  const match = (d: DraftRow) => !needle || d.name.toLowerCase().includes(needle);
+  const match = (d: DraftRow) => !needle || `${show(d.name).label} ${draftAuthor(d.name, isMine(d))} ${d.name}`.toLowerCase().includes(needle);
   const newest = (a: DraftRow, b: DraftRow) => b.createdAt.localeCompare(a.createdAt);
-  const mine = list.filter((d) => isMine(d) && match(d)).sort(newest);
+  const mineAll = list.filter(isMine);
+  const mine = mineAll.filter(match).sort(newest);
   const others = list.filter((d) => !isMine(d) && match(d)).sort(newest);
   const shownOthers = all || needle ? others : others.slice(0, OTHERS_SHOWN);
   const live = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const pick = (d: DraftRow) => d.name !== ed.draft?.name && ed.selectDraft(d.name);
+  const current = ed.draft ? show(ed.draft.name) : null;
+  const saveRename = () => {
+    const e = editing;
+    setEditing(null);
+    if (!e || !e.value.trim() || e.value.trim() === show(e.name).label) return;
+    ed.renameDraft(e.name, e.value).catch((err) => setFailure(`Could not rename the draft: ${err instanceof Error ? err.message : String(err)}`));
+  };
+  const confirmDelete = () => {
+    const d = pendingDelete;
+    setPendingDelete(null);
+    if (!d) return;
+    ed.deleteDraft(d.name).catch((err) => setFailure(`Could not delete the draft: ${err instanceof Error ? err.message : String(err)}`));
+  };
+  const row = (d: DraftRow, sub: string | null) => {
+    const me = isMine(d);
+    const { label, dot } = show(d.name);
+    const selected = d.name === ed.draft?.name;
+    if (editing?.name === d.name) {
+      return (
+        <div key={d.name} className="flex min-h-11 items-center gap-2 px-2 py-1">
+          <span className={cn("size-2.5 shrink-0 rounded-full", dot)} />
+          <Input
+            // Focused after the ⋮ submenu has closed and handed focus back to the menu.
+            ref={(el) => {
+              if (el && !el.dataset.focused) {
+                el.dataset.focused = "1";
+                setTimeout(() => {
+                  el.focus();
+                  el.select();
+                }, 0);
+              }
+            }}
+            aria-label="Rename draft"
+            className="h-8"
+            value={editing.value}
+            onChange={(e) => setEditing({ name: d.name, value: e.target.value })}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") saveRename();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setEditing(null);
+              }
+            }}
+          />
+        </div>
+      );
+    }
+    // The last of the person's drafts stays, as in Studio: there would be nothing to edit in.
+    const deleteBlocked = me && mineAll.length <= 1;
+    return (
+      <div key={d.name} className={cn("group flex min-h-11 items-center rounded-lg", selected && "bg-accent/60")}>
+        <DropdownMenuItem onSelect={() => pick(d)} title={`Draft ${d.name}`} className="min-w-0 flex-1 self-stretch py-2">
+          <span className={cn("size-2.5 shrink-0 rounded-full", dot)} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="min-w-0 truncate">
+              {label}
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">{draftAuthor(d.name, me)}</span>
+            </span>
+            {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
+          </span>
+          {!sub && <span className="shrink-0 text-xs text-muted-foreground">{draftWhen(d)}</span>}
+          {selected && <Check size={14} />}
+        </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger
+            aria-label="More actions"
+            className="mr-1 size-7 shrink-0 justify-center p-0 opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
+          >
+            <DotsVertical size={16} />
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault();
+                setEditing({ name: d.name, value: label });
+              }}
+            >
+              <Edit01 size={14} /> Rename
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" disabled={deleteBlocked} onSelect={() => setPendingDelete(d)}>
+              <Trash01 size={14} /> Delete
+            </DropdownMenuItem>
+            {deleteBlocked && <p className="max-w-48 px-2 pb-1.5 text-xs text-muted-foreground">Keep at least one draft</p>}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </div>
+    );
+  };
   return (
     <div className="flex h-8 min-w-0 items-center rounded-full border border-border bg-card pr-0.5 pl-1">
       <DropdownMenu
@@ -78,6 +165,7 @@ export function DraftBar() {
           if (!v) {
             setQ("");
             setAll(false);
+            setEditing(null);
           }
         }}
       >
@@ -88,8 +176,8 @@ export function DraftBar() {
             title={state.title ?? (ed.draft ? `Draft ${ed.draft.name}` : undefined)}
             className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-xs transition-colors hover:bg-accent disabled:opacity-60"
           >
-            <span className={cn("size-2 shrink-0 rounded-full", ed.draft ? draftDot(ed.draft.name) : "bg-muted-foreground")} />
-            <span className="hidden min-w-0 font-medium lg:flex">{ed.draft ? <DraftName name={ed.draft.name} you={isMine(ed.draft)} /> : "Loading…"}</span>
+            <span className={cn("size-2 shrink-0 rounded-full", current ? current.dot : "bg-muted-foreground")} />
+            <span className="hidden min-w-0 max-w-36 font-medium lg:flex">{current ? <span className="min-w-0 truncate">{current.label}</span> : "Loading…"}</span>
             <span className={cn("hidden shrink-0 items-center gap-1 sm:inline-flex", state.cls)}>
               <span className="hidden lg:inline">·</span>
               {state.icon && <Check size={12} />}
@@ -100,6 +188,7 @@ export function DraftBar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
           {save.kind === "error" && <p className="px-2 py-1.5 text-xs text-destructive">{save.message}</p>}
+          {failure && <p className="px-2 py-1.5 text-xs text-destructive">{failure}</p>}
           {list.length > 8 && (
             <div className="relative p-1">
               <SearchMd size={14} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -128,35 +217,14 @@ export function DraftBar() {
           )}
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Your drafts</DropdownMenuLabel>
           {mine.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
-          {mine.map((d) => {
-            const current = d.name === ed.draft?.name;
-            return (
-              <DropdownMenuItem key={d.name} onSelect={() => pick(d)} className={cn(current && "bg-accent/60")}>
-                <span className={cn("size-2.5 shrink-0 rounded-full", draftDot(d.name))} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <DraftName name={d.name} you />
-                  <span className="truncate text-xs text-muted-foreground">
-                    {[draftNote(d), current && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                {current && <Check size={14} />}
-              </DropdownMenuItem>
-            );
-          })}
+          {mine.map((d) =>
+            row(d, [draftNote(d), d.name === ed.draft?.name && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")),
+          )}
           {others.length > 0 && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Other people's drafts · {others.length}</DropdownMenuLabel>
-              {shownOthers.map((d) => (
-                <DropdownMenuItem key={d.name} onSelect={() => pick(d)} title={draftNote(d)}>
-                  <span className={cn("size-2 shrink-0 rounded-full", draftDot(d.name))} />
-                  <span className="flex min-w-0 flex-1">
-                    <DraftName name={d.name} />
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{draftWhen(d)}</span>
-                  {d.name === ed.draft?.name && <Check size={14} />}
-                </DropdownMenuItem>
-              ))}
+              {shownOthers.map((d) => row(d, null))}
               {shownOthers.length < others.length && (
                 <DropdownMenuItem
                   className="text-xs text-muted-foreground"
@@ -174,15 +242,26 @@ export function DraftBar() {
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> New draft
           </DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onSelect={() => void ed.discardDraft()} disabled={!ed.draft}>
-            <Trash01 size={14} /> Discard this draft
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
         Publish
       </Button>
-      <PublishDialog open={open} onOpenChange={setOpen} />
+      <PublishDialog open={open} onOpenChange={setOpen} title={current?.label ?? ed.draft?.name} />
+      <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {pendingDelete ? show(pendingDelete.name).label : "draft"}?</AlertDialogTitle>
+            <AlertDialogDescription>Its unpublished changes are lost. The live site does not change.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={confirmDelete}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -200,7 +279,7 @@ function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
 }
 
-function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
+function PublishDialog({ open, onOpenChange, title }: { open: boolean; onOpenChange(v: boolean): void; title?: string }) {
   const ed = useEditor();
   const [message, setMessage] = useState("");
   const [state, setState] = useState<{ kind: "idle" | "publishing" | "done" | "error"; text?: string }>({ kind: "idle" });
@@ -225,7 +304,7 @@ function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: 
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Publish {ed.draft?.name}</DialogTitle>
+          <DialogTitle>Publish {title}</DialogTitle>
           <DialogDescription>These changes go live on the site. You can roll back from Releases.</DialogDescription>
         </DialogHeader>
         {state.kind === "done" ? (
