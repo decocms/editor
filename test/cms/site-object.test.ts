@@ -62,7 +62,7 @@ function site(env: { purge?: boolean } = { purge: true }) {
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> };
   };
   const rpc = (draft: string, method: string, params: unknown = {}) => call("POST", `drafts/${encodeURIComponent(draft)}/rpc`, { jsonrpc: "2.0", id: 1, method, params });
-  return { r2, db, call, rpc };
+  return { r2, db, object, call, rpc };
 }
 
 describe("drafts index", () => {
@@ -179,6 +179,25 @@ describe("publish and rollback", () => {
     expect(save.body.error).toBeUndefined();
     const changes = await t.rpc("d", "changes.list");
     expect(Object.keys(changes.body.result.changes)).toEqual(["footer"]);
+  });
+});
+
+describe("read-ahead", () => {
+  test("a batch of pure reads runs without context and claims no owner; anything else is refused", async () => {
+    const t = site();
+    const ahead = (path: string, body: unknown) =>
+      t.object.fetch(new Request(`https://cms-site/acme/${path}`, { method: "POST", headers: { "x-editor-read-ahead": "1", "content-type": "application/json" }, body: JSON.stringify(body) }));
+    // No draft yet: the route's own 404.
+    expect((await ahead("drafts/d/rpc", [{ jsonrpc: "2.0", id: 1, method: "cms.index" }])).status).toBe(404);
+    await t.call("POST", "drafts", { name: "d" }, ctx({ owner: "org_1" }));
+    const ok = await ahead("drafts/d/rpc", [{ jsonrpc: "2.0", id: 1, method: "cms.index" }, { jsonrpc: "2.0", id: 2, method: "changes.list" }]);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as Array<{ result?: unknown }>).every((a) => a.result)).toBe(true);
+    expect((await ahead("drafts/d/rpc", { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: {} })).status).toBe(400);
+    expect((await ahead("drafts/d/rpc", [{ jsonrpc: "2.0", id: 1, method: "cms.draft" }])).status).toBe(400);
+    expect((await ahead("drafts/d/publish", [{ jsonrpc: "2.0", id: 1, method: "cms.index" }])).status).toBe(400);
+    // The owner recorded by the real write is still org_1.
+    expect((await t.call("POST", "drafts", { name: "e" }, ctx({ owner: "org_2" }))).status).toBe(409);
   });
 });
 

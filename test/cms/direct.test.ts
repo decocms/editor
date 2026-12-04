@@ -33,7 +33,7 @@ function which(url: string): CheckName {
 
 function harness(overrides: Partial<Record<CheckName, Answer>> = {}) {
   const studio: string[] = [];
-  const objectCalls: Array<{ url: string; method: string; ctx: unknown; body: string | null }> = [];
+  const objectCalls: Array<{ url: string; method: string; ctx: unknown; body: string | null; readAhead: boolean }> = [];
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const c = which(url);
@@ -48,8 +48,10 @@ function harness(overrides: Partial<Record<CheckName, Answer>> = {}) {
       idFromName: (n: string) => n,
       get: () => ({
         fetch: async (url: string, init: RequestInit) => {
-          objectCalls.push({ url, method: init.method ?? "GET", ctx: JSON.parse(decodeURIComponent(new Headers(init.headers).get("x-editor-ctx")!)), body: (init.body as string) ?? null });
-          return Response.json({ ok: true });
+          const h = new Headers(init.headers);
+          const raw = h.get("x-editor-ctx");
+          objectCalls.push({ url, method: init.method ?? "GET", ctx: raw ? JSON.parse(decodeURIComponent(raw)) : null, body: (init.body as string) ?? null, readAhead: h.get("x-editor-read-ahead") === "1" });
+          return Response.json({ ok: true, readAhead: h.get("x-editor-read-ahead") === "1" });
         },
       }),
     },
@@ -159,6 +161,37 @@ describe("a refused check is the answer, and the object is never called", () => 
     expect(res.status).toBe(401);
     expect(((await res.json()) as { code: string }).code).toBe("api_key_unsupported");
     expect(objectCalls).toHaveLength(0);
+  });
+});
+
+describe("the boot batch's read-ahead", () => {
+  const boot = JSON.stringify([
+    { jsonrpc: "2.0", id: 1, method: "schema.get", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "cms.index", params: {} },
+    { jsonrpc: "2.0", id: 3, method: "changes.list", params: {} },
+  ]);
+
+  test("a batch of pure reads starts in the object at once, without context, and is answered after the checks", async () => {
+    const t = harness();
+    const res = await t.call("POST", "drafts/d1/rpc", boot);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, readAhead: true });
+    expect(t.objectCalls).toEqual([expect.objectContaining({ readAhead: true, ctx: null })]);
+  });
+
+  test.each(REFUSALS)("a refused check (%s) drops the read-ahead's answer", async (_label, answer, status) => {
+    const t = harness({ write: answer });
+    const res = await t.call("POST", "drafts/d1/rpc", boot);
+    expect(res.status).toBe(status);
+    expect(await res.text()).not.toContain("readAhead");
+  });
+
+  test("a batch that writes, or asks for the draft or describe, waits for the checks", async () => {
+    for (const method of ["blocks.apply", "changes.discard", "cms.draft", "describe"]) {
+      const t = harness();
+      await t.call("POST", "drafts/d1/rpc", JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "cms.index" }, { jsonrpc: "2.0", id: 2, method }]));
+      expect(t.objectCalls).toEqual([expect.objectContaining({ readAhead: false })]);
+    }
   });
 });
 

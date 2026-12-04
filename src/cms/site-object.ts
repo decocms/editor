@@ -34,6 +34,28 @@ export interface EditorContext {
 
 export const CTX_HEADER = "x-editor-ctx";
 
+/**
+ * A read-ahead (src/cms/direct.ts): a content RPC of pure reads that the Worker starts before Studio's checks answer,
+ * and whose answer it drops unless they all pass. It has no context: it reads only, the draft and the bucket.
+ */
+export const READ_AHEAD_HEADER = "x-editor-read-ahead";
+const READ_AHEAD_METHODS = new Set(["schema.get", "cms.index", "cms.blocks", "changes.list"]);
+
+/** A JSON-RPC batch (or call) of pure reads that need no context (no preview origin, no user). */
+export function isReadAhead(text: string | null): boolean {
+  let body: unknown;
+  try {
+    body = JSON.parse(text ?? "null");
+  } catch {
+    return false;
+  }
+  const calls = Array.isArray(body) ? body : [body];
+  return calls.length > 0 && calls.length <= 10 && calls.every((c) => READ_AHEAD_METHODS.has((c as { method?: unknown } | null)?.method as string));
+}
+
+/** The context of a read-ahead: nothing it reads depends on it, and it writes nothing. */
+const READ_AHEAD_CTX: EditorContext = { userId: "", via: "cli", owner: "", project: null, domains: null };
+
 /** Is the edge purge configured? Without it, publish and rollback are refused before they write. */
 export const purgeConfigured = (env: Pick<Env, "CF_PURGE_API_TOKEN" | "CF_DELIVERY_ZONE_ID">) => !!(env.CF_PURGE_API_TOKEN && env.CF_DELIVERY_ZONE_ID);
 
@@ -59,12 +81,18 @@ export class CmsSite {
     if (!this.env.DELIVERY) return Response.json({ error: "no CMS storage binding", code: "storage_unconfigured" }, { status: 503 });
     const url = new URL(request.url);
     if (url.pathname === "/rpc") return this.legacyRpc(request);
-    const raw = request.headers.get(CTX_HEADER);
-    if (!raw) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });
-    const ctx = JSON.parse(decodeURIComponent(raw)) as EditorContext;
     const method = request.method;
     // Bodies are read once here (the lock needs the name of `POST drafts`), then given to the routes as text.
     const text = method === "GET" || method === "HEAD" ? null : await request.text();
+    if (request.headers.get(READ_AHEAD_HEADER) === "1") {
+      if (method !== "POST" || !/^\/[^/]+\/drafts\/[^/]+\/rpc$/.test(url.pathname) || !isReadAhead(text)) {
+        return Response.json({ error: "not a read-ahead", code: "bad_request" }, { status: 400 });
+      }
+      return this.route(new Request(url, { method, headers: { "content-type": "application/json" }, body: text }), READ_AHEAD_CTX, url.pathname);
+    }
+    const raw = request.headers.get(CTX_HEADER);
+    if (!raw) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });
+    const ctx = JSON.parse(decodeURIComponent(raw)) as EditorContext;
     if (WRITE_METHODS.has(method) && !this.table.claimOwner(ctx.owner)) {
       return Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
     }

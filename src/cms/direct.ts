@@ -16,7 +16,7 @@
 // - user: the person's Studio user id (OAuth userinfo, kept per token for 10 minutes; or the x-studio-token's `sub`).
 import type { Env } from "../env";
 import { authHeaders, projects, studioOrigin, StudioError, type Project, type StudioAuth } from "../studio";
-import { CTX_HEADER, type EditorContext } from "./site-object";
+import { CTX_HEADER, isReadAhead, READ_AHEAD_HEADER, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge } from "./studio/delivery-purge";
@@ -272,12 +272,24 @@ export async function directCmsCall(
   if (!env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY, CMS_SITE).");
   const started = performance.now();
   const timing: string[] = [];
+  const ns = env.CMS_SITE;
+  const object = () => ns.get(ns.idFromName(site), { locationHint: "enam" });
+  const url = `https://cms-site/${encodeURIComponent(site)}/${path}${search}`;
+  // The boot batch's read-ahead (the latency gate of the plan, D3): a batch of pure reads starts in the object while
+  // Studio checks, and its answer is used only when every check passed; on a refusal it is dropped unread.
+  const ahead =
+    method === "POST" && /^drafts\/[^/]+\/rpc$/.test(path) && isReadAhead(body)
+      ? object().fetch(url, { method, headers: { [READ_AHEAD_HEADER]: "1", "content-type": "application/json" }, body })
+      : null;
+  ahead?.catch(() => {});
+  const t0 = performance.now();
   const checks = timed(studioChecks(env, org, site, auth, opts.f ?? fetch, !!opts.bearer), timing);
   let verdict: Awaited<ReturnType<typeof decide>>;
   try {
     verdict = await decide(checks, needs, { rollback: /^releases\//.test(path) });
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
+    ahead?.then((r) => r.body?.cancel(), () => {});
     console.warn(JSON.stringify({ event: "cms.refused", site, method, route: path.replace(/^drafts\/[^/]+/, "drafts/:name").replace(/^releases\/[^/]+/, "releases/:id"), status: e.response.status }));
     return withTiming(e.response, timing, started);
   }
@@ -288,21 +300,22 @@ export async function directCmsCall(
     project: verdict.project ? { id: verdict.project.id, metadata: { previewServerUrl: verdict.project.settings.previewServerUrl, productionUrl: verdict.project.settings.productionUrl } } : null,
     domains: verdict.domains,
   };
-  const ns = env.CMS_SITE;
-  const t = performance.now();
+  const t = ahead ? t0 : performance.now();
   let res: Response;
   try {
-    res = await ns.get(ns.idFromName(site), { locationHint: "enam" }).fetch(`https://cms-site/${encodeURIComponent(site)}/${path}${search}`, {
-      method,
-      headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), ...(body !== null ? { "content-type": "application/json" } : {}) },
-      body,
-    });
+    res = ahead
+      ? await ahead
+      : await object().fetch(url, {
+          method,
+          headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), ...(body !== null ? { "content-type": "application/json" } : {}) },
+          body,
+        });
   } catch (e) {
     timing.push(`do;desc="threw";dur=${Math.round(performance.now() - t)}`);
     if (isReleaseRoute(method, path)) return withTiming(await publishUnknown(env, site, e), timing, started);
     throw e;
   }
-  timing.push(`do;desc="${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
+  timing.push(`do;desc="${ahead ? "read-ahead " : ""}${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
   return withTiming(new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } }), timing, started);
 }
 

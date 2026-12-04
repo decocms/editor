@@ -243,6 +243,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The vendored `cms-lifecycle.test.ts` waits 2 ms between its two publishes: revision ids sort by millisecond, and the test was flaky (Studio's too).
   - `siteAccess` refuses when the project list fails (before: the site opened without a title). It uses the same checks as the CMS routes, as the plan says.
   - The CLI's Bearer path reaches only owned sites; a site on hold answers 409 `site_not_on_editor`.
+  - The latency gate failed (boot p50 1721 ms against 866 ms), so the boot batch's read-ahead came back as the plan says (p50 1482 ms after it). The rest of the gap is the per-request checks (the project list alone is about 620 ms); the plan keeps them uncached, so it stays.
 - Other options: the org slug as the owner (no project read on deletes and renames, but it breaks when an org is renamed); 503 on every route without the purge (nothing testable until the token exists); every RPC in the lock (a save would wait behind a long publish for reads too).
 - Risk: medium
 - Undo: `src/cms/direct.ts` (`ROUTES`, the owner), `src/cms/site-object.ts` (`buckets`, `lockName`).
