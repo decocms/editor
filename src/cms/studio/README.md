@@ -1,11 +1,28 @@
 # Studio's hosted CMS code (vendored)
 
-Copied from decocms/studio `cdbe096` (2026-12-04), `apps/api/src/hosted/`: `block-meta.ts`, `block-version.ts`, `canonical.ts`, `cms-drafts.ts`, `cms-release.ts`, `cms-rpc.ts`, `cms-storage.ts`, `delivery-store.ts`, `revision-id.ts`, `save-guards.ts`.
+Copied from decocms/studio `cfb1d11` (2026-12-04; no change in `apps/api/src/hosted/` or `routes/cms.ts` since `cdbe096`):
+
+- `apps/api/src/hosted/`: `block-meta.ts`, `block-version.ts`, `canonical.ts`, `cms-drafts.ts`, `cms-publish.ts`, `cms-release.ts`, `cms-releases.ts`, `cms-rpc.ts`, `cms-storage.ts`, `delivery-purge.ts`, `delivery-store.ts`, `preview-hosts.ts`, `revision-id.ts`, `save-guards.ts`, `via.ts`.
+- `apps/api/src/api/routes/cms.ts` as `routes-cms.ts`.
+- `shared.ts`: the few Studio modules outside these files that they import (its header lists them), copied unchanged.
 
 Changes, and only these:
 
-- Imports: `@decocms/blocks/protocol(/server)` is `@decocms/blocks-npm/protocol(/server)` (the npm package, 8.8.0 as Studio pins it; `@decocms/blocks/protocol` is the web shim here), and the Studio modules outside `hosted/` come from `shared.ts`.
+- Imports: `@decocms/blocks/protocol(/server)` is `@decocms/blocks-npm/protocol(/server)` (the npm package, 8.8.0 as Studio pins it; `@decocms/blocks/protocol` is the web shim here); `@/hosted/*` is `./*`; the other Studio modules come from `shared.ts`.
 - `delivery-store.ts`: no S3 client and no settings (no key prefix, the public origin is delivery.decocms.com). The store is `../r2-store.ts`.
-- `cms-drafts.ts`: no `createCmsDrafts` (the drafts table is Postgres: Studio's routes).
+- `delivery-purge.ts`: no `deliveryPurge()` (it read Studio's settings); `createDeliveryPurge` gets the editor's secret and var (`../site-object.ts`).
+- `preview-hosts.ts`: no `decoSiteDomains` (Supabase); `sitePreviewHosts` always gets `domains` (the editor's union of the site's deco.cx domains and the live `previewHosts`).
+- `via.ts`: `StudioContext` is the one field it reads (`shared.ts`).
+- `routes-cms.ts`: `gates()` takes its verdict from an injected `options.gate` (the editor's Worker asks Studio for each check over HTTP, `../direct.ts`), then does what Studio's gates do after the checks (503 when `buckets()` is null, the context, `createCmsDrafts`). `draftTable`, `siteDomains` and `gate` are required options. The routes `PUT schema`, `GET/POST site-tokens` and their helpers (`admitToOrganization`, `cmsPermission`, `siteTokens`) are removed: they stay Studio's. Every route handler is Studio's, unchanged.
 
-Studio's tests for these files are in `test/cms/` (`cms-storage.test.ts`, `cms-drafts.test.ts`). To update: copy the files again from a newer commit, redo the changes above, run `bun test test/cms`.
+## Tests
+
+Studio's tests for these files are in `test/cms/`: `cms-storage`, `cms-drafts`, `cms-publish`, `cms-releases`, `delivery-purge`, `preview-hosts`, and the route tests `cms.test.ts` and `cms-lifecycle.test.ts` over `cms-test-app.ts`, with the helpers `cms-test-helpers.ts` (`memoryDraftTable`) and `hosted-test-helpers.ts` (`purge`, `failPurge`). Changes: imports; `cms-test-app.ts` replaces Studio's gates with a stub `gate`, so `cms.test.ts` leaves out the cases of Studio's gate order (plan, project scope, org block, API key allowlist, `cmsPermission`) and of the removed routes (schema push, site tokens); `cms-lifecycle.test.ts` puts the schema into the bucket instead of the schema push, has no GitHub module to switch off, and waits 2 ms between its two publishes (revision ids sort by millisecond); `hosted-test-helpers.ts` has no `memoryKv`.
+
+## To vendor again
+
+1. Check what changed: `git log cfb1d11..main -- apps/api/src/hosted apps/api/src/api/routes/cms.ts packages/shared/src/{release-notes,deco-site-production-url,editor-v8}.ts apps/api/src/storage/ports.ts` in decocms/studio.
+2. Copy the files above again (and their tests and helpers into `test/cms/`).
+3. Redo the changes above (in `routes-cms.ts`, keep the editor's `gates()` and `CmsRoutesOptions`; take every route handler from Studio as it is). Check with `diff` that the rest is Studio's.
+4. Change the commit in this README and in `docs/architecture.md`.
+5. Run `bun run check` and `bun test`.

@@ -22,6 +22,7 @@
  */
 
 import { createHash } from "node:crypto";
+import type { DraftStoragePort } from "./shared";
 import type { CmsDraftRow, CmsVia } from "./shared";
 import { MalformedObjectError } from "./cms-release";
 import {
@@ -31,6 +32,7 @@ import {
   DeliveryUnavailableError,
   deliveryKeys,
   draftPointerTarget,
+  newDraftSlug,
   ObjectChangedError,
 } from "./delivery-store";
 
@@ -382,5 +384,118 @@ export function draftResource(
   };
 }
 
-// deco Editor: Studio's `CmsDrafts` (the drafts table: list, row, ensure, discard) is left out on purpose. The rows
-// live in Studio's Postgres, so creating, listing and discarding a draft stay Studio's routes.
+export interface CmsDrafts {
+  list(site: string): Promise<CmsDraftRow[]>;
+  /** The row alone (no object read), or null. */
+  row(site: string, name: string): Promise<CmsDraftRow | null>;
+  /** The row, the draft index and every listed file, or null without a row. */
+  resolve(
+    site: string,
+    name: string,
+  ): Promise<{ row: CmsDraftRow; state: DraftState } | null>;
+  /**
+   * Inserts the row when absent (the race loser uses the winner's slug),
+   * then makes sure its index exists (create-only: a 412 means it does).
+   */
+  ensure(
+    site: string,
+    name: string,
+    by: { userId: string; via: CmsVia },
+  ): Promise<{ row: CmsDraftRow; created: boolean; state: DraftState }>;
+  /**
+   * Empties the index (`{ names: [] }`), then deletes every file it listed,
+   * then the index, then the row; false when there was no row. Readers see
+   * the draft hold nothing before any file goes, never a listed name whose
+   * file is gone. A failed delete keeps the row, so it can be retried, and
+   * puts the names not yet deleted back into the index (best effort), so
+   * the files left behind stay listed rather than hidden.
+   */
+  discard(site: string, name: string): Promise<boolean>;
+}
+
+export function createCmsDrafts(deps: {
+  table: DraftStoragePort;
+  store: DeliveryStore;
+}): CmsDrafts {
+  const { table, store } = deps;
+  return {
+    list: (site) => table.list(site),
+    row: (site, name) => table.get(site, name),
+    async resolve(site, name) {
+      const row = await table.get(site, name);
+      if (!row) return null;
+      return { row, state: await readDraftState(store, site, row.slug) };
+    },
+    async ensure(site, name, by) {
+      const { row, created } = await table.insertIfAbsent({
+        site,
+        name,
+        slug: newDraftSlug(),
+        createdBy: by.userId,
+        via: by.via,
+      });
+      const state = await readDraftState(store, site, row.slug);
+      if (state.index.etag) return { row, created, state };
+      try {
+        const { etag } = await store.putJson(
+          deliveryKeys.draftIndex(site, row.slug),
+          { names: [] },
+          CACHE_DRAFT,
+          { ifNoneMatch: "*" },
+        );
+        return {
+          row,
+          created,
+          state: { index: { names: [], etag }, files: new Map() },
+        };
+      } catch (error) {
+        // Created by another call meanwhile: read what is there.
+        if (!(error instanceof ObjectChangedError)) throw error;
+        return {
+          row,
+          created,
+          state: await readDraftState(store, site, row.slug),
+        };
+      }
+    },
+    async discard(site, name) {
+      const row = await table.get(site, name);
+      if (!row) return false;
+      const index = await readDraftIndex(store, site, row.slug);
+      // The names as the emptying write found them: a save that listed a
+      // name between our read and that write is deleted along with the rest.
+      let names: readonly string[] = index.names;
+      if (names.length > 0) {
+        await updateDraftIndex(
+          store,
+          site,
+          row.slug,
+          (current) => {
+            names = current;
+            return [];
+          },
+          index,
+        );
+      }
+      for (const [i, listed] of names.entries()) {
+        try {
+          await store.delete(deliveryKeys.draftFile(site, row.slug, listed));
+        } catch (error) {
+          // The names not yet deleted go back into the index, so the files
+          // that are left stay listed (a save then guards against them, and
+          // a retried discard deletes them) instead of hiding as unlisted
+          // files a later save's `ifMatch: null` trips over.
+          const left = names.slice(i);
+          await updateDraftIndex(store, site, row.slug, (current) => [
+            ...current,
+            ...left,
+          ]).catch(() => {});
+          throw error;
+        }
+      }
+      await store.delete(deliveryKeys.draftIndex(site, row.slug));
+      await table.delete(site, name);
+      return true;
+    },
+  };
+}

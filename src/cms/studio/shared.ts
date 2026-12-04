@@ -1,5 +1,8 @@
 // The few Studio modules the vendored hosted CMS files import, outside `apps/api/src/hosted` (see ./README.md):
-// `@/storage/types` (CmsVia, CmsDraftRow), `@decocms/shared/site-slug` (isValidSiteSlug) and `@/lib/ttl-lru-cache`.
+// `@/storage/types` (CmsVia, CmsDraftRow), `@/storage/ports` (DraftStoragePort), `@decocms/shared/site-slug`
+// (isValidSiteSlug), `@/lib/ttl-lru-cache`, `@decocms/shared/release-notes`, `@decocms/shared/deco-site-production-url`
+// (sanitizeSiteUrl, resolvePreviewServerUrl, productionUrlFromDomain), `@decocms/shared/editor-v8` (isEditorV8Project)
+// and the one field of `StudioContext["auth"]` that via.ts reads. Copied unchanged except where noted.
 
 /** How a draft file or a revision was made (`via`, Studio's storage/types.ts). */
 export type CmsVia = "studio" | "cli" | "token" | "studio-agent";
@@ -96,4 +99,73 @@ export function createTtlLruCache<T>(options?: {
       return cache.size;
     },
   };
+}
+
+/** apps/api/src/storage/ports.ts (DraftStoragePort) */
+export interface DraftStoragePort {
+  /** The site's drafts, newest first. */
+  list(site: string): Promise<CmsDraftRow[]>;
+  get(site: string, name: string): Promise<CmsDraftRow | null>;
+  /**
+   * Inserts the row unless (site, name) exists, then reads the row that is
+   * there: the race loser gets the winner's slug. `created` says whether
+   * this call inserted it.
+   */
+  insertIfAbsent(
+    row: Omit<CmsDraftRow, "createdAt">,
+  ): Promise<{ row: CmsDraftRow; created: boolean }>;
+  /** Deletes the row; false when there was none. */
+  delete(site: string, name: string): Promise<boolean>;
+}
+
+/**
+ * `StudioContext["auth"]`, only what via.ts reads (apps/api/src/core/studio-context.ts). deco Editor maps its own
+ * sign-ins to these methods (src/cms/direct.ts).
+ */
+export interface StudioContext {
+  auth: { method?: "session" | "mcpOAuth" | "apiKey" | "studioJwt"; onBehalfOf?: boolean };
+}
+
+/** packages/shared/src/release-notes.ts */
+export const MADE_CURRENT_PREFIX = "Made current: ";
+export const LEGACY_MADE_CURRENT_PREFIX = "Reapply: ";
+export const MADE_CURRENT_PREFIXES = [MADE_CURRENT_PREFIX, LEGACY_MADE_CURRENT_PREFIX] as const;
+export const NO_NOTE_TITLE = /^chore\(decofile\):/;
+export function datedReleaseNote(utcMinute: string): string {
+  return `release from ${utcMinute}`;
+}
+export const DATED_RELEASE_NOTE = /^(?:release|version) from (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC$/;
+export const UNKNOWN_RELEASE_NOTE = "earlier release";
+export const UNKNOWN_RELEASE_NOTES: ReadonlySet<string> = new Set([UNKNOWN_RELEASE_NOTE, "earlier version"]);
+
+/** packages/shared/src/deco-site-production-url.ts */
+export function sanitizeSiteUrl(value: string | null | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function resolvePreviewServerUrl(
+  metadata: { previewServerUrl?: string | null; productionUrl?: string | null } | null | undefined,
+): string | null {
+  return sanitizeSiteUrl(metadata?.previewServerUrl) ?? sanitizeSiteUrl(metadata?.productionUrl);
+}
+
+export function productionUrlFromDomain(domain: string | null | undefined): string | null {
+  const raw = domain?.trim();
+  if (!raw) return null;
+  const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  return sanitizeSiteUrl(withProtocol);
+}
+
+/** packages/shared/src/editor-v8.ts */
+export const EDITOR_V8_METADATA_KEY = "editorV8";
+export function isEditorV8Project(metadata: object | null | undefined): boolean {
+  return (metadata as Record<string, unknown> | null | undefined)?.[EDITOR_V8_METADATA_KEY] === true;
 }

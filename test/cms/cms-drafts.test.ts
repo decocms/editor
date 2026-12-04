@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  createCmsDrafts,
   draftResource,
   draftToken,
   isValidDraftName,
@@ -10,6 +11,7 @@ import {
 } from "../../src/cms/studio/cms-drafts";
 import {
   deleteFile,
+  memoryDraftTable,
   seedDraftFile,
   setFile,
 } from "./cms-test-helpers";
@@ -22,6 +24,232 @@ import { memoryDeliveryStore } from "./hosted-test-helpers";
 
 const SITE = "acme";
 const R1 = "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55";
+
+describe("cms drafts", () => {
+  it("creating is idempotent: concurrent creates end on one row, one slug and one empty index", async () => {
+    const delivery = memoryDeliveryStore();
+    const table = memoryDraftTable();
+    const drafts = createCmsDrafts({ table, store: delivery.store });
+    const [a, b] = await Promise.all([
+      drafts.ensure(SITE, "pdp-copy", { userId: "u1", via: "cli" }),
+      drafts.ensure(SITE, "pdp-copy", { userId: "u2", via: "studio" }),
+    ]);
+    expect(a.row.slug).toBe(b.row.slug);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
+    expect(a.state.index.etag).not.toBeNull();
+    expect(
+      JSON.parse(
+        delivery.objects.get(deliveryKeys.draftIndex(SITE, a.row.slug))!.text,
+      ),
+    ).toEqual({ names: [] });
+    // Created with If-None-Match: *, once.
+    expect(delivery.log.filter((l) => l.startsWith("put")).length).toBe(1);
+    expect(await drafts.list(SITE)).toHaveLength(1);
+  });
+
+  it("resolve reads the index and every file it lists", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "studio",
+    });
+    await seedDraftFile(
+      delivery.store,
+      SITE,
+      row.slug,
+      "home",
+      setFile({ a: 1 }),
+    );
+    await seedDraftFile(delivery.store, SITE, row.slug, "old", deleteFile());
+    // Listed, with no file: absent.
+    await updateDraftIndex(delivery.store, SITE, row.slug, (n) => [
+      ...n,
+      "ghost",
+    ]);
+    const found = await drafts.resolve(SITE, "x");
+    expect(found?.state.index.names).toEqual(["ghost", "home", "old"]);
+    expect(found?.state.files.get("home")?.file).toEqual(setFile({ a: 1 }));
+    expect(found?.state.files.get("old")?.file?.operation).toBe("delete");
+    expect(found?.state.files.get("ghost")).toEqual({ file: null, etag: null });
+  });
+
+  it("discard empties the index, then deletes every listed file, then the index, then the row", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "token",
+    });
+    await seedDraftFile(delivery.store, SITE, row.slug, "b", setFile({ b: 1 }));
+    await seedDraftFile(delivery.store, SITE, row.slug, "a", setFile({ a: 1 }));
+    delivery.log.length = 0;
+    expect(await drafts.discard(SITE, "x")).toBe(true);
+    expect(delivery.log).toEqual([
+      `put ${deliveryKeys.draftIndex(SITE, row.slug)}`,
+      `delete ${deliveryKeys.draftFile(SITE, row.slug, "a")}`,
+      `delete ${deliveryKeys.draftFile(SITE, row.slug, "b")}`,
+      `delete ${deliveryKeys.draftIndex(SITE, row.slug)}`,
+    ]);
+    expect(await drafts.resolve(SITE, "x")).toBeNull();
+    expect(delivery.objects.size).toBe(0);
+    expect(await drafts.discard(SITE, "x")).toBe(false);
+  });
+
+  it("discard deletes the objects before the row: a failed delete keeps the row, so it can be retried", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "token",
+    });
+    const remove = delivery.store.delete.bind(delivery.store);
+    delivery.store.delete = async () => {
+      throw new Error("R2 is down");
+    };
+    await expect(drafts.discard(SITE, "x")).rejects.toThrow("R2 is down");
+    expect((await drafts.resolve(SITE, "x"))?.row.slug).toBe(row.slug);
+    delivery.store.delete = remove;
+    expect(await drafts.discard(SITE, "x")).toBe(true);
+    expect(await drafts.resolve(SITE, "x")).toBeNull();
+    expect(delivery.objects.has(deliveryKeys.draftIndex(SITE, row.slug))).toBe(
+      false,
+    );
+  });
+
+  it("discard never leaves a listed name whose file is gone", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "token",
+    });
+    await seedDraftFile(delivery.store, SITE, row.slug, "a", setFile({ a: 1 }));
+    await seedDraftFile(delivery.store, SITE, row.slug, "b", setFile({ b: 1 }));
+    const indexKey = deliveryKeys.draftIndex(SITE, row.slug);
+    const remove = delivery.store.delete.bind(delivery.store);
+    const seen: string[][] = [];
+    delivery.store.delete = async (key: string) => {
+      const index = delivery.objects.get(indexKey);
+      if (index && key !== indexKey) {
+        seen.push((JSON.parse(index.text) as { names: string[] }).names);
+      }
+      return remove(key);
+    };
+    expect(await drafts.discard(SITE, "x")).toBe(true);
+    expect(seen).toEqual([[], []]);
+  });
+
+  it("a failed file delete puts the names it didn't delete back into the index, and a retried discard deletes them", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "token",
+    });
+    await seedDraftFile(delivery.store, SITE, row.slug, "a", setFile({ a: 1 }));
+    await seedDraftFile(delivery.store, SITE, row.slug, "b", setFile({ b: 1 }));
+    await seedDraftFile(delivery.store, SITE, row.slug, "c", setFile({ c: 1 }));
+    const remove = delivery.store.delete.bind(delivery.store);
+    const bKey = deliveryKeys.draftFile(SITE, row.slug, "b");
+    delivery.store.delete = async (key: string) => {
+      if (key === bKey) throw new DeliveryUnavailableError(key, "503");
+      return remove(key);
+    };
+    await expect(drafts.discard(SITE, "x")).rejects.toThrow(
+      DeliveryUnavailableError,
+    );
+    // a went; b and c are still there, and listed again, so a save guards
+    // against them instead of tripping over a hidden file.
+    expect(
+      (await readDraftIndex(delivery.store, SITE, row.slug)).names,
+    ).toEqual(["b", "c"]);
+    expect(
+      delivery.objects.has(deliveryKeys.draftFile(SITE, row.slug, "a")),
+    ).toBe(false);
+    expect((await drafts.resolve(SITE, "x"))?.row.slug).toBe(row.slug);
+    delivery.store.delete = remove;
+    expect(await drafts.discard(SITE, "x")).toBe(true);
+    expect(delivery.objects.size).toBe(0);
+  });
+
+  it("discard deletes a name a save listed while the index was being emptied", async () => {
+    const delivery = memoryDeliveryStore();
+    const drafts = createCmsDrafts({
+      table: memoryDraftTable(),
+      store: delivery.store,
+    });
+    const { row } = await drafts.ensure(SITE, "x", {
+      userId: "u1",
+      via: "token",
+    });
+    await seedDraftFile(delivery.store, SITE, row.slug, "a", setFile({ a: 1 }));
+    const indexKey = deliveryKeys.draftIndex(SITE, row.slug);
+    const putJson = delivery.store.putJson.bind(delivery.store);
+    let raced = false;
+    delivery.store.putJson = async (key, value, cacheControl, condition) => {
+      if (key === indexKey && !raced) {
+        raced = true;
+        await seedDraftFile(
+          delivery.store,
+          SITE,
+          row.slug,
+          "late",
+          setFile({ late: 1 }),
+        );
+      }
+      return putJson(key, value, cacheControl, condition);
+    };
+    expect(await drafts.discard(SITE, "x")).toBe(true);
+    expect(raced).toBe(true);
+    expect(delivery.objects.size).toBe(0);
+  });
+
+  it("names follow the branch rule, at most 255 characters", () => {
+    expect(isValidDraftName("threads/abc-123")).toBe(true);
+    expect(isValidDraftName("-x")).toBe(false);
+    expect(isValidDraftName("a b")).toBe(false);
+    expect(isValidDraftName("a".repeat(256))).toBe(false);
+  });
+
+  it("the resource points at the draft index, versioned by the draft token", () => {
+    const resource = draftResource(
+      {
+        site: SITE,
+        name: "n",
+        slug: "Q2xhcmFRMlhvYjNOdGFXNW",
+        createdBy: "u1",
+        via: "cli",
+        createdAt: "2026-11-04T10:00:00.000Z",
+      },
+      '"abc123"',
+      "TOKENtokenTOKENtoken01",
+      "https://www.acme.com",
+    );
+    expect(resource.etag).toBe("abc123");
+    expect(resource.pointer).toBe(
+      "delivery.decocms.com/sites/acme/drafts/Q2xhcmFRMlhvYjNOdGFXNW/index.json@TOKENtokenTOKENtoken01",
+    );
+    expect(resource.previewUrl).toBe(
+      `https://www.acme.com/?__draft=${encodeURIComponent(resource.pointer!)}`,
+    );
+  });
+});
 
 describe("the draft index", () => {
   it("is kept sorted and deduped; an unchanged index isn't written", async () => {

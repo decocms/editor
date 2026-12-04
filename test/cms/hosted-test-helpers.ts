@@ -2,6 +2,7 @@
  * In-memory stand-ins for the hosted tests: a delivery bucket and the org KV.
  */
 
+import type { DeliveryPurge } from "../../src/cms/studio/delivery-purge";
 import {
   type DeliveryStore,
   type GetOptions,
@@ -109,8 +110,8 @@ export function memoryDeliveryStore() {
   };
   /** Logs `purge <key>` into the same log; `failPurge` makes it throw. */
   const purgeState = { fail: false };
-  const purge = {
-    async purge(key: string) {
+  const purge: DeliveryPurge = {
+    async purge(key) {
       log.push(`purge ${key}`);
       if (purgeState.fail) throw new Error("purge failed");
     },
