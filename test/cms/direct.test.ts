@@ -1,7 +1,7 @@
 // The direct routes (src/cms/direct.ts): nothing written and nothing answered before Studio's checks pass on the same
 // request; Studio's refusals go back as they are; a draft whose slug moved is written on the new slug only.
 import { beforeEach, describe, expect, it } from "bun:test";
-import { draftRpc, forgetDraft, gatedStore, getDraft, previewOrigin, Refused, rememberDrafts, type Checks } from "../../src/cms/direct";
+import { draftRpc, forgetDraft, gatedStore, getDraft, previewOrigin, Refused, rememberDrafts, runRpcJob, type Checks, type RpcJob } from "../../src/cms/direct";
 import { createR2DeliveryStore } from "../../src/cms/r2-store";
 import { clearRevisionCache } from "../../src/cms/studio/cms-release";
 import { clearSchemaCache } from "../../src/cms/studio/cms-storage";
@@ -140,6 +140,30 @@ describe("draftRpc", () => {
     const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { Home: {} } } });
     const res = await draftRpc({ store, checks: checks(), site: SITE, via: "cli" }, "d1", body);
     expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32602);
+  });
+});
+
+describe("saves in the site's Durable Object", () => {
+  it("sends a save there only after the checks pass, with the slug, user and origin they gave", async () => {
+    const { r2, store } = await setup();
+    const jobs: RpcJob[] = [];
+    const remote = async (job: RpcJob) => (jobs.push(job), runRpcJob(store, job));
+    const res = await draftRpc({ store, checks: checks({ rows: [row(SLUG2)] }), site: SITE, via: "studio-agent", remote }, "d1", save("new"));
+    expect(res.status).toBe(200);
+    expect(jobs.map((j) => [j.slug, j.userId, j.via, j.origin])).toEqual([[SLUG2, "usr_ana", "studio-agent", "https://acme.deco.site"]]);
+    expect(JSON.parse(r2.objects.get(deliveryKeys.draftFile(SITE, SLUG2, "Home"))!.text).via).toBe("studio-agent");
+    // A read batch stays in the Worker.
+    await draftRpc({ store, checks: checks({ rows: [row(SLUG2)] }), site: SITE, via: "cli", remote }, "d1", index);
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("never sends a refused save", async () => {
+    const { r2, store } = await setup();
+    const jobs: RpcJob[] = [];
+    const res = await draftRpc({ store, checks: checks({ write: async () => Promise.reject(refuse(403, "forbidden")) }), site: SITE, via: "cli", remote: async (j) => (jobs.push(j), new Response("[]")) }, "d1", save("x"));
+    expect(res.status).toBe(403);
+    expect(jobs).toEqual([]);
+    expect(r2.log.filter((l) => l.startsWith("put"))).toEqual([]);
   });
 });
 

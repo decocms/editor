@@ -6,6 +6,8 @@ import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
 
+export { CmsSite } from "./cms/site-object";
+
 const app = new Hono<{ Bindings: Env }>();
 
 app.route("/auth", auth);

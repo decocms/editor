@@ -22,6 +22,9 @@
   // The hosted CMS's delivery bucket (delivery.decocms.com), the one Studio writes with the S3 API: the editor reads and
   // writes drafts in it directly (src/cms). Publish, rollback and the drafts table stay Studio's.
   "r2_buckets": [{ "binding": "DELIVERY", "bucket_name": "deco-delivery" }],
+  // One per site, next to the bucket (location hint enam): runs a save after the Worker's Studio checks pass.
+  "durable_objects": { "bindings": [{ "name": "CMS_SITE", "class_name": "CmsSite" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CmsSite"] }],
   "vars": {
     "STUDIO_ORIGIN": "https://studio.decocms.com"
   },
@@ -30,6 +33,7 @@
   "previews": {
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bceebfebcbee4e32b8679313e3d0fde5" }],
     "r2_buckets": [{ "binding": "DELIVERY", "bucket_name": "deco-delivery" }],
+    "durable_objects": { "bindings": [{ "name": "CMS_SITE", "class_name": "CmsSite" }] },
     "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com" }
   },
   // Local dev serves as http://127.0.0.1:8798 (Studio's OAuth accepts http only on a loopback IP).

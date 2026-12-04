@@ -214,6 +214,12 @@ async function settle<T extends unknown[]>(promises: { [K in keyof T]: Promise<T
   return results.map((r) => (r as PromiseFulfilledResult<unknown>).value) as T;
 }
 
+/** `p`, with a no-op handler, so a refusal nobody ends up awaiting is not an unhandled rejection. Awaiting still throws. */
+function quiet<T>(p: Promise<T>): Promise<T> {
+  p.catch(() => {});
+  return p;
+}
+
 /** Thrown into a write that would land on a slug the drafts list no longer gives this name: the request runs again. */
 class SlugMoved extends Error {}
 
@@ -242,6 +248,8 @@ export interface DirectDeps {
   checks: Checks;
   site: string;
   via: CmsVia;
+  /** Runs a checked save next to the bucket (the site's Durable Object); absent, the save runs here. */
+  remote?: (job: RpcJob) => Promise<Response>;
 }
 
 /** `GET drafts/:name`: the draft resource, as Studio answers it. */
@@ -281,29 +289,29 @@ export async function draftRpc(deps: DirectDeps, name: string, text: string): Pr
     return { row: row ?? null, project };
   });
   verdict.catch(() => {});
-  const run = async (slug: string, origin: string | null, row: CmsDraftRow | null, gate: Promise<unknown>) => {
-    const userId = await checks.userId();
-    const storage = createCmsStorage({ store: gatedStore(store, gate), site, slug, userId, via: deps.via, applyNames: applyNamesOf(body) });
-    const onError = (error: unknown) =>
-      // A write held by the gate whose checks failed: the request answers the refusal, not this.
-      error instanceof Refused || error instanceof SlugMoved ||
-      console.error("cms content protocol: internal error", { site, error: error instanceof Error ? error.message : String(error) });
-    const handler = createContentHandler(storage, { server: { name: "studio-cms", version: "1" }, maxCommitAttempts: 1, bodyCacheBytes: 0, preview: origin ? { url: origin } : null, onError });
-    const request = new Request(`https://editor.decocms.com/api/cms/${site}/drafts/${encodeURIComponent(name)}/rpc`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: text,
+  const run = async (slug: string, origin: string | null, row: CmsDraftRow | null, gate: Promise<unknown>) =>
+    runRpc({
+      store: gatedStore(store, gate),
+      site,
+      name,
+      slug,
+      userId: await checks.userId(),
+      via: deps.via,
+      origin,
+      // `cms.draft` comes last in a save; read ahead, it takes the row and the preview origin from the checks.
+      known: row ? Promise.resolve({ row, origin }) : quiet(verdict.then((v) => ({ row: v.row!, origin: previewOrigin(v.project.settings) }))),
+      text,
+      body,
     });
-    if (body === undefined) return handler(request);
-    // `cms.draft` comes last in a save; read ahead, it takes the row and the preview origin from the checks.
-    const draftOf = async () => {
-      const [{ etag, token }, known] = await Promise.all([storage.pointerState(), row ? { row, origin } : verdict.then((v) => ({ row: v.row!, origin: previewOrigin(v.project.settings) }))]);
-      return draftResource(known.row, etag, token, known.origin);
-    };
-    return dispatchCmsRpc(storage, handler, request, body, onError, draftOf);
-  };
   try {
     const unguarded = body === undefined ? null : refuseUnguardedSave(body, "draft");
+    // A save goes, after the checks, to the site's Durable Object next to the bucket: its many small R2 round trips
+    // cost ~20 ms there instead of ~200 ms from an edge far from the bucket's region.
+    if (deps.remote && body !== undefined && !unguarded && hasWrites(body)) {
+      const [v, userId] = await Promise.all([verdict, checks.userId()]);
+      if (!v.row) return fail(404, "draft_not_found", "Draft not found");
+      return await deps.remote({ site, name, slug: v.row.slug, userId, via: deps.via, origin: previewOrigin(v.project.settings), row: v.row, text });
+    }
     const guess = knownSlug(site, name);
     // `describe` reports the preview origin, which only the checks give: such a batch waits for them.
     if (guess && !unguarded && body !== undefined && !hasDescribe(body)) {
@@ -335,6 +343,72 @@ export async function draftRpc(deps: DirectDeps, name: string, text: string): Pr
   }
 }
 
+/** A content RPC whose checks passed (or whose writes are gated), as Studio's route runs it. */
+export interface RpcJob {
+  site: string;
+  name: string;
+  slug: string;
+  userId: string;
+  via: CmsVia;
+  origin: string | null;
+  row: CmsDraftRow;
+  text: string;
+}
+
+/** Studio's RPC route body (cms.ts): its storage, its handler, its dispatcher. */
+export async function runRpc(o: {
+  store: DeliveryStore;
+  site: string;
+  name: string;
+  slug: string;
+  userId: string;
+  via: CmsVia;
+  origin: string | null;
+  known: Promise<{ row: CmsDraftRow; origin: string | null }>;
+  text: string;
+  body: unknown;
+}): Promise<Response> {
+  const { site, body } = o;
+  const storage = createCmsStorage({ store: o.store, site, slug: o.slug, userId: o.userId, via: o.via, applyNames: applyNamesOf(body) });
+  const onError = (error: unknown) =>
+    // A write held by the gate whose checks failed: the request answers the refusal, not this.
+    error instanceof Refused ||
+    error instanceof SlugMoved ||
+    console.error("cms content protocol: internal error", { site, error: error instanceof Error ? error.message : String(error) });
+  const handler = createContentHandler(storage, { server: { name: "studio-cms", version: "1" }, maxCommitAttempts: 1, bodyCacheBytes: 0, preview: o.origin ? { url: o.origin } : null, onError });
+  const request = new Request(`https://editor.decocms.com/api/cms/${site}/drafts/${encodeURIComponent(o.name)}/rpc`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: o.text,
+  });
+  if (body === undefined) return handler(request);
+  const draftOf = async () => {
+    const [{ etag, token }, known] = await Promise.all([storage.pointerState(), o.known]);
+    return draftResource(known.row, etag, token, known.origin);
+  };
+  return dispatchCmsRpc(storage, handler, request, body, onError, draftOf);
+}
+
+/** A job run where its checks already passed (the site's Durable Object). */
+export function runRpcJob(store: DeliveryStore, job: RpcJob): Promise<Response> {
+  let body: unknown;
+  try {
+    body = JSON.parse(job.text);
+  } catch {
+    body = undefined;
+  }
+  return runRpc({ ...job, store, known: Promise.resolve({ row: job.row, origin: job.origin }), body });
+}
+
+/** A batch that writes the draft (`blocks.apply`, `changes.discard`). */
+export function hasWrites(body: unknown): boolean {
+  const calls = Array.isArray(body) ? body : [body];
+  return calls.some((c) => {
+    const m = (c as { method?: unknown } | null)?.method;
+    return m === "blocks.apply" || m === "changes.discard";
+  });
+}
+
 /** A batch with `describe`, whose answer reports the preview origin. */
 function hasDescribe(body: unknown): boolean {
   const calls = Array.isArray(body) ? body : [body];
@@ -354,7 +428,16 @@ export async function directCmsCall(env: Env, org: string, site: string, auth: S
     const o = ops.get(op) ?? { n: 0, ms: 0, max: 0 };
     ops.set(op, { n: o.n + 1, ms: o.ms + ms, max: Math.max(o.max, ms) });
   };
-  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: viaOf(auth) };
+  const ns = env.CMS_SITE;
+  const remote = ns
+    ? async (job: RpcJob) => {
+        const t = performance.now();
+        const res = await ns.get(ns.idFromName(job.site), { locationHint: "enam" }).fetch("https://cms-site/rpc", { method: "POST", body: JSON.stringify(job) });
+        timing.push(`do;desc="${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
+        return new Response(res.body, { status: res.status, headers: { "content-type": "application/json" } });
+      }
+    : undefined;
+  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: viaOf(auth), remote };
   const res = method === "GET" ? await getDraft(deps, name) : await draftRpc(deps, name, body ?? "{}");
   // Where the time went (the browser's devtools show it): each Studio check, and the whole call.
   const out = new Response(res.body, res);

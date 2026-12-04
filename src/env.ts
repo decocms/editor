@@ -11,6 +11,8 @@ export interface Env {
   DELIVERY_ORIGIN?: string;
   /** The delivery bucket (`deco-delivery`, served at delivery.decocms.com), which Studio also writes: drafts and releases of v8 sites. */
   DELIVERY?: R2Bucket;
+  /** One Durable Object per site, next to the delivery bucket, that runs checked saves (src/cms/site-object.ts). */
+  CMS_SITE?: DurableObjectNamespace;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
 }
