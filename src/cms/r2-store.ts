@@ -1,0 +1,114 @@
+// Studio's `DeliveryStore` (src/cms/studio/delivery-store.ts) over the Worker's R2 binding to the delivery bucket
+// (`deco-delivery`, served at delivery.decocms.com). Studio writes the same bucket through R2's S3 API; this store keeps
+// the same semantics, so the two writers see each other's objects as their own:
+//
+// - ETags look like S3's: quoted (`"<md5>"`, `httpEtag`). Studio only ever exposes them bare (`bareEtag`), as the draft
+//   token, the draft resource's `etag` and the `s-<etag>` revision of a save, and R2 gives both APIs the same MD5.
+// - A conditional PUT is `If-Match: <etag>` or `If-None-Match: *`. A refused one (the binding answers null, or a
+//   precondition / conflict error) is `ObjectChangedError`; any other failure is `DeliveryUnavailableError` (never a
+//   lost race, never a success). Nothing is retried here, as in Studio.
+// - A conditional PUT of a draft object waits at most `CONDITIONAL_PUT_TIMEOUT_MS`, as Studio's S3 store does.
+// - Content-Type and Cache-Control are the ones Studio sends.
+import {
+  CONDITIONAL_PUT_TIMEOUT_MS,
+  DeliveryUnavailableError,
+  DRAFT_KEY_RE,
+  ObjectChangedError,
+  type DeliveryStore,
+  type GetOptions,
+  type NotModified,
+  type PutCondition,
+  type StoredObject,
+} from "./studio/delivery-store";
+
+const CONTENT_TYPE = "application/json; charset=utf-8";
+
+const unquote = (etag: string) => etag.replace(/^W\//, "").replace(/^"|"$/g, "");
+
+/** A binding error that means "the object is not as you read it" (S3's 412 / 409 ConditionalRequestConflict). */
+export function isConditionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /precondition|\b412\b|conditional ?request ?conflict|10031/i.test(msg);
+}
+
+function timeout<T>(ms: number, key: string, run: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeliveryUnavailableError(key, new Error(`no answer within ${ms} ms`))), ms);
+  });
+  return Promise.race([run, limit]).finally(() => clearTimeout(timer));
+}
+
+export function createR2DeliveryStore(bucket: R2Bucket, options: { conditionalTimeoutMs?: number } = {}): DeliveryStore {
+  const timeoutMs = options.conditionalTimeoutMs ?? CONDITIONAL_PUT_TIMEOUT_MS;
+
+  const put = async (key: string, text: string, cacheControl: string, condition: PutCondition | undefined) => {
+    const onlyIf: R2Conditional | Headers | undefined = !condition
+      ? undefined
+      : "ifMatch" in condition
+        ? { etagMatches: unquote(condition.ifMatch) }
+        : new Headers({ "if-none-match": "*" });
+    const run = (async () => {
+      let written: R2Object | null;
+      try {
+        written = await bucket.put(key, text, { httpMetadata: { contentType: CONTENT_TYPE, cacheControl }, ...(onlyIf ? { onlyIf } : {}) });
+      } catch (error) {
+        if (condition && isConditionError(error)) throw new ObjectChangedError(key);
+        throw new DeliveryUnavailableError(key, error);
+      }
+      // The binding answers null when the precondition failed.
+      if (!written) throw new ObjectChangedError(key);
+      return { etag: written.httpEtag };
+    })();
+    return condition && DRAFT_KEY_RE.test(key) ? timeout(timeoutMs, key, run) : run;
+  };
+
+  function get(key: string): Promise<StoredObject | null>;
+  function get(key: string, options: GetOptions): Promise<StoredObject | NotModified | null>;
+  async function get(key: string, options?: GetOptions): Promise<StoredObject | NotModified | null> {
+    let object: R2Object | R2ObjectBody | null;
+    try {
+      object = await bucket.get(key, options?.ifNoneMatch ? { onlyIf: { etagDoesNotMatch: unquote(options.ifNoneMatch) } } : undefined);
+    } catch (error) {
+      throw new DeliveryUnavailableError(key, error);
+    }
+    if (!object) return null;
+    // With onlyIf, the binding answers the object without a body when the precondition failed: unchanged (304).
+    if (typeof (object as Partial<R2ObjectBody>).text !== "function") {
+      if (options?.ifNoneMatch) return { notModified: true };
+      throw new DeliveryUnavailableError(key, new Error("no body"));
+    }
+    try {
+      return { text: await (object as R2ObjectBody).text(), etag: object.httpEtag };
+    } catch (error) {
+      throw new DeliveryUnavailableError(key, error);
+    }
+  }
+
+  return {
+    putJson: (key, value, cacheControl, condition) => put(key, JSON.stringify(value), cacheControl, condition),
+    putText: (key, text, cacheControl, condition) => put(key, text, cacheControl, condition),
+    get,
+    async delete(key) {
+      try {
+        await bucket.delete(key);
+      } catch (error) {
+        throw new DeliveryUnavailableError(key, error);
+      }
+    },
+    async listPage(prefix, { delimiter, maxKeys, continuationToken, startAfter }) {
+      let res: R2Objects;
+      try {
+        res = await bucket.list({
+          prefix,
+          delimiter,
+          limit: maxKeys,
+          ...(continuationToken ? { cursor: continuationToken } : startAfter ? { startAfter } : {}),
+        });
+      } catch (error) {
+        throw new DeliveryUnavailableError(prefix, error);
+      }
+      return { prefixes: res.delimitedPrefixes, nextToken: res.truncated ? res.cursor : null };
+    },
+  };
+}

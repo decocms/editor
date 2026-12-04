@@ -46,7 +46,7 @@ export interface Host {
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
-  const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site)), [host, access.org.slug, access.site]);
+  const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const labels = useMemo(() => host.draftLabels(access.org.slug, access.site), [host, access.org.slug, access.site]);

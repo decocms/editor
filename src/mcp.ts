@@ -223,17 +223,18 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     }
   }
   if (name === "delete_asset" && typeof args.key !== "string") throw new Error("key is required.");
+  if (name === "cms_call") {
+    // No cached siteAccess here: cmsCall asks Studio for the person's access on every call.
+    const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
+    const method = String(args.method ?? "GET");
+    const res = await cmsCall(env, org, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
+    return { status: res.status, body: await res.json().catch(() => null) };
+  }
   const access = await siteAccess(env, org, site, auth);
   if (!access.canRead) throw new StudioError(403, "No access to this site.");
   if (name === "list_releases") return { org, site, ...(await releases(env, site, auth, typeof args.cursor === "string" ? args.cursor : null)) };
   if (name === "list_draft_labels") return { labels: await draftLabels(env, org, site, auth) };
   if (labelOp) return { labels: await updateDraftLabel(env, org, site, auth, labelOp) };
-  if (name === "cms_call") {
-    const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
-    const method = String(args.method ?? "GET");
-    const res = await cmsCall(env, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
-    return { status: res.status, body: await res.json().catch(() => null) };
-  }
   if (name === "monitor_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
     const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`);

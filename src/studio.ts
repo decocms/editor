@@ -1,6 +1,8 @@
 // deco Studio is the identity provider and the source of truth for orgs, members, projects and site access.
 // This Worker stores no org or member: every decision asks Studio (cached for a few seconds per isolate).
 import * as z from "zod/mini";
+import { directCmsCall, forgetDraft, isDirectRoute, Refused, rememberDrafts, studioChecks } from "./cms/direct";
+import type { CmsDraftRow } from "./cms/studio/shared";
 import type { Env } from "./env";
 
 export const studioOrigin = (env: Pick<Env, "STUDIO_ORIGIN">) => (env.STUDIO_ORIGIN || "https://studio.decocms.com").replace(/\/+$/, "");
@@ -340,17 +342,59 @@ export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some
 export const CMS_MAX_BODY = 8 * 1024 * 1024;
 
 /**
- * Forward one call to Studio's hosted CMS (`/api/cms/:site/<path>`) as the person, and return Studio's answer as is.
+ * One call of the editor to the hosted CMS (`/api/cms/:site/<path>`), as the person. `GET drafts/:name` and
+ * `POST drafts/:name/rpc` are served here from the delivery bucket (src/cms/direct.ts); the rest is forwarded to
+ * Studio and its answer returned as is (the drafts table, publish, rollback, releases and site tokens are Studio's).
+ * Every call checks, uncached, that the site is in `org`; Studio checks the person's CMS permission on each call.
  * `path` is the part after the site, already URL-encoded per segment; `search` keeps the query (release cursors).
  */
-export async function cmsCall(env: Env, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null): Promise<Response> {
+export async function cmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null): Promise<Response> {
   if (!cmsRouteAllowed(method, path)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  if (isDirectRoute(method, path)) return directCmsCall(env, org, site, auth, method, path, body);
+  const inOrg = studioChecks(env, org, site, auth).project();
+  inOrg.catch(() => {});
+  // A write goes to Studio only after the org check; a read runs beside it and is answered after it.
+  if (method !== "GET") {
+    try {
+      await inOrg;
+    } catch (e) {
+      if (e instanceof Refused) return e.response;
+      throw e;
+    }
+  }
   const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/${path}${search}`, {
     method,
     headers: { ...authHeaders(auth), accept: "application/json", ...(body !== null ? { "content-type": "application/json" } : {}) },
     body,
   });
-  return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+  try {
+    await inOrg;
+  } catch (e) {
+    await res.body?.cancel();
+    if (e instanceof Refused) return e.response;
+    throw e;
+  }
+  const text = await res.text();
+  // Keep the draft names → slugs this isolate knows in step (src/cms/direct.ts reads ahead with them).
+  if (res.ok && method === "GET" && path === "drafts") rememberDrafts(site, ((parseJson(text) as { drafts?: CmsDraftRow[] } | null)?.drafts ?? []) as CmsDraftRow[]);
+  if (res.ok && method === "POST" && path === "drafts") {
+    const row = parseJson(text) as { name?: unknown; slug?: unknown } | null;
+    if (typeof row?.name === "string" && typeof row.slug === "string") rememberDrafts(site, [{ name: row.name, slug: row.slug }]);
+  }
+  if (method === "DELETE" && /^drafts\/[^/]+$/.test(path)) {
+    try {
+      forgetDraft(site, decodeURIComponent(path.slice("drafts/".length)));
+    } catch {}
+  }
+  return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 /** One release of a v8 site, as Studio's `GET /api/cms/:site/releases` lists it. */

@@ -1,0 +1,108 @@
+/**
+ * In-memory stand-ins for the hosted CMS tests: the `drafts` table and the
+ * record bucket. The delivery bucket is `memoryDeliveryStore`.
+ */
+
+import { type BlockIndex, indexEntry, META_VERSION } from "../../src/cms/studio/block-meta";
+import {
+  readLatestObject,
+  type RevisionMeta,
+  serializeIndex,
+  writeBlockObject,
+  writeLatest,
+  writeRevision,
+} from "../../src/cms/studio/cms-release";
+import {
+  type DraftFile,
+  readDraftFile,
+  updateDraftIndex,
+  writeDraftFile,
+} from "../../src/cms/studio/cms-drafts";
+import type { DeliveryStore } from "../../src/cms/studio/delivery-store";
+
+/**
+ * Writes a live revision of `blocks` for tests, as publish would: each
+ * body at `blocks/<hash>.json`, the revision's index and meta, then
+ * latest.json (the next `sequence`). Returns the index's entries.
+ * `legacy`: as a Studio before `noIndex` wrote it (no `metaVersion`, no
+ * `noIndex`).
+ */
+export async function seedRelease(
+  store: DeliveryStore,
+  site: string,
+  id: string,
+  blocks: Record<string, unknown>,
+  meta: Partial<RevisionMeta> = {},
+  options: { legacy?: boolean } = {},
+): Promise<BlockIndex> {
+  const read = await readLatestObject(store, site);
+  const live = read.release;
+  const names = Object.keys(blocks);
+  const bodyOf = (name: string) =>
+    Object.hasOwn(blocks, name) ? blocks[name] : undefined;
+  const entries: BlockIndex = Object.fromEntries(
+    await Promise.all(
+      Object.entries(blocks).map(async ([name, body]) => {
+        const entry = await indexEntry(
+          name,
+          body,
+          names,
+          options.legacy ? undefined : bodyOf,
+        );
+        if (options.legacy) delete entry.meta?.noIndex;
+        return [name, entry] as const;
+      }),
+    ),
+  );
+  for (const [name, body] of Object.entries(blocks)) {
+    await writeBlockObject(
+      store,
+      site,
+      entries[name]!.version,
+      JSON.stringify(body),
+    );
+  }
+  const index = {
+    revision: id,
+    sequence: (live?.latest.sequence ?? 0) + 1,
+    ...(options.legacy ? {} : { metaVersion: META_VERSION }),
+    blocks: entries,
+  };
+  await writeRevision(store, site, serializeIndex(index), id, {
+    previous: live?.latest.revision ?? null,
+    author: "usr_seed",
+    via: "studio",
+    message: "",
+    publishedAt: "2026-11-03T12:00:00.000Z",
+    ...meta,
+  });
+  await writeLatest(store, site, { ...index, previewHosts: [] }, read.etag);
+  return entries;
+}
+
+/** Writes a draft file the way a save would: the name into the index first. */
+export async function seedDraftFile(
+  store: DeliveryStore,
+  site: string,
+  slug: string,
+  name: string,
+  file: DraftFile,
+): Promise<string | null> {
+  await updateDraftIndex(store, site, slug, (names) => [...names, name]);
+  const current = await readDraftFile(store, site, slug, name);
+  return writeDraftFile(store, site, slug, name, file, current.etag);
+}
+
+/** A `set` draft file by `user` at Unix second `at`. */
+export function setFile(
+  data: Record<string, unknown>,
+  user = "usr_ana",
+  at = 1793800000,
+): DraftFile {
+  return { operation: "set", data, user, via: "studio", at };
+}
+
+/** A `delete` draft file by `user` at Unix second `at`. */
+export function deleteFile(user = "usr_ana", at = 1793800000): DraftFile {
+  return { operation: "delete", user, via: "studio", at };
+}

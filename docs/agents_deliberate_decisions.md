@@ -209,3 +209,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The page has `connect-src 'none'` and frames only the draft's `previewUrl` from Studio; the site's own `frame-ancestors` still decide.
 - Undo: set `APP_FRAME_SRC` back to `FRAME_DOMAINS.join(" ")`.
 - Status: open
+
+### 2026-12-04 · main · Hosted CMS reads and saves go to R2 directly
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for the editor's CMS reads and writes to go to the delivery bucket from the Worker, with no Studio change, no Postgres write, no fallback to the Studio proxy and no cache of permissions (2026-12-04).
+- Decision: The Worker serves `GET drafts/:name` and `POST drafts/:name/rpc` (`src/cms/direct.ts`) with Studio's own hosted CMS code, vendored from decocms/studio `cdbe096` (`src/cms/studio/`, `@decocms/blocks` 8.8.0 as Studio pins it), over an R2 binding to `deco-delivery`. On every request it asks Studio: `GET drafts` (CMS read, and the name → slug of the draft), a no-op RPC (`cms.draft` with an unknown param: CMS write, plan and blocked org) and the org's project list (the site is in this org, and the preview origin). Writes wait for all three; nothing read is answered before them. Publish, rollback, releases, site tokens and the drafts table (list, create, discard) stay Studio's routes.
+- Other options: publish in the Worker too (needs the CDN purge token and the deco.cx domains of `previewHosts`, which only Studio has, and a new secret); a Durable Object per site (not needed: every draft write is a conditional PUT, as in Studio, and publish stays in Studio); port the code by hand (more drift from Studio than a copy that runs Studio's own tests).
+- Risk: medium. Each RPC costs three Studio calls in parallel (the checks), so the floor stays Studio's latency; a check that fails is the answer (no fallback). Draft files written here carry `via` `cli` (OAuth) or `studio-agent` (x-studio-token), the values Studio gave the same callers through the proxy.
+- Undo: in `cmsCall` (`src/studio.ts`), drop the `isDirectRoute` branch; remove the `DELIVERY` binding.
+- Status: open
+
+### 2026-12-04 · main · The client opens a draft in one request
+
+- Agent: claude-opus-5-5
+- Context: Opening a draft made three RPC requests (schema, index, changes), each paying Studio's checks; the schema and index were downloaded again on every visit (0.5 MB each on large sites).
+- Decision: One batch (`CmsClient.boot`: `schema.get`, `cms.index`, `changes.list`), with `ifNoneMatch` on the schema version and the index revision this browser holds (memory, and localStorage under 2 MB per item). The draft used last is read while the drafts list loads.
+- Other options: IndexedDB for the copies (more code; localStorage throws in the sandboxed MCP app and the client then keeps memory only).
+- Risk: low
+- Undo: in `web/editor/store.tsx`, read with `client.schema`, `client.index` and `client.changes` again.
+- Status: open

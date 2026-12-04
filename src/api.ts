@@ -122,8 +122,8 @@ api.patch("/:org/:site/draft-labels", async (c) => {
 });
 
 /**
- * The editor's calls to Studio's hosted CMS: drafts, the content RPC, publish, releases, rollback. The person must be
- * able to open the site in this org (siteAccess); Studio checks CMS read/write on each call.
+ * The editor's calls to the hosted CMS: drafts, the content RPC, publish, releases, rollback (see cmsCall). Every call
+ * checks, uncached, the person's access to the site in this org and their CMS read/write.
  */
 api.all("/:org/:site/cms/*", async (c) => {
   const s = await currentSession(c);
@@ -141,9 +141,8 @@ api.all("/:org/:site/cms/*", async (c) => {
     if (!body) body = "{}";
   }
   try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth);
-    return await cmsCall(c.env, site, auth, method, path, url.search, body);
+    // No cached siteAccess here: cmsCall asks Studio for the person's access on every call.
+    return await cmsCall(c.env, org, site, { bearer: s.accessToken }, method, path, url.search, body);
   } catch (e) {
     return studioFail(c, e);
   }

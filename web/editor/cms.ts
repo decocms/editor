@@ -64,9 +64,54 @@ export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9/._-]{0,254}$/;
 
 const enc = encodeURIComponent;
 
+/** What the editor reads when it opens a draft: the schema, the index and the changes. */
+export interface DraftBoot {
+  schema: LiveMeta | null;
+  index: ContentIndex & { notModified: false };
+  changes: { revision: string; changes: Record<string, Change> };
+}
+
+/** This browser's copies of a schema and of indexes, revalidated with `ifNoneMatch` (memory, and localStorage when it can). */
+class ConditionalCache {
+  private mem = new Map<string, unknown>();
+  constructor(private readonly scope: string | null) {}
+  private key = (k: string) => `editor:cms:${this.scope}:${k}`;
+  get<T>(k: string): T | null {
+    if (!this.scope) return null;
+    if (this.mem.has(k)) return this.mem.get(k) as T;
+    try {
+      const raw = localStorage.getItem(this.key(k));
+      return raw ? (JSON.parse(raw) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+  set(k: string, v: unknown) {
+    if (!this.scope) return;
+    this.mem.set(k, v);
+    try {
+      const raw = JSON.stringify(v);
+      // Large sites have a schema and an index of ~0.5 MB each: keep them, but never fill the origin's quota.
+      if (raw.length < 2_000_000) localStorage.setItem(this.key(k), raw);
+    } catch {
+      try {
+        localStorage.removeItem(this.key(k));
+      } catch {}
+    }
+  }
+}
+
 export class CmsClient {
   private seq = 0;
-  constructor(private readonly call: CmsTransport) {}
+  private readonly cache: ConditionalCache;
+  private readonly boots = new Map<string, Promise<DraftBoot>>();
+  /** `scope` (`<org>/<site>`) keys this browser's copies of the schema and indexes; without it nothing is kept. */
+  constructor(
+    private readonly call: CmsTransport,
+    scope: string | null = null,
+  ) {
+    this.cache = new ConditionalCache(scope);
+  }
 
   private async json<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
     const r = await this.call(method, path, body);
@@ -115,6 +160,68 @@ export class CmsClient {
   }
 
   index = (draft: string) => this.one<ContentIndex & { notModified: false }>(draft, "cms.index", {});
+
+  /** The schema, kept by version: `schema.get` with `ifNoneMatch` answers `notModified` while it is the same. */
+  private schemaCall() {
+    const held = this.cache.get<{ version: string; schema: LiveMeta | null }>("schema");
+    return {
+      call: { method: "schema.get", params: held ? { ifNoneMatch: held.version } : {} },
+      take: (r: unknown): LiveMeta | null => {
+        const a = r as { notModified?: boolean; version?: string | null; schema?: unknown };
+        if (a.notModified && held) return held.schema;
+        const schema = (a.schema as LiveMeta | null | undefined) ?? null;
+        if (a.version) this.cache.set("schema", { version: a.version, schema });
+        return schema;
+      },
+    };
+  }
+
+  /** The draft's index, kept by revision: `cms.index` with `ifNoneMatch` answers `notModified` while nothing moved. */
+  private indexCall(draft: string) {
+    const held = this.cache.get<ContentIndex & { notModified: false }>(`index:${draft}`);
+    return {
+      call: { method: "cms.index", params: held ? { ifNoneMatch: held.revision } : {} },
+      take: (r: unknown): ContentIndex & { notModified: false } => {
+        const a = r as ContentIndex & { notModified: boolean };
+        if (a.notModified && held) return held;
+        this.cache.set(`index:${draft}`, a);
+        return a as ContentIndex & { notModified: false };
+      },
+    };
+  }
+
+  /** The index and the changes of a draft, in one request. */
+  async indexAndChanges(draft: string): Promise<[ContentIndex & { notModified: false }, { revision: string; changes: Record<string, Change> }]> {
+    const idx = this.indexCall(draft);
+    const [i, c] = await this.rpc(draft, [idx.call, { method: "changes.list" }]);
+    if (i instanceof CmsError) throw i;
+    if (c instanceof CmsError) throw c;
+    return [idx.take(i), c as { revision: string; changes: Record<string, Change> }];
+  }
+
+  /** The schema, the index and the changes of a draft, in one request (one set of Studio checks, not three). */
+  private async readBoot(draft: string): Promise<DraftBoot> {
+    const sc = this.schemaCall();
+    const idx = this.indexCall(draft);
+    const [s, i, c] = await this.rpc(draft, [sc.call, idx.call, { method: "changes.list" }]);
+    for (const a of [s, i, c]) if (a instanceof CmsError) throw a;
+    return { schema: sc.take(s), index: idx.take(i), changes: c as DraftBoot["changes"] };
+  }
+
+  /** Start reading a draft's boot data ahead (the draft the person used last), before the drafts list answers. */
+  prefetchBoot(draft: string) {
+    if (this.boots.has(draft)) return;
+    const p = this.readBoot(draft);
+    p.catch(() => {});
+    this.boots.set(draft, p);
+  }
+
+  /** A draft's boot data: the prefetched read when there is one (used once), else a new read. */
+  boot(draft: string): Promise<DraftBoot> {
+    const p = this.boots.get(draft);
+    this.boots.delete(draft);
+    return p ? p.catch(() => this.readBoot(draft)) : this.readBoot(draft);
+  }
 
   async schema(draft: string): Promise<LiveMeta | null> {
     const r = await this.one<{ schema?: unknown; notModified?: boolean }>(draft, "schema.get", {});

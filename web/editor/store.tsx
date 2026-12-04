@@ -181,13 +181,18 @@ export function EditorProvider({
     (async () => {
       try {
         setPicked(false);
+        // The draft used last on this site is the likely pick: read it (the draft and its schema, index and changes)
+        // while the drafts list loads, instead of after it.
+        const stored = readStored(storeKey(org, site));
+        const ahead = stored ? client.getDraft(stored) : null;
+        ahead?.catch(() => {});
+        if (stored) client.prefetchBoot(stored);
         const list = await client.listDrafts();
         if (!live) return;
-        const stored = readStored(storeKey(org, site));
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const pick = list.find((d) => d.name === stored) ?? mine[0];
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
-        const res = pick ? await client.getDraft(pick.name) : null;
+        const res = pick ? await (ahead && pick.name === stored ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null;
         if (!live) return;
         setDrafts(list);
         if (res) setDraft(res);
@@ -204,7 +209,7 @@ export function EditorProvider({
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
   // between, when the index lands before the schema that says which blocks are pages).
-  const readIndex = useCallback((name: string) => Promise.all([client.index(name), client.changes(name)]), [client]);
+  const readIndex = useCallback((name: string) => client.indexAndChanges(name), [client]);
   const apply = useCallback((name: string, idx: ContentIndex, ch: { changes: Record<string, Change> }) => {
     if (draftRef.current !== name) return false;
     if (!inflight.current) written.current.clear();
@@ -239,8 +244,9 @@ export function EditorProvider({
     setChanges(null);
     setError(null);
     writeStored(storeKey(org, site), draftName);
-    Promise.all([client.schema(draftName), readIndex(draftName)]).then(
-      ([schema, [idx, ch]]) => {
+    // One request: the schema, the index and the changes (revalidated against this browser's copies).
+    client.boot(draftName).then(
+      ({ schema, index: idx, changes: ch }) => {
         if (!live) return;
         // One render: the schema and the index arrive together.
         setMeta(schema);
@@ -255,7 +261,7 @@ export function EditorProvider({
       live = false;
       clearInterval(t);
     };
-  }, [client, draftName, org, site, refresh, readIndex, apply]);
+  }, [client, draftName, org, site, refresh, apply]);
 
   const load = useCallback(
     async (names: string[]) => {

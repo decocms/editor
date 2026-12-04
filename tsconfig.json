@@ -27,6 +27,12 @@
       "@decocms/blocks/protocol": [
         "./web/studio/shims/blocks-protocol.ts"
       ],
+      "@decocms/blocks-npm/protocol": [
+        "./node_modules/@decocms/blocks/dist/protocol/index"
+      ],
+      "@decocms/blocks-npm/protocol/server": [
+        "./node_modules/@decocms/blocks/dist/protocol/server/index"
+      ],
       "@/*": [
         "./web/studio/*"
       ]
