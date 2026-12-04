@@ -10,7 +10,8 @@
 //   org, or a plan without the CMS) and that does nothing when allowed: `cms.draft` with an unknown param, which Studio
 //   answers with InvalidParams before any read. Studio's RPC route needs CMS_WRITE for every call, reads included, so
 //   this route needs it too.
-// - the site is in the org of the URL: the org's project list (also the preview server of the draft links).
+// - the site is in the org of the URL: the org's project list (also the preview server of the draft links). This one is
+//   not a CMS permission and is kept 60 s per person (see projectCache).
 // The bucket is read while the checks run; nothing is written, and nothing read is answered, until all of them pass.
 // There is no fallback to Studio: a failure here is the answer (Gimenes, 2026-12-04).
 import { createContentHandler } from "@decocms/blocks-npm/protocol/server";
@@ -127,7 +128,13 @@ async function relay(res: Response): Promise<Response> {
   return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
 }
 
-/** The checks Studio answers, one request each, never cached. */
+// The site's project as this person lists it (the site is in the org of the URL, and its preview server). Not a CMS
+// permission (Studio's read and write checks run on every request): kept 60 s, because the org's project list is
+// Studio's slowest call (~0.6 s) and sat in front of every editor request.
+const projectCache = new Map<string, { project: Project; at: number }>();
+const PROJECT_TTL_MS = 60_000;
+
+/** The checks Studio answers, one request each. The CMS read and write checks are never cached. */
 export interface Checks {
   /** CMS read: the site's drafts (Studio's `GET drafts`). Throws Refused. */
   drafts(): Promise<CmsDraftRow[]>;
@@ -165,8 +172,15 @@ export function studioChecks(env: Env, org: string, site: string, auth: StudioAu
       throw new Refused(await relay(res));
     },
     async project() {
+      const key = `${org}/${site}/${await sha256("bearer" in auth ? `b:${auth.bearer}` : `s:${auth.studioToken}`)}`;
+      const hit = projectCache.get(key);
+      if (hit && Date.now() - hit.at < PROJECT_TTL_MS) return hit.project;
       try {
         const found = (await projects(env, org, auth)).find((p) => p.site === site);
+        if (found) {
+          if (projectCache.size > 5_000) projectCache.clear();
+          projectCache.set(key, { project: found, at: Date.now() });
+        }
         if (!found) throw new Refused(fail(404, "site_not_found", "Site not found in this organization."));
         return found;
       } catch (e) {

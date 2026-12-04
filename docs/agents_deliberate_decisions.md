@@ -218,6 +218,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: publish in the Worker too (needs the CDN purge token and the deco.cx domains of `previewHosts`, which only Studio has, and a new secret); a Durable Object per site (not needed: every draft write is a conditional PUT, as in Studio, and publish stays in Studio); port the code by hand (more drift from Studio than a copy that runs Studio's own tests).
 - Risk: medium. Each RPC costs three Studio calls in parallel (the checks), so the floor stays Studio's latency; a check that fails is the answer (no fallback). Draft files written here carry `via` `cli` (OAuth) or `studio-agent` (x-studio-token), the values Studio gave the same callers through the proxy.
 - Undo: in `cmsCall` (`src/studio.ts`), drop the `isDirectRoute` branch; remove the `DELIVERY` binding.
+- Also: the org check (the site's project in the URL's org, and its preview server) is kept 60 s per person (`projectCache`): it is not a CMS permission and it was the slowest call (~0.6 s against ~0.25 s for each permission check). Set `PROJECT_TTL_MS` to 0 to check it on every request too.
 - Status: open
 
 ### 2026-12-04 · main · The client opens a draft in one request
