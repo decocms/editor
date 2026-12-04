@@ -243,7 +243,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The vendored `cms-lifecycle.test.ts` waits 2 ms between its two publishes: revision ids sort by millisecond, and the test was flaky (Studio's too).
   - `siteAccess` refuses when the project list fails (before: the site opened without a title). It uses the same checks as the CMS routes, as the plan says.
   - The CLI's Bearer path reaches only owned sites; a site on hold answers 409 `site_not_on_editor`.
-  - The latency gate failed (boot p50 1721 ms against 866 ms), so the boot batch's read-ahead came back as the plan says (p50 1482 ms after it). The rest of the gap is the per-request checks (the project list alone is about 620 ms); the plan keeps them uncached, so it stays.
+  - The latency gate failed (boot p50 1721 ms against 866 ms), so the boot batch's read-ahead came back as the plan says (p50 1482 ms after it). The rest of the gap is the per-request checks (the project list alone is about 620 ms); the plan keeps them uncached, so it stays. See "The boot is one round, with no cache" for what came after.
 - Other options: the org slug as the owner (no project read on deletes and renames, but it breaks when an org is renamed); 503 on every route without the purge (nothing testable until the token exists); every RPC in the lock (a save would wait behind a long publish for reads too).
 - Risk: medium
 - Undo: `src/cms/direct.ts` (`ROUTES`, the owner), `src/cms/site-object.ts` (`buckets`, `lockName`).
@@ -257,4 +257,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: lift the hold automatically when the secret exists (no time to tell the teams, and publish with a real purge would be untested); keep publish on Studio's route while drafts live in the editor (Studio's publish looks the draft up in Postgres and would not find it).
 - Risk: low
 - Undo: set `CMS_EDITOR_SITES` to `*` in `wrangler.jsonc` (both blocks) and deploy; then delete `src/cms/legacy.ts` and its branches.
+- Status: open
+
+### 2026-12-04 · main · The boot is one round, with no cache
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked why the demo-storefront boot went from 866 ms (60 s project cache, 10 s access cache) to 1482 ms, and to make it faster without a cache of permissions or of the preview metadata. Measured per check (Server-Timing, 12 runs, p50): read 235 ms, write 227 ms, org 220 ms, user 0 ms (identity cache), project list (`meta`) 610 to 650 ms, the object 140 to 260 ms. The boot was `access` (read, org and meta: 776 ms), then the boot batch (write, org, meta, then the object: 650 ms), and the draft (meta, then the object: 936 ms). The project list is slow in Studio itself: `COLLECTION_VIRTUAL_MCP_LIST` takes about 600 ms when it returns this site's project (46 KB of metadata, mostly `sandboxMap` and `releases`), with or without a `where` filter on `siteSlug` (tested), and about 250 ms for a small project.
+- Decision:
+  - A content RPC of pure reads does not ask for the project list: it builds no link and writes nothing, and the owner is checked only on writes. Its permission checks (write, org, user) stay.
+  - Every pure read (`GET drafts`, `GET drafts/:name`, `GET releases`, the boot batch) starts in the object while Studio checks (read-ahead), and its answer is dropped unless every check passed. The Worker builds a draft's `previewUrl` from the project after the checks (`draftPreviewUrl`, the same as Studio's `draftResource`, with a test against it).
+  - `siteAccess` reads the live release beside its checks, not after them.
+  - The standalone page starts the draft used last and its boot batch with its script (`cmsClient`, one client per site), so the editor does not wait for `access`: the boot is one round of parallel requests.
+  - Result (12 runs, p50, from Brazil): the old shape (access and drafts, then the boot batch) 1545 ms → 1036 ms; the four boot requests in parallel (the new client) 990 ms → 802 ms; a real page load, from navigation start until the last boot answer (it includes about 220 ms of HTML and script before the first request), 1086 ms. Per request: access 694 ms, draft 693 ms, boot batch 391 ms, drafts list 289 ms.
+- Other options: the preview origin from `previewHosts` of latest.json instead of the project (Gimenes' idea; it cannot tell the preview server from the production domains when a site has several, so the link could change); a `where` filter on the project list (no gain, measured); the read check in place of the write check for the boot batch (no gain: they run in parallel, and Studio's own rpc route asks CMS write).
+- Risk: low. Nothing is cached. A refused request can still cost one read in the object, whose answer nobody sees.
+- What remains: `access` and the draft each wait for the project list (about 0.6 s); the boot floor is that one Studio call. Only a faster Studio tool (or a cache, which is not approved) removes it.
+- Undo: `readAheadOf` in `src/cms/site-object.ts` back to the RPC only; `needs` in `directCmsCall`; the `pageDraft` block in `web/standalone.tsx`.
 - Status: open
