@@ -26,6 +26,7 @@ import type { Env } from "../env";
 import { authHeaders, projects, selfTool, studioOrigin, StudioError, toProject, type Project, type StudioAuth } from "../studio";
 import { parseLabelPatch } from "./drafts-table";
 import { createR2DeliveryStore } from "./r2-store";
+import { CTX_HEADER, RPC_JOB_HEADER, type EditorContext } from "./site-object";
 import { draftResource, draftToken, isValidDraftName, readDraftState } from "./studio/cms-drafts";
 import { MalformedObjectError, readLatest } from "./studio/cms-release";
 import { applyNamesOf, dispatchCmsRpc } from "./studio/cms-rpc";
@@ -423,7 +424,7 @@ function hasDescribe(body: unknown): boolean {
 }
 
 /** One direct call: the R2 binding, Studio's checks, then the route. */
-export async function legacyDirectCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, body: string | null): Promise<Response> {
+export async function legacyDirectCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, body: string | null, ctx?: EditorContext): Promise<Response> {
   if (!env.DELIVERY) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY).");
   const name = draftNameOf(path);
   if (!name) return fail(404, "draft_not_found", "Draft not found");
@@ -436,10 +437,14 @@ export async function legacyDirectCall(env: Env, org: string, site: string, auth
     ops.set(op, { n: o.n + 1, ms: o.ms + ms, max: Math.max(o.max, ms) });
   };
   const ns = env.CMS_SITE;
-  const remote = ns
+  const remote = ns && ctx
     ? async (job: RpcJob) => {
         const t = performance.now();
-        const res = await ns.get(ns.idFromName(job.site), { locationHint: "enam" }).fetch("https://cms-site/rpc", { method: "POST", body: JSON.stringify(job) });
+        const res = await ns.get(ns.idFromName(job.site), { locationHint: "enam" }).fetch("https://cms-site/rpc", {
+          method: "POST",
+          headers: { [RPC_JOB_HEADER]: "1", [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), "content-type": "application/json" },
+          body: JSON.stringify(job),
+        });
         timing.push(`do;desc="${res.headers.get("x-do-timing") ?? ""}";dur=${Math.round(performance.now() - t)}`);
         return new Response(res.body, { status: res.status, headers: { "content-type": "application/json" } });
       }
@@ -536,8 +541,8 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
  * (`legacyDirectCall`), the rest forwarded to Studio after an uncached org check; `GET drafts` rows carry `label` and
  * `color` from `metadata.releases`, and `PATCH drafts/:name` writes there.
  */
-export async function legacyCmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null): Promise<Response> {
-  if (isDirectRoute(method, path)) return legacyDirectCall(env, org, site, auth, method, path, body);
+export async function legacyCmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null, ctx?: EditorContext): Promise<Response> {
+  if (isDirectRoute(method, path)) return legacyDirectCall(env, org, site, auth, method, path, body, ctx);
   const name = /^drafts\/[^/]+$/.test(path) ? draftNameOf(path) : null;
   if (method === "PATCH") {
     if (!name) return fail(404, "draft_not_found", "Draft not found");

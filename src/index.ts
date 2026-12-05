@@ -40,16 +40,17 @@ export default {
       return Response.json({ error: "not_found" }, { status: 404 });
     }
     // deco Studio's built-in Editor connection holds no OAuth grant: its proxy sends the viewing person's short-lived
-    // x-studio-token and no Authorization. Such a call skips the OAuth provider; every tool call still acts only through
-    // that token, which Studio verifies on each request (src/mcp.ts). A request with Authorization keeps the OAuth path.
+    // app token (x-deco-app-token, verified here with Studio's public key) and x-studio-token, and no Authorization.
+    // Such a call skips the OAuth provider; the CMS acts only through the app token, Studio's other routes through
+    // x-studio-token, which Studio verifies (src/mcp.ts). A request with Authorization keeps the OAuth path.
     if (url.pathname === "/mcp" && isStudioTokenCall(request)) return handleMcp(request, env, null);
     return providerFor(url.origin, appHandler).fetch(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
 
-/** A Studio proxy call authenticated only by its x-studio-token: a JWT-shaped value and no Authorization header. */
+/** A Studio proxy call authenticated only by Studio's tokens (JWT-shaped app token or x-studio-token) and no Authorization header. */
 export function isStudioTokenCall(request: Request): boolean {
   if (request.headers.has("authorization")) return false;
-  const token = request.headers.get("x-studio-token");
-  return !!token && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token);
+  const jwt = (v: string | null) => !!v && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(v);
+  return jwt(request.headers.get("x-studio-token")) || jwt(request.headers.get("x-deco-app-token"));
 }

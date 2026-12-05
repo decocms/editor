@@ -274,3 +274,39 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - What remains: `access` and the draft each wait for the project list (about 0.6 s); the boot floor is that one Studio call. Only a faster Studio tool (or a cache, which is not approved) removes it.
 - Undo: `readAheadOf` in `src/cms/site-object.ts` back to the RPC only; `needs` in `directCmsCall`; the `pageDraft` block in `web/standalone.tsx`.
 - Status: open
+
+### 2026-12-04 · feat/app-token · Studio issues the editor's app token
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the plan: Studio is the identity provider, permissions come from an app-registered catalog (first-party, static), tokens live at most 5 minutes, publish and rollback trust the token alone (2026-12-05), and the site's settings move into the site's Durable Object. The choices below were the agent's.
+- Decision:
+  - Studio signs with Better Auth's `jwt` plugin key (no separate secret; `kid` = the `jwks` row id, served at `/api/auth/jwks`). A session JWT (`set-auth-jwt`) uses the same key but has no `typ` and Studio's URL as `aud`, so requiring `typ` at+jwt and `aud` deco:editor keeps it out. Only OKP Ed25519 keys of the set are imported.
+  - Inside Studio the proxy sends both `x-deco-app-token` and the generic `x-studio-token` (the plan said "instead of"): hosting, assets, monitoring and the site pickers still call Studio's routes and need a Studio credential. The CMS never takes the generic token.
+  - An API key needs `editor:*` in its allowlist besides `CMS_*`. Agents with on-behalf-of keys, Studio-signed JWT callers and impersonated sessions get no app token (refused at Studio).
+  - The settings permission is `editor:settings.write`; RPC needs `editor:draft.write`, as Studio's rpc route needs CMS write.
+  - `productionUrl` is imported once from Studio with the other settings and is editable in the editor.
+  - Read-ahead was removed: nothing reaches the object before the token is verified, and with no Studio call per request there is nothing to overlap.
+  - The object checks the owner (the org's Studio id) on reads too; an owner recorded as a slug is upgraded when the slug matches.
+  - `previewHosts` at publish: loopback, the preview server, the production address and the live hosts. The deco.cx domains (a Studio call) are no longer read.
+  - Previews bind no delivery bucket and no purge zone (the CMS answers 503 there).
+  - A token names at most 100 sites; the proxy truncates, the exchange endpoint answers 422 `too_many_sites` (the editor always asks for one site).
+- Other options: Better Auth's JWKS with a custom claim (one key for two audiences); only the app token in Studio's proxy (hosting, assets and monitoring would break inside Studio); a shared HMAC secret (rule 4 forbids it); keep read-ahead (it starts DO work for unverified callers).
+- Risk: medium. Revocation (role change, removed member, deleted API key) takes up to 5 minutes, for publish and rollback too. Studio's Settings › Site still edits its metadata, which no longer changes what the editor uses. Studio's proxy mints a token on every editor tool call (a few DB queries).
+- Undo: revert `feat/app-token` here and `feat/editor-app-token` in Studio.
+- Status: open
+
+### 2026-12-05 · feat/app-token · Security review fixes on the app-token path
+
+- Agent: claude-opus-5-5
+- Context: three security reviews of `feat/app-token` (relayed by the coordinator) asked for E1 to E7; the shape of each fix was the agent's.
+- Decision:
+  - The object records its site (`meta.site`) on any first request, not only on a write, so a read cannot be pointed at another site's name either.
+  - Owners are typed (`id:` / `slug:`). An old slug owner matches case-insensitively; a write upgrades it only with a project id, and only when the project recorded with the owner (if any) is the token's. Old objects recorded no project, so for them a slug match plus Studio granting the site to that org is the check.
+  - Retired settings hosts are tracked in `meta.retired_hosts` (hosts of a replaced preview server or production address) and dropped from the next release; other live hosts are treated as Studio's and kept.
+  - JWKS: single flight is a shared promise of plain data with a 6 s cap for waiters (Workers may cancel the request that started the fetch); the background refresh is fire-and-forget (no `waitUntil` at that depth).
+  - Hosting writes (deploy, domains, env) and asset uploads and deletes need `editor:draft.write`.
+  - Previews also lose the `CMS_SITE` binding (E7): a preview is a version of the same Worker.
+- Other options: refuse every slug owner (breaks existing objects on deploy); a per-request allowlist of preview hosts in the token (Studio change).
+- Risk: low
+- Undo: `src/cms/site-object.ts`, `src/cms/drafts-table.ts`, `src/app-token.ts` (keyFor), `wrangler.jsonc` previews.
+- Status: open

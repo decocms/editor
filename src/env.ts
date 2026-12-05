@@ -25,3 +25,6 @@ export interface Env {
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
 }
+
+/** deco Studio's origin (the identity provider): `STUDIO_ORIGIN`, without a trailing slash. */
+export const studioOrigin = (env: Pick<Env, "STUDIO_ORIGIN">) => (env.STUDIO_ORIGIN || "https://studio.decocms.com").replace(/\/+$/, "");
