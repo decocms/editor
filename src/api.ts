@@ -4,8 +4,8 @@ import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, PERMS, requirePe
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { parseSettingsPatch } from "./cms/settings";
-import { CMS_MAX_BODY, cmsCall, hostingCall, monitorCall, organizations, projects, siteAccess, siteSettingsCall, StudioError, type StudioAuth } from "./studio";
+import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
+import { CMS_MAX_BODY, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -83,20 +83,28 @@ api.get("/:org/:site/access", async (c) => {
   }
 });
 
-/** Change the site's settings, in its object (editor:settings.write). */
-api.patch("/:org/:site/settings", async (c) => {
-  const { org, site } = c.req.param();
-  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+/**
+ * The CMS tools for the standalone app (session cookie, the app's own `Origin`): `POST /api/:org/:site/tools/:name`
+ * with the tool's arguments as JSON. The same function as MCP's `tools/call` (src/cms/tools.ts), the same result
+ * (`content`, `structuredContent`, `isError`), with the CMS's status as the HTTP status.
+ */
+api.post("/:org/:site/tools/:name", async (c) => {
+  const { org, site, name } = c.req.param();
+  if (!isCmsTool(name)) return c.json(toolError(404, "unknown_tool", `Unknown tool: ${name}`), 404);
+  if (!validSlugs(org, site)) return c.json(toolError(400, "bad_request", "site and org must be lowercase slugs."), 400);
   const s = await sessionCredentials(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const patch = parseSettingsPatch(await c.req.json().catch(() => null));
-  if (!patch) return c.json({ error: "bad_request", message: "previewServerUrl and productionUrl must be http(s) addresses or null; fastPreviewInPlace a boolean." }, 400);
+  if (!s) return c.json(toolError(401, "unauthenticated", "Sign in again."), 401);
+  const raw = await c.req.text();
+  if (raw.length > CMS_MAX_BODY) return c.json(toolError(413, "too_large", "The arguments are too large."), 413);
+  let args: unknown = {};
   try {
-    const { source: _, ...settings } = await siteSettingsCall(c.env, org, site, s.cred, patch);
-    return c.json({ settings });
-  } catch (e) {
-    return studioFail(c, e);
+    args = raw ? JSON.parse(raw) : {};
+  } catch {
+    return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
   }
+  const out = await callCmsTool(c.env, name, org, site, args, s);
+  const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
+  return c.json(out, status as 200);
 });
 
 /**
@@ -114,11 +122,11 @@ export function bearerOf(header: string): { cred: AppCredential; studio: StudioA
 }
 
 /**
- * The editor's calls to the hosted CMS: drafts, the content RPC, publish, releases, rollback, settings (see cmsCall).
- * Every call is decided from the person's app token (verified here, no call to Studio once the token is held). The
- * `deco` CLI calls the same routes with `Authorization: Bearer <an app token, or its Studio OAuth token>` (Gimenes,
- * 2026-12-04, an exception to AGENTS.md rule 4): when the header is there it is the only credential (no cookie
- * fallback). No CORS.
+ * Studio's CMS paths and answers (`/api/cms/:site/*`), for the `deco` CLI: each path is parsed into one of the CMS tools
+ * (src/cms/tools.ts `restCall`) and runs as that tool, so it can do nothing a tool call cannot. Every call is decided
+ * from the person's app token. The CLI sends `Authorization: Bearer <an app token, or its Studio OAuth token>`
+ * (Gimenes, 2026-12-04, an exception to AGENTS.md rule 4): when the header is there it is the only credential (no
+ * cookie fallback). The cookie still works here, but the app itself uses the tools route above. No CORS.
  */
 api.all("/:org/:site/cms/*", async (c) => {
   let creds: { cred: AppCredential; studio: StudioAuth | null };
@@ -146,7 +154,7 @@ api.all("/:org/:site/cms/*", async (c) => {
   }
   try {
     // The CLI's Bearer path never reaches Studio's routes of a site on hold (cmsCall).
-    return await cmsCall(c.env, org, site, creds.cred, authorization !== undefined ? null : creds.studio, method, path, url.search, body);
+    return await restCmsCall(c.env, org, site, method, path, url.search, body, { cred: creds.cred, studio: authorization !== undefined ? null : creds.studio });
   } catch (e) {
     return studioFail(c, e);
   }

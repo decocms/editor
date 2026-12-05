@@ -213,7 +213,8 @@ export function cmsPathSafe(path: string, search = ""): boolean {
 export const CMS_MAX_BODY = 8 * 1024 * 1024;
 
 /**
- * One call of the editor to the hosted CMS (`cms/<path>`), as the person. The app token (`cred`) is verified here and
+ * The CMS gate: one call to the hosted CMS (`cms/<path>`), as the person. Only the CMS tools (src/cms/tools.ts), which
+ * build `path` from validated identifiers, and `siteSettingsCall` call it; no caller passes a path through. The app token (`cred`) is verified here and
  * must name the URL's org and the site with the route's permission (`permOf`); then a site this editor owns
  * (`ownsSite`) is served by its Durable Object (src/cms/direct.ts), with no call to Studio. A site on hold keeps
  * Studio's routes (src/cms/legacy.ts) and needs a Studio credential (`studio`). The list of site tokens is Studio's
@@ -303,9 +304,12 @@ export async function previewUrl(env: Env, site: string): Promise<string | null>
 
 export const deliveryOrigin = (env: Pick<Env, "DELIVERY_ORIGIN">) => (env.DELIVERY_ORIGIN || "https://delivery.decocms.com").replace(/\/+$/, "");
 
-/** The settings of a site, read (`GET`) or changed (`PATCH`) in its object, as the person; throws AppTokenError. */
-export async function siteSettingsCall(env: Env, org: string, site: string, cred: AppCredential, patch?: SiteSettingsPatch): Promise<SiteSettings & { source?: string }> {
-  const res = await cmsCall(env, org, site, cred, null, patch ? "PATCH" : "GET", "settings", "", patch ? JSON.stringify(patch) : null);
+/**
+ * The settings of a site, read in its object for `siteAccess` (the gate of `get_site_settings`, src/cms/tools.ts); throws
+ * AppTokenError. Changes go through the tool `update_site_settings`.
+ */
+export async function siteSettingsCall(env: Env, org: string, site: string, cred: AppCredential): Promise<SiteSettings & { source?: string }> {
+  const res = await cmsCall(env, org, site, cred, null, "GET", "settings", "", null);
   const body = (await res.json().catch(() => null)) as (SiteSettings & { source?: string; error?: string; code?: string }) | null;
   if (!res.ok || !body) {
     const status = ([401, 403, 404, 409, 422, 503] as const).find((s) => s === res.status) ?? 502;

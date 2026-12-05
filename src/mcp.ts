@@ -10,13 +10,15 @@
 //   When they are there, the tools act as that person instead of whoever connected the server. The CMS (drafts,
 //   publish, rollback, settings) takes only the app token; the generic token is passed on only to Studio's own routes
 //   (hosting, assets, monitoring, the pickers), which verify it. Without an app token, the CMS answers 401.
+// - The CMS is typed tools (src/cms/tools.ts), the same functions the standalone app and the CLI reach over HTTP: an
+//   agent and the editor's own UI get the same answers, and the token decides what each may do.
 import bundledHtml from "../dist-mcp/index.html";
 import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { parseSettingsPatch } from "./cms/settings";
-import { cmsCall, organizations, projects, siteAccess, siteSettingsCall, StudioError, type StudioAuth } from "./studio";
+import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
+import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -69,21 +71,6 @@ const TOOLS = [
     inputSchema: siteArgs,
   },
   {
-    name: "cms_call",
-    description:
-      "Low-level call to the site's hosted CMS, used by the editor app: drafts (GET/POST drafts, GET/DELETE drafts/<name>; PATCH drafts/<name> with { label?, color? } renames or recolors one), the content JSON-RPC (POST drafts/<name>/rpc), publish (POST drafts/<name>/publish), releases (GET releases?cursor=) and rollback (POST releases/<id>/rollback), the list of site tokens (GET site-tokens; key ids only).",
-    inputSchema: {
-      ...siteArgs,
-      properties: {
-        ...siteArgs.properties,
-        method: { type: "string", enum: ["GET", "POST", "PATCH", "DELETE"] },
-        path: { type: "string", description: "Path after /api/cms/<site>/, URL-encoded per segment, e.g. drafts/Draft%201/rpc" },
-        body: { description: "JSON body for POST." },
-      },
-      required: ["site", "method", "path"],
-    },
-  },
-  {
     name: "monitor_call",
     description:
       "Read a v8 site's monitoring: path site/data (view summary|timeline|routes|upstreams|errors|releases, range 1h|24h|7d), site/events (logs and spans: range, kinds, levels, q, cursor), audience (view summary|timeline|pages|sources|countries|devices, range 24h|7d|30d), analytics/status, analytics/data (view vitals|overview|errors…).",
@@ -134,19 +121,7 @@ const TOOLS = [
     description: "Delete one file from the site's asset storage, by key (pages that use its URL break).",
     inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, key: { type: "string" } }, required: ["site", "key"] },
   },
-  {
-    name: "update_site_settings",
-    description: "Change a v8 site's settings (kept by deco Editor): previewServerUrl (the address that previews drafts, or null), productionUrl and fastPreviewInPlace.",
-    inputSchema: {
-      ...siteArgs,
-      properties: {
-        ...siteArgs.properties,
-        previewServerUrl: { type: ["string", "null"], description: "https address of the site, or null to clear it." },
-        productionUrl: { type: ["string", "null"], description: "The production https address, or null." },
-        fastPreviewInPlace: { type: "boolean", description: "Instant preview (experimental)." },
-      },
-    },
-  },
+  ...cmsToolList(siteArgs),
 ];
 
 /** About 4 MB of file, as base64. */
@@ -176,6 +151,18 @@ export interface ToolAuth {
   org: string | null;
 }
 
+/** The org a call names when it names none: the app token's (inside Studio), else the x-studio-token's. */
+const defaultOrgOf = (ta: ToolAuth) => ta.org ?? (ta.studio && "studioToken" in ta.studio ? tokenOrg(ta.studio.studioToken) : null);
+
+/**
+ * A CMS tool (src/cms/tools.ts): the same function the standalone app calls through `POST /api/:org/:site/tools/:name`.
+ * The credential decides; an agent and the embedded app get the same answers.
+ */
+function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], args: Record<string, unknown>, ta: ToolAuth): Promise<ToolResult> {
+  const { org = defaultOrgOf(ta) ?? "", site = "", ...rest } = args;
+  return callCmsTool(env, name, String(org), String(site), rest, { cred: ta.cred, studio: ta.studio });
+}
+
 const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth) {
@@ -187,7 +174,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     if (!ta.cred) throw noAppToken();
     return ta.cred;
   };
-  const defaultOrg = ta.org ?? (ta.studio && "studioToken" in ta.studio ? tokenOrg(ta.studio.studioToken) : null);
+  const defaultOrg = defaultOrgOf(ta);
   if (name === "list_organizations") return { organizations: await organizations(env, needStudio()) };
   if (name === "list_sites") {
     const auth = needStudio();
@@ -195,7 +182,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site && p.blocksV8) };
   }
-  if (!["open_site_editor", "site_access", "update_site_settings", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The token names the org (not the project), so open
@@ -207,9 +194,6 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   const site = String(args.site ?? "");
   if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
   // Check the input before any call to Studio.
-  const { site: _s, org: _o, ...rest } = args;
-  const patch = name === "update_site_settings" ? parseSettingsPatch(rest) : null;
-  if (name === "update_site_settings" && !patch) throw new Error("previewServerUrl and productionUrl must be http(s) addresses or null; fastPreviewInPlace a boolean.");
   let upload: Uint8Array | null = null;
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
@@ -222,17 +206,6 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     }
   }
   if (name === "delete_asset" && typeof args.key !== "string") throw new Error("key is required.");
-  if (name === "cms_call") {
-    // cmsCall verifies the app token for this org, site and route on every call.
-    const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
-    const method = String(args.method ?? "GET");
-    const res = await cmsCall(env, org, site, needCred(), ta.studio, method, path, search, method === "POST" || method === "PATCH" ? JSON.stringify(args.body ?? {}) : null);
-    return { status: res.status, body: await res.json().catch(() => null) };
-  }
-  if (patch) {
-    const { source: _, ...settings } = await siteSettingsCall(env, org, site, needCred(), patch);
-    return { org, site, settings };
-  }
   if (name === "open_site_editor" || name === "site_access") return { org, site, access: await siteAccess(env, org, site, needCred()) };
   // The rest is Studio's (monitoring, hosting, assets): the app token decides that the person may open the site, and
   // may write drafts for an asset upload or delete and a hosting write (Studio still checks its own roles).
@@ -297,7 +270,8 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           protocolVersion: "2024-11-05",
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
-          instructions: "deco Editor: the v8 site editor. Use open_site_editor with the site slug.",
+          instructions:
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish.",
         };
         break;
       case "ping":
@@ -329,7 +303,12 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           ta.org = claims.org.slug;
         }
         const args = p.arguments && typeof p.arguments === "object" ? (p.arguments as Record<string, unknown>) : {};
-        const out = await callTool(env, String(p.name), args, ta);
+        const name = String(p.name);
+        if (isCmsTool(name)) {
+          result = await callCmsToolAs(env, name, args, ta);
+          break;
+        }
+        const out = await callTool(env, name, args, ta);
         result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
         break;
       }
