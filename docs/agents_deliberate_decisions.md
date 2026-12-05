@@ -327,3 +327,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. A CLI that sends a content method outside the enum, an unknown body key, or a message over 10,000 characters now gets 400 where Studio's route accepted it. Inside Studio, a refused CMS call is now an `isError` result: if Studio's proxy drops `structuredContent` on errors, the UI shows the text with status 502.
 - Undo: revert the branch `feat/typed-cms-tools`.
 - Status: open
+
+### 2026-12-05 · feat/typed-cms-tools · The CLI's Bearer on the tools route
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that the CLI calls `POST /api/:org/:site/tools/:name` with its Bearer (the cookie never used, no Origin). Some details were the agent's.
+- Decision:
+  - A Bearer call carries no Studio credential, as on `/cms/*` before: it cannot reach the sites on hold (their drafts are Studio's) or `list_site_tokens` (401 `studio_sign_in_required`).
+  - The client's draft-name rule is the server's (`src/cms/names.ts`, shared by `web/editor/cms.ts` and `src/cms/tools.ts`).
+  - The vendored `cmsError` (routes-cms.ts) answers an unknown error with `code: "internal"` and no message; the README lists the change.
+- Other options: pass the Studio token of a Bearer call on (the CLI could then list site tokens, but its drafts on a site on hold would go to Studio's Postgres).
+- Risk: low
+- Undo: `cmsCredentials` in `src/api.ts`.
+- Status: open

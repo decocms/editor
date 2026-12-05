@@ -35,6 +35,7 @@ const env = {
         const body = init.body ? JSON.parse(String(init.body)) : null;
         objectCalls.push({ method: init.method ?? "GET", url, body, ctx: raw ? JSON.parse(decodeURIComponent(raw)) : null });
         const path = new URL(url).pathname;
+        if (path.includes("/boom")) throw new Error("secret detail: R2 key sites/acme/x");
         // The content RPC answers each call by id; the rest echo what they got.
         if (path.endsWith("/rpc")) return Response.json((body as Array<{ id: unknown; method: string }>).map((c) => ({ jsonrpc: "2.0", id: c.id, result: { method: c.method } })));
         if (path.endsWith("/settings")) return Response.json({ previewServerUrl: "https://p.acme.com", productionUrl: null, fastPreviewInPlace: false, source: "editor" });
@@ -163,7 +164,7 @@ describe("every tool", () => {
 });
 
 describe("wrong identifiers are refused before the token and the object", () => {
-  const BAD_DRAFTS: unknown[] = ["", ".", "..", "../x", "a/../b", "a/./b", "a//b", "/a", "a/", ".a", "a\\b", "..\\..\\victim", "%2e%2e", "a%2Fb", "a b", "a?b", "a#b", "a:b", `a${"x".repeat(255)}`, 1, null, ["a"]];
+  const BAD_DRAFTS: unknown[] = ["", ".", "..", "../x", "a/../b", "a/./b", "a/..", "a/.", "a//b", "/a", "a/", "_a", ".a", "a\\b", "..\\..\\victim", "%2e%2e", "a%2Fb", "a b", "a?b", "a#b", "a:b", `a${"x".repeat(255)}`, 1, null, ["a"]];
   test.each(BAD_DRAFTS.map((d) => [JSON.stringify(d), d]))("draft %s", async (_label, draft) => {
     for (const name of ["get_draft", "create_draft", "delete_draft", "publish"]) {
       const out = await viaMcp(name, { draft });
@@ -219,7 +220,7 @@ describe("wrong identifiers are refused before the token and the object", () => 
 
 describe("no traversal", () => {
   // Names Studio allows with `/` and `.`: each becomes one encoded segment, and the URL parses back to the same path.
-  const NAMES = ["ana/feature.v2", "a/b/c", "a.b..c", "a_b-c.d", "x/y.z/w", "A9"];
+  const NAMES = ["ana/feature.v2", "a/b/c", "a.b..c", "a_b-c.d", "x/y.z/w", "A9", "a/_x", "a/.x", "a/-x", "a/...", "a/..x"];
   test.each(NAMES)("%s is one segment of the object URL", async (draft) => {
     expect(DRAFT_NAME.test(draft)).toBe(true);
     for (const name of ["get_draft", "publish", "content_rpc"]) {
@@ -285,8 +286,87 @@ describe("agents and the UI get the same answers", () => {
     expect((await viaUi("cms_call", {})).status).toBe(404);
     expect((await viaUi("list_drafts", {}, { origin: "https://editor.test" })).status).toBe(401);
     expect((await viaUi("list_drafts", {}, { origin: "https://evil.test" })).status).toBe(403);
-    // A Bearer token is not a way in here (AGENTS.md rule 4: only /cms/* takes one).
-    expect((await viaUi("list_drafts", {}, { authorization: "Bearer oauth-cli" })).status).toBe(403);
+    expect(objectCalls).toHaveLength(0);
+  });
+
+  test("an unexpected failure is 500 internal; its details stay in the log", async () => {
+    const agent = await viaMcp("get_draft", { draft: "boom" });
+    expect(agent.structuredContent).toEqual({ status: 500, code: "internal", error: "The deco Editor failed on this call; try again." });
+    expect(JSON.stringify(agent)).not.toContain("secret");
+    const cli = await viaCli("GET", "drafts/boom");
+    expect(cli.status).toBe(500);
+    expect(await cli.text()).not.toContain("secret");
+  });
+});
+
+/** The CLI on the tools route: `Authorization: Bearer`, no cookie needed, no Origin. */
+const viaCliTool = (name: string, args: Record<string, unknown>, headers: Record<string, string> = { authorization: "Bearer oauth-cli" }) =>
+  app.request(`https://editor.test/api/${ORG}/${SITE}/tools/${name}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(args) }, env);
+
+describe("the tools route with a Bearer token (the deco CLI)", () => {
+  test("a Studio OAuth token is exchanged; the answer is the agent's", async () => {
+    const res = await viaCliTool("list_drafts", {});
+    expect(res.status).toBe(200);
+    const cli = await res.json();
+    objectCalls = [];
+    expect(cli).toEqual(await viaMcp("list_drafts", {}));
+    expect(studio.calls).toContain("/api/_apps/editor/token");
+  });
+
+  test("an app token is verified here, with no exchange", async () => {
+    const token = await mint(claims({ sites: { [SITE]: { projectId: "vir_1", perms: ALL_PERMS } } }));
+    const res = await viaCliTool("publish", { draft: "d" }, { authorization: `Bearer ${token}` });
+    expect(res.status).toBe(200);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
+    expect(objectCalls).toHaveLength(1);
+  });
+
+  test("a forged, expired or foreign token is 401 and reaches nothing", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const tokens = [
+      (await mint()).replace(/\.[^.]+$/, ".AAAA"),
+      await mint(claims(), { alg: "EdDSA", typ: "at+jwt", kid: "test-kid" }, { wrongKey: true }),
+      await mint(claims({ iat: now - 900, nbf: now - 900, exp: now - 600 })),
+      "user:grant:secret",
+    ];
+    for (const t of tokens) {
+      const res = await viaCliTool("list_drafts", {}, { authorization: `Bearer ${t}` });
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as any).isError).toBe(true);
+    }
+    expect(objectCalls).toHaveLength(0);
+  });
+
+  test("with a Bearer token the cookie is never used", async () => {
+    const id = "sid-ui";
+    await kv.put(`session:${id}`, JSON.stringify({ email: "ana@acme.com", name: null, accessToken: "oauth-ui", refreshToken: null, expiresAt: Date.now() + 3_600_000 }));
+    const cookie = `sites_session=${id}.${await hmac(SECRET, id)}`;
+    // A bad Bearer next to a good cookie: refused.
+    expect((await viaCliTool("list_drafts", {}, { authorization: "Bearer user:grant:secret", cookie, origin: "https://editor.test" })).status).toBe(401);
+    // A good Bearer next to a cookie: the Bearer's token is the one exchanged.
+    const seen: string[] = [];
+    studio.issue = (_b, bearer) => (seen.push(bearer), mint(claims({ sites: { [SITE]: { projectId: "vir_1", perms } } })));
+    expect((await viaCliTool("list_drafts", {}, { authorization: "Bearer oauth-cli", cookie })).status).toBe(200);
+    expect(seen).toEqual(["oauth-cli"]);
+  });
+
+  test("a cookie from another origin is still refused", async () => {
+    const id = "sid-ui";
+    await kv.put(`session:${id}`, JSON.stringify({ email: "ana@acme.com", name: null, accessToken: "oauth-ui", refreshToken: null, expiresAt: Date.now() + 3_600_000 }));
+    const cookie = `sites_session=${id}.${await hmac(SECRET, id)}`;
+    expect((await viaCliTool("publish", { draft: "d" }, { cookie, origin: "https://evil.test" })).status).toBe(403);
+    expect((await viaCliTool("publish", { draft: "d" }, { cookie })).status).toBe(403);
+    expect(objectCalls).toHaveLength(0);
+  });
+
+  test("a body over the limit is 413: by its declared length before reading, and by bytes, not characters", async () => {
+    const declared = await app.request(`https://editor.test/api/${ORG}/${SITE}/tools/list_drafts`, { method: "POST", headers: { authorization: "Bearer oauth-cli", "content-length": String(9 * 1024 * 1024) }, body: "{}" }, env);
+    expect(declared.status).toBe(413);
+    // 4.5 M two-byte characters: under 8 MiB of characters, over 8 MiB of bytes.
+    const big = JSON.stringify({ draft: "d", message: "é".repeat(4_500_000) });
+    expect(big.length).toBeLessThan(8 * 1024 * 1024);
+    expect((await viaCliTool("publish", JSON.parse(big))).status).toBe(413);
+    expect((await viaCli("POST", "drafts/d/publish", JSON.parse(big))).status).toBe(413);
     expect(objectCalls).toHaveLength(0);
   });
 });
@@ -303,6 +383,8 @@ describe("the CLI (Studio's paths on /cms/*) runs the same tools", () => {
     ]);
     expect((await viaCli("GET", "releases?cursor=abc")).status).toBe(200);
     expect((await viaCli("POST", `releases/${REV}/rollback`, { message: "m" })).status).toBe(200);
+    // The object got the positions as ids, never the caller's.
+    expect((objectCalls[2]!.body as Array<{ id: unknown }>).map((c) => c.id)).toEqual([1, 2]);
     expect(objectCalls.map((c) => `${c.method} ${new URL(c.url).pathname}${new URL(c.url).search}`)).toEqual([
       `GET /${SITE}/drafts`,
       `POST /${SITE}/drafts/ana%2Fx/rpc`,
@@ -310,6 +392,18 @@ describe("the CLI (Studio's paths on /cms/*) runs the same tools", () => {
       `GET /${SITE}/releases?cursor=abc`,
       `POST /${SITE}/releases/${REV}/rollback`,
     ]);
+  });
+
+  test("caller ids that look like another call's position cannot swap answers; duplicate ids are refused", async () => {
+    const swapped = await (await viaCli("POST", "drafts/d/rpc", [{ jsonrpc: "2.0", id: 2, method: "changes.list" }, { jsonrpc: "2.0", id: 1, method: "schema.get" }])).json();
+    expect(swapped).toEqual([
+      { jsonrpc: "2.0", id: 2, result: { method: "changes.list" } },
+      { jsonrpc: "2.0", id: 1, result: { method: "schema.get" } },
+    ]);
+    const dup = await viaCli("POST", "drafts/d/rpc", [{ jsonrpc: "2.0", id: 1, method: "changes.list" }, { jsonrpc: "2.0", id: 1, method: "schema.get" }]);
+    expect(dup.status).toBe(400);
+    const tool = await viaMcp("content_rpc", { draft: "d", calls: [{ method: "cms.index", id: "a" }, { method: "cms.index", id: "a" }] });
+    expect(tool.structuredContent).toMatchObject({ status: 400, code: "invalid_arguments" });
   });
 
   test("a wrong body is 400; a missing permission is 403", async () => {

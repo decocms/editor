@@ -13,7 +13,7 @@ Changes, and only these:
 - `delivery-purge.ts`: no `deliveryPurge()` (it read Studio's settings); `createDeliveryPurge` gets the editor's secret and var (`../site-object.ts`).
 - `preview-hosts.ts`: no `decoSiteDomains` (Supabase); `sitePreviewHosts` always gets `domains` (the editor's union of the site's deco.cx domains and the live `previewHosts`).
 - `via.ts`: `StudioContext` is the one field it reads (`shared.ts`).
-- `routes-cms.ts`: `gates()` takes its verdict from an injected `options.gate` (the editor's Worker asks Studio for each check over HTTP, `../direct.ts`), then does what Studio's gates do after the checks (503 when `buckets()` is null, the context, `createCmsDrafts`). `draftTable`, `siteDomains` and `gate` are required options. The routes `PUT schema`, `GET/POST site-tokens` and their helpers (`admitToOrganization`, `cmsPermission`, `siteTokens`) are removed: they stay Studio's. Every route handler is Studio's, unchanged.
+- `routes-cms.ts`: `gates()` takes its verdict from an injected `options.gate` (the editor's Worker asks Studio for each check over HTTP, `../direct.ts`), then does what Studio's gates do after the checks (503 when `buckets()` is null, the context, `createCmsDrafts`). `draftTable`, `siteDomains` and `gate` are required options. The routes `PUT schema`, `GET/POST site-tokens` and their helpers (`admitToOrganization`, `cmsPermission`, `siteTokens`) are removed: they stay Studio's. Every route handler is Studio's, unchanged. `cmsError` answers an unknown error with `{ error, code: "internal" }` and keeps the details in the log (Studio sends the error's message).
 
 ## Tests
 

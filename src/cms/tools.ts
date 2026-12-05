@@ -16,13 +16,9 @@ import { CMS_MAX_BODY, cmsCall, StudioError, type StudioAuth } from "../studio";
 import { LABEL_COLORS } from "./drafts-table";
 import { parseSettingsPatch } from "./settings";
 
-/**
- * A draft's name, as Studio allows it (`isValidDraftName`) but stricter: `/`-separated segments that each start with a
- * letter or digit, so no segment is empty, `.` or `..`. At most 255 characters.
- */
-export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
-/** A release (revision) id: `<12 hex>-<UUIDv7>` (src/cms/studio/revision-id.ts). */
-export const REVISION_ID = /^[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+import { DRAFT_NAME, REVISION_ID } from "./names";
+
+export { DRAFT_NAME, REVISION_ID };
 /** A releases cursor: the base64url text `GET releases` answered as `nextCursor`. */
 const CURSOR = /^[A-Za-z0-9_-]{1,2048}$/;
 /** The content protocol's methods (@decocms/blocks) and Studio's own (`cms.*`, src/cms/studio/cms-rpc.ts). */
@@ -53,6 +49,8 @@ interface ToolDef<S extends z.ZodMiniType = z.ZodMiniType> {
   /** The tool's own arguments (besides `org` and `site`); unknown keys are refused. */
   input: S;
   request(args: z.output<S>): CmsRequest;
+  /** The answer in Studio's wire format (`/cms/*`), when it is not the CMS's answer as is. */
+  wire?(body: unknown, args: z.output<S>): unknown;
   /** The structured result of a success, from the CMS's answer (default: the answer itself). */
   view?(body: unknown, args: z.output<S>, at: { org: string; site: string }): Record<string, unknown>;
 }
@@ -61,6 +59,13 @@ const tool = <S extends z.ZodMiniType>(def: ToolDef<S>) => def as unknown as Too
 const enc = encodeURIComponent;
 
 type RpcAnswer = { id?: unknown; result?: unknown; error?: { code: number; message: string; data?: unknown } };
+
+/** The answers of a batch sent with ids 1..n, in call order (undefined: no answer). */
+function rpcInOrder(body: unknown, n: number): Array<RpcAnswer | undefined> {
+  const answers = (Array.isArray(body) ? body : [body]) as RpcAnswer[];
+  const byId = new Map(answers.map((x) => [x?.id, x]));
+  return Array.from({ length: n }, (_, i) => byId.get(i + 1));
+}
 
 /** The typed CMS tools. The permission of each is the gate's (`permOf` in src/cms/direct.ts; a test keeps them equal). */
 export const CMS_TOOLS = {
@@ -131,27 +136,32 @@ export const CMS_TOOLS = {
           z.strictObject({
             method: z.enum(RPC_METHODS),
             params: z.optional(z.record(z.string(), z.unknown())),
-            /** Kept for Studio's wire format (`/cms/*`); a tool caller leaves it out. */
+            /** Studio's wire format (`/cms/*`) only; a tool caller leaves it out. */
             id: z.optional(z.union([z.string().check(z.maxLength(100)), z.number()])),
           }),
         )
-        .check(z.minLength(1), z.maxLength(10)),
+        .check(
+          z.minLength(1),
+          z.maxLength(10),
+          z.refine((calls) => {
+            const ids = calls.flatMap((c) => (c.id === undefined ? [] : [c.id]));
+            return new Set(ids).size === ids.length;
+          }, "Each call's id must be different."),
+        ),
     }),
+    // The object always gets the calls' positions as ids (1..n), never the caller's: the caller's ids come back in
+    // `wire` (Studio's wire format, `/cms/*`), so no caller id can collide with or stand in for another answer.
     request: (a) => ({
       method: "POST",
       path: `drafts/${enc(a.draft)}/rpc`,
-      body: a.calls.map((c, i) => ({ jsonrpc: "2.0", id: c.id ?? i + 1, method: c.method, params: c.params ?? {} })),
+      body: a.calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: c.method, params: c.params ?? {} })),
     }),
-    view: (body, a) => {
-      const answers = (Array.isArray(body) ? body : [body]) as RpcAnswer[];
-      const byId = new Map(answers.map((x) => [x?.id, x]));
-      return {
-        results: a.calls.map((c, i) => {
-          const x = byId.get(c.id ?? i + 1);
-          if (!x) return { error: { code: -32603, message: "No answer" } };
-          return x.error ? { error: x.error } : { result: x.result };
-        }),
-      };
+    view: (body, a) => ({
+      results: rpcInOrder(body, a.calls.length).map((x) => (!x ? { error: { code: -32603, message: "No answer" } } : x.error ? { error: x.error } : { result: x.result })),
+    }),
+    wire: (body, a) => {
+      if (!Array.isArray(body)) return body;
+      return rpcInOrder(body, a.calls.length).map((x, i) => ({ jsonrpc: "2.0", id: a.calls[i]!.id ?? null, ...(x ? (x.error ? { error: x.error } : { result: x.result }) : { error: { code: -32603, message: "No answer" } }) }));
     },
   }),
   publish: tool({
@@ -246,14 +256,21 @@ export interface CmsCaller {
  * Run one CMS tool. `org` and `site` are slugs; `args` the tool's own arguments (checked here, before the token).
  * Throws ToolInputError for wrong arguments, AppTokenError when there is no app credential.
  */
-export async function runCmsTool(env: Env, name: CmsToolName, org: string, site: string, args: unknown, caller: CmsCaller): Promise<{ answer: CmsAnswer; view: () => Record<string, unknown> }> {
+export async function runCmsTool(
+  env: Env,
+  name: CmsToolName,
+  org: string,
+  site: string,
+  args: unknown,
+  caller: CmsCaller,
+): Promise<{ answer: CmsAnswer; view: () => Record<string, unknown>; wire: () => unknown }> {
   if (!ORG_SLUG.test(org) || !SITE_SLUG.test(site)) throw new ToolInputError("site and org must be lowercase slugs (org is required outside deco Studio).");
   const def = CMS_TOOLS[name] as ToolDef;
   const parsed = z.safeParse(def.input, args ?? {});
   if (!parsed.success) throw new ToolInputError(`Wrong arguments for ${name}: ${issuesText(parsed.error.issues)}`);
   const req = def.request(parsed.data);
   const body = req.body === undefined ? null : JSON.stringify(req.body);
-  if (body !== null && body.length > CMS_MAX_BODY) throw new ToolInputError(`The arguments of ${name} are over ${CMS_MAX_BODY / 1024 / 1024} MiB.`);
+  if (body !== null && byteLength(body) > CMS_MAX_BODY) throw new ToolInputError(`The arguments of ${name} are over ${CMS_MAX_BODY / 1024 / 1024} MiB.`);
   if (!caller.cred) throw new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
   // The gate: the app token for this org and site, the route's permission, then the site's object (or Studio's routes).
   const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body);
@@ -263,8 +280,12 @@ export async function runCmsTool(env: Env, name: CmsToolName, org: string, site:
     if (def.view) return def.view(b, parsed.data, { org, site });
     return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : { result: b };
   };
-  return { answer, view };
+  const wire = () => (def.wire && answer.status < 400 ? def.wire(answer.body, parsed.data) : answer.body);
+  return { answer, view, wire };
 }
+
+/** UTF-8 bytes of a string (the body limit is in bytes, not characters). */
+export const byteLength = (s: string) => new TextEncoder().encode(s).byteLength;
 
 /** An error result: a person or an agent reads `content`; the UI reads `structuredContent` (`status`, `code`, `error`). */
 export function toolError(status: number, code: string, error: string, extra: Record<string, unknown> = {}): ToolResult {
@@ -285,7 +306,9 @@ export async function callCmsTool(env: Env, name: CmsToolName, org: string, site
     if (e instanceof ToolInputError) return toolError(400, "invalid_arguments", e.message);
     if (e instanceof AppTokenError) return toolError(e.status, e.code, e.message);
     if (e instanceof StudioError) return toolError(e.status, "studio", e.message);
-    throw e;
+    // Anything else is ours: log it, and never send its message to the caller.
+    console.error(JSON.stringify({ event: "cms.tool.failed", tool: name, org, site, error: e instanceof Error ? (e.stack ?? e.message) : String(e) }));
+    return toolError(500, "internal", "The deco Editor failed on this call; try again.");
   }
 }
 
@@ -328,7 +351,7 @@ export function restCall(method: string, path: string, search: string, body: unk
   const name = id === undefined ? null : seg(id);
   if (id !== undefined && name === null) return null;
   // As Studio: a name that cannot be a draft or a revision is not found.
-  if (name !== null && (root === "releases" ? !REVISION_ID.test(name) : name.length > 255 || !DRAFT_NAME.test(name))) return null;
+  if (name !== null && (root === "releases" ? !REVISION_ID.test(name) : !DRAFT_NAME.test(name))) return null;
   const key = `${method} ${root}${id === undefined ? "" : "/:id"}${action ? `/${action}` : ""}`;
   switch (key) {
     case "GET drafts":
@@ -379,13 +402,15 @@ export async function restCmsCall(env: Env, org: string, site: string, method: s
   const call = restCall(method, path, search, body);
   if (!call) return json(404, { error: "not allowed", code: "route_not_allowed" });
   try {
-    const { answer } = await runCmsTool(env, call.name, org, site, call.args, caller);
+    const { answer, wire } = await runCmsTool(env, call.name, org, site, call.args, caller);
+    const body = wire();
     // Studio answers a single JSON-RPC request with a single answer.
-    const out = call.single && Array.isArray(answer.body) && answer.body.length === 1 ? answer.body[0] : answer.body;
+    const out = call.single && Array.isArray(body) && body.length === 1 ? body[0] : body;
     return json(answer.status, out);
   } catch (e) {
     if (e instanceof ToolInputError) return json(400, { error: e.message, code: "invalid_body" });
     if (e instanceof AppTokenError) return e.response();
-    throw e;
+    console.error(JSON.stringify({ event: "cms.rest.failed", tool: call.name, org, site, error: e instanceof Error ? (e.stack ?? e.message) : String(e) }));
+    return json(500, { error: "The deco Editor failed on this call; try again.", code: "internal" });
   }
 }

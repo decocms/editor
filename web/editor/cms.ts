@@ -90,8 +90,8 @@ export class CmsError extends Error {
   }
 }
 
-/** Studio's draft names: a letter or digit, then letters, digits, `/ . _ -`, at most 255. */
-export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9/._-]{0,254}$/;
+/** Draft names: the server's rule (src/cms/names.ts), stricter than Studio's (no empty, `.` or `..` segment). */
+export { DRAFT_NAME } from "../../src/cms/names";
 
 /** What the editor reads when it opens a draft: the schema, the index and the changes. */
 export interface DraftBoot {
