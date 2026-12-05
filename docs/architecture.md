@@ -83,7 +83,7 @@ Production and previews use different KV namespaces (`wrangler.jsonc`, `previews
 | `delete_draft` `{ draft }` | Discard a draft | `editor:draft.write` | destructive |
 | `content_rpc` `{ draft, calls[1..10] }` | The content protocol: `schema.get`, `cms.index`, `cms.blocks`, `cms.draft`, `blocks.list`, `blocks.apply`, `blocks.rename`, `changes.list`, `changes.get`, `changes.discard` | `editor:draft.write` | destructive |
 | `publish` `{ draft, message? }` | Publish a draft | `editor:site.publish` | destructive |
-| `list_releases` `{ cursor? }` | Releases, 50 a page | `editor:site.read` | read only |
+| `list_releases` `{ cursor? }` | Releases, 50 a page; each row has `author`, `via`, `message`, `date` (and the stored `meta`) | `editor:site.read` | read only |
 | `rollback` `{ revision, message? }` | Make a release live again | `editor:release.rollback` | destructive |
 | `get_site_settings` | The site's settings | `editor:site.read` | read only |
 | `update_site_settings` `{ previewServerUrl?, productionUrl?, fastPreviewInPlace? }` | Change them | `editor:settings.write` | idempotent |

@@ -16,6 +16,16 @@ const ORG = "acme-org";
 const SITE = "acme";
 const REV = "fe5dbc2aa246-01a243d5-5db9-7839-8259-af749cc7657b";
 const SECRET = "test-secret";
+// The object's Releases page: the stored record in `meta`, an unreadable row with none.
+const RELEASES = {
+  live: REV,
+  revisions: [
+    { id: REV, status: "current", meta: { previous: null, reapplyOf: REV, author: "u1", via: "token", message: "Back to spring", publishedAt: "2026-12-05T10:00:00.000Z" } },
+    { id: "fe5dbc2aa247-01a243d5-5db9-7839-8259-af749cc7657b", status: "listed", meta: { previous: null, draft: "ana-x1", author: "u1", via: "cli", message: "Spring", publishedAt: "2026-12-05T09:00:00.000Z" } },
+    { id: "fe5dbc2aa248-01a243d5-5db9-7839-8259-af749cc7657b", status: "unreadable" },
+  ],
+  nextCursor: null,
+};
 
 type ObjectCall = { method: string; url: string; body: unknown; ctx: unknown };
 let objectCalls: ObjectCall[] = [];
@@ -38,6 +48,7 @@ const env = {
         if (path.includes("/boom")) throw new Error("secret detail: R2 key sites/acme/x");
         // The content RPC answers each call by id; the rest echo what they got.
         if (path.endsWith("/rpc")) return Response.json((body as Array<{ id: unknown; method: string }>).map((c) => ({ jsonrpc: "2.0", id: c.id, result: { method: c.method } })));
+        if (path.endsWith("/releases")) return Response.json(RELEASES);
         if (path.endsWith("/settings")) return Response.json({ previewServerUrl: "https://p.acme.com", productionUrl: null, fastPreviewInPlace: false, source: "editor" });
         return Response.json({ ok: true, method: init.method ?? "GET", path });
       },
@@ -127,6 +138,27 @@ describe("every tool", () => {
     await viaMcp("update_site_settings", { previewServerUrl: "p.acme.com/x", fastPreviewInPlace: true });
     expect(objectCalls.map((c) => c.body)).toEqual([{ name: "ana-x1" }, { label: "Spring sale", color: "teal" }, { message: "" }, { message: "back" }, null, { previewServerUrl: "https://p.acme.com", fastPreviewInPlace: true }]);
     expect(new URL(objectCalls[4]!.url).search).toBe("?cursor=eyJhIjoxfQ");
+  });
+
+  test("publish and rollback carry the message through every door (MCP, the tools route, the CLI)", async () => {
+    await viaMcp("publish", { draft: "ana-x1", message: "Spring" });
+    await viaUi("publish", { draft: "ana-x1", message: "Summer" });
+    await viaUi("rollback", { revision: REV, message: "Back to spring" });
+    await viaCli("POST", "drafts/ana-x1/publish", { message: "Autumn" });
+    expect(objectCalls.map((c) => c.body)).toEqual([{ message: "Spring" }, { message: "Summer" }, { message: "Back to spring" }, { message: "Autumn" }]);
+  });
+
+  test("list_releases puts each row's author, via, message and date on the row, and keeps meta", async () => {
+    for (const out of [await viaMcp("list_releases", {}), (await viaUi("list_releases", {})).result]) {
+      const rows = out.structuredContent.revisions as Array<Record<string, unknown>>;
+      expect(rows.map((r) => r.message)).toEqual(["Back to spring", "Spring", null]);
+      expect(rows[0]).toMatchObject({ id: REV, status: "current", author: "u1", via: "token", date: "2026-12-05T10:00:00.000Z", reapplyOf: REV, draft: null, meta: RELEASES.revisions[0]!.meta });
+      expect(rows[1]).toMatchObject({ draft: "ana-x1", via: "cli", reapplyOf: null });
+      expect(rows[2]).toEqual({ id: RELEASES.revisions[2]!.id, status: "unreadable", author: null, via: null, message: null, date: null, draft: null, reapplyOf: null });
+      expect(out.structuredContent.live).toBe(REV);
+    }
+    // The CLI's Studio-shaped answer is Studio's page, unchanged.
+    expect(await (await viaCli("GET", "releases")).json()).toEqual(RELEASES);
   });
 
   test("content_rpc answers each call in order, as { result } or { error }", async () => {

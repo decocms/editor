@@ -175,11 +175,18 @@ export const CMS_TOOLS = {
   }),
   list_releases: tool({
     title: "List releases",
-    description: "The site's releases, newest first, 50 a page: `live` (the current revision), `revisions` (id, status, author, message, date) and `nextCursor`.",
+    description: "The site's releases, newest first, 50 a page: `live` (the current revision), `revisions` (id, status, author, via, message, date, draft, reapplyOf; `meta` is the stored record) and `nextCursor`.",
     perm: PERMS.read,
     annotations: READ,
     input: z.strictObject({ cursor: z.optional(z.string().check(z.regex(CURSOR), z.describe("`nextCursor` of the previous page."))) }),
     request: (a) => ({ method: "GET", path: "releases", search: a.cursor ? `?cursor=${enc(a.cursor)}` : "" }),
+    // The rows as described: author, message and date on the row itself (the store keeps them in `meta`, which stays
+    // for the editor's UI and the CLI). Reading `revisions[].message` used to find nothing (null).
+    view: (body) => {
+      const b = (body && typeof body === "object" ? body : {}) as { revisions?: unknown } & Record<string, unknown>;
+      if (!Array.isArray(b.revisions)) return b;
+      return { ...b, revisions: b.revisions.map(releaseRow) };
+    },
   }),
   rollback: tool({
     title: "Roll back to a release",
@@ -242,6 +249,23 @@ export interface ToolResult {
 }
 
 export class ToolInputError extends Error {}
+
+/** A Releases row with its meta's author, via, message and date on the row (null when the meta can't be read). */
+function releaseRow(row: unknown): unknown {
+  if (!row || typeof row !== "object") return row;
+  const r = row as { meta?: Record<string, unknown> } & Record<string, unknown>;
+  const m = r.meta && typeof r.meta === "object" ? r.meta : null;
+  const str = (v: unknown) => (typeof v === "string" ? v : null);
+  return {
+    ...r,
+    author: str(m?.author),
+    via: str(m?.via),
+    message: str(m?.message),
+    date: str(m?.publishedAt),
+    draft: str(m?.draft),
+    reapplyOf: str(m?.reapplyOf),
+  };
+}
 
 const issuesText = (issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>) =>
   issues.map((i) => (i.path.length ? `${i.path.map(String).join(".")}: ${i.message}` : i.message)).join("; ");
