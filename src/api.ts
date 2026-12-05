@@ -1,6 +1,6 @@
 // JSON API of the standalone app (cookie session). The MCP app reaches the same data through /mcp tools instead.
 import { Hono, type Context } from "hono";
-import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, SITE_SLUG, type AppCredential } from "./app-token";
+import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, type AppCredential, type Perm } from "./app-token";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
@@ -156,12 +156,12 @@ api.all("/:org/:site/cms/*", async (c) => {
  * The site's assets: its storage and a page of files (newest first), or `storage: null` when the site has none. The
  * app token decides that the person may open the site; the storage is Studio's (its project names an explicit one).
  */
-async function storageOf(c: C) {
+async function storageOf(c: C, perm: Perm = PERMS.read) {
   const { org, site } = c.req.param() as { org: string; site: string };
   if (!validSlugs(org, site)) return { fail: c.json({ error: "bad_request" }, 400) } as const;
   const s = await sessionCredentials(c);
   if (!s) return { fail: c.json({ error: "unauthenticated" }, 401) } as const;
-  await appAccess(c.env, s.cred, org, site);
+  requirePerm((await appAccess(c.env, s.cred, org, site)).grant, perm);
   const auth = s.studio;
   const project = (await projects(c.env, org, auth)).find((p) => p.site === site) ?? null;
   const storage = await assetStorage(c.env, org, site, project, auth);
@@ -186,7 +186,7 @@ api.post("/:org/:site/assets", async (c) => {
   const length = Number(c.req.header("content-length") ?? "NaN");
   if (Number.isFinite(length) && length > ASSET_MAX_BYTES) return c.json({ error: "too_large", message: "Files are limited to 100 MB." }, 413);
   try {
-    const r = await storageOf(c);
+    const r = await storageOf(c, PERMS.draft);
     if ("fail" in r) return r.fail;
     if (!r.storage) return c.json({ error: "no_storage", message: "This site has no asset storage in Studio." }, 409);
     const body = c.req.raw.body ?? "";
@@ -207,7 +207,7 @@ api.delete("/:org/:site/assets", async (c) => {
   const key = c.req.query("key");
   if (!key) return c.json({ error: "bad_request" }, 400);
   try {
-    const r = await storageOf(c);
+    const r = await storageOf(c, PERMS.draft);
     if ("fail" in r) return r.fail;
     if (!r.storage) return c.json({ error: "no_storage" }, 409);
     await deleteAsset(c.env, r.org, r.auth, r.storage.id, key);
@@ -244,7 +244,7 @@ api.all("/:org/:site/hosting/*", async (c) => {
   const method = c.req.method;
   const body = method === "PUT" || method === "POST" ? await c.req.json().catch(() => null) : undefined;
   try {
-    await appAccess(c.env, s.cred, org, site);
+    requirePerm((await appAccess(c.env, s.cred, org, site)).grant, method === "GET" ? PERMS.read : PERMS.draft);
     return await hostingCall(c.env, org, site, s.studio, method, path, url.search, body);
   } catch (e) {
     return studioFail(c, e);

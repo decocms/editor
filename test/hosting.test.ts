@@ -156,7 +156,8 @@ test("hosting_call goes to Studio's hosting route as the person, after the app t
     if (url.includes("/hosting/")) return Response.json({ ok: true }, { status: 202 });
     return new Response("unexpected", { status: 599 });
   });
-  studio.issue = () => mint(claims({ org: { id: "org_1", slug: "acme" }, sites: { hdocs: { projectId: "vir_1", perms: ["editor:site.read"] } } }));
+  let perms = ["editor:site.read", "editor:draft.write"];
+  studio.issue = () => mint(claims({ org: { id: "org_1", slug: "acme" }, sites: { hdocs: { projectId: "vir_1", perms } } }));
   globalThis.fetch = studio.fetch;
   try {
     const req = (args: unknown) =>
@@ -179,6 +180,15 @@ test("hosting_call goes to Studio's hosting route as the person, after the app t
     const other = await req({ org: "acme", site: "other", method: "GET", path: "domains" });
     expect(other.result.isError).toBe(true);
     expect(calls.length).toBe(before);
+    // A read-only token reads hosting but never writes it (deploy, domains, env need editor:draft.write).
+    perms = ["editor:site.read"];
+    resetTokenCaches();
+    (env as unknown as { OAUTH_KV: ReturnType<typeof memoryKv> }).OAUTH_KV.map.clear();
+    const n = calls.length;
+    const ro = await req({ org: "acme", site: "hdocs", method: "POST", path: "deploy", body: {} });
+    expect(ro.result.isError).toBe(true);
+    expect(calls.length).toBe(n);
+    expect((await req({ org: "acme", site: "hdocs", method: "GET", path: "domains" })).result.structuredContent.status).toBe(202);
   } finally {
     globalThis.fetch = real;
   }

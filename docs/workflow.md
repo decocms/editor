@@ -47,7 +47,7 @@ The editor owns the drafts, publish, rollback and releases only of the sites in 
 
 ## Previews have no CMS
 
-The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket and no `CF_DELIVERY_ZONE_ID`, so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.
+The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket, no `CF_DELIVERY_ZONE_ID` and no `CMS_SITE` namespace (a preview is a version of the production Worker, so a `CMS_SITE` binding there would reach the production site objects), so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.
 
 ## Runbook: the CMS cutover
 

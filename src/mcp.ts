@@ -11,7 +11,7 @@
 //   publish, rollback, settings) takes only the app token; the generic token is passed on only to Studio's own routes
 //   (hosting, assets, monitoring, the pickers), which verify it. Without an app token, the CMS answers 401.
 import bundledHtml from "../dist-mcp/index.html";
-import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
+import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
@@ -154,17 +154,19 @@ const MCP_UPLOAD_B64 = Math.ceil((4 * 1024 * 1024 * 4) / 3);
 
 const rpcError = (id: unknown, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
-/** The org slug inside Studio's x-studio-token, unverified (Studio verifies the token when we forward it). */
-function tokenOrg(token: string): string | null {
+/** The claims of Studio's x-studio-token, unverified (Studio verifies the token when we forward it). */
+function studioTokenClaims(token: string): { sub: string | null; org: string | null } {
   try {
     const part = token.split(".")[1] ?? "";
     const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
     const slug = json?.metadata?.organizationSlug;
-    return typeof slug === "string" ? slug : null;
+    const sub = json?.sub ?? json?.metadata?.userId;
+    return { sub: typeof sub === "string" ? sub : null, org: typeof slug === "string" ? slug : null };
   } catch {
-    return null;
+    return { sub: null, org: null };
   }
 }
+const tokenOrg = (token: string) => studioTokenClaims(token).org;
 
 /** Who the tool acts as: `studio` for Studio's own routes, `cred` (an app token, or a Studio OAuth token to exchange) for the CMS. */
 export interface ToolAuth {
@@ -232,8 +234,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     return { org, site, settings };
   }
   if (name === "open_site_editor" || name === "site_access") return { org, site, access: await siteAccess(env, org, site, needCred()) };
-  // The rest is Studio's (monitoring, hosting, assets): the app token decides that the person may open the site.
-  await appAccess(env, needCred(), org, site);
+  // The rest is Studio's (monitoring, hosting, assets): the app token decides that the person may open the site, and
+  // may write drafts for an asset upload or delete and a hosting write (Studio still checks its own roles).
+  const writes = name === "upload_asset" || name === "delete_asset" || (name === "hosting_call" && String(args.method ?? "GET") !== "GET");
+  requirePerm((await appAccess(env, needCred(), org, site)).grant, writes ? PERMS.draft : PERMS.read);
   const auth = needStudio();
   if (name === "monitor_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
@@ -313,7 +317,17 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           org: null,
         };
         if (!ta.studio && !ta.cred) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
-        if (appToken) ta.org = (await verifyAppToken(env, appToken).catch(() => null))?.org.slug ?? null;
+        // An app token never mixes with another person's credential: not with an OAuth grant (that is a client outside
+        // Studio adding the header), and inside Studio its user and org must be the x-studio-token's.
+        if (appToken && grant) throw new AppTokenError(401, "mixed_credentials", "An app token is accepted only from deco Studio's proxy.");
+        if (appToken) {
+          const claims = await verifyAppToken(env, appToken);
+          if (studioToken) {
+            const other = studioTokenClaims(studioToken);
+            if (other.sub !== claims.sub || other.org !== claims.org.slug) throw new AppTokenError(401, "mixed_credentials", "The deco Editor token and the deco Studio token name different people or organizations.");
+          }
+          ta.org = claims.org.slug;
+        }
         const args = p.arguments && typeof p.arguments === "object" ? (p.arguments as Record<string, unknown>) : {};
         const out = await callTool(env, String(p.name), args, ta);
         result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };

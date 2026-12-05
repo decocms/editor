@@ -104,27 +104,34 @@ export function peekHeader(token: string): Record<string, unknown> | null {
 /** Does this bearer value look like an app token (a JWT whose header says at+jwt)? Not a verification. */
 export const looksLikeAppToken = (token: string) => peekHeader(token)?.typ === APP_TOKEN_TYPE;
 
-// Studio's public keys, per kid. An unknown kid refetches the set, at most once per MIN_REFETCH_MS per isolate. No
-// promise is shared between requests (Workers forbid I/O on behalf of another request): concurrent misses each fetch.
-const jwks = { keys: new Map<string, CryptoKey>(), fetchedAt: 0 };
-const JWKS_TTL_MS = 60 * 60_000;
+// Studio's public keys, per kid, kept JWKS_TTL_MS; after that a known key is still served while a refresh runs in the
+// background. An unknown kid refetches the set, at most once per MIN_REFETCH_MS per isolate (the attempt time is set
+// before the fetch, so a failing Studio is not hammered). Concurrent refetches share one fetch (single flight): it
+// resolves to plain data, and a waiter gives up after FETCH_TIMEOUT_MS (Workers may cancel the request that started it).
+// With no key at all (a cold isolate) and Studio unreachable, the answer is 503, not 401.
+const jwks = { keys: new Map<string, CryptoKey>(), fetchedAt: 0, attemptedAt: 0, inflight: null as Promise<boolean> | null };
+const JWKS_TTL_MS = 10 * 60_000;
 const MIN_REFETCH_MS = 30_000;
+const FETCH_TIMEOUT_MS = 5_000;
 
 /** For tests: forget the keys. */
 export function resetJwksCache() {
-  jwks.keys.clear();
+  jwks.keys = new Map();
   jwks.fetchedAt = 0;
+  jwks.attemptedAt = 0;
+  jwks.inflight = null;
 }
 
-async function loadJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promise<void> {
-  const res = await f(`${studioOrigin(env)}/api/_apps/jwks`, { headers: { accept: "application/json" } }).catch(() => null);
+async function loadJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promise<boolean> {
+  const res = await f(`${studioOrigin(env)}/api/_apps/jwks`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }).catch(() => null);
   if (!res?.ok) {
-    await res?.body?.cancel();
-    return;
+    await res?.body?.cancel().catch(() => {});
+    return false;
   }
   const body = (await res.json().catch(() => null)) as { keys?: unknown } | null;
+  if (!Array.isArray(body?.keys)) return false;
   const next = new Map<string, CryptoKey>();
-  for (const k of Array.isArray(body?.keys) ? body.keys : []) {
+  for (const k of body.keys) {
     const jwk = k as Record<string, unknown>;
     if (jwk?.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string" || typeof jwk.kid !== "string") continue;
     if (jwk.alg !== undefined && jwk.alg !== "EdDSA") continue;
@@ -136,14 +143,35 @@ async function loadJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promi
   }
   jwks.keys = next;
   jwks.fetchedAt = Date.now();
+  return true;
 }
 
+function refreshJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promise<boolean> {
+  if (jwks.inflight) return jwks.inflight;
+  jwks.attemptedAt = Date.now();
+  const p: Promise<boolean> = loadJwks(env, f)
+    .catch(() => false)
+    .finally(() => {
+      if (jwks.inflight === p) jwks.inflight = null;
+    });
+  jwks.inflight = p;
+  return p;
+}
+
+const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p, new Promise<undefined>((r) => setTimeout(r, ms))]);
+
 async function keyFor(env: Pick<Env, "STUDIO_ORIGIN">, kid: string, f: typeof fetch): Promise<CryptoKey | null> {
-  const age = Date.now() - jwks.fetchedAt;
+  const now = Date.now();
   const hit = jwks.keys.get(kid);
-  if (hit && age < JWKS_TTL_MS) return hit;
-  if (age >= MIN_REFETCH_MS) await loadJwks(env, f);
-  return jwks.keys.get(kid) ?? null;
+  if (hit) {
+    if (now - jwks.fetchedAt >= JWKS_TTL_MS && !jwks.inflight && now - jwks.attemptedAt >= MIN_REFETCH_MS) void refreshJwks(env, f);
+    return hit;
+  }
+  if (jwks.inflight || now - jwks.attemptedAt >= MIN_REFETCH_MS) await within(refreshJwks(env, f), FETCH_TIMEOUT_MS + 1_000);
+  const key = jwks.keys.get(kid);
+  if (key) return key;
+  if (jwks.fetchedAt === 0) throw new AppTokenError(503, "keys_unavailable", "deco Studio's token keys could not be read; try again shortly.");
+  return null;
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;

@@ -4,7 +4,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { draftsTable, migrate, parseLabelPatch, type Sql } from "../../src/cms/drafts-table";
-import { CmsSite, CTX_HEADER, hasWrites, lockName, type EditorContext } from "../../src/cms/site-object";
+import { CmsSite, CTX_HEADER, hasWrites, lockName, RPC_JOB_HEADER, trustedHosts, type EditorContext } from "../../src/cms/site-object";
 import { clearRevisionCache } from "../../src/cms/studio/cms-release";
 import { clearSchemaCache } from "../../src/cms/studio/cms-storage";
 import { fakeR2 } from "./fake-r2";
@@ -21,6 +21,7 @@ const ctx = (over: Partial<EditorContext> = {}): EditorContext => ({
   owner: { id: "org_1", slug: "acme-org" },
   projectId: "vir_1",
   seed: { previewServerUrl: "https://preview.acme.com", productionUrl: "https://www.acme.com", fastPreviewInPlace: false },
+  settingsWriter: true,
   ...over,
 });
 const other = { id: "org_2", slug: "other-org" };
@@ -53,9 +54,9 @@ function site(env: { purge?: boolean } = { purge: true }) {
     { storage: { sql: sqlOf(db) } } as unknown as DurableObjectState,
     { DELIVERY: r2.bucket, ...(env.purge ? { CF_PURGE_API_TOKEN: "t", CF_DELIVERY_ZONE_ID: "z" } : {}) } as never,
   );
-  const call = async (method: string, path: string, body?: unknown, c: EditorContext = ctx()) => {
+  const call = async (method: string, path: string, body?: unknown, c: EditorContext = ctx(), siteName = "acme") => {
     const res = await object.fetch(
-      new Request(`https://cms-site/acme/${path}`, {
+      new Request(`https://cms-site/${siteName}/${path}`, {
         method,
         headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(c)), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -123,13 +124,75 @@ describe("drafts index", () => {
     expect((await t.call("GET", "drafts", undefined, ctx({ owner: other }))).status).toBe(409);
   });
 
-  test("an owner recorded by slug (before the token carried ids) is upgraded to the id", async () => {
+  const owner = (t: ReturnType<typeof site>) => (t.db.query(`SELECT value FROM meta WHERE key = 'owner_org'`).get() as { value: string } | null)?.value;
+
+  test("the first write records a typed owner (id:<org id>) and the project", async () => {
     const t = site();
-    t.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', 'acme-org')`).run();
+    await t.call("POST", "drafts", { name: "d" });
+    expect(owner(t)).toBe("id:org_1");
+    expect(t.db.query(`SELECT value FROM meta WHERE key = 'owner_project'`).get()).toEqual({ value: "vir_1" });
+  });
+
+  test("an untyped owner equal to the org id (before typing) is typed on a write", async () => {
+    const t = site();
+    t.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', 'org_1')`).run();
     expect((await t.call("GET", "drafts")).status).toBe(200);
-    expect(t.db.query(`SELECT value FROM meta WHERE key = 'owner_org'`).get()).toEqual({ value: "org_1" });
-    // Another org whose slug is now that old slug no longer matches.
-    expect((await t.call("GET", "drafts", undefined, ctx({ owner: { id: "org_9", slug: "acme-org" } }))).status).toBe(409);
+    expect(owner(t)).toBe("org_1");
+    await t.call("POST", "drafts", { name: "d" });
+    expect(owner(t)).toBe("id:org_1");
+    expect((await t.call("GET", "drafts", undefined, ctx({ owner: other }))).status).toBe(409);
+  });
+
+  test("an owner recorded by slug: reads pass, only a write upgrades it to the id (case-insensitive slug)", async () => {
+    for (const legacy of ["acme-org", "slug:acme-org", "Acme-Org"]) {
+      const t = site();
+      t.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', ?)`).run(legacy);
+      expect((await t.call("GET", "drafts")).status).toBe(200);
+      expect(owner(t)).toBe(legacy);
+      expect((await t.call("POST", "drafts", { name: "d" })).status).toBe(200);
+      expect(owner(t)).toBe("id:org_1");
+      // Another org that took that slug after a rename no longer matches.
+      expect((await t.call("GET", "drafts", undefined, ctx({ owner: { id: "org_9", slug: "acme-org" } }))).status).toBe(409);
+    }
+  });
+
+  test("a slug owner is not taken over by another org with that slug: the recorded project must match, and a write needs one", async () => {
+    const t = site();
+    t.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', 'slug:acme-org'), ('owner_project', 'vir_1')`).run();
+    const renamed = { id: "org_9", slug: "acme-org" };
+    expect((await t.call("GET", "drafts", undefined, ctx({ owner: renamed, projectId: "vir_other" }))).status).toBe(409);
+    expect((await t.call("POST", "drafts", { name: "d" }, ctx({ owner: renamed, projectId: "vir_other" }))).status).toBe(409);
+    expect(owner(t)).toBe("slug:acme-org");
+    const t2 = site();
+    t2.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', 'slug:acme-org')`).run();
+    expect((await t2.call("POST", "drafts", { name: "d" }, ctx({ projectId: null }))).status).toBe(409);
+    expect(owner(t2)).toBe("slug:acme-org");
+  });
+
+  test("an id owner never matches by slug", async () => {
+    const t = site();
+    t.db.query(`INSERT INTO meta (key, value) VALUES ('owner_org', 'id:org_1')`).run();
+    expect((await t.call("POST", "drafts", { name: "d" }, ctx({ owner: { id: "org_9", slug: "acme-org" } }))).status).toBe(409);
+  });
+
+  test("the object serves one site: a path naming another site is refused", async () => {
+    const t = site();
+    expect((await t.call("GET", "drafts")).status).toBe(200);
+    expect(t.db.query(`SELECT value FROM meta WHERE key = 'site'`).get()).toEqual({ value: "acme" });
+    for (const name of ["victim", "ACME", "acme%2F..%2Fvictim"]) expect((await t.call("POST", "drafts", { name: "x" }, ctx(), name)).status).toBe(404);
+  });
+
+  test("the internal /rpc job needs its header, a context, this object's site and the context's user", async () => {
+    const t = site();
+    await t.call("GET", "drafts");
+    const job = { site: "acme", name: "d", slug: "s", userId: "usr_ana", via: "cli", origin: null, row: {}, text: "{}" };
+    const send = (headers: Record<string, string>, body: unknown = job) => t.object.fetch(new Request("https://cms-site/rpc", { method: "POST", headers, body: JSON.stringify(body) }));
+    const c = encodeURIComponent(JSON.stringify(ctx()));
+    expect((await send({})).status).toBe(400);
+    expect((await send({ [RPC_JOB_HEADER]: "1" })).status).toBe(400);
+    expect((await send({ [CTX_HEADER]: c })).status).toBe(404);
+    expect((await send({ [CTX_HEADER]: c, [RPC_JOB_HEADER]: "1" }, { ...job, site: "victim" })).status).toBe(400);
+    expect((await send({ [CTX_HEADER]: c, [RPC_JOB_HEADER]: "1" }, { ...job, userId: "usr_other" })).status).toBe(400);
   });
 
   test("a context without an organization id is refused", async () => {
@@ -150,6 +213,9 @@ describe("settings", () => {
     expect((await t.call("GET", "settings", undefined, later)).body.previewServerUrl).toBe("https://preview.acme.com");
     const changed = await t.call("PATCH", "settings", { previewServerUrl: "new.acme.com/any/path", fastPreviewInPlace: true });
     expect(changed.body).toMatchObject({ previewServerUrl: "https://new.acme.com", productionUrl: "https://www.acme.com", fastPreviewInPlace: true, source: "editor", updatedBy: "usr_ana" });
+    // Who changed them is shown only to someone who may change them.
+    expect((await t.call("GET", "settings", undefined, ctx({ settingsWriter: false }))).body.updatedBy).toBeUndefined();
+    expect((await t.call("GET", "settings")).body.updatedBy).toBe("usr_ana");
     expect((await t.call("GET", "settings")).body.previewServerUrl).toBe("https://new.acme.com");
     // Draft links follow the editor's settings.
     expect((await t.call("POST", "drafts", { name: "d" })).body.previewUrl).toStartWith("https://new.acme.com/?__draft=");
@@ -182,7 +248,7 @@ describe("publish and rollback", () => {
     expect((await t.call("POST", "releases/x/rollback", {})).status).toBe(503);
   });
 
-  test("publish writes previewHosts (union of the live hosts and the settings' hosts), purges latest.json, and up-to-date purges too", async () => {
+  test("publish writes previewHosts (the settings' hosts and the live hosts no changed setting added), purges latest.json, and up-to-date purges too", async () => {
     const t = site();
     await t.call("POST", "drafts", { name: "d" });
     await t.rpc("d", "blocks.apply", { set: { header: { t: 1 } }, ifMatch: { header: null } });
@@ -192,11 +258,17 @@ describe("publish and rollback", () => {
     expect(purges).toEqual(["https://delivery.decocms.com/sites/acme/latest.json"]);
     const latest = JSON.parse(t.r2.objects.get("sites/acme/latest.json")!.text);
     expect(latest.previewHosts).toEqual(["127.0.0.1", "[::1]", "localhost", "preview.acme.com", "www.acme.com"]);
-    // A production address removed later from the settings: the next publish keeps every host the live release has.
+    // A host Studio wrote into the live release (one this editor's settings never had) is kept.
+    const live = JSON.parse(t.r2.objects.get("sites/acme/latest.json")!.text);
+    await t.r2.bucket.put("sites/acme/latest.json", JSON.stringify({ ...live, previewHosts: [...live.previewHosts, "acme.deco.site"] }));
+    // A production address removed from the settings is not trusted any more by the next publish.
     await t.call("PATCH", "settings", { productionUrl: null });
     await t.rpc("d", "blocks.apply", { set: { header: { t: 2 } }, ifMatch: { header: null } });
     await t.call("POST", "drafts/d/publish", {});
-    expect(JSON.parse(t.r2.objects.get("sites/acme/latest.json")!.text).previewHosts).toContain("www.acme.com");
+    const hosts = JSON.parse(t.r2.objects.get("sites/acme/latest.json")!.text).previewHosts;
+    expect(hosts).not.toContain("www.acme.com");
+    expect(hosts).toContain("acme.deco.site");
+    expect(hosts).toContain("preview.acme.com");
     purges = [];
     const same = await t.call("POST", "drafts/d/publish", {});
     expect(same.body.result).toBe("up-to-date");
@@ -241,6 +313,13 @@ describe("publish and rollback", () => {
 });
 
 describe("helpers", () => {
+  test("trustedHosts: current settings, plus live hosts that no changed setting added", () => {
+    const s = { previewServerUrl: "https://new.acme.com", productionUrl: null };
+    expect(trustedHosts(s, ["old.acme.com", "acme.deco.site", "localhost"], ["old.acme.com"])).toEqual(["new.acme.com", "acme.deco.site", "localhost"]);
+    // A host set again is trusted again even if it was retired once (retire() removes it; here the setting wins).
+    expect(trustedHosts({ previewServerUrl: "https://old.acme.com", productionUrl: null }, [], ["old.acme.com"])).toEqual(["old.acme.com"]);
+  });
+
   test("lockName: writes of one draft share a queue; reads and read-only batches do not wait", () => {
     expect(lockName("POST", "/acme/drafts", '{"name":"d"}')).toBe("d");
     expect(lockName("DELETE", "/acme/drafts/a%2Fb", null)).toBe("a/b");
@@ -272,12 +351,12 @@ describe("helpers", () => {
     await table.insertIfAbsent({ site: "acme", name: "b", slug: "s2", createdBy: "u", via: "studio-agent" });
     expect((await table.list("acme")).map((r) => r.name)).toEqual(["b", "a"]);
     await expect(table.insertIfAbsent({ site: "acme", name: "c", slug: "s3", createdBy: "u", via: "x" as never })).rejects.toThrow("invalid via");
-    const org1 = { id: "org_1", slug: "one" };
-    expect(table.checkOwner(org1, false)).toBe(true);
-    expect(table.checkOwner(org1, true)).toBe(true);
-    expect(table.checkOwner(org1, true)).toBe(true);
-    expect(table.checkOwner({ id: "org_2", slug: "two" }, true)).toBe(false);
-    expect(table.checkOwner({ id: "org_2", slug: "two" }, false)).toBe(false);
+    const org1 = { id: "org_1", slug: "one", projectId: "p1" };
+    expect(table.checkOwner(org1, false)).toEqual({ ok: true });
+    expect(table.checkOwner(org1, true)).toEqual({ ok: true, event: "claimed" });
+    expect(table.checkOwner(org1, true)).toEqual({ ok: true });
+    expect(table.checkOwner({ id: "org_2", slug: "two", projectId: "p2" }, true).ok).toBe(false);
+    expect(table.checkOwner({ id: "org_2", slug: "one", projectId: "p1" }, false).ok).toBe(false);
     expect(await table.delete("acme", "a")).toBe(true);
     expect(await table.delete("acme", "a")).toBe(false);
   });

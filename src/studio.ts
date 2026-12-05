@@ -248,7 +248,7 @@ export async function cmsCall(
   // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
   // Postgres otherwise).
   if (!studio || path === "settings") return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: use Studio's API.");
-  return legacyCmsCall(env, org, site, studio, method, path, search, body);
+  return legacyCmsCall(env, org, site, studio, method, path, search, body, editorContext(access));
 }
 
 /** One release of a v8 site, as `GET cms/releases` lists it. */
@@ -361,11 +361,11 @@ const MONITOR_ROUTES: Record<string, (org: string, site: string) => string> = {
   "analytics/status": (o, s) => `/api/${o}/hosting/${s}/analytics/status`,
   "analytics/data": (o, s) => `/api/${o}/hosting/${s}/analytics/data`,
 };
-export const monitorRouteAllowed = (path: string) => Object.hasOwn(MONITOR_ROUTES, path);
+export const monitorRouteAllowed = (path: string) => cmsPathSafe(path) && Object.hasOwn(MONITOR_ROUTES, path);
 const MONITOR_PARAMS = new Set(["view", "range", "kinds", "levels", "services", "q", "cursor", "source"]);
 
 export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string): Promise<Response> {
-  const route = MONITOR_ROUTES[path];
+  const route = monitorRouteAllowed(path) ? MONITOR_ROUTES[path] : undefined;
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
   for (const [k, v] of new URLSearchParams(search)) if (MONITOR_PARAMS.has(k)) q.set(k, v.slice(0, 500));
@@ -393,9 +393,8 @@ const HOSTING_ROUTES: Array<[string, RegExp]> = [
   ["PUT", /^env$/],
   ["POST", /^deploy$/],
 ];
-/** A dot segment (also percent-encoded) would let the URL climb out of the site's hosting routes. */
-const DOT_SEGMENT = /(^|\/)(\.|%2e){1,2}(\/|$)/i;
-export const hostingRouteAllowed = (method: string, path: string) => !DOT_SEGMENT.test(path) && HOSTING_ROUTES.some(([m, re]) => m === method && re.test(path));
+/** Plain segments only (no dot segments, backslashes, encoded or not), as for the CMS (`cmsPathSafe`). */
+export const hostingRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && HOSTING_ROUTES.some(([m, re]) => m === method && re.test(path));
 const HOSTING_PARAMS = new Set(["limit", "commit", "env"]);
 
 /** The body of a hosting write, or null when its shape is wrong (checked here so a bad call never reaches Studio). */

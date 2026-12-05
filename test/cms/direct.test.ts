@@ -71,6 +71,7 @@ describe("permission per route", () => {
       owner: { id: "org_1", slug: "acme-org" },
       projectId: "vir_1",
       seed: { previewServerUrl: "https://preview.acme.com", productionUrl: "https://www.acme.com", fastPreviewInPlace: false },
+      settingsWriter: true,
     });
     expect(studio.calls).toEqual(["/api/_apps/jwks"]);
   });
@@ -181,5 +182,42 @@ describe("Bearer on /api/:org/:site/cms/*", () => {
     expect(bearerOf("Bearer studio-token")).toEqual({ cred: { studioBearer: "studio-token" }, studio: { bearer: "studio-token" } });
     const app = await mint();
     expect(bearerOf(`Bearer ${app}`)).toEqual({ cred: { appToken: app }, studio: null });
+  });
+});
+
+describe("path traversal (security hotfix 0bc6aa0) on the app-token path", () => {
+  const BAD = ["drafts/..\\..\\victim\\drafts\\x/publish", "drafts/../../victim/drafts/x/publish", "drafts/%2e%2e/rpc", "drafts/%2E%2E/rpc", "drafts/./rpc", "drafts/a%5c..%5cb/rpc", "releases/..\\..\\victim\\releases\\r/rollback"];
+
+  test.each(BAD)("cmsCall refuses %s before the token and the object", async (path) => {
+    const t = harness();
+    const res = await t.call(await mint(), "POST", path);
+    expect(res.status).toBe(404);
+    expect(t.objectCalls).toHaveLength(0);
+    expect(studio.calls).toEqual([]);
+  });
+
+  test("a backslash in the query is refused too", async () => {
+    const t = harness();
+    const env = t.env;
+    const res = await cmsCall(env, "acme-org", "acme", { appToken: await mint() }, null, "GET", "drafts", "?a=\\", null);
+    expect(res.status).toBe(404);
+  });
+
+  test("HTTP: /api/:org/:site/cms/<traversal> with a Bearer app token never reaches the object", async () => {
+    const { api } = await import("../../src/api");
+    const { Hono } = await import("hono");
+    const app = new Hono().route("/api", api);
+    const t = harness();
+    const token = await mint();
+    for (const raw of ["drafts/..%5C..%5Cvictim%5Cdrafts%5Cx/publish", "drafts/%2e%2e/%2e%2e/victim/drafts/x/publish", "drafts/a%5cb/rpc"]) {
+      const res = await app.request(`https://editor.test/api/acme-org/acme/cms/${raw}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" }, t.env);
+      // 404 from cmsPathSafe, or 403/404 when the URL parser already resolved `%2e%2e` out of the CMS routes.
+      expect([403, 404]).toContain(res.status);
+    }
+    expect(t.objectCalls).toHaveLength(0);
+    // The same call with a plain path does reach it.
+    const ok = await app.request("https://editor.test/api/acme-org/acme/cms/drafts", { headers: { authorization: `Bearer ${token}` } }, t.env);
+    expect(ok.status).toBe(200);
+    expect(t.objectCalls).toHaveLength(1);
   });
 });

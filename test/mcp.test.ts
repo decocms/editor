@@ -45,7 +45,8 @@ const rpc = (method: string, params: unknown = {}, headers: Record<string, strin
   handleMcp(new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env, grant);
 
 // A JWT-shaped x-studio-token whose payload names the org (Studio signs it; the Worker only reads the org slug).
-const studioToken = `h.${btoa(JSON.stringify({ sub: "u1", metadata: { organizationSlug: "acme" } })).replace(/=+$/, "")}.s`;
+const studioTokenOf = (sub: string, org = "acme") => `h.${btoa(JSON.stringify({ sub, metadata: { organizationSlug: org } })).replace(/=+$/, "")}.s`;
+const studioToken = studioTokenOf("usr_ana");
 
 const realFetch = globalThis.fetch;
 let studio: FakeStudio;
@@ -160,7 +161,7 @@ describe("mcp", () => {
 
   test("inside Studio, the app token wins over the grant: the CMS acts as the viewer, org from the token", async () => {
     const viewer = await token({ sub: "usr_viewer", cred: "session" });
-    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", method: "GET", path: "drafts" } }, { "x-deco-app-token": viewer, "x-studio-token": studioToken })).json()) as any;
+    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", method: "GET", path: "drafts" } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any;
     expect(out.result.structuredContent.status).toBe(200);
     expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "studio" });
     expect(studio.calls).toEqual(["/api/_apps/jwks"]);
@@ -178,18 +179,62 @@ describe("mcp", () => {
 
   test("inside Studio, a forged app token is refused", async () => {
     const forged = (await token({ sub: "usr_admin" })).replace(/\.[^.]+$/, ".");
-    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, { "x-deco-app-token": forged })).json()) as any;
-    expect(out.result.structuredContent.status).toBe(401);
+    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, { "x-deco-app-token": forged }, null)).json()) as any;
+    expect(out.result.isError).toBe(true);
+    expect(out.result.content[0].text).toContain("Invalid deco Editor token");
     expect(objectCalls).toHaveLength(0);
   });
 
   test("inside Studio, open_site_editor with no arguments returns the org's v8 sites to pick from", async () => {
-    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken, "x-deco-app-token": await token() })).json()) as any;
+    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken, "x-deco-app-token": await token() }, null)).json()) as any;
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent.org).toBe("acme");
     expect(out.result.structuredContent.site).toBeNull();
     expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
     expect(studioCalls[0]!.auth).toBe(`Bearer ${studioToken}`);
+  });
+
+  test("an app token must name the same person and org as x-studio-token, and never rides on an OAuth grant", async () => {
+    const call = (headers: Record<string, string>, grant: { bearer: string } | null) =>
+      rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, headers, grant).then((r) => r.json() as Promise<any>);
+    const app = await token();
+    for (const [headers, grant] of [
+      [{ "x-deco-app-token": app, "x-studio-token": studioTokenOf("usr_other") }, null],
+      [{ "x-deco-app-token": app, "x-studio-token": studioTokenOf("usr_ana", "other-org") }, null],
+      [{ "x-deco-app-token": app }, { bearer: "grant-token" }],
+    ] as const) {
+      const out = await call(headers as Record<string, string>, grant);
+      expect(out.result.isError).toBe(true);
+    }
+    expect(objectCalls).toHaveLength(0);
+    expect((await call({ "x-deco-app-token": app, "x-studio-token": studioToken }, null)).result.structuredContent.status).toBe(200);
+  });
+
+  test("cms_call, hosting_call and monitor_call refuse backslash, dot and encoded dot paths", async () => {
+    const app = await token();
+    const h = { "x-deco-app-token": app, "x-studio-token": studioToken };
+    for (const path of ["drafts/..\\..\\victim\\drafts\\x/publish", "drafts/../../victim/drafts/x/rpc", "drafts/%2e%2e/rpc", "drafts/a%5cb/rpc"]) {
+      const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "POST", path } }, h, null)).json()) as any;
+      expect(out.result.structuredContent.status).toBe(404);
+    }
+    for (const path of ["domains/..\\..\\x", "domains/%2e%2e", "domains/.."]) {
+      const out = (await (await rpc("tools/call", { name: "hosting_call", arguments: { site: "docs", org: "acme", method: "DELETE", path } }, h, null)).json()) as any;
+      expect(out.result.structuredContent?.status ?? 404).toBe(404);
+    }
+    for (const path of ["site\\data", "site/../site/data"]) {
+      const out = (await (await rpc("tools/call", { name: "monitor_call", arguments: { site: "docs", org: "acme", path } }, h, null)).json()) as any;
+      expect(out.result.structuredContent.status).toBe(404);
+    }
+    expect(objectCalls).toHaveLength(0);
+    expect(studioCalls.filter((c) => c.url.includes("/hosting/") || c.url.includes("/monitoring"))).toHaveLength(0);
+  });
+
+  test("asset upload and delete need editor:draft.write (docs2 is read only); nothing reaches Studio", async () => {
+    for (const [name, args] of [["delete_asset", { key: "a.png" }], ["upload_asset", { contentType: "image/png", base64: btoa("x"), filename: "a.png" }]] as const) {
+      const out = (await (await rpc("tools/call", { name, arguments: { org: "acme", site: "docs2", ...args } })).json()) as any;
+      expect(out.result?.isError ?? true).toBe(true);
+    }
+    expect(studioCalls.filter((c) => c.url.includes("file") || c.url.includes("mcp/self"))).toHaveLength(0);
   });
 
   test("outside Studio, open_site_editor with no arguments still asks for the org", async () => {

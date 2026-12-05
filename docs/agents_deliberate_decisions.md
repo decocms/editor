@@ -294,3 +294,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Revocation (role change, removed member, deleted API key) takes up to 5 minutes, for publish and rollback too. Studio's Settings › Site still edits its metadata, which no longer changes what the editor uses. Studio's proxy mints a token on every editor tool call (a few DB queries).
 - Undo: revert `feat/app-token` here and `feat/editor-app-token` in Studio.
 - Status: open
+
+### 2026-12-05 · feat/app-token · Security review fixes on the app-token path
+
+- Agent: claude-opus-5-5
+- Context: three security reviews of `feat/app-token` (relayed by the coordinator) asked for E1 to E7; the shape of each fix was the agent's.
+- Decision:
+  - The object records its site (`meta.site`) on any first request, not only on a write, so a read cannot be pointed at another site's name either.
+  - Owners are typed (`id:` / `slug:`). An old slug owner matches case-insensitively; a write upgrades it only with a project id, and only when the project recorded with the owner (if any) is the token's. Old objects recorded no project, so for them a slug match plus Studio granting the site to that org is the check.
+  - Retired settings hosts are tracked in `meta.retired_hosts` (hosts of a replaced preview server or production address) and dropped from the next release; other live hosts are treated as Studio's and kept.
+  - JWKS: single flight is a shared promise of plain data with a 6 s cap for waiters (Workers may cancel the request that started the fetch); the background refresh is fire-and-forget (no `waitUntil` at that depth).
+  - Hosting writes (deploy, domains, env) and asset uploads and deletes need `editor:draft.write`.
+  - Previews also lose the `CMS_SITE` binding (E7): a preview is a version of the same Worker.
+- Other options: refuse every slug owner (breaks existing objects on deploy); a per-request allowlist of preview hosts in the token (Studio change).
+- Risk: low
+- Undo: `src/cms/site-object.ts`, `src/cms/drafts-table.ts`, `src/app-token.ts` (keyFor), `wrangler.jsonc` previews.
+- Status: open

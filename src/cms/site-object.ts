@@ -5,8 +5,9 @@
 // and `GET`/`PATCH settings` (the site's settings, which this editor owns). Only this Worker reaches it (no public
 // route); it trusts the context the Worker sends (`x-editor-ctx`), and nothing reaches it before the token is verified.
 //
-// Every request names the organization of the token (its Studio id): the first write records it as the owner, and any
-// request (read or write) of another organization is refused (409 site_owner_changed).
+// Every request names the organization of the token (its Studio id): the first write records it as the owner
+// (`id:<id>`), and any request (read or write) of another organization is refused (409 site_owner_changed). The object
+// also records the site it serves on first use and refuses a path naming another site.
 //
 // The site's settings (preview server, production address, instant preview) live here. The first request that brings
 // them in its token (Studio's project values) imports them once; from then on only `PATCH settings` changes them.
@@ -39,9 +40,13 @@ export interface EditorContext {
   projectId: string | null;
   /** The settings in the token, for the one-time import, or null. */
   seed: SeedSettings | null;
+  /** The token holds editor:settings.write: settings answers then name who changed them last. */
+  settingsWriter?: boolean;
 }
 
 export const CTX_HEADER = "x-editor-ctx";
+/** Marks the Worker's internal save job of a site on hold (`/rpc`, ./legacy.ts); with it, `x-editor-ctx` is required too. */
+export const RPC_JOB_HEADER = "x-editor-rpc-job";
 
 /** Is the edge purge configured? Without it, publish and rollback are refused before they write. */
 export const purgeConfigured = (env: Pick<Env, "CF_PURGE_API_TOKEN" | "CF_DELIVERY_ZONE_ID">) => !!(env.CF_PURGE_API_TOKEN && env.CF_DELIVERY_ZONE_ID);
@@ -62,7 +67,7 @@ export function parseContext(raw: string | null): EditorContext | null {
   }
   if (!v || typeof v.userId !== "string" || typeof v.via !== "string") return null;
   if (!v.owner || typeof v.owner.id !== "string" || !v.owner.id || typeof v.owner.slug !== "string") return null;
-  return { userId: v.userId, via: v.via, owner: v.owner, projectId: typeof v.projectId === "string" ? v.projectId : null, seed: v.seed ?? null };
+  return { userId: v.userId, via: v.via, owner: v.owner, projectId: typeof v.projectId === "string" ? v.projectId : null, seed: v.seed ?? null, settingsWriter: v.settingsWriter === true };
 }
 
 const DEFAULT_SETTINGS: Omit<SiteSettingsRecord, "updatedAt"> = { previewServerUrl: null, productionUrl: null, fastPreviewInPlace: false, source: "default", updatedBy: null };
@@ -83,15 +88,30 @@ export class CmsSite {
   async fetch(request: Request): Promise<Response> {
     if (!this.env.DELIVERY) return Response.json({ error: "no CMS storage binding", code: "storage_unconfigured" }, { status: 503 });
     const url = new URL(request.url);
-    if (url.pathname === "/rpc") return this.legacyRpc(request);
     const method = request.method;
-    // Bodies are read once here (the lock needs the name of `POST drafts`), then given to the routes as text.
-    const text = method === "GET" || method === "HEAD" ? null : await request.text();
     const ctx = parseContext(request.headers.get(CTX_HEADER));
     if (!ctx) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });
-    if (!this.table.checkOwner(ctx.owner, WRITE_METHODS.has(method))) {
+    if (url.pathname === "/rpc") {
+      if (method !== "POST" || request.headers.get(RPC_JOB_HEADER) !== "1") return Response.json({ error: "not found", code: "not_found" }, { status: 404 });
+      return this.legacyRpc(request, ctx);
+    }
+    // The object serves one site: the first request records its name, and a path that names another site (whatever
+    // the Worker let through) is refused.
+    let site: string;
+    try {
+      site = decodeURIComponent(url.pathname.split("/")[1] ?? "");
+    } catch {
+      site = "";
+    }
+    if (!site || !this.table.checkSite(site)) return Response.json({ error: "This object serves another site.", code: "site_mismatch" }, { status: 404 });
+    // Bodies are read once here (the lock needs the name of `POST drafts`), then given to the routes as text.
+    const text = method === "GET" || method === "HEAD" ? null : await request.text();
+    const owner = this.table.checkOwner({ ...ctx.owner, projectId: ctx.projectId }, WRITE_METHODS.has(method));
+    if (!owner.ok) {
+      console.warn(JSON.stringify({ event: "cms.owner_refused", site, org: ctx.owner.id, user: ctx.userId }));
       return Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
     }
+    if (owner.event) console.log(JSON.stringify({ event: `cms.owner_${owner.event}`, site, org: ctx.owner.id, slug: ctx.owner.slug, project: ctx.projectId, user: ctx.userId }));
     const settings = this.siteSettings(ctx);
     const name = lockName(method, url.pathname, text);
     const run = () => this.route(new Request(url, { method, headers: request.headers, body: text }), ctx, settings, url.pathname);
@@ -106,7 +126,7 @@ export class CmsSite {
     if (!ctx.seed) return { ...DEFAULT_SETTINGS, updatedAt: now };
     const imported: SiteSettingsRecord = { ...ctx.seed, source: "studio", updatedAt: now, updatedBy: null };
     this.table.saveSettings(imported);
-    console.log(JSON.stringify({ event: "cms.settings.imported", owner: ctx.owner.id }));
+    console.log(JSON.stringify({ event: "cms.settings.imported", org: ctx.owner.id, user: ctx.userId, previewServerUrl: imported.previewServerUrl, productionUrl: imported.productionUrl }));
     return imported;
   }
 
@@ -136,15 +156,23 @@ export class CmsSite {
     const purge = recordingPurge(createDeliveryPurge({ zoneId: this.env.CF_DELIVERY_ZONE_ID, apiToken: this.env.CF_PURGE_API_TOKEN }));
     const table = this.table;
     const app = new Hono<CmsEnv>();
-    // The site's settings (the Worker checked editor:settings.write before a PATCH).
-    app.get("/:site/settings", (c) => c.json(settings));
+    // The site's settings (the Worker checked editor:settings.write before a PATCH). Who changed them last is shown only
+    // to someone who may change them (`settingsWriter`, from the token).
+    const writer = ctx.settingsWriter === true;
+    const shown = (r: SiteSettingsRecord) => (writer ? r : { ...r, updatedBy: undefined });
+    app.get("/:site/settings", (c) => c.json(shown(settings)));
     app.patch("/:site/settings", async (c) => {
       const patch = parseSettingsPatch(await c.req.json().catch(() => null));
       if (!patch) return c.json({ error: "previewServerUrl and productionUrl must be http(s) addresses or null; fastPreviewInPlace a boolean.", code: "invalid_body" }, 400);
       // Read again after the body: another PATCH may have saved meanwhile.
-      const next: SiteSettingsRecord = { ...(this.table.settings() ?? settings), ...patch, source: "editor", updatedAt: new Date().toISOString(), updatedBy: ctx.userId };
+      const before = this.table.settings() ?? settings;
+      const next: SiteSettingsRecord = { ...before, ...patch, source: "editor", updatedAt: new Date().toISOString(), updatedBy: ctx.userId };
       this.table.saveSettings(next);
-      return c.json(next);
+      this.retire(before, next);
+      for (const key of ["previewServerUrl", "productionUrl"] as const) {
+        if (before[key] !== next[key]) console.log(JSON.stringify({ event: "cms.settings.changed", site: c.req.param("site"), key, from: before[key], to: next[key], user: ctx.userId, org: ctx.owner.id }));
+      }
+      return c.json(shown(next));
     });
     // A draft's display name and color.
     app.patch("/:site/drafts/:name", async (c) => {
@@ -160,11 +188,12 @@ export class CmsSite {
         // hosted_delivery_unconfigured) before they write anything. Everything else needs only the bucket.
         buckets: () => (release && !purgeConfigured(this.env) ? null : { store, purge }),
         draftTable: () => table,
-        // The union of the hosts the live release already trusts and the hosts of the site's settings (the preview
-        // server is added by the route itself): a host Studio wrote is never dropped.
+        // The hosts of the current settings (the route adds loopback and the preview server), plus the hosts the live
+        // release trusts that no past setting of this editor put there (Studio's, e.g. its deco.cx domains). A host of
+        // a preview server or production address that was changed is not carried over.
         siteDomains: async (site) => {
           const live = await readLatest(store, site);
-          return [...settingsHosts(settings), ...(live?.latest.previewHosts ?? [])];
+          return trustedHosts(settings, live?.latest.previewHosts ?? [], table.retiredHosts());
         },
         gate: async (c): Promise<CmsSiteContext> => ({
           organizationId: ctx.owner.id,
@@ -195,8 +224,21 @@ export class CmsSite {
     return Response.json(body, { status: res.status, headers: { "cache-control": "no-store" } });
   }
 
-  private async legacyRpc(request: Request): Promise<Response> {
-    const job = (await request.json()) as RpcJob;
+  /** The hosts that `before` trusted and `next` no longer does, kept as retired (a host set again is trusted again). */
+  private retire(before: SiteSettingsRecord, next: SiteSettingsRecord) {
+    const now = new Set(settingsHosts(next));
+    const retired = new Set(this.table.retiredHosts());
+    for (const h of settingsHosts(before)) if (!now.has(h)) retired.add(h);
+    for (const h of now) retired.delete(h);
+    this.table.saveRetiredHosts([...retired]);
+  }
+
+  /** The save job of a site on hold (./legacy.ts), after the Worker's checks: only for this object's site and user. */
+  private async legacyRpc(request: Request, ctx: EditorContext): Promise<Response> {
+    const job = (await request.json().catch(() => null)) as RpcJob | null;
+    if (!job || typeof job.site !== "string" || !this.table.checkSite(job.site) || job.userId !== ctx.userId) {
+      return Response.json({ error: "bad job", code: "bad_request" }, { status: 400 });
+    }
     const ops: string[] = [];
     let n = 0;
     let ms = 0;
@@ -213,6 +255,13 @@ export class CmsSite {
     out.headers.set("x-do-timing", `${n} ops ${Math.round(ms)}ms run ${Math.round(performance.now() - t)}ms`);
     return out;
   }
+}
+
+/** Hosts a release may trust: the settings' hosts, plus the live ones that no changed setting of this editor added. */
+export function trustedHosts(settings: Pick<SiteSettingsRecord, "previewServerUrl" | "productionUrl">, live: readonly string[], retired: readonly string[]): string[] {
+  const gone = new Set(retired);
+  const current = settingsHosts(settings);
+  return [...new Set([...current, ...live.filter((h) => !gone.has(h))])];
 }
 
 /** The purge, with its last failure kept (the publish code only logs it). */

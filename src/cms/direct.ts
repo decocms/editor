@@ -51,6 +51,7 @@ export function editorContext(access: AppAccess): EditorContext {
     owner: { id: access.claims.org.id, slug: access.claims.org.slug },
     projectId: access.grant.projectId,
     seed: access.grant.settings,
+    settingsWriter: access.grant.perms.has(PERMS.settings),
   };
 }
 

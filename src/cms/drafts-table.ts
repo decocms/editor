@@ -1,8 +1,8 @@
 // The site's drafts index, in the SQLite of its Durable Object (`CmsSite`, one per site): Studio's `drafts` table for
 // the sites this editor owns (Gimenes, 2026-12-04: no Postgres write). The bucket is public, so the list of draft slugs
 // cannot live there; KV cannot make a name unique under a race. Each row also has the draft's display name and color
-// (`label`, `color`), which Studio kept in the project's `metadata.releases`. `meta.owner_org` is the organization (its
-// Studio id) that wrote first: a site that another organization claims later does not get these drafts, nor reads them
+// (`label`, `color`), which Studio kept in the project's `metadata.releases`. `meta.owner_org` is the organization (`id:<Studio
+// id>`, or `slug:<slug>` from before) that wrote first: a site that another organization claims later does not get these drafts, nor reads them
 // (src/cms/site-object.ts). `meta.settings` holds the site's settings, which this editor owns (imported once from the
 // Studio project; Gimenes, 2026-12-05).
 import type { CmsDraftRow, CmsVia, DraftStoragePort } from "./studio/shared";
@@ -42,10 +42,15 @@ export interface DraftsTable extends DraftStoragePort {
   /** Set a draft's label and/or color; null when there is no such draft. */
   setLabel(site: string, name: string, patch: { label?: string; color?: string }): DraftIndexRow | null;
   /**
-   * Is `owner` (the token's organization) the one that owns this site's drafts? A write records it when none is. An
-   * owner recorded by slug (before the token carried the id) is upgraded to the id when the slug matches.
+   * Is `owner` (the token's organization) the one that owns this site's drafts? See `checkOwner` below. `write` claims
+   * an unowned site and upgrades an owner recorded by slug.
    */
-  checkOwner(owner: { id: string; slug: string }, claim: boolean): boolean;
+  checkOwner(owner: { id: string; slug: string; projectId: string | null }, write: boolean): OwnerCheck;
+  /** Is `site` the site this object serves? The first call records it; another name is refused. */
+  checkSite(site: string): boolean;
+  /** Hosts that a past preview server or production address added to releases (no longer trusted once changed). */
+  retiredHosts(): string[];
+  saveRetiredHosts(hosts: string[]): void;
   /** The site's settings, or null before the first import. */
   settings(): SiteSettingsRecord | null;
   saveSettings(settings: SiteSettingsRecord): void;
@@ -63,6 +68,18 @@ export interface SiteSettingsRecord {
   source: "studio" | "editor" | "default";
   updatedAt: string;
   updatedBy: string | null;
+}
+
+export type OwnerCheck = { ok: true; event?: "claimed" | "upgraded" | "typed" } | { ok: false };
+
+/**
+ * The owner as stored: `id:<Studio org id>` or `slug:<org slug>` (before the token carried the id, the editor recorded
+ * the org's id, or its slug when the project was unknown). An untyped value is either.
+ */
+function parseOwner(raw: string): { kind: "id" | "slug" | "untyped"; value: string } {
+  if (raw.startsWith("id:")) return { kind: "id", value: raw.slice(3) };
+  if (raw.startsWith("slug:")) return { kind: "slug", value: raw.slice(5) };
+  return { kind: "untyped", value: raw };
 }
 
 export function migrate(sql: Sql) {
@@ -125,17 +142,57 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
         .toArray();
       return r ? toRow(site, r) : null;
     },
-    checkOwner(owner, claim) {
-      if (!owner.id) return false;
-      if (claim) sql.exec(`INSERT INTO meta (key, value) VALUES ('owner_org', ?) ON CONFLICT(key) DO NOTHING`, owner.id).toArray();
-      const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'owner_org'`).toArray();
-      if (!r) return !claim;
-      if (r.value === owner.id) return true;
-      if (owner.slug && r.value === owner.slug) {
-        sql.exec(`UPDATE meta SET value = ? WHERE key = 'owner_org'`, owner.id).toArray();
-        return true;
+    checkOwner(owner, write) {
+      if (!owner.id) return { ok: false };
+      const meta = (key: string) => sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = ?`, key).toArray()[0]?.value ?? null;
+      const set = (key: string, value: string) => sql.exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value).toArray();
+      const raw = meta("owner_org");
+      if (raw === null) {
+        if (!write) return { ok: true };
+        sql.exec(`INSERT INTO meta (key, value) VALUES ('owner_org', ?) ON CONFLICT(key) DO NOTHING`, `id:${owner.id}`).toArray();
+        if (owner.projectId) sql.exec(`INSERT INTO meta (key, value) VALUES ('owner_project', ?) ON CONFLICT(key) DO NOTHING`, owner.projectId).toArray();
+        // A concurrent first write may have won: read it back.
+        const now = parseOwner(meta("owner_org") ?? "");
+        return now.kind === "id" && now.value === owner.id ? { ok: true, event: "claimed" } : { ok: false };
       }
-      return false;
+      const stored = parseOwner(raw);
+      if (stored.kind !== "slug" && stored.value === owner.id) {
+        if (stored.kind === "untyped" && write) {
+          set("owner_org", `id:${owner.id}`);
+          return { ok: true, event: "typed" };
+        }
+        return { ok: true };
+      }
+      if (stored.kind === "id") return { ok: false };
+      // An owner recorded by slug (typed, or an untyped value that is not this org's id). Studio slugs are lowercase; an
+      // old value may not be. A slug can move to another org after a rename, so a slug owner matches only when the
+      // token's org has that slug AND names this site's project (project ids are unique across orgs) when one was
+      // recorded; the upgrade to the id happens only on a write, and is logged.
+      if (stored.value.toLowerCase() !== owner.slug.toLowerCase()) return { ok: false };
+      const project = meta("owner_project");
+      if (project !== null && project !== owner.projectId) return { ok: false };
+      if (!write) return { ok: true };
+      if (!owner.projectId) return { ok: false };
+      set("owner_org", `id:${owner.id}`);
+      if (project === null) set("owner_project", owner.projectId);
+      return { ok: true, event: "upgraded" };
+    },
+    checkSite(site) {
+      sql.exec(`INSERT INTO meta (key, value) VALUES ('site', ?) ON CONFLICT(key) DO NOTHING`, site).toArray();
+      const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'site'`).toArray();
+      return r?.value === site;
+    },
+    retiredHosts() {
+      const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'retired_hosts'`).toArray();
+      try {
+        const v = r ? (JSON.parse(r.value) as unknown) : [];
+        return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+      } catch {
+        return [];
+      }
+    },
+    saveRetiredHosts(hosts) {
+      sql.exec(`INSERT INTO meta (key, value) VALUES ('retired_hosts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, JSON.stringify([...new Set(hosts)].sort())).toArray();
     },
     settings() {
       const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'settings'`).toArray();

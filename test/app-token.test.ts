@@ -70,6 +70,52 @@ describe("verifyAppToken", () => {
     expect(studio.calls).toEqual(["/api/_apps/jwks"]);
   });
 
+  test("a cold isolate that cannot read Studio's keys answers 503, not 401; the next try waits 30 s", async () => {
+    let n = 0;
+    const down = (async () => {
+      n++;
+      return new Response("down", { status: 502 });
+    }) as unknown as typeof fetch;
+    const e = await refusal(verifyAppToken(env, await mint(), { fetch: down }));
+    expect([e.status, e.code]).toEqual([503, "keys_unavailable"]);
+    expect((await refusal(verifyAppToken(env, await mint(), { fetch: down }))).status).toBe(503);
+    expect(n).toBe(1);
+  });
+
+  test("concurrent misses share one key fetch (single flight)", async () => {
+    const studio = fakeStudio();
+    const slow = (async (u: RequestInfo | URL, i?: RequestInit) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return studio.fetch(u, i);
+    }) as typeof fetch;
+    const tokens = await Promise.all([mint(), mint(), mint()]);
+    const out = await Promise.all(tokens.map((t) => verifyAppToken(env, t, { fetch: slow })));
+    expect(out.every((c) => c.sub === "usr_ana")).toBe(true);
+    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+  });
+
+  test("past the TTL a known key is still served while a refresh runs in the background", async () => {
+    const studio = fakeStudio();
+    await verifyAppToken(env, await mint(), { fetch: studio.fetch });
+    const realNow = Date.now;
+    Date.now = () => realNow() + 11 * 60_000;
+    try {
+      let released!: () => void;
+      const gate = new Promise<void>((r) => (released = r));
+      const slow = (async (u: RequestInfo | URL, i?: RequestInit) => {
+        await gate;
+        return studio.fetch(u, i);
+      }) as typeof fetch;
+      const c = await verifyAppToken(env, await mint(claims({ iat: Math.floor(Date.now() / 1000), nbf: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 300 })), { fetch: slow });
+      expect(c.sub).toBe("usr_ana");
+      released();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(studio.calls).toEqual(["/api/_apps/jwks", "/api/_apps/jwks"]);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   test("looksLikeAppToken reads only the header (no verification)", async () => {
     expect(looksLikeAppToken(await mint())).toBe(true);
     expect(looksLikeAppToken(await mint(claims(), { alg: "HS256", typ: "JWT" }))).toBe(false);
