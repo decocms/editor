@@ -52,6 +52,8 @@ export interface AppClaims {
   cred: "mcpOAuth" | "apiKey" | "session";
   exp: number;
   jti: string;
+  /** Studio cut the site list (an org with more sites than a token names). */
+  sitesTruncated: boolean;
 }
 
 /** A refusal: its status and code go to the caller as `{ error, code }`. */
@@ -248,7 +250,7 @@ export async function verifyAppToken(env: Pick<Env, "STUDIO_ORIGIN">, token: str
   if (!org || !isStr(org.id) || !isStr(org.slug) || !ORG_SLUG.test(org.slug)) throw unauthenticated("no organization");
   const cred = p.cred === "mcpOAuth" || p.cred === "apiKey" || p.cred === "session" ? p.cred : null;
   if (!cred) throw unauthenticated("no credential kind");
-  return { sub: p.sub, org: { id: org.id, slug: org.slug }, sites: parseSites(p.sites), cred, exp: p.exp, jti: p.jti };
+  return { sub: p.sub, org: { id: org.id, slug: org.slug }, sites: parseSites(p.sites), cred, exp: p.exp, jti: p.jti, sitesTruncated: p.sitesTruncated === true };
 }
 
 /**
@@ -259,6 +261,9 @@ export function siteGrant(claims: AppClaims, org: string, site: string): SiteGra
   if (!ORG_SLUG.test(org) || !SITE_SLUG.test(site)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
   if (claims.org.slug !== org) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
   const grant = claims.sites.get(site);
+  if (!grant && claims.sitesTruncated) {
+    throw new AppTokenError(422, "too_many_sites", "This organization has more sites than deco Studio names in one token; open this site from the deco Editor (editor.decocms.com) instead.");
+  }
   if (!grant || !grant.perms.has(PERMS.read)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
   return grant;
 }

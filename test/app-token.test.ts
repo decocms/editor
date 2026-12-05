@@ -147,6 +147,18 @@ describe("siteGrant and requirePerm", () => {
   });
 });
 
+test("a site missing from a token Studio cut (sitesTruncated) is 422 too_many_sites, not 404", async () => {
+  const c = await verifyAppToken(env, await mint(claims({ sitesTruncated: true })), { fetch: fakeStudio().fetch });
+  expect(siteGrant(c, "acme-org", "acme").projectId).toBe("vir_1");
+  let e: unknown;
+  try {
+    siteGrant(c, "acme-org", "site-101");
+  } catch (x) {
+    e = x;
+  }
+  expect([(e as AppTokenError).status, (e as AppTokenError).code]).toEqual([422, "too_many_sites"]);
+});
+
 describe("exchangeAppToken", () => {
   test("one Studio call per OAuth token, org and site while more than a minute is left; KV serves other isolates", async () => {
     const studio = fakeStudio();
