@@ -2,7 +2,7 @@
 // navigation, and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { ContentSkeleton } from "./editor/content";
-import { cmsClient } from "./editor/cms";
+import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
 import { storedDraft } from "./editor/store";
 import { followSystemTheme } from "./theme";
 followSystemTheme();
@@ -51,19 +51,32 @@ async function failure(r: Response, what: string): Promise<Error> {
   if (r.status === 404) return new Error("Site not found in this organization.");
   const body = (await r.json().catch(() => null)) as {
     message?: string;
+    /** A tool's error (`POST /api/:org/:site/tools/:name`). */
+    structuredContent?: { error?: string };
   } | null;
-  return new Error(body?.message || `Could not ${what} (HTTP ${r.status}).`);
+  return new Error(body?.message || body?.structuredContent?.error || `Could not ${what} (HTTP ${r.status}).`);
 }
 
 const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
 
 // The first reads of a site page start with the page's script, beside /api/me, instead of after it answers (each is a
-// Studio round trip). Each one is used once, by the first caller of that URL.
+// Studio round trip). Each one is used once, by the first caller of that URL (or tool call).
 const ahead = new Map<string, Promise<Response>>();
 const getOnce = (url: string) => {
   const p = ahead.get(url);
   ahead.delete(url);
   return p ?? fetch(url);
+};
+/** A CMS tool (src/cms/tools.ts), the same as inside an MCP host: `POST /api/:org/:site/tools/:name`. */
+const postTool = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) =>
+  fetch(`${base(org, site)}/tools/${tool}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+const toolKey = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => `tool:${org}/${site}:${tool}:${JSON.stringify(args)}`;
+/** Read tools started ahead are taken once; writes always go out. */
+const toolOnce = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => {
+  const key = toolKey(org, site, tool, args);
+  const p = ahead.get(key);
+  ahead.delete(key);
+  return p ?? postTool(org, site, tool, args);
 };
 /** The site of this page (`/:org/:site/...`), when the path names one. */
 const pageSite = (() => {
@@ -76,13 +89,12 @@ const pageSite = (() => {
 const pageDraft = pageSite ? storedDraft(pageSite.org, pageSite.site) : null;
 if (pageSite) {
   const { org, site } = pageSite;
-  const urls = [`${base(org, site)}/access`, `${base(org, site)}/cms/drafts`];
-  if (pageDraft) urls.push(`${base(org, site)}/cms/drafts/${encodeURIComponent(pageDraft)}`);
-  for (const url of urls) {
-    const p = fetch(url);
-    p.catch(() => {});
-    ahead.set(url, p);
-  }
+  const access = fetch(`${base(org, site)}/access`);
+  ahead.set(`${base(org, site)}/access`, access);
+  const reads: Array<[CmsToolName, Record<string, unknown>]> = [["list_drafts", {}]];
+  if (pageDraft) reads.push(["get_draft", { draft: pageDraft }]);
+  for (const [tool, args] of reads) ahead.set(toolKey(org, site, tool, args), postTool(org, site, tool, args));
+  for (const p of ahead.values()) p.catch(() => {});
 }
 
 const host: Host = {
@@ -93,23 +105,14 @@ const host: Host = {
     return r.json();
   },
   async saveSettings(org, site, patch) {
-    const r = await fetch(`${base(org, site)}/settings`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+    const r = await postTool(org, site, "update_site_settings", patch);
     if (!r.ok) throw await failure(r, "change the settings of this site");
-    return ((await r.json()) as { settings: SiteSettings }).settings;
+    return ((await r.json()) as { structuredContent: { settings: SiteSettings } }).structuredContent.settings;
   },
-  cms: (org, site) => async (method, path, body) => {
-    const url = `${base(org, site)}/cms/${path}`;
-    const r = await (method === "GET" && body === undefined ? getOnce(url) : fetch(url, {
-      method,
-      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    }));
+  cms: (org, site) => async (tool, args) => {
+    const r = await toolOnce(org, site, tool, args);
     if (r.status === 401) login();
-    return { status: r.status, body: await r.json().catch(() => null) };
+    return toolAnswer((await r.json().catch(() => null)) ?? { isError: true, structuredContent: { status: r.status, error: `HTTP ${r.status}` } });
   },
   monitor: (org, site) => async (path, query) => {
     const r = await fetch(`${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`);

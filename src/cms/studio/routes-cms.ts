@@ -180,7 +180,8 @@ function cmsError(c: Context<CmsEnv>, err: unknown) {
   }
   const message = err instanceof Error ? err.message : String(err);
   console.error("cms: request failed", { error: message });
-  return c.json({ error: message }, 500);
+  // deco Editor: the details stay in the log, not in the answer.
+  return fail(c, 500, "internal", "The CMS request failed; try again.");
 }
 
 /**

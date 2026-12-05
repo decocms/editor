@@ -129,14 +129,16 @@ describe("mcp", () => {
   test("update_site_settings without editor:settings.write is refused before the object", async () => {
     const out = (await (await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs2", fastPreviewInPlace: true } })).json()) as any;
     expect(out.result.isError).toBe(true);
-    expect(out.result.content[0].text).toContain("do not have access");
+    expect(out.result.content[0].text).toContain("editor:settings.write");
+    expect(out.result.structuredContent).toMatchObject({ status: 403, code: "forbidden" });
     expect(objectCalls).toHaveLength(0);
   });
 
   test("update_site_settings refuses a key it does not own and a non-http address", async () => {
     for (const extra of [{ siteSlug: "other" }, { previewServerUrl: "javascript:alert(1)" }, { fastPreviewInPlace: "yes" }]) {
       const out = (await (await rpc("tools/call", { name: "update_site_settings", arguments: { org: "acme", site: "docs", ...extra } })).json()) as any;
-      expect(out.error?.message ?? out.result?.content?.[0]?.text).toContain("previewServerUrl and productionUrl must be");
+      expect(out.result.isError).toBe(true);
+      expect(out.result.structuredContent).toMatchObject({ status: 400, code: "invalid_arguments" });
     }
   });
 
@@ -161,14 +163,15 @@ describe("mcp", () => {
 
   test("inside Studio, the app token wins over the grant: the CMS acts as the viewer, org from the token", async () => {
     const viewer = await token({ sub: "usr_viewer", cred: "session" });
-    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", method: "GET", path: "drafts" } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any;
-    expect(out.result.structuredContent.status).toBe(200);
+    const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs" } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any;
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent).toEqual({ drafts: [] });
     expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "studio" });
     expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   test("inside Studio, a generic x-studio-token alone never reaches the CMS", async () => {
-    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, { "x-studio-token": studioToken })).json()) as any;
+    const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(true);
     expect(out.result.content[0].text).toContain("sent no deco Editor token");
     const access = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;
@@ -179,7 +182,7 @@ describe("mcp", () => {
 
   test("inside Studio, a forged app token is refused", async () => {
     const forged = (await token({ sub: "usr_admin" })).replace(/\.[^.]+$/, ".");
-    const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, { "x-deco-app-token": forged }, null)).json()) as any;
+    const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs", org: "acme" } }, { "x-deco-app-token": forged }, null)).json()) as any;
     expect(out.result.isError).toBe(true);
     expect(out.result.content[0].text).toContain("Invalid deco Editor token");
     expect(objectCalls).toHaveLength(0);
@@ -196,7 +199,7 @@ describe("mcp", () => {
 
   test("an app token must name the same person and org as x-studio-token, and never rides on an OAuth grant", async () => {
     const call = (headers: Record<string, string>, grant: { bearer: string } | null) =>
-      rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, headers, grant).then((r) => r.json() as Promise<any>);
+      rpc("tools/call", { name: "list_drafts", arguments: { site: "docs", org: "acme" } }, headers, grant).then((r) => r.json() as Promise<any>);
     const app = await token();
     for (const [headers, grant] of [
       [{ "x-deco-app-token": app, "x-studio-token": studioTokenOf("usr_other") }, null],
@@ -207,16 +210,18 @@ describe("mcp", () => {
       expect(out.result.isError).toBe(true);
     }
     expect(objectCalls).toHaveLength(0);
-    expect((await call({ "x-deco-app-token": app, "x-studio-token": studioToken }, null)).result.structuredContent.status).toBe(200);
+    expect((await call({ "x-deco-app-token": app, "x-studio-token": studioToken }, null)).result.isError).toBe(false);
   });
 
-  test("cms_call, hosting_call and monitor_call refuse backslash, dot and encoded dot paths", async () => {
+  test("the CMS tools refuse traversal names; hosting_call and monitor_call refuse backslash, dot and encoded dot paths", async () => {
     const app = await token();
     const h = { "x-deco-app-token": app, "x-studio-token": studioToken };
-    for (const path of ["drafts/..\\..\\victim\\drafts\\x/publish", "drafts/../../victim/drafts/x/rpc", "drafts/%2e%2e/rpc", "drafts/a%5cb/rpc"]) {
-      const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "POST", path } }, h, null)).json()) as any;
-      expect(out.result.structuredContent.status).toBe(404);
+    for (const draft of ["..\\..\\victim\\drafts\\x", "../../victim/drafts/x", "..", "%2e%2e", "a%5cb"]) {
+      const out = (await (await rpc("tools/call", { name: "publish", arguments: { site: "docs", org: "acme", draft } }, h, null)).json()) as any;
+      expect(out.result.structuredContent).toMatchObject({ status: 400, code: "invalid_arguments" });
     }
+    const gone = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", org: "acme", method: "GET", path: "drafts" } }, h, null)).json()) as any;
+    expect(gone.error.message).toContain("Unknown tool");
     for (const path of ["domains/..\\..\\x", "domains/%2e%2e", "domains/.."]) {
       const out = (await (await rpc("tools/call", { name: "hosting_call", arguments: { site: "docs", org: "acme", method: "DELETE", path } }, h, null)).json()) as any;
       expect(out.result.structuredContent?.status ?? 404).toBe(404);

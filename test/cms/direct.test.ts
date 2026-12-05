@@ -172,6 +172,9 @@ describe("Bearer on /api/:org/:site/cms/*", () => {
   test("only the CMS routes take a Bearer token", () => {
     const h = { authorization: "Bearer t" };
     expect(isBearerCmsCall(new Request("https://e.test/api/o/s/cms/drafts", { headers: h }))).toBe(true);
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/tools/list_drafts", { headers: h }))).toBe(true);
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/tools/a/b", { headers: h }))).toBe(false);
+    expect(isBearerCmsCall(new Request("https://e.test/api/o/s/assets", { headers: h }))).toBe(false);
     expect(isBearerCmsCall(new Request("https://e.test/api/o/s/settings", { headers: h }))).toBe(false);
     expect(isBearerCmsCall(new Request("https://e.test/api/o/s/cms/drafts"))).toBe(false);
   });

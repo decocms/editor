@@ -310,3 +310,33 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: `src/cms/site-object.ts`, `src/cms/drafts-table.ts`, `src/app-token.ts` (keyFor), `wrangler.jsonc` previews.
 - Status: open
+
+### 2026-12-05 · feat/typed-cms-tools · Typed CMS tools replace cms_call
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided on one door: the UI, AI agents and the CLI use the same typed MCP tools, the app token decides, and the generic `cms_call` (a raw path, the source of the traversal fixed in 0bc6aa0) goes. The shape of the tools and of the adapters was the agent's.
+- Decision:
+  - Twelve tools (`src/cms/tools.ts`): `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `delete_draft`, `content_rpc`, `publish`, `list_releases`, `rollback`, `get_site_settings`, `update_site_settings`, `list_site_tokens`. The content RPC is named `content_rpc`, not `save` (Gimenes' example): the same call carries the reads of the boot batch, and a tool named `save` that reads would mislead an agent. It keeps `editor:draft.write` for every call, as the permission table says, so a read-only token cannot read draft content through it.
+  - Every draft tool takes `draft` (the draft's name; `create_draft` too, not `name`), and `content_rpc` takes `{ method, params }` calls and answers `{ results: [{ result } | { error }] }` in order (no JSON-RPC ids for agents). Its methods are an enum of the protocol's and Studio's methods; a new protocol method needs a line here.
+  - A draft name is stricter than Studio's rule: no empty, `.` or `..` segment. Studio's own names (`<prefix>-<random>`) pass.
+  - A refusal is a tool result with `isError` and `structuredContent` `{ status, code, error }`, not a JSON-RPC error, so an agent can correct its call; wrong arguments are 400 `invalid_arguments` before the token is read.
+  - The standalone app calls the tools through `POST /api/:org/:site/tools/:name` (cookie and `Origin`, no Bearer), which answers the MCP result. `PATCH /api/:org/:site/settings` is removed (the tool replaces it).
+  - `/api/:org/:site/cms/*` stays for the `deco` CLI (decocms/blocks#880 calls these paths, not `cms_call`): each path is parsed into a tool and runs as that tool, with Studio's answers. An invalid draft or revision in a path is 404, as Studio answers.
+  - `hosting_call` and `monitor_call` keep their allowlisted paths (out of this change).
+- Other options: keep the standalone app on `/cms/*` paths (the client would need a second, inverse mapping of tools to paths); let the CLI call the tools route with a Bearer (it widens the rule 4 exception: a human decision); one tool per content method (ten more tools, and the boot batch would be three requests).
+- Risk: medium. A CLI that sends a content method outside the enum, an unknown body key, or a message over 10,000 characters now gets 400 where Studio's route accepted it. Inside Studio, a refused CMS call is now an `isError` result: if Studio's proxy drops `structuredContent` on errors, the UI shows the text with status 502.
+- Undo: revert the branch `feat/typed-cms-tools`.
+- Status: open
+
+### 2026-12-05 · feat/typed-cms-tools · The CLI's Bearer on the tools route
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that the CLI calls `POST /api/:org/:site/tools/:name` with its Bearer (the cookie never used, no Origin). Some details were the agent's.
+- Decision:
+  - A Bearer call carries no Studio credential, as on `/cms/*` before: it cannot reach the sites on hold (their drafts are Studio's) or `list_site_tokens` (401 `studio_sign_in_required`).
+  - The client's draft-name rule is the server's (`src/cms/names.ts`, shared by `web/editor/cms.ts` and `src/cms/tools.ts`).
+  - The vendored `cmsError` (routes-cms.ts) answers an unknown error with `code: "internal"` and no message; the README lists the change.
+- Other options: pass the Studio token of a Bearer call on (the CLI could then list site tokens, but its drafts on a site on hold would go to Studio's Postgres).
+- Risk: low
+- Undo: `cmsCredentials` in `src/api.ts`.
+- Status: open

@@ -1,5 +1,5 @@
 // Site tokens of a v8 site, like Studio › Project settings › Site: what the site passes as `createCMS({ site, token })`
-// to send telemetry. Read only: Studio's `GET /api/cms/:site/site-tokens` through the CMS transport, as the person.
+// to send telemetry. Read only: the tool `list_site_tokens` (Studio's `GET /api/cms/:site/site-tokens`), as the person.
 // The list has only key ids. A token is issued in Studio, not here (docs/agents_deliberate_decisions.md).
 import { Empty } from "./empty";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -34,7 +34,7 @@ export function SiteTokens({ cms }: { cms: CmsTransport }) {
   const [state, setState] = useState<Load>({ kind: "loading" });
   useEffect(() => {
     let live = true;
-    cms("GET", "site-tokens").then(
+    cms("list_site_tokens", {}).then(
       ({ status, body }) => {
         if (!live) return;
         if (status !== 200) return setState({ kind: "error", message: tokenError(status, body) });

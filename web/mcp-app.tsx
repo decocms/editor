@@ -9,6 +9,7 @@ import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
+import { toolAnswer } from "./editor/cms";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -45,7 +46,8 @@ const host: Host = {
     },
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),
-  cms: (org, site) => (method, path, body) => call<{ status: number; body: unknown }>("cms_call", { org, site, method, path, ...(body !== undefined ? { body } : {}) }),
+  // The CMS tools are the ones agents call (src/cms/tools.ts); a refusal is a result with its status, not a throw.
+  cms: (org, site) => async (tool, args) => toolAnswer(await app.callServerTool({ name: tool, arguments: { ...args, org, site } })),
 };
 
 let setOpened: (o: State) => void = () => {};

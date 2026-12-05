@@ -5,22 +5,25 @@ import { siteAccess } from "../src/studio";
 describe("a save is one request", () => {
   const resource = { name: "d", slug: "s", createdBy: "u", via: "studio", createdAt: "t", etag: "e", pointer: "p@2", previewUrl: "https://site/?__draft=p%402" };
   test("blocks.apply, changes.list and cms.draft go in one batch, in that order", async () => {
-    const calls: Array<{ path: string; body: Array<{ id: number; method: string }> }> = [];
-    const client = new CmsClient(async (_m, path, body) => {
-      const b = body as Array<{ id: number; method: string }>;
-      calls.push({ path, body: b });
+    const calls: Array<{ tool: string; draft: unknown; body: Array<{ method: string }> }> = [];
+    const client = new CmsClient(async (tool, args) => {
+      const b = args.calls as Array<{ method: string }>;
+      calls.push({ tool, draft: args.draft, body: b });
       return {
         status: 200,
-        body: [
-          { jsonrpc: "2.0", id: b[0]!.id, result: { revision: "r", versions: { a: "v2" } } },
-          { jsonrpc: "2.0", id: b[1]!.id, result: { revision: "r", changes: { a: { kind: "set", version: "v2", baseVersion: null } } } },
-          { jsonrpc: "2.0", id: b[2]!.id, result: resource },
-        ],
+        body: {
+          results: [
+            { result: { revision: "r", versions: { a: "v2" } } },
+            { result: { revision: "r", changes: { a: { kind: "set", version: "v2", baseVersion: null } } } },
+            { result: resource },
+          ],
+        },
       };
     });
     const r = await client.save("d", { set: { a: {} }, ifMatch: { a: null } });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.path).toBe("drafts/d/rpc");
+    expect(calls[0]!.tool).toBe("content_rpc");
+    expect(calls[0]!.draft).toBe("d");
     expect(calls[0]!.body.map((c) => c.method)).toEqual(["blocks.apply", "changes.list", "cms.draft"]);
     expect(r.versions).toEqual({ a: "v2" });
     expect(r.draft?.pointer).toBe("p@2");
@@ -28,27 +31,17 @@ describe("a save is one request", () => {
   });
 
   test("a Studio without cms.draft: the save still answers, draft is null", async () => {
-    const client = new CmsClient(async (_m, _p, body) => {
-      const b = body as Array<{ id: number }>;
-      return {
-        status: 200,
-        body: [
-          { jsonrpc: "2.0", id: b[0]!.id, result: { revision: "r", versions: {} } },
-          { jsonrpc: "2.0", id: b[1]!.id, result: { revision: "r", changes: {} } },
-          { jsonrpc: "2.0", id: b[2]!.id, error: { code: -32601, message: 'unknown method "cms.draft"' } },
-        ],
-      };
-    });
+    const client = new CmsClient(async () => ({
+      status: 200,
+      body: { results: [{ result: { revision: "r", versions: {} } }, { result: { revision: "r", changes: {} } }, { error: { code: -32601, message: 'unknown method "cms.draft"' } }] },
+    }));
     const r = await client.save("d", { set: {}, ifMatch: {} });
     expect(r.draft).toBeNull();
     expect(r.changes).toEqual({});
   });
 
   test("the save's own conflict throws", async () => {
-    const client = new CmsClient(async (_m, _p, body) => {
-      const b = body as Array<{ id: number }>;
-      return { status: 200, body: b.map((c) => ({ jsonrpc: "2.0", id: c.id, error: { code: -32002, message: "conflict" } })) };
-    });
+    const client = new CmsClient(async (_tool, args) => ({ status: 200, body: { results: (args.calls as unknown[]).map(() => ({ error: { code: -32002, message: "conflict" } })) } }));
     const e = await client.save("d", { set: {}, ifMatch: {} }).catch((x) => x);
     expect(e).toBeInstanceOf(CmsError);
     expect((e as CmsError).code).toBe(-32002);
