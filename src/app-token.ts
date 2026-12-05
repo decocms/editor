@@ -1,0 +1,325 @@
+// deco Studio is the identity provider; this Worker decides every CMS request from Studio's app token alone, with no
+// call to Studio per request (Gimenes, 2026-12-04/05). The token (Studio's apps/api/src/hosted/app-token.ts) is a JWT:
+//
+//   header  {"alg":"EdDSA","typ":"at+jwt","kid":"<thumbprint>"}
+//   payload {"iss":"<Studio origin>","aud":"deco:editor","sub":"<user id>","org":{"id","slug"},
+//            "sites":{"<slug>":{"projectId","perms":[...],"settings"?}},"cred","iat","nbf","exp","jti"}
+//
+// It is checked here against Studio's public key (`/api/_apps/jwks`, kept per `kid`), with an allowlist of one
+// algorithm (EdDSA), `typ` at+jwt, our audience, Studio's origin as issuer, and at most five minutes of life. Studio's
+// own session JWT (`set-auth-jwt`) has no `typ`, another key and another audience, so it never passes.
+//
+// How a request gets a token:
+// - Standalone (cookie) and the `deco` CLI with its Studio OAuth token: `appTokenFor` exchanges the OAuth token at
+//   `POST /api/_apps/editor/token` (one Studio call), and keeps the token per OAuth token, org and site, in this
+//   isolate and in KV, until less than a minute is left.
+// - The `deco` CLI may also send an app token directly (`Authorization: Bearer <app token>`).
+// - Inside deco Studio, Studio's proxy sends it in `x-deco-app-token` on each call to `/mcp`.
+import { studioOrigin, type Env } from "./env";
+
+export const APP_TOKEN_HEADER = "x-deco-app-token";
+export const APP_AUDIENCE = "deco:editor";
+const APP_TOKEN_TYPE = "at+jwt";
+
+/** The editor's permissions (Studio's static catalog for the app `editor`). */
+export const PERMS = {
+  read: "editor:site.read",
+  draft: "editor:draft.write",
+  publish: "editor:site.publish",
+  rollback: "editor:release.rollback",
+  settings: "editor:settings.write",
+} as const;
+export type Perm = (typeof PERMS)[keyof typeof PERMS];
+
+/** Site settings in the token: origins only, for the one-time import into the site's object. */
+export interface SeedSettings {
+  previewServerUrl: string | null;
+  productionUrl: string | null;
+  fastPreviewInPlace: boolean;
+}
+
+export interface SiteGrant {
+  projectId: string | null;
+  perms: ReadonlySet<string>;
+  settings: SeedSettings | null;
+}
+
+export interface AppClaims {
+  sub: string;
+  org: { id: string; slug: string };
+  sites: ReadonlyMap<string, SiteGrant>;
+  /** The Studio credential the token came from. */
+  cred: "mcpOAuth" | "apiKey" | "session";
+  exp: number;
+  jti: string;
+}
+
+/** A refusal: its status and code go to the caller as `{ error, code }`. */
+export class AppTokenError extends Error {
+  constructor(
+    readonly status: 401 | 403 | 404 | 409 | 422 | 502 | 503,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+  response(): Response {
+    return Response.json({ error: this.message, code: this.code }, { status: this.status, headers: { "cache-control": "no-store" } });
+  }
+}
+
+const unauthenticated = (why: string) => new AppTokenError(401, "unauthenticated", `Invalid deco Editor token: ${why}.`);
+
+/** Org slugs and site slugs: lowercase only, as Studio stores them (a DO name and an R2 prefix are case-sensitive). */
+export const ORG_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const SITE_SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
+
+/** Seconds of clock difference with Studio that are tolerated. */
+const SKEW = 30;
+/** The longest life of a token Studio issues. */
+const MAX_LIFE = 5 * 60;
+
+function b64urlBytes(s: string): Uint8Array<ArrayBuffer> {
+  if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error("not base64url");
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad), (c) => c.charCodeAt(0));
+}
+
+function b64urlJson(s: string): unknown {
+  return JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
+}
+
+/** The token's protected header, unverified; null when it is not a JWT. */
+export function peekHeader(token: string): Record<string, unknown> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const h = b64urlJson(parts[0]!);
+    return h && typeof h === "object" && !Array.isArray(h) ? (h as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Does this bearer value look like an app token (a JWT whose header says at+jwt)? Not a verification. */
+export const looksLikeAppToken = (token: string) => peekHeader(token)?.typ === APP_TOKEN_TYPE;
+
+// Studio's public keys, per kid. An unknown kid refetches the set, at most once per MIN_REFETCH_MS per isolate. No
+// promise is shared between requests (Workers forbid I/O on behalf of another request): concurrent misses each fetch.
+const jwks = { keys: new Map<string, CryptoKey>(), fetchedAt: 0 };
+const JWKS_TTL_MS = 60 * 60_000;
+const MIN_REFETCH_MS = 30_000;
+
+/** For tests: forget the keys. */
+export function resetJwksCache() {
+  jwks.keys.clear();
+  jwks.fetchedAt = 0;
+}
+
+async function loadJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promise<void> {
+  const res = await f(`${studioOrigin(env)}/api/_apps/jwks`, { headers: { accept: "application/json" } }).catch(() => null);
+  if (!res?.ok) {
+    await res?.body?.cancel();
+    return;
+  }
+  const body = (await res.json().catch(() => null)) as { keys?: unknown } | null;
+  const next = new Map<string, CryptoKey>();
+  for (const k of Array.isArray(body?.keys) ? body.keys : []) {
+    const jwk = k as Record<string, unknown>;
+    if (jwk?.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string" || typeof jwk.kid !== "string") continue;
+    if (jwk.alg !== undefined && jwk.alg !== "EdDSA") continue;
+    try {
+      next.set(jwk.kid, await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, { name: "Ed25519" }, false, ["verify"]));
+    } catch {
+      // A key this runtime cannot read is left out.
+    }
+  }
+  jwks.keys = next;
+  jwks.fetchedAt = Date.now();
+}
+
+async function keyFor(env: Pick<Env, "STUDIO_ORIGIN">, kid: string, f: typeof fetch): Promise<CryptoKey | null> {
+  const age = Date.now() - jwks.fetchedAt;
+  const hit = jwks.keys.get(kid);
+  if (hit && age < JWKS_TTL_MS) return hit;
+  if (age >= MIN_REFETCH_MS) await loadJwks(env, f);
+  return jwks.keys.get(kid) ?? null;
+}
+
+const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+
+function originOrNull(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseSites(raw: unknown): Map<string, SiteGrant> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw unauthenticated("no sites");
+  const out = new Map<string, SiteGrant>();
+  for (const [slug, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!SITE_SLUG.test(slug)) continue;
+    const site = v as { projectId?: unknown; perms?: unknown; settings?: unknown } | null;
+    if (!site || typeof site !== "object" || !Array.isArray(site.perms)) continue;
+    const s = site.settings as Record<string, unknown> | null | undefined;
+    out.set(slug, {
+      projectId: isStr(site.projectId) ? site.projectId : null,
+      perms: new Set(site.perms.filter(isStr)),
+      settings:
+        s && typeof s === "object"
+          ? { previewServerUrl: originOrNull(s.previewServerUrl), productionUrl: originOrNull(s.productionUrl), fastPreviewInPlace: s.fastPreviewInPlace === true }
+          : null,
+    });
+  }
+  return out;
+}
+
+/** Verify an app token locally. Throws AppTokenError(401) for any token that is not a valid, live token for us. */
+export async function verifyAppToken(env: Pick<Env, "STUDIO_ORIGIN">, token: string, opts: { now?: number; fetch?: typeof fetch } = {}): Promise<AppClaims> {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw unauthenticated("not a JWT");
+  const header = peekHeader(token);
+  if (!header) throw unauthenticated("bad header");
+  if (header.alg !== "EdDSA") throw unauthenticated("algorithm not allowed");
+  if (header.typ !== APP_TOKEN_TYPE) throw unauthenticated("not an app token");
+  if (header.crit !== undefined) throw unauthenticated("unsupported header");
+  if (!isStr(header.kid)) throw unauthenticated("no key id");
+  const key = await keyFor(env, header.kid, opts.fetch ?? fetch);
+  if (!key) throw unauthenticated("unknown key");
+  let sig: Uint8Array<ArrayBuffer>;
+  try {
+    sig = b64urlBytes(parts[2]!);
+  } catch {
+    throw unauthenticated("bad signature");
+  }
+  const ok = await crypto.subtle.verify({ name: "Ed25519" }, key, sig, new TextEncoder().encode(`${parts[0]}.${parts[1]}`)).catch(() => false);
+  if (!ok) throw unauthenticated("bad signature");
+  let p: Record<string, unknown>;
+  try {
+    p = b64urlJson(parts[1]!) as Record<string, unknown>;
+  } catch {
+    throw unauthenticated("bad payload");
+  }
+  if (!p || typeof p !== "object") throw unauthenticated("bad payload");
+  const now = Math.floor((opts.now ?? Date.now()) / 1000);
+  if (p.iss !== studioOrigin(env)) throw unauthenticated("wrong issuer");
+  const aud = p.aud;
+  if (!(aud === APP_AUDIENCE || (Array.isArray(aud) && aud.length === 1 && aud[0] === APP_AUDIENCE))) throw unauthenticated("wrong audience");
+  if (!isInt(p.exp) || !isInt(p.iat)) throw unauthenticated("no lifetime");
+  if (p.exp <= now - SKEW) throw unauthenticated("expired");
+  if (p.iat > now + SKEW) throw unauthenticated("issued in the future");
+  if (p.nbf !== undefined && (!isInt(p.nbf) || p.nbf > now + SKEW)) throw unauthenticated("not valid yet");
+  if (p.exp - p.iat > MAX_LIFE) throw unauthenticated("lifetime too long");
+  if (!isStr(p.sub) || !isStr(p.jti)) throw unauthenticated("no subject");
+  const org = p.org as { id?: unknown; slug?: unknown } | null;
+  if (!org || !isStr(org.id) || !isStr(org.slug) || !ORG_SLUG.test(org.slug)) throw unauthenticated("no organization");
+  const cred = p.cred === "mcpOAuth" || p.cred === "apiKey" || p.cred === "session" ? p.cred : null;
+  if (!cred) throw unauthenticated("no credential kind");
+  return { sub: p.sub, org: { id: org.id, slug: org.slug }, sites: parseSites(p.sites), cred, exp: p.exp, jti: p.jti };
+}
+
+/**
+ * The site's grant in a verified token for the URL's org and site, or a refusal. The org must be the token's (by slug;
+ * the object checks its id); a site the token does not name is 404, as Studio answers it.
+ */
+export function siteGrant(claims: AppClaims, org: string, site: string): SiteGrant {
+  if (!ORG_SLUG.test(org) || !SITE_SLUG.test(site)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
+  if (claims.org.slug !== org) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
+  const grant = claims.sites.get(site);
+  if (!grant || !grant.perms.has(PERMS.read)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
+  return grant;
+}
+
+export function requirePerm(grant: SiteGrant, perm: Perm): void {
+  if (!grant.perms.has(perm)) throw new AppTokenError(403, "forbidden", `You do not have ${perm} on this site.`);
+}
+
+// --- Exchange: a Studio OAuth token for an app token (standalone sessions, MCP grants, the CLI) ---
+
+const REFRESH_BEFORE_S = 60;
+const exchanged = new Map<string, { token: string; exp: number }>();
+
+async function sha256hex(s: string) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** For tests: forget the exchanged tokens of this isolate. */
+export function resetExchangeCache() {
+  exchanged.clear();
+}
+
+/**
+ * An app token for the person behind `studioBearer` (a Studio OAuth access token), for one site of `org`. Kept per
+ * token, org and site (isolate, then KV under the SHA-256 of the OAuth token) until less than a minute is left; then
+ * one call to Studio. Studio's refusals keep their status (401, 403, 404, 422, 503).
+ */
+export async function exchangeAppToken(
+  env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
+  studioBearer: string,
+  org: string,
+  site: string,
+  opts: { now?: number; fetch?: typeof fetch } = {},
+): Promise<string> {
+  const now = Math.floor((opts.now ?? Date.now()) / 1000);
+  const key = `app-token:${await sha256hex(studioBearer)}:${org}:${site}`;
+  const hit = exchanged.get(key);
+  if (hit && hit.exp - now > REFRESH_BEFORE_S) return hit.token;
+  const stored = await env.OAUTH_KV.get<{ token: string; exp: number }>(key, "json").catch(() => null);
+  if (stored && typeof stored.token === "string" && typeof stored.exp === "number" && stored.exp - now > REFRESH_BEFORE_S) {
+    exchanged.set(key, stored);
+    return stored.token;
+  }
+  const res = await (opts.fetch ?? fetch)(`${studioOrigin(env)}/api/_apps/editor/token`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${studioBearer}`, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ org, site }),
+  }).catch(() => null);
+  if (!res) throw new AppTokenError(502, "studio_unreachable", "deco Studio did not answer.");
+  const body = (await res.json().catch(() => null)) as { token?: unknown; expiresAt?: unknown; error?: unknown; code?: unknown } | null;
+  if (!res.ok || typeof body?.token !== "string") {
+    const status = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 422 || res.status === 503 ? res.status : 502;
+    const code = status === 404 ? "site_not_found" : typeof body?.code === "string" ? body.code : "studio_token";
+    throw new AppTokenError(status, code, status === 404 ? "Site not found in this organization." : typeof body?.error === "string" ? body.error : `deco Studio answered HTTP ${res.status}.`);
+  }
+  const exp = Math.floor(Date.parse(String(body.expiresAt)) / 1000);
+  const entry = { token: body.token, exp: Number.isFinite(exp) ? exp : now + 60 };
+  if (exchanged.size > 5_000) exchanged.clear();
+  exchanged.set(key, entry);
+  // KV keeps it for the other isolates; KV needs at least 60 s of life.
+  if (entry.exp - now > REFRESH_BEFORE_S + 60) {
+    await env.OAUTH_KV.put(key, JSON.stringify(entry), { expiration: entry.exp }).catch(() => {});
+  }
+  return entry.token;
+}
+
+/**
+ * The credential of a CMS-type request, before verification:
+ * - `appToken`: an app token as sent (Studio's proxy, or the CLI directly);
+ * - `studioBearer`: a Studio OAuth access token (a session, an MCP grant, the CLI), exchanged per site.
+ */
+export type AppCredential = { appToken: string } | { studioBearer: string };
+
+export interface AppAccess {
+  claims: AppClaims;
+  grant: SiteGrant;
+}
+
+/** Verify (and first get, when needed) the app token of `cred` for this org and site. Throws AppTokenError. */
+export async function appAccess(
+  env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
+  cred: AppCredential,
+  org: string,
+  site: string,
+  opts: { now?: number; fetch?: typeof fetch } = {},
+): Promise<AppAccess> {
+  if (!ORG_SLUG.test(org) || !SITE_SLUG.test(site)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
+  const token = "appToken" in cred ? cred.appToken : await exchangeAppToken(env, cred.studioBearer, org, site, opts);
+  const claims = await verifyAppToken(env, token, opts);
+  return { claims, grant: siteGrant(claims, org, site) };
+}

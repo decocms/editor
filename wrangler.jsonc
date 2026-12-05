@@ -35,12 +35,13 @@
     "CMS_EDITOR_SITES": "*"
   },
   "observability": { "enabled": true },
-  // Worker Previews (one per branch) get their own KV, so a branch never touches production sessions.
+  // Worker Previews (one per branch) get their own KV, so a branch never touches production sessions. They have no
+  // delivery bucket and no purge zone: a branch never writes production drafts or releases, nor purges the CDN (the CMS
+  // answers 503 storage_unconfigured there). Test CMS changes locally (docs/workflow.md).
   "previews": {
     "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bceebfebcbee4e32b8679313e3d0fde5" }],
-    "r2_buckets": [{ "binding": "DELIVERY", "bucket_name": "deco-delivery" }],
     "durable_objects": { "bindings": [{ "name": "CMS_SITE", "class_name": "CmsSite" }] },
-    "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com", "CF_DELIVERY_ZONE_ID": "7c0c9108752c61081764faa3e8874202", "CMS_EDITOR_SITES": "*" }
+    "vars": { "STUDIO_ORIGIN": "https://studio.decocms.com", "CMS_EDITOR_SITES": "*" }
   },
   // Local dev serves as http://127.0.0.1:8798 (Studio's OAuth accepts http only on a loopback IP).
   "dev": { "port": 8798, "host": "127.0.0.1:8798", "upstream_protocol": "http" }

@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { freshSession } from "./auth";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
-import { escapeHtml, randomId, readSession, writeSessionKv } from "./session";
+import { escapeHtml, randomId, readSession, sameOrigin, writeSessionKv } from "./session";
 
 export const SCOPE = "sites";
 
@@ -69,6 +69,8 @@ connect.get("/authorize", async (c) => {
 });
 
 connect.post("/authorize", async (c) => {
+  // Only the consent page itself may approve: a same-site page (an SVG on assets.decocms.com) could post with the cookie.
+  if (!sameOrigin(c)) return c.text("Invalid authorization request.", 403);
   const found = await readSession(c);
   const form = await c.req.formData();
   const q = String(form.get("q") ?? "");

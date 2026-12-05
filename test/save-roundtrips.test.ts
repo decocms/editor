@@ -60,22 +60,20 @@ describe("siteAccess", () => {
   afterEach(() => {
     globalThis.fetch = real;
   });
-  test("calls that miss the cache together do not share an in-flight check (Workers forbid cross-request I/O)", async () => {
-    let studio = 0;
-    globalThis.fetch = (async (url: string) => {
-      studio++;
+  test("calls that miss the cache together do not share an in-flight exchange (Workers forbid cross-request I/O)", async () => {
+    const { fakeStudio, memoryKv, mint, claims, resetTokenCaches } = await import("./app-token-helpers");
+    resetTokenCaches();
+    const studio = fakeStudio(async () => Response.json({}, { status: 404 }));
+    studio.issue = async () => {
       await new Promise((r) => setTimeout(r, 5));
-      if (String(url).includes("/api/cms/")) return Response.json({ drafts: [] });
-      return Response.json({ structuredContent: { items: [] } });
-    }) as typeof fetch;
-    const env = { STUDIO_ORIGIN: "https://studio.test", DELIVERY_ORIGIN: "https://delivery.test" } as never;
-    await siteAccess(env, "o", "s", { bearer: "alone" }).catch(() => {});
-    const one = studio;
-    studio = 0;
-    const auth = { bearer: "together" };
-    const [a, b] = await Promise.all([siteAccess(env, "o", "s", auth).catch((e) => e), siteAccess(env, "o", "s", auth).catch((e) => e)]);
-    expect(one).toBeGreaterThan(0);
-    // Each request runs its own check: a Promise from another request's I/O would throw in a Worker.
-    expect(studio).toBe(one * 2);
+      return mint(claims({ org: { id: "org_1", slug: "o" }, sites: { s: { projectId: null, perms: ["editor:site.read"] } } }));
+    };
+    globalThis.fetch = studio.fetch;
+    const env = { STUDIO_ORIGIN: "https://studio.test", DELIVERY_ORIGIN: "https://delivery.test", OAUTH_KV: memoryKv() } as never;
+    const cred = { studioBearer: "together" };
+    const [a, b] = await Promise.all([siteAccess(env, "o", "s", cred), siteAccess(env, "o", "s", cred)]);
+    expect(a.canRead && b.canRead).toBe(true);
+    // Each request runs its own exchange: a Promise from another request's I/O would throw in a Worker.
+    expect(studio.calls.filter((c) => c === "/api/_apps/editor/token")).toHaveLength(2);
   });
 });

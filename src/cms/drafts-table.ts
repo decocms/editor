@@ -1,8 +1,10 @@
 // The site's drafts index, in the SQLite of its Durable Object (`CmsSite`, one per site): Studio's `drafts` table for
 // the sites this editor owns (Gimenes, 2026-12-04: no Postgres write). The bucket is public, so the list of draft slugs
 // cannot live there; KV cannot make a name unique under a race. Each row also has the draft's display name and color
-// (`label`, `color`), which Studio kept in the project's `metadata.releases`. `meta.owner_org` is the organization that
-// wrote first: a site that another organization claims later does not get these drafts (src/cms/site-object.ts).
+// (`label`, `color`), which Studio kept in the project's `metadata.releases`. `meta.owner_org` is the organization (its
+// Studio id) that wrote first: a site that another organization claims later does not get these drafts, nor reads them
+// (src/cms/site-object.ts). `meta.settings` holds the site's settings, which this editor owns (imported once from the
+// Studio project; Gimenes, 2026-12-05).
 import type { CmsDraftRow, CmsVia, DraftStoragePort } from "./studio/shared";
 
 /** The part of `SqlStorage` this file uses (tests pass `bun:sqlite` through the same shape). Every statement is read to the end (`toArray`). */
@@ -40,9 +42,27 @@ export interface DraftsTable extends DraftStoragePort {
   /** Set a draft's label and/or color; null when there is no such draft. */
   setLabel(site: string, name: string, patch: { label?: string; color?: string }): DraftIndexRow | null;
   /**
-   * The organization that owns this site's drafts: the first one to ask is recorded. False when another one is.
+   * Is `owner` (the token's organization) the one that owns this site's drafts? A write records it when none is. An
+   * owner recorded by slug (before the token carried the id) is upgraded to the id when the slug matches.
    */
-  claimOwner(org: string): boolean;
+  checkOwner(owner: { id: string; slug: string }, claim: boolean): boolean;
+  /** The site's settings, or null before the first import. */
+  settings(): SiteSettingsRecord | null;
+  saveSettings(settings: SiteSettingsRecord): void;
+}
+
+/** The site's settings as this object keeps them. */
+export interface SiteSettingsRecord {
+  /** The site's address, where drafts preview (an http(s) origin). */
+  previewServerUrl: string | null;
+  /** The deco.cx production address (an http(s) origin); the preview falls back to it. */
+  productionUrl: string | null;
+  /** "Instant preview (experimental)". */
+  fastPreviewInPlace: boolean;
+  /** `studio`: imported once from the Studio project; `editor`: changed here since. */
+  source: "studio" | "editor" | "default";
+  updatedAt: string;
+  updatedBy: string | null;
 }
 
 export function migrate(sql: Sql) {
@@ -105,10 +125,29 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
         .toArray();
       return r ? toRow(site, r) : null;
     },
-    claimOwner(org) {
-      sql.exec(`INSERT INTO meta (key, value) VALUES ('owner_org', ?) ON CONFLICT(key) DO NOTHING`, org).toArray();
+    checkOwner(owner, claim) {
+      if (!owner.id) return false;
+      if (claim) sql.exec(`INSERT INTO meta (key, value) VALUES ('owner_org', ?) ON CONFLICT(key) DO NOTHING`, owner.id).toArray();
       const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'owner_org'`).toArray();
-      return r?.value === org;
+      if (!r) return !claim;
+      if (r.value === owner.id) return true;
+      if (owner.slug && r.value === owner.slug) {
+        sql.exec(`UPDATE meta SET value = ? WHERE key = 'owner_org'`, owner.id).toArray();
+        return true;
+      }
+      return false;
+    },
+    settings() {
+      const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'settings'`).toArray();
+      if (!r) return null;
+      try {
+        return JSON.parse(r.value) as SiteSettingsRecord;
+      } catch {
+        return null;
+      }
+    },
+    saveSettings(settings) {
+      sql.exec(`INSERT INTO meta (key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, JSON.stringify(settings)).toArray();
     },
   };
 }

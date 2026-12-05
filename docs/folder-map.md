@@ -10,8 +10,10 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/connect.ts` | The OAuth provider in front of `/mcp`, and the consent page (`/authorize`). |
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
-| `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access, preview address. |
-| `src/cms/` | The hosted CMS of the owned sites: Studio's checks and the call to the site's object (`direct.ts`), the per-site Durable Object that runs the routes (`site-object.ts`), its drafts index in SQLite (`drafts-table.ts`), the R2 store (`r2-store.ts`), the path of the sites on hold (`legacy.ts`), and Studio's hosted CMS code and routes, vendored (`studio/`, see its README). |
+| `src/app-token.ts` | Studio's app token: local verification (Studio's key set, claims, org, site, permission per route) and the exchange of a Studio OAuth token for one (cached per token, org and site). |
+| `src/env.ts` | The Worker's bindings and `studioOrigin`. |
+| `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access (from the app token and the site's settings), preview address, the CMS gate (`cmsCall`). |
+| `src/cms/` | The hosted CMS of the owned sites: the permission per route and the call to the site's object (`direct.ts`), the site's settings (`settings.ts`), the per-site Durable Object that runs the routes (`site-object.ts`), its drafts index in SQLite (`drafts-table.ts`), the R2 store (`r2-store.ts`), the path of the sites on hold (`legacy.ts`), and Studio's hosted CMS code and routes, vendored (`studio/`, see its README). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |

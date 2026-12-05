@@ -33,7 +33,8 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 | Secret | Where |
 |---|---|
 | `SESSION_SECRET` | `bunx wrangler secret put SESSION_SECRET`, and `bunx wrangler preview base-config secret put SESSION_SECRET` for previews. |
-| `CF_PURGE_API_TOKEN` | A Cloudflare API token with only **Zone › Cache Purge › Purge** on the zone **decocms.com** (`CF_DELIVERY_ZONE_ID` in `wrangler.jsonc`). A human makes it in the Cloudflare dashboard (My Profile › API Tokens › Create Token › Custom token), then runs `bunx wrangler secret put CF_PURGE_API_TOKEN` and `bunx wrangler preview base-config secret put CF_PURGE_API_TOKEN`. Without it, publish and rollback of the owned sites answer 503 `hosted_delivery_unconfigured` before they write. |
+| Studio: `DECO_APP_TOKEN_SIGNING_KEY` | Not a secret of this Worker: deco Studio signs the app tokens with it (an Ed25519 private key, base64 PKCS8; `openssl genpkey -algorithm ed25519 -outform DER \| base64`). Without it Studio answers 503 at `/api/_apps/editor/token`, sends no `x-deco-app-token`, and the CMS refuses everyone. Deploy Studio with it before this Worker. |
+| `CF_PURGE_API_TOKEN` | A Cloudflare API token with only **Zone › Cache Purge › Purge** on the zone **decocms.com** (`CF_DELIVERY_ZONE_ID` in `wrangler.jsonc`). A human makes it in the Cloudflare dashboard (My Profile › API Tokens › Create Token › Custom token), then runs `bunx wrangler secret put CF_PURGE_API_TOKEN`. Not in previews: previews have no delivery bucket and must not purge production (delete it there with `bunx wrangler preview base-config secret delete CF_PURGE_API_TOKEN`). Without it, publish and rollback of the owned sites answer 503 `hosted_delivery_unconfigured` before they write. |
 
 ## The CMS hold
 
@@ -43,6 +44,10 @@ The editor owns the drafts, publish, rollback and releases only of the sites in 
 2. On `demo-storefront`: publish, check that `curl -sI https://delivery.decocms.com/sites/demo-storefront/latest.json` shows the new revision at once, roll back, publish again.
 3. Tell the teams: drafts that are not published stay in Studio's Postgres and leave the editor (their files stay in R2). They publish or discard them first.
 4. Set `CMS_EDITOR_SITES` to `*` in both blocks, deploy, then delete `src/cms/legacy.ts` and its branches in a later change.
+
+## Previews have no CMS
+
+The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket and no `CF_DELIVERY_ZONE_ID`, so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.
 
 ## Runbook: the CMS cutover
 

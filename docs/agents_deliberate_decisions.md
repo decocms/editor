@@ -274,3 +274,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - What remains: `access` and the draft each wait for the project list (about 0.6 s); the boot floor is that one Studio call. Only a faster Studio tool (or a cache, which is not approved) removes it.
 - Undo: `readAheadOf` in `src/cms/site-object.ts` back to the RPC only; `needs` in `directCmsCall`; the `pageDraft` block in `web/standalone.tsx`.
 - Status: open
+
+### 2026-12-04 · feat/app-token · Studio issues the editor's app token
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the plan: Studio is the identity provider, permissions come from an app-registered catalog (first-party, static), tokens live at most 5 minutes, publish and rollback trust the token alone (2026-12-05), and the site's settings move into the site's Durable Object. The choices below were the agent's.
+- Decision:
+  - Studio signs with its own Ed25519 key (`DECO_APP_TOKEN_SIGNING_KEY`, `kid` = RFC 7638 thumbprint), not Better Auth's JWKS key, so a session JWT (`set-auth-jwt`) can never pass here; the token also differs by `typ` at+jwt and `aud` deco:editor.
+  - Inside Studio the proxy sends both `x-deco-app-token` and the generic `x-studio-token` (the plan said "instead of"): hosting, assets, monitoring and the site pickers still call Studio's routes and need a Studio credential. The CMS never takes the generic token.
+  - An API key needs `editor:*` in its allowlist besides `CMS_*`. Agents with on-behalf-of keys, Studio-signed JWT callers and impersonated sessions get no app token (refused at Studio).
+  - The settings permission is `editor:settings.write`; RPC needs `editor:draft.write`, as Studio's rpc route needs CMS write.
+  - `productionUrl` is imported once from Studio with the other settings and is editable in the editor.
+  - Read-ahead was removed: nothing reaches the object before the token is verified, and with no Studio call per request there is nothing to overlap.
+  - The object checks the owner (the org's Studio id) on reads too; an owner recorded as a slug is upgraded when the slug matches.
+  - `previewHosts` at publish: loopback, the preview server, the production address and the live hosts. The deco.cx domains (a Studio call) are no longer read.
+  - Previews bind no delivery bucket and no purge zone (the CMS answers 503 there).
+  - A token names at most 100 sites; the proxy truncates, the exchange endpoint answers 422 `too_many_sites` (the editor always asks for one site).
+- Other options: Better Auth's JWKS with a custom claim (one key for two audiences); only the app token in Studio's proxy (hosting, assets and monitoring would break inside Studio); a shared HMAC secret (rule 4 forbids it); keep read-ahead (it starts DO work for unverified callers).
+- Risk: medium. Revocation (role change, removed member, deleted API key) takes up to 5 minutes, for publish and rollback too. Studio's Settings › Site still edits its metadata, which no longer changes what the editor uses. Studio's proxy mints a token on every editor tool call (a few DB queries).
+- Undo: revert `feat/app-token` here and `feat/editor-app-token` in Studio.
+- Status: open
