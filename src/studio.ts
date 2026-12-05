@@ -252,7 +252,26 @@ const CMS_ROUTES: Array<[string, RegExp]> = [
   ["GET", /^site-tokens$/],
 ];
 
-export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some(([m, re]) => m === method && re.test(path));
+/**
+ * A CMS path's segments must be plain names: no `.`/`..`, no backslash, no encoded backslash. The route
+ * regexes alone accept `..\\victim\\…`, which the URL parser turns into another site's path (security fix).
+ */
+export function cmsPathSafe(path: string, search = ""): boolean {
+  if (/[\\#]/.test(path) || /[\\#]/.test(search)) return false;
+  for (const seg of path.split("/")) {
+    if (!/^[A-Za-z0-9._~%-]+$/.test(seg)) return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("\\")) return false;
+  }
+  return true;
+}
+
+export const cmsRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && CMS_ROUTES.some(([m, re]) => m === method && re.test(path));
 
 /** Largest request body forwarded to Studio's CMS (Studio's own RPC limit is 8 MiB). */
 export const CMS_MAX_BODY = 8 * 1024 * 1024;
@@ -274,7 +293,7 @@ export async function cmsCall(
   body: string | null,
   opts: { bearer?: boolean } = {},
 ): Promise<Response> {
-  if (!cmsRouteAllowed(method, path)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  if (!cmsRouteAllowed(method, path) || !cmsPathSafe(path, search)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   if (path === "site-tokens") {
     try {
       await studioChecks(env, org, site, auth).org();

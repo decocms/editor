@@ -279,6 +279,8 @@ export async function directCmsCall(
   const ns = env.CMS_SITE;
   const object = () => ns.get(ns.idFromName(site), { locationHint: "enam" });
   const url = `https://cms-site/${encodeURIComponent(site)}/${path}${search}`;
+  // Defense in depth: the parsed URL must still name this site and this exact path (no dot segments, no backslashes).
+  if (new URL(url).pathname !== `/${encodeURIComponent(site)}/${path}`) return fail(404, "route_not_allowed", "not allowed");
   // Read-ahead (the latency gate of the plan, D3): a pure read (the drafts list, a draft, releases, a content RPC of
   // reads) starts in the object while Studio checks, and its answer is used only when every check passed; on a
   // refusal it is dropped unread.
