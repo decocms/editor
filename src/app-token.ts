@@ -1,13 +1,15 @@
 // deco Studio is the identity provider; this Worker decides every CMS request from Studio's app token alone, with no
 // call to Studio per request (Gimenes, 2026-12-04/05). The token (Studio's apps/api/src/hosted/app-token.ts) is a JWT:
 //
-//   header  {"alg":"EdDSA","typ":"at+jwt","kid":"<thumbprint>"}
+//   header  {"alg":"EdDSA","typ":"at+jwt","kid":"<Better Auth jwks row id>"}
 //   payload {"iss":"<Studio origin>","aud":"deco:editor","sub":"<user id>","org":{"id","slug"},
 //            "sites":{"<slug>":{"projectId","perms":[...],"settings"?}},"cred","iat","nbf","exp","jti"}
 //
-// It is checked here against Studio's public key (`/api/_apps/jwks`, kept per `kid`), with an allowlist of one
+// It is checked here against Studio's public keys (Better Auth's JWKS, `/api/auth/jwks`: the `jwt` plugin's key pair
+// signs app tokens; only OKP Ed25519 keys are imported, looked up by `kid`), with an allowlist of one
 // algorithm (EdDSA), `typ` at+jwt, our audience, Studio's origin as issuer, and at most five minutes of life. Studio's
-// own session JWT (`set-auth-jwt`) has no `typ`, another key and another audience, so it never passes.
+// own session JWT (`set-auth-jwt`) is signed by the same key but has no `typ` and Studio's URL as audience, so it never
+// passes.
 //
 // How a request gets a token:
 // - Standalone (cookie) and the `deco` CLI with its Studio OAuth token: `appTokenFor` exchanges the OAuth token at
@@ -125,7 +127,7 @@ export function resetJwksCache() {
 }
 
 async function loadJwks(env: Pick<Env, "STUDIO_ORIGIN">, f: typeof fetch): Promise<boolean> {
-  const res = await f(`${studioOrigin(env)}/api/_apps/jwks`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }).catch(() => null);
+  const res = await f(`${studioOrigin(env)}/api/auth/jwks`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }).catch(() => null);
   if (!res?.ok) {
     await res?.body?.cancel().catch(() => {});
     return false;

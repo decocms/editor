@@ -33,7 +33,7 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 | Secret | Where |
 |---|---|
 | `SESSION_SECRET` | `bunx wrangler secret put SESSION_SECRET`, and `bunx wrangler preview base-config secret put SESSION_SECRET` for previews. |
-| Studio: `DECO_APP_TOKEN_SIGNING_KEY` | Not a secret of this Worker: deco Studio signs the app tokens with it (an Ed25519 private key, base64 PKCS8; `openssl genpkey -algorithm ed25519 -outform DER \| base64`). Without it Studio answers 503 at `/api/_apps/editor/token`, sends no `x-deco-app-token`, and the CMS refuses everyone. Deploy Studio with it before this Worker. |
+| Studio: no secret | Studio signs app tokens with Better Auth's `jwt` plugin key pair (Ed25519, its `jwks` table), published at `/api/auth/jwks`. Rotation is Better Auth's (a new `jwks` row); this Worker keeps keys 10 minutes and refetches on an unknown `kid` (at most once per 30 s). Deploy Studio before this Worker. |
 | `CF_PURGE_API_TOKEN` | A Cloudflare API token with only **Zone › Cache Purge › Purge** on the zone **decocms.com** (`CF_DELIVERY_ZONE_ID` in `wrangler.jsonc`). A human makes it in the Cloudflare dashboard (My Profile › API Tokens › Create Token › Custom token), then runs `bunx wrangler secret put CF_PURGE_API_TOKEN`. Not in previews: previews have no delivery bucket and must not purge production (delete it there with `bunx wrangler preview base-config secret delete CF_PURGE_API_TOKEN`). Without it, publish and rollback of the owned sites answer 503 `hosted_delivery_unconfigured` before they write. |
 
 ## The CMS hold

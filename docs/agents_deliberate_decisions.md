@@ -280,7 +280,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: Gimenes approved the plan: Studio is the identity provider, permissions come from an app-registered catalog (first-party, static), tokens live at most 5 minutes, publish and rollback trust the token alone (2026-12-05), and the site's settings move into the site's Durable Object. The choices below were the agent's.
 - Decision:
-  - Studio signs with its own Ed25519 key (`DECO_APP_TOKEN_SIGNING_KEY`, `kid` = RFC 7638 thumbprint), not Better Auth's JWKS key, so a session JWT (`set-auth-jwt`) can never pass here; the token also differs by `typ` at+jwt and `aud` deco:editor.
+  - Studio signs with Better Auth's `jwt` plugin key (no separate secret; `kid` = the `jwks` row id, served at `/api/auth/jwks`). A session JWT (`set-auth-jwt`) uses the same key but has no `typ` and Studio's URL as `aud`, so requiring `typ` at+jwt and `aud` deco:editor keeps it out. Only OKP Ed25519 keys of the set are imported.
   - Inside Studio the proxy sends both `x-deco-app-token` and the generic `x-studio-token` (the plan said "instead of"): hosting, assets, monitoring and the site pickers still call Studio's routes and need a Studio credential. The CMS never takes the generic token.
   - An API key needs `editor:*` in its allowlist besides `CMS_*`. Agents with on-behalf-of keys, Studio-signed JWT callers and impersonated sessions get no app token (refused at Studio).
   - The settings permission is `editor:settings.write`; RPC needs `editor:draft.write`, as Studio's rpc route needs CMS write.

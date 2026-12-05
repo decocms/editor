@@ -1,5 +1,5 @@
 // App tokens as deco Studio issues them (Studio's apps/api/src/hosted/app-token.ts), signed with a test Ed25519 key,
-// and a fake Studio that publishes that key (`/api/_apps/jwks`) and exchanges OAuth tokens (`/api/_apps/editor/token`).
+// and a fake Studio that publishes that key (`/api/auth/jwks`) and exchanges OAuth tokens (`/api/_apps/editor/token`).
 import { resetExchangeCache, resetJwksCache } from "../src/app-token";
 
 export const STUDIO = "https://studio.test";
@@ -10,7 +10,17 @@ const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign"
 const other = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
 const publicX = ((await crypto.subtle.exportKey("jwk", pair.publicKey)) as JsonWebKey).x!;
 
-export const JWKS = { keys: [{ kty: "OKP", crv: "Ed25519", x: publicX, kid: KID, alg: "EdDSA", use: "sig" }] };
+// Better Auth's JWKS shape (`{alg, crv, kty, x, kid}`), with keys of other types an instance may also list.
+const rsa = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const rsaJwk = (await crypto.subtle.exportKey("jwk", rsa.publicKey)) as JsonWebKey;
+export const JWKS = {
+  keys: [
+    { kid: "rsa-kid", kty: "RSA", alg: "RS256", n: rsaJwk.n, e: rsaJwk.e },
+    { kid: "ec-kid", kty: "EC", crv: "P-256", alg: "ES256", x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0" },
+    { kid: "x448-kid", kty: "OKP", crv: "Ed448", alg: "EdDSA", x: publicX },
+    { alg: "EdDSA", crv: "Ed25519", kty: "OKP", x: publicX, kid: KID },
+  ],
+};
 
 const b64u = (bytes: Uint8Array | string) =>
   btoa(typeof bytes === "string" ? bytes : String.fromCharCode(...bytes))
@@ -66,7 +76,7 @@ export function fakeStudio(rest: (url: string, init?: RequestInit) => Response |
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith(STUDIO)) out.calls.push(new URL(url).pathname);
-      if (url === `${STUDIO}/api/_apps/jwks`) return Response.json(JWKS);
+      if (url === `${STUDIO}/api/auth/jwks`) return Response.json(JWKS);
       if (url === `${STUDIO}/api/_apps/editor/token`) {
         const bearer = (new Headers(init?.headers).get("authorization") ?? "").replace(/^Bearer /, "");
         const token = await out.issue(JSON.parse(String(init?.body)), bearer);

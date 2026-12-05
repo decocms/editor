@@ -73,7 +73,7 @@ describe("permission per route", () => {
       seed: { previewServerUrl: "https://preview.acme.com", productionUrl: "https://www.acme.com", fastPreviewInPlace: false },
       settingsWriter: true,
     });
-    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   test.each(ROUTES.filter(([, , p]) => p !== "editor:site.read"))("%s %s without %s: 403, the object is never called", async (method, path, perm) => {

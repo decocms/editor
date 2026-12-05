@@ -31,7 +31,7 @@ describe("verifyAppToken", () => {
     expect(acme.settings).toEqual({ previewServerUrl: "https://preview.acme.com", productionUrl: "https://www.acme.com", fastPreviewInPlace: false });
     // The key is kept: the second token is checked with no call to Studio.
     await verifyAppToken(env, await mint(), { fetch: studio.fetch });
-    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   const cases: Array<[string, () => Promise<string>]> = [
@@ -63,11 +63,20 @@ describe("verifyAppToken", () => {
     expect(e.code).toBe("unauthenticated");
   });
 
+  test("only the OKP Ed25519 key with the token's kid verifies: a token naming an RSA, EC or Ed448 kid is refused", async () => {
+    const studio = fakeStudio();
+    for (const kid of ["rsa-kid", "ec-kid", "x448-kid"]) {
+      const e = await refusal(verifyAppToken(env, await mint(claims(), { alg: "EdDSA", typ: "at+jwt", kid }), { fetch: studio.fetch }));
+      expect(e.status).toBe(401);
+    }
+    expect((await verifyAppToken(env, await mint(), { fetch: studio.fetch })).sub).toBe("usr_ana");
+  });
+
   test("an unknown kid refetches the key set at most once per 30 s", async () => {
     const studio = fakeStudio();
     const bad = await mint(claims(), { alg: "EdDSA", typ: "at+jwt", kid: "rotated" });
     for (let i = 0; i < 3; i++) await refusal(verifyAppToken(env, bad, { fetch: studio.fetch }));
-    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   test("a cold isolate that cannot read Studio's keys answers 503, not 401; the next try waits 30 s", async () => {
@@ -91,7 +100,7 @@ describe("verifyAppToken", () => {
     const tokens = await Promise.all([mint(), mint(), mint()]);
     const out = await Promise.all(tokens.map((t) => verifyAppToken(env, t, { fetch: slow })));
     expect(out.every((c) => c.sub === "usr_ana")).toBe(true);
-    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   test("past the TTL a known key is still served while a refresh runs in the background", async () => {
@@ -110,7 +119,7 @@ describe("verifyAppToken", () => {
       expect(c.sub).toBe("usr_ana");
       released();
       await new Promise((r) => setTimeout(r, 5));
-      expect(studio.calls).toEqual(["/api/_apps/jwks", "/api/_apps/jwks"]);
+      expect(studio.calls).toEqual(["/api/auth/jwks", "/api/auth/jwks"]);
     } finally {
       Date.now = realNow;
     }

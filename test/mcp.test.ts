@@ -151,7 +151,7 @@ describe("mcp", () => {
     expect(missingOrg.error.message).toContain("org is required");
     const out = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs", org: "acme" } })).json()) as any;
     expect(out.result.isError).toBe(false);
-    expect(studio.calls).toEqual(["/api/_apps/editor/token", "/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/_apps/editor/token", "/api/auth/jwks"]);
     const access = out.result.structuredContent.access;
     expect(access.previewUrl).toBe("https://preview.docs.com");
     expect(access.project).toEqual({ id: "vir_1", title: "docs" });
@@ -164,7 +164,7 @@ describe("mcp", () => {
     const out = (await (await rpc("tools/call", { name: "cms_call", arguments: { site: "docs", method: "GET", path: "drafts" } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any;
     expect(out.result.structuredContent.status).toBe(200);
     expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "studio" });
-    expect(studio.calls).toEqual(["/api/_apps/jwks"]);
+    expect(studio.calls).toEqual(["/api/auth/jwks"]);
   });
 
   test("inside Studio, a generic x-studio-token alone never reaches the CMS", async () => {
