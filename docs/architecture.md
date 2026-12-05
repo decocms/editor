@@ -43,7 +43,7 @@ Studio issues it at `POST /api/_apps/editor/token { org, site }` (one call, 60 p
 - **The editor owns the site's settings** (Gimenes, 2026-12-05): `previewServerUrl`, `productionUrl` and `fastPreviewInPlace` live in the site's Durable Object (`meta.settings`, `src/cms/settings.ts`). The first request whose app token carries the site's Studio values (`sites[slug].settings`, origins only) imports them once; after that only the editor changes them: the tool `update_site_settings`, with `editor:settings.write`. Studio › Project settings › Site no longer changes what the editor uses. The values are origins (`cleanSiteUrl`: http(s), no user or password).
 - `productionUrl` is imported once and editable here (Settings › Production address). `GET settings` names who changed them last (`updatedBy`) only to a token with `editor:settings.write`.
 - The preview address is, as in Studio: `previewServerUrl`, else `productionUrl`, else the first non-loopback host of `previewHosts` in the live release. A new preview server shows drafts only after the next publish, because each release carries the trusted hosts.
-- Settings also lists the site tokens (key ids only, Studio's route) and a link to the project settings page in Studio (`SiteAccess.studioSettingsUrl`).
+- Settings also has a link to the project settings page in Studio (`SiteAccess.studioSettingsUrl`); site tokens are listed and issued there. The `list_site_tokens` tool stays for agents.
 - Releases and rollback: the tools `list_releases` and `rollback` (see "Editor").
 - Writes from the browser must send the app's own `Origin`; so must `POST /authorize` (consent) and `POST /auth/logout`, with `Sec-Fetch-Site: same-origin` when the browser sends it.
 

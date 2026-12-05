@@ -19,7 +19,6 @@ import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 import { HostingView, type HostingTransport } from "./editor/hosting";
-import { SiteTokens } from "./editor/site-tokens";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -146,7 +145,6 @@ function SiteReleases() {
 
 function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
   const initial = access.settings;
-  const cms = useMemo(() => host.cms(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
   const [production, setProduction] = useState(initial?.productionUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
@@ -235,17 +233,13 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
             <Fact label="Site">
               <code className="font-mono text-xs">{access.site}</code>
             </Fact>
-            <Fact label="Project">
-              <code className="font-mono text-xs">{access.project?.id ?? "unknown"}</code>
-            </Fact>
           </SettingsCard>
-          <SiteTokens cms={cms} />
           {access.studioSettingsUrl && (
             <SettingsCard>
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
                   <span className="text-sm font-medium">Project settings in deco Studio</span>
-                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch, content editing and issuing site tokens stay in deco Studio.</p>
+                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch and issuing site tokens stay in deco Studio.</p>
                 </div>
                 <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
                   Open
