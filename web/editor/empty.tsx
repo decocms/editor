@@ -102,7 +102,7 @@ export function NoSchema({ openLink }: { openLink?(url: string): void }) {
       title="This site has no schema yet"
       body={
         <>
-          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco publish</code> in the site's repository, then reload this page.
+          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> in the site's repository, then reload this page.
         </>
       }
       actions={[{ label: "Read the docs", primary: true, ...(openLink ? { onClick: () => openLink(SCHEMA_DOCS_URL) } : { href: SCHEMA_DOCS_URL }) }]}
