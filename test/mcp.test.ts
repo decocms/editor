@@ -75,7 +75,8 @@ const selfMcpAnswer = () => {
   const items = [
     { id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } },
     { id: "vir_2", title: "Docs 2", icon: null, metadata: { siteSlug: "docs2", blocksV8: true } },
-    { id: "vir_3", title: "Old v7", icon: null, metadata: { siteSlug: "old" } },
+    { id: "vir_3", title: "Switch off", icon: null, metadata: { siteSlug: "switch-off", blocksV8: false } },
+    { id: "vir_5", title: "No switch", icon: null, metadata: { siteSlug: "no-switch" } },
     { id: "vir_4", title: "Agent", icon: null, metadata: {} },
   ];
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
@@ -108,9 +109,10 @@ describe("mcp", () => {
   });
 
   // Studio's management MCP answers in SSE when the client accepts it: one `data:` event with the JSON-RPC answer.
-  test("list_sites keeps only v8 projects with a site slug (SSE answer from Studio's management MCP)", async () => {
+  test("list_sites keeps every project with a site slug and never reads the Blocks v8 switch (SSE answer from Studio's management MCP)", async () => {
     const out = (await (await rpc("tools/call", { name: "list_sites", arguments: { org: "acme" } })).json()) as any;
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch"]);
+    for (const s of out.result.structuredContent.sites) expect(s).not.toHaveProperty("blocksV8");
     expect(studioCalls[0]!.url).toBe("https://studio.test/api/acme/mcp/self");
   });
 
@@ -188,12 +190,12 @@ describe("mcp", () => {
     expect(objectCalls).toHaveLength(0);
   });
 
-  test("inside Studio, open_site_editor with no arguments returns the org's v8 sites to pick from", async () => {
+  test("inside Studio, open_site_editor with no arguments returns every site of the org to pick from, whatever its Blocks v8 switch", async () => {
     const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} }, { "x-studio-token": studioToken, "x-deco-app-token": await token() }, null)).json()) as any;
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent.org).toBe("acme");
     expect(out.result.structuredContent.site).toBeNull();
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2"]);
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch"]);
     expect(studioCalls[0]!.auth).toBe(`Bearer ${studioToken}`);
   });
 

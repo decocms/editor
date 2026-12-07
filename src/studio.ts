@@ -131,8 +131,6 @@ export interface Project {
   icon: string | null;
   /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
   site: string | null;
-  /** `metadata.blocksV8 === true`: the project runs on Blocks v8. */
-  blocksV8: boolean;
   /** The settings in the Studio project's metadata. Only the sites on hold (src/cms/legacy.ts) still read them. */
   settings: SiteSettings;
   /** `metadata.assetStorageConfigId`: an explicit asset storage, else the site's managed one is matched by slug. */
@@ -152,7 +150,6 @@ export function toProject(raw: unknown): Project | null {
     title: str(vm.title) ?? vm.id,
     icon: str(vm.icon),
     site: str(m.siteSlug),
-    blocksV8: m.blocksV8 === true,
     settings: { previewServerUrl: str(m.previewServerUrl), productionUrl: str(m.productionUrl), fastPreviewInPlace: m.fastPreviewInPlace === true },
     assetStorageConfigId: str(m.assetStorageConfigId),
     organizationId: str(vm.organization_id),
@@ -277,7 +274,6 @@ export interface SiteAccess {
   project: { id: string; title: string } | null;
   /** The site's settings (the site's object owns them), or null when they could not be read. */
   settings: SiteSettings | null;
-  blocksV8: boolean;
   /** Not in the token. */
   role: string | null;
   canRead: boolean;
@@ -342,7 +338,6 @@ export async function siteAccess(env: Env, org: string, site: string, cred: AppC
     site,
     project: projectId ? { id: projectId, title: site } : null,
     settings: settings ? { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl, fastPreviewInPlace: settings.fastPreviewInPlace } : null,
-    blocksV8: true,
     role: null,
     canRead: true,
     canWrite: access.grant.perms.has(PERMS.draft),

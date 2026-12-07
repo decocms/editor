@@ -17,7 +17,7 @@ const followHostTheme = hostThemeFollower();
 
 /** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
-/** open_site_editor without a site (Studio's project app view): the org's v8 sites to pick from. */
+/** open_site_editor without a site (Studio's project app view): the org's sites to pick from. */
 type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
 type State = Opened | Picking | { error: string };
 
@@ -134,7 +134,7 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
       setBusy(null);
     }
   };
-  if (!picking.sites.length) return <p className="p-6 text-sm text-muted-foreground">This organization has no v8 site yet.</p>;
+  if (!picking.sites.length) return <p className="p-6 text-sm text-muted-foreground">This organization has no site yet.</p>;
   return (
     <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
       <h1 className="text-sm font-medium">Pick a site to edit</h1>

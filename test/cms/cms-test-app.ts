@@ -39,7 +39,6 @@ export function cmsTestApp(
     organization_id: ORG,
     metadata: {
       previewServerUrl: "https://Preview.Acme.com/x",
-      blocksV8: true,
     } as Record<string, unknown>,
   };
   const sites = options.sites ?? { acme: ORG };

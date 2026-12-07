@@ -267,7 +267,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           ) : me.organizations.length === 0 ? (
             <Empty kind="none" title="No organizations" body="You are not in any organization in deco Studio yet." />
           ) : sites.items?.length === 0 ? (
-            <Empty kind="none" title="No v8 sites here" body="This organization has no v8 site yet. Pick another organization on the left." />
+            <Empty kind="none" title="No sites here" body="This organization has no site yet. Pick another organization on the left." />
           ) : (
             <Empty kind="pick" title="Pick a site" body="Choose a site on the left to preview and edit it." />
           )}
@@ -348,13 +348,13 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · v8 sites</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · sites</DropdownMenuLabel>
             {sites.error ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>
             ) : !sites.items ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>
             ) : sites.items.length === 0 ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">No v8 sites in this organization yet.</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">No sites in this organization yet.</p>
             ) : (
               sites.items.map((s) => (
                 <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "editor"}`)}>

@@ -340,3 +340,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: `cmsCredentials` in `src/api.ts`.
 - Status: open
+
+### 2026-12-07 · feat/open-sites-without-blocks-v8-switch · The editor never reads the Blocks v8 switch
+
+- Agent: claude-opus-5-5
+- Context: Gimenes: Studio's "Blocks v8 site" switch (`metadata.blocksV8`) is Studio's only; the editor must open any site. This branch first only removed the list filter and added a "switch off" note in Settings and in "No schema yet". Gimenes then asked for a simpler change: remove every read of the switch, and keep the rest (the site list still comes from Studio's projects).
+- Decision: Remove `blocksV8` from `Project` and `SiteAccess`, the filters of `/api/:org/sites`, `list_sites` and `open_site_editor`, and Studio's unused `isBlocksV8Project` copy. Do not keep the Settings line or the `NoSchema` note of the first commit (they read the switch). The pickers say "sites", not "v8 sites".
+- Other options: keep the Settings line as information only (it still reads the switch).
+- Risk: low. A project with a site slug that has no v8 release shows in the picker and opens to "No schema yet".
+- Undo: filter `p.site && p.blocksV8` again in `src/api.ts` and `src/mcp.ts`.
+- Status: open

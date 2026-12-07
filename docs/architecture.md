@@ -34,9 +34,9 @@ Studio issues it at `POST /api/_apps/editor/token { org, site }` (one call, 60 p
 ## Organizations and sites
 
 - Organizations: `GET /api/_me/organizations` with the person's token.
-- Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a v8 site when `metadata.siteSlug` is set and `metadata.blocksV8` is `true`. Studio applies the person's project scope.
+- Sites of an organization: Studio's management MCP, `POST /api/:org/mcp/self`, tool `COLLECTION_VIRTUAL_MCP_LIST` (stateless JSON-RPC; the answer is JSON or one SSE event). This is the same tool that the Studio app uses. A project is a site when `metadata.siteSlug` is set. The editor does not read Studio's "Blocks v8 site" switch (`metadata.blocksV8`) anywhere: it lists and opens a site whatever the switch says (Gimenes, 2026-12-04 and 2026-12-07: the switch is Studio's only). Studio applies the person's project scope.
 - These still call Studio with the person's Studio credential (a later step moves them into the token or a login answer).
-- `open_site_editor` without `site` (Studio's project app view calls it with no arguments): the org comes from the app token (`org.slug`), else from `x-studio-token` (`metadata.organizationSlug`). The token names the org, user and connection, not the Studio project, so the Worker opens the org's only v8 site, or returns `{ org, site: null, sites }` and the app shows a site picker.
+- `open_site_editor` without `site` (Studio's project app view calls it with no arguments): the org comes from the app token (`org.slug`), else from `x-studio-token` (`metadata.organizationSlug`). The token names the org, user and connection, not the Studio project, so the Worker opens the org's only site, or returns `{ org, site: null, sites }` and the app shows a site picker.
 
 ## Site settings and releases
 

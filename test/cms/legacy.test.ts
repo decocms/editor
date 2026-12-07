@@ -21,7 +21,6 @@ const project: Project = {
   title: "Acme",
   icon: null,
   site: SITE,
-  blocksV8: true,
   settings: { previewServerUrl: "https://acme.deco.site/", productionUrl: null, fastPreviewInPlace: false },
   assetStorageConfigId: null,
 };
