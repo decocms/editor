@@ -314,12 +314,7 @@ type Tab = "health" | "logs" | "traffic";
 
 export function MonitorView() {
   const avail = useAvailability();
-  if (avail.kind === "loading")
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center" role="status" aria-label="Loading monitoring">
-        <RefreshCw01 size={18} className="animate-spin text-muted-foreground" />
-      </div>
-    );
+  if (avail.kind === "loading") return <MonitorTabs pending />;
   if (avail.kind === "off")
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -329,7 +324,9 @@ export function MonitorView() {
   return <MonitorTabs />;
 }
 
-function MonitorTabs() {
+/** While the availability check runs: the section's real frame with the Health tab's skeletons, and every control
+ * inert so nothing can be opened before the answer. */
+export function MonitorTabs({ pending = false }: { pending?: boolean }) {
   const [tab, setTab] = useState<Tab>("health");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
@@ -346,36 +343,60 @@ function MonitorTabs() {
         description="Requests, latency, errors and logs of the live site"
         actions={
           <>
-            <Segmented<Range> value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
-            <Button variant="ghost" size="icon-sm" aria-label="Refresh" onClick={() => setNonce(nonce + 1)}>
+            <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+            <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
               <RefreshCw01 size={14} />
             </Button>
           </>
         }
       />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <Segmented<Tab> value={tab} onChange={setTab} options={[["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
+        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={[["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6">
-          {tab === "health" && <Health range={range} nonce={nonce} />}
-          {tab === "logs" && <Logs range={range} nonce={nonce} />}
-          {tab === "traffic" && <Traffic range={range} nonce={nonce} />}
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
+          {pending && <HealthSkeleton />}
+          {!pending && tab === "health" && <Health range={range} nonce={nonce} />}
+          {!pending && tab === "logs" && <Logs range={range} nonce={nonce} />}
+          {!pending && tab === "traffic" && <Traffic range={range} nonce={nonce} />}
         </div>
       </div>
     </div>
   );
 }
 
-function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange(v: T): void; options: Array<[T, string]> }) {
+function Segmented<T extends string>({ value, onChange, options, disabled }: { value: T; onChange(v: T): void; options: Array<[T, string]>; disabled?: boolean }) {
   return (
     <div className="flex rounded-lg bg-muted p-0.5 text-sm">
       {options.map(([v, label]) => (
-        <button key={v} className={cn("rounded-md px-3 py-1", value === v ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground")} onClick={() => onChange(v)}>
+        <button key={v} type="button" disabled={disabled} className={cn("rounded-md px-3 py-1 disabled:pointer-events-none disabled:opacity-60", value === v ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground")} onClick={() => onChange(v)}>
           {label}
         </button>
       ))}
     </div>
+  );
+}
+
+const LOADING: Load<never> = { kind: "loading" };
+
+/** The Health tab's layout with every card loading, shown before the availability check answers. */
+function HealthSkeleton() {
+  const card = (title: string) => (
+    <Card title={title}>
+      <Body state={LOADING}>{() => null}</Body>
+    </Card>
+  );
+  return (
+    <>
+      <Kpis state={LOADING} />
+      {card("Requests")}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {card("Top routes")}
+        {card("Releases")}
+      </div>
+      {card("Errors")}
+      {card("Upstream calls")}
+    </>
   );
 }
 
