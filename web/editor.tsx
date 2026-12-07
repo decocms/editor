@@ -93,7 +93,7 @@ export function SectionView({
 }) {
   const meta = SECTIONS.find((s) => s.id === section)!;
   const { schemaStatus } = useEditor();
-  if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema openLink={host.openLink} />;
+  if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema openLink={host.openLink} org={access.org.slug} site={access.site} />;
   if (section === "editor")
     return (
 <ContentView mode="editor" />
