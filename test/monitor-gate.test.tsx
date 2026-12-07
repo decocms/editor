@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { AVAILABILITY_QUERY, availability, checkAvailability, type MonitorTransport } from "../web/editor/monitor";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AVAILABILITY_QUERY, availability, checkAvailability, MonitorTabs, type MonitorTransport } from "../web/editor/monitor";
 
 describe("monitoring availability", () => {
   test("no telemetry is off, with the setup empty state", () => {
@@ -32,5 +33,16 @@ describe("monitoring availability", () => {
     await checkAvailability(off);
     expect(n).toBe(2);
     expect(await checkAvailability(async () => Promise.reject(new Error("net")))).toEqual({ kind: "on" });
+  });
+
+  test("while the check runs: header and Health skeletons, every control inert, no spinner", () => {
+    const html = renderToStaticMarkup(<MonitorTabs pending />);
+    expect(html).toContain("Monitoring");
+    for (const t of ["Requests", "Top routes", "Releases", "Errors", "Upstream calls", "Latency p95"]) expect(html).toContain(t);
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain("animate-spin");
+    const buttons = html.match(/<button[^>]*>/g) ?? [];
+    expect(buttons.length).toBeGreaterThanOrEqual(7);
+    for (const b of buttons) expect(b).toContain("disabled");
   });
 });
