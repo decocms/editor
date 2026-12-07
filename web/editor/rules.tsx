@@ -1,7 +1,7 @@
 // Experiments and Calendar: the two well-known blocks of a v8 site (`experiments`, type `split-traffic`: test name →
 // share of visitors; `campaigns`, type `calendar`: campaign name → { start, end }). Edits go into the current draft like
 // any other block and go live with Publish. Variants that use them are edited on the sections (`multivariate`).
-import { Empty } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import {
   experimentStatus,
   namedRuleKindInfo,
@@ -143,7 +143,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
           status === "none" ? (
             <EmptyRules kind={kind} onNew={() => setAdding(true)} />
           ) : support === "missing" ? (
-            <Empty kind="setup" title={copy.missingTitle} body={copy.missing} />
+            <EmptyWithPrompt title={copy.missingTitle} body={copy.missing} docs={[DOCS.builtInBlocks]} task={`Enable the built-in ${kind === "experiments" ? "experiments (split-traffic)" : "calendar (campaigns)"} blocks for {site}: update @decocms/blocks and run deco schema push`} />
           ) : read?.kind === "conflict" ? (
             <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
           ) : (

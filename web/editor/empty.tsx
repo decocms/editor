@@ -3,7 +3,7 @@ import { useCopy } from "@decocms/ui/hooks/use-copy.ts";
 import { EmptyState } from "@decocms/ui/components/empty-state.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertCircle, Clock, CursorClick01, PlusSquare, SearchMd, Tool02 } from "@untitledui/icons";
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
 /** Why a place is empty. It picks the icon; only `error` is red. */
 export type EmptyKind = "pick" | "none" | "results" | "setup" | "error" | "soon";
@@ -97,38 +97,107 @@ export const SCHEMA_DOCS_URL = "https://docs.decocms.com/storefront/blocks/hoste
 /** The CLI reference of deco Blocks v8. */
 export const CLI_DOCS_URL = "https://docs.decocms.com/storefront/blocks/cli";
 
-/** A short prompt for a coding agent (Claude Code, Cursor...) run in the site's repository: read the docs, set up deco
- * Blocks v8 and push the schema. Names the site when known. */
-export function schemaPrompt(org?: string, site?: string): string {
-  const name = site ? `the site "${site}"${org ? ` (org "${org}")` : ""}` : "this site";
+/** The site that empty states name in their prompts, and how to open a link (inside Studio, through the host). Set by
+ * SiteEditor (../editor.tsx); without it the prompt says "this site" and links open in a new tab. */
+export type PromptSite = { org?: string; site?: string; openLink?(url: string): void };
+const PromptSiteCtx = createContext<PromptSite>({});
+export const PromptSiteProvider = ({ value, children }: { value: PromptSite; children: ReactNode }) => <PromptSiteCtx.Provider value={value}>{children}</PromptSiteCtx.Provider>;
+
+/** How a prompt names the site: `the site "x" (org "y")`, or "this site". */
+export const siteName = (org?: string, site?: string) => (site ? `the site "${site}"${org ? ` (org "${org}")` : ""}` : "this site");
+
+/** A short prompt for a coding agent (Claude Code, Cursor...): do `task`, reading the docs first. `task` is a sentence
+ * that ends without a period; `{site}` in it becomes the site's name. At most a few lines. */
+export function agentPrompt({ task, docs, org, site, read = "Read these docs first and follow them:" }: { task: string; docs: string[]; org?: string; site?: string; read?: string }): string {
   return [
-    `Set up the deco Blocks v8 framework in this repository and publish the schema for ${name} with \`deco schema push\`.`,
-    `Read these docs first and follow them (install, DECO_SITE, login, generating and pushing the schema):`,
-    `- ${SCHEMA_DOCS_URL}#publishing-the-schema`,
-    `- ${CLI_DOCS_URL}`,
+    `${task.replace("{site}", siteName(org, site))}.`,
+    read,
+    ...docs.map((u) => `- ${u}`),
     `If something is unclear or needs me (e.g. a Studio admin setting), stop and point me to the relevant docs section.`,
   ].join("\n");
 }
 
-/** The site has no published schema: nothing in the CMS can be edited (or previewed) until one is published from the
- * site's repository. Shown centered in place of a whole section (see SCHEMA_SECTIONS in ../editor.tsx). "Copy prompt"
- * copies schemaPrompt for a coding agent. */
-export function NoSchema({ openLink, org, site }: { openLink?(url: string): void; org?: string; site?: string }) {
+/** A short prompt for a coding agent run in the site's repository: read the docs, set up deco Blocks v8 and push the
+ * schema. Names the site when known. */
+export function schemaPrompt(org?: string, site?: string): string {
+  return agentPrompt({
+    task: "Set up the deco Blocks v8 framework in this repository and publish the schema for {site} with `deco schema push`",
+    read: "Read these docs first and follow them (install, DECO_SITE, login, generating and pushing the schema):",
+    docs: [`${SCHEMA_DOCS_URL}#publishing-the-schema`, CLI_DOCS_URL],
+    org,
+    site,
+  });
+}
+
+/** An empty state that means a part of the product isn't set up (or sends no data yet): it always offers "Read the
+ * docs" (the first of `docs`) and "Copy prompt", a short prompt for a coding agent that links every page of `docs`.
+ * `task` is the prompt's first sentence (see agentPrompt); `actions` come before the two. Use it for every such state
+ * (see AGENTS.md). */
+export function EmptyWithPrompt({
+  title,
+  body,
+  docs,
+  task,
+  actions = [],
+  kind = "setup",
+  size,
+  className,
+}: {
+  title: string;
+  body?: ReactNode;
+  docs: string[];
+  task: string;
+  actions?: EmptyAction[];
+  kind?: EmptyKind;
+  size?: "page" | "inline";
+  className?: string;
+}) {
+  const { org, site, openLink } = useContext(PromptSiteCtx);
   const { handleCopy, copied } = useCopy();
+  const url = docs[0]!;
   return (
     <Empty
-      kind="setup"
+      kind={kind}
+      size={size}
+      title={title}
+      body={body}
+      className={className}
+      actions={[
+        ...actions,
+        { label: "Read the docs", primary: actions.length === 0, ...(openLink ? { onClick: () => openLink(url) } : { href: url }) },
+        { label: copied ? "Copied" : "Copy prompt", onClick: () => void handleCopy(agentPrompt({ task, docs, org, site })).catch(() => {}) },
+      ]}
+    />
+  );
+}
+
+/** The site has no published schema: nothing in the CMS can be edited (or previewed) until one is published from the
+ * site's repository. Shown centered in place of a whole section (see SCHEMA_SECTIONS in ../editor.tsx). */
+export function NoSchema() {
+  return (
+    <EmptyWithPrompt
       title="This site has no schema yet"
       body={
         <>
           The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> in the site's repository, then reload this page. Or copy a prompt for your coding agent.
         </>
       }
-      actions={[
-        { label: "Read the docs", primary: true, ...(openLink ? { onClick: () => openLink(SCHEMA_DOCS_URL) } : { href: SCHEMA_DOCS_URL }) },
-        { label: copied ? "Copied" : "Copy prompt", onClick: () => void handleCopy(schemaPrompt(org, site)).catch(() => {}) },
-      ]}
+      docs={[`${SCHEMA_DOCS_URL}#publishing-the-schema`, CLI_DOCS_URL]}
+      task="Set up the deco Blocks v8 framework in this repository and publish the schema for {site} with `deco schema push`"
       className="h-full"
     />
   );
 }
+
+/** Docs of each product area, for the empty states that mean it isn't set up. Checked to answer 200. */
+export const DOCS = {
+  telemetry: "https://docs.decocms.com/storefront/blocks/hosted-telemetry",
+  telemetrySdk: "https://docs.decocms.com/storefront/blocks/telemetry",
+  analytics: "https://docs.decocms.com/storefront/blocks/analytics",
+  hosting: "https://docs.decocms.com/storefront/hosting/overview",
+  deployment: "https://docs.decocms.com/storefront/blocks/releases-and-deployment",
+  blog: "https://docs.decocms.com/storefront/blog/setup",
+  assets: "https://docs.decocms.com/storefront/editor/content/assets",
+  builtInBlocks: "https://docs.decocms.com/storefront/blocks/built-in-blocks",
+  drafts: "https://docs.decocms.com/storefront/blocks/hosted-drafts",
+} as const;

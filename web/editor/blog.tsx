@@ -2,7 +2,7 @@
 // whose type is the app's loader (`blog/loaders/Blogpost.ts`…) with the payload in `post` / `author` / `category`.
 // Edited in the draft like any block, with the loader's schema form. Only for sites whose schema has the blog app.
 // Studio's planning states (draft, generating, review) and AI helpers are not here.
-import { Empty } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -90,7 +90,7 @@ export function BlogView() {
             status === "none" ? (
               <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
             ) : (
-              <Empty kind="setup" title="No blog on this site" body="Add the deco blog app to the site to write posts here." />
+              <EmptyWithPrompt title="No blog on this site" body="Add the deco blog app to the site to write posts here." docs={[DOCS.blog]} task="Install and set up the deco blog app for {site} in this repository" />
             )
           }
         />

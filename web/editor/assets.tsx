@@ -1,6 +1,6 @@
 // Assets: the site's files in Studio's storage (https://assets.decocms.com/<site>/… for v8 sites). A gallery with
 // upload (button or drop), search, copy URL and delete; and the picker that image fields open.
-import { Empty } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -106,7 +106,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
     return (
       <>
         {header}
-        <Empty kind="setup" title="No asset storage" body="Link the project to its site in deco Studio to upload images." />
+        <EmptyWithPrompt title="No asset storage" body="Link the project to its site in deco Studio to upload images." docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
       </>
     );
 

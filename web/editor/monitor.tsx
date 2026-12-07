@@ -1,7 +1,7 @@
 // Monitoring of a v8 site, from Studio's monitoring routes (see src/studio.ts monitorCall): the site's own telemetry
 // (requests, status codes, latency, cache, routes, errors, upstream calls, releases, logs), and traffic and Core Web
 // Vitals when the site has Deco Analytics. Read only.
-import { Empty } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -18,16 +18,26 @@ const Ctx = createContext<MonitorTransport | null>(null);
 export const MonitorProvider = ({ call, children }: { call: MonitorTransport; children: ReactNode }) => <Ctx.Provider value={call}>{children}</Ctx.Provider>;
 
 type Range = "1h" | "24h" | "7d";
-type Load<T> = { kind: "loading" } | { kind: "ok"; data: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } } | { kind: "off"; why: string } | { kind: "error"; message: string };
+type Load<T> = { kind: "loading" } | { kind: "ok"; data: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } } | { kind: "off"; why: string; setup: boolean } | { kind: "error"; message: string };
 
-function why(status: number, body: unknown): string | null {
+/** Why monitoring is off; `setup` when it means monitoring isn't set up (the plan, a traffic source, the data). */
+function why(status: number, body: unknown): { why: string; setup: boolean } | null {
   const b = (body ?? {}) as { code?: string; available?: boolean; reason?: string; error?: string };
-  if (status === 403 && b.code === "feature_not_in_plan") return "Monitoring is not in this organization's plan.";
-  if (status === 403) return "You can't see this site's monitoring.";
-  if (status === 404) return "Studio doesn't list this site as owned by the organization.";
-  if (status >= 400) return `Studio answered ${status}.`;
-  if (b.available === false) return b.reason === "no-source" ? "No traffic source for this site yet." : "Monitoring data isn't available for this site.";
+  if (status === 403 && b.code === "feature_not_in_plan") return { why: "Monitoring is not in this organization's plan.", setup: true };
+  if (status === 403) return { why: "You can't see this site's monitoring.", setup: false };
+  if (status === 404) return { why: "Studio doesn't list this site as owned by the organization.", setup: false };
+  if (status >= 400) return { why: `Studio answered ${status}.`, setup: false };
+  if (b.available === false) return { why: b.reason === "no-source" ? "No traffic source for this site yet." : "Monitoring data isn't available for this site.", setup: true };
   return null;
+}
+
+/** Monitoring isn't set up or sends no data: the docs of telemetry and analytics, and a prompt to set them up. */
+const MONITOR_DOCS = [DOCS.telemetry, DOCS.telemetrySdk, DOCS.analytics];
+const MONITOR_TASK = "Set up monitoring (telemetry and analytics of deco Blocks v8) for {site} in this repository";
+const SETUP_REASONS = new Set(["no_telemetry", "server_metric_missing"]);
+
+function MonitorSetup({ title, size }: { title: string; size?: "page" | "inline" }) {
+  return <EmptyWithPrompt size={size} title={title} body={size === "inline" ? undefined : "Set up telemetry in the site's repository, or copy a prompt for your coding agent."} docs={MONITOR_DOCS} task={MONITOR_TASK} />;
 }
 
 function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
@@ -41,7 +51,7 @@ function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: 
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
-        if (off) return setState({ kind: "off", why: off });
+        if (off) return setState({ kind: "off", ...off });
         const b = body as { data?: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } };
         setState({ kind: "ok", data: (b.data ?? body) as T, reason: b.reason, window: b.window });
       },
@@ -92,8 +102,9 @@ function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data:
         ))}
       </div>
     );
-  if (state.kind === "off") return <Empty size="inline" kind="setup" title={state.why} />;
+  if (state.kind === "off") return state.setup ? <MonitorSetup size="inline" title={state.why} /> : <Empty size="inline" kind="setup" title={state.why} />;
   if (state.kind === "error") return <Empty size="inline" kind="error" title={state.message} />;
+  if (state.reason && SETUP_REASONS.has(state.reason)) return <MonitorSetup size="inline" title={REASONS[state.reason]!} />;
   if (state.reason) return <Empty size="inline" kind={state.reason === "no_requests" ? "results" : "setup"} title={REASONS[state.reason] ?? state.reason} />;
   return <>{children(state.data)}</>;
 }
@@ -313,7 +324,8 @@ function Health({ range, nonce }: { range: Range; nonce: number }) {
   const errors = useMonitor<Array<{ message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number }>>("site/data", { view: "errors", range }, nonce);
   const upstreams = useMonitor<Array<{ provider: string; operation: string; calls: number; p95Ms: number; errorRate: number; cachedRate: number }>>("site/data", { view: "upstreams", range }, nonce);
   const rels = releases.kind === "ok" && Array.isArray(releases.data) ? releases.data : [];
-  if (summary.kind === "off") return <Empty size="inline" kind="setup" title={summary.why} />;
+  if (summary.kind === "off") return summary.setup ? <MonitorSetup title={summary.why} /> : <Empty size="inline" kind="setup" title={summary.why} />;
+  if (summary.kind === "ok" && summary.reason && SETUP_REASONS.has(summary.reason)) return <MonitorSetup title={REASONS[summary.reason]!} />;
   return (
     <>
       <Kpis state={summary} />
@@ -434,7 +446,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
       try {
         const { status, body } = await call("site/events", params);
         const off = why(status, body);
-        if (off) return setState({ page: null, loading: false, error: off });
+        if (off) return setState({ page: null, loading: false, error: off.why });
         const p = body as EventsPage;
         setState((s) => ({ loading: false, error: null, page: cursor && s.page ? { ...p, events: [...s.page.events, ...p.events] } : p }));
       } catch (e) {
@@ -623,7 +635,7 @@ function useVitals(enabled: boolean, range: "24h" | "7d", nonce: number): Load<{
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
-        set(off ? { kind: "off", why: off } : { kind: "ok", data: ((body as { data?: unknown }).data ?? {}) as never });
+        set(off ? { kind: "off", ...off } : { kind: "ok", data: ((body as { data?: unknown }).data ?? {}) as never });
       },
       (e) => live && set({ kind: "error", message: String(e) }),
     );
