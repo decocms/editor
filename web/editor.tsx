@@ -1,6 +1,6 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 // Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
-import { Empty } from "./editor/empty";
+import { Empty, NoSchema } from "./editor/empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
@@ -74,6 +74,9 @@ export const isSection = (s: string | undefined): s is Section => SECTIONS.some(
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
 
+/** The sections that read the site's schema: without one they show NoSchema instead of their body. */
+export const SCHEMA_SECTIONS: ReadonlySet<Section> = new Set<Section>(["editor", "content", "releases", "experiments", "calendar", "blog"]);
+
 /** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). */
 export function SectionView({
   access,
@@ -89,6 +92,8 @@ export function SectionView({
   onAccess(a: SiteAccess): void;
 }) {
   const meta = SECTIONS.find((s) => s.id === section)!;
+  const { schemaStatus } = useEditor();
+  if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema openLink={host.openLink} />;
   if (section === "editor")
     return (
 <ContentView mode="editor" />

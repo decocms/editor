@@ -29,6 +29,15 @@ export function draftStatusOf({ picked, creating, draft }: { picked: boolean; cr
   return "none";
 }
 
+/** Whether the site has a published schema: unknown until the first draft read answers, then present or missing
+ * (`schema.get` answered `{ version: null, schema: null }`: nothing was published from the site's repository yet). */
+export type SchemaStatus = "unknown" | "present" | "missing";
+
+export function schemaStatusOf({ read, meta }: { read: boolean; meta: unknown }): SchemaStatus {
+  if (meta) return "present";
+  return read ? "missing" : "unknown";
+}
+
 export interface EditorState {
   client: CmsClient;
   drafts: DraftRow[] | null;
@@ -37,6 +46,8 @@ export interface EditorState {
   draft: DraftResource | null;
   draftStatus: DraftStatus;
   meta: LiveMeta | null;
+  /** Whether the site has a schema (see SchemaStatus); sections that need one show NoSchema when it is missing. */
+  schemaStatus: SchemaStatus;
   index: ContentIndex | null;
   blocks: Record<string, Loaded>;
   changes: Record<string, Change> | null;
@@ -140,6 +151,8 @@ export function EditorProvider({
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
+  /** The schema was read at least once (with the first draft boot). */
+  const [schemaRead, setSchemaRead] = useState(false);
   const [index, setIndex] = useState<ContentIndex | null>(null);
   const [blocks, setBlocks] = useState<Record<string, Loaded>>({});
   const [changes, setChanges] = useState<Record<string, Change> | null>(null);
@@ -243,6 +256,7 @@ export function EditorProvider({
         if (!live) return;
         // One render: the schema and the index arrive together.
         setMeta(schema);
+        setSchemaRead(true);
         apply(draftName, idx, ch);
       },
       (e) => live && setError(e instanceof Error ? e.message : String(e)),
@@ -382,6 +396,7 @@ export function EditorProvider({
       draft,
       draftStatus,
       meta,
+      schemaStatus: schemaStatusOf({ read: schemaRead, meta }),
       index,
       blocks,
       changes,
@@ -502,7 +517,7 @@ export function EditorProvider({
         return p.toString();
       },
     }),
-    [client, drafts, draft, meta, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
+    [client, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

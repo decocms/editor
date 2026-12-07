@@ -89,3 +89,24 @@ function ActionLink({ a }: { a: EmptyAction }) {
     </button>
   );
 }
+
+/** Where to read about publishing a site's schema and content. */
+export const SCHEMA_DOCS_URL = "https://docs.decocms.com/storefront/blocks/hosted-publishing";
+
+/** The site has no published schema: nothing in the CMS can be edited (or previewed) until one is published from the
+ * site's repository. Shown centered in place of a whole section (see SCHEMA_SECTIONS in ../editor.tsx). */
+export function NoSchema({ openLink }: { openLink?(url: string): void }) {
+  return (
+    <Empty
+      kind="setup"
+      title="This site has no schema yet"
+      body={
+        <>
+          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco publish</code> in the site's repository, then reload this page.
+        </>
+      }
+      actions={[{ label: "Read the docs", primary: true, ...(openLink ? { onClick: () => openLink(SCHEMA_DOCS_URL) } : { href: SCHEMA_DOCS_URL }) }]}
+      className="h-full"
+    />
+  );
+}

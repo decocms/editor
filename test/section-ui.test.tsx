@@ -78,3 +78,24 @@ describe("releaseTimeline", () => {
     expect(releaseTimeline([rel("a", "2026-12-01T10:00:00")], "zzz").live).toBeNull();
   });
 });
+
+describe("no schema", () => {
+  test("schemaStatusOf: unknown until read, then present or missing", async () => {
+    const { schemaStatusOf } = await import("../web/editor/store");
+    expect(schemaStatusOf({ read: false, meta: null })).toBe("unknown");
+    expect(schemaStatusOf({ read: true, meta: null })).toBe("missing");
+    expect(schemaStatusOf({ read: true, meta: {} })).toBe("present");
+  });
+  test("NoSchema says so, names the command and links the docs", async () => {
+    const { NoSchema, SCHEMA_DOCS_URL } = await import("../web/editor/empty");
+    const html = renderToStaticMarkup(<NoSchema />);
+    expect(html).toContain("no schema yet");
+    expect(html).toContain("deco publish");
+    expect(html).toContain(SCHEMA_DOCS_URL);
+  });
+  test("every schema-dependent section is gated", async () => {
+    const { SCHEMA_SECTIONS } = await import("../web/editor");
+    for (const s of ["editor", "content", "releases", "experiments", "calendar", "blog"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(true);
+    for (const s of ["assets", "monitoring", "hosting", "settings"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(false);
+  });
+});
