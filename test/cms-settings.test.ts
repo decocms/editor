@@ -1,26 +1,36 @@
 import { expect, test } from "bun:test";
-import { percentToRate, rateToPercent, readRate, withRate } from "../web/editor/cms-settings";
+import { isCollectorUrl, percentToRate, rateToPercent, readField, withField } from "../web/editor/cms-settings";
 
 test("missing block reads the defaults and is created on save", () => {
-  expect(readRate(undefined, "errorSampleRate")).toEqual({ value: 0.05, isDefault: true });
-  expect(readRate(undefined, "traceSampleRate")).toEqual({ value: 0, isDefault: true });
-  expect(withRate(undefined, "errorSampleRate", 0.2)).toEqual({ __resolveType: "cms-settings", telemetry: { errorSampleRate: 0.2 } });
+  expect(readField(undefined, "telemetry.errorSampleRate")).toEqual({ value: 0.05, isDefault: true });
+  expect(readField(undefined, "telemetry.traceSampleRate")).toEqual({ value: 0, isDefault: true });
+  expect(readField(undefined, "telemetry.enabled")).toEqual({ value: true, isDefault: true });
+  expect(readField(undefined, "analytics.collector")).toEqual({ value: "", isDefault: true });
+  expect(withField(undefined, "telemetry.errorSampleRate", 0.2)).toEqual({ __resolveType: "cms-settings", telemetry: { errorSampleRate: 0.2 } });
 });
 
 test("saving keeps the rest of the block", () => {
   const b = { __resolveType: "cms-settings", analytics: { enabled: false }, telemetry: { enabled: true, traceSampleRate: 0.1 } };
-  expect(withRate(b, "errorSampleRate", 0.01)).toEqual({ ...b, telemetry: { enabled: true, traceSampleRate: 0.1, errorSampleRate: 0.01 } });
-  expect(readRate(b, "traceSampleRate")).toEqual({ value: 0.1, isDefault: false });
+  expect(withField(b, "telemetry.metrics", false)).toEqual({ ...b, telemetry: { enabled: true, traceSampleRate: 0.1, metrics: false } });
+  expect(readField(b, "analytics.enabled")).toEqual({ value: false, isDefault: false });
 });
 
-test("variants are read-only", () => {
-  expect(readRate({ telemetry: { __resolveType: "multivariate" } }, "errorSampleRate")).toBeNull();
-  expect(readRate({ telemetry: { errorSampleRate: { __resolveType: "x" } } }, "errorSampleRate")).toBeNull();
+test("removing a field drops an emptied section", () => {
+  const b = { __resolveType: "cms-settings", analytics: { collector: "https://x.test" } };
+  expect(withField(b, "analytics.collector", undefined)).toEqual({ __resolveType: "cms-settings" });
 });
 
-test("percent conversion", () => {
+test("variants and other kinds are read-only", () => {
+  expect(readField({ telemetry: { __resolveType: "multivariate" } }, "telemetry.errorSampleRate")).toBeNull();
+  expect(readField({ telemetry: { errorSampleRate: { __resolveType: "x" } } }, "telemetry.errorSampleRate")).toBeNull();
+  expect(readField({ analytics: { enabled: "yes" } }, "analytics.enabled")).toBeNull();
+});
+
+test("conversions", () => {
   expect(rateToPercent(0.05)).toBe(5);
   expect(percentToRate("2,5")).toBe(0.025);
   expect(percentToRate("101")).toBeNull();
-  expect(percentToRate("")).toBeNull();
+  expect(isCollectorUrl("")).toBe(true);
+  expect(isCollectorUrl("https://c.test/events")).toBe(true);
+  expect(isCollectorUrl("ftp://x")).toBe(false);
 });
