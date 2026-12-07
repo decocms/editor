@@ -3,6 +3,7 @@
 import { experiments } from "./experiments.ts";
 import { sectionsEditor } from "./sections-editor.ts";
 import { contentTypes } from "./content-types.ts";
+import { cmsSettings } from "./cms-settings.ts";
 
-export const en = { ...sectionsEditor, ...experiments, ...contentTypes } as const;
+export const en = { ...sectionsEditor, ...experiments, ...contentTypes, ...cmsSettings } as const;
 export type TranslationKey = keyof typeof en;

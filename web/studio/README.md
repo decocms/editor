@@ -35,3 +35,5 @@ Studio app modules the form imports, replaced by small modules at the same path 
 No copied file was edited.
 - `shims/blocks-protocol.ts` (SHIM): `@decocms/blocks/protocol` (tsconfig path), only `Change` (ours) and `spellingKey`.
 - `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.
+- `components/settings/settings-section.tsx`, `components/site-draft-bar/view-header.tsx`, `components/sandbox/content/blog/save-status.tsx` (2026-12-07): the pieces of Studio's Settings page (`cms-settings-page.tsx`, ported to `web/editor/cms-settings-page.tsx`: same page, the editor's draft autosave instead of `useDebouncedSaveBlock`).
+- `i18n/en/cms-settings.ts` (SHIM): Studio's English strings for the Settings page and the save status.

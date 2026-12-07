@@ -14,6 +14,9 @@ import { blockLabel } from "./cms";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { useEditor } from "./store";
+import { CMS_SETTINGS_BLOCK_KEY, hasCmsSettingsType, readCmsSettingsBlock } from "@/components/sandbox/content/cms-settings";
+import { SiteDraftViewHeader } from "@/components/site-draft-bar/view-header";
+import { CmsSettingsPage } from "./cms-settings-page";
 
 const STATUS_DOT: Record<ContentEntry["status"], string | null> = {
   published: null,
@@ -37,6 +40,15 @@ export function ContentBrowser() {
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
+  // Settings: the block's generic form, for what the Settings page shows read-only (Studio's "Open block form").
+  const [settingsForm, setSettingsForm] = useState(false);
+  // The Settings part shows when the site's framework has the CMS settings type, saved or not (Studio).
+  const showSettings = hasCmsSettingsType(ed.meta ?? undefined);
+  const settingsSaved = !!ed.index && (Object.hasOwn(ed.index.entries, CMS_SETTINGS_BLOCK_KEY) || Object.hasOwn(ed.index.draft, CMS_SETTINGS_BLOCK_KEY));
+  const settingsLoaded = !!ed.blocks[CMS_SETTINGS_BLOCK_KEY];
+  useEffect(() => {
+    if (view.kind === "settings" && settingsSaved && !settingsLoaded) void ed.load([CMS_SETTINGS_BLOCK_KEY]).catch(() => {});
+  }, [view.kind, settingsSaved, settingsLoaded, ed.load]);
 
   useEffect(() => {
     void ed.ensureDraft().catch(() => {});
@@ -72,7 +84,7 @@ export function ContentBrowser() {
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
   };
-  const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
+  const listTitle = view.kind === "settings" ? label({ id: "cms-settings", title: "Settings" }) : view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
@@ -118,14 +130,28 @@ export function ContentBrowser() {
             setOpenKey(null);
             setJson(false);
             setQuery("");
+            setSettingsForm(false);
           }}
           onOpenEntry={(t, entry) => {
-            setView({ kind: "type", id: t.id });
             setQuery("");
+            setSettingsForm(false);
+            // The CMS settings (a change in the draft's list): their own page.
+            if (t.id === "cms-settings") {
+              setOpenKey(null);
+              setView({ kind: "settings" });
+              return;
+            }
+            setView({ kind: "type", id: t.id });
             open(entry.key);
           }}
-          settings={null}
+          settings={showSettings ? { changed: (tree.settings?.changed ?? 0) > 0 } : null}
         />
+        {view.kind === "settings" ? (
+          <div className="flex min-w-0 flex-1 flex-col">
+            <SettingsPart loaded={!settingsSaved || settingsLoaded} form={settingsForm} onForm={setSettingsForm} />
+          </div>
+        ) : (
+        <>
         <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
@@ -192,7 +218,46 @@ export function ContentBrowser() {
             )}
           </div>
         </section>
+        </>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** Studio's CmsSettingsEditor (standalone): the Settings page, a conflict message, or the block's generic form. */
+function SettingsPart({ loaded, form, onForm }: { loaded: boolean; form: boolean; onForm(on: boolean): void }) {
+  const ed = useEditor();
+  const [screen, setScreen] = useState<Screen>({ kind: "list" });
+  if (!loaded) return <ContentSkeletonPane />;
+  const body = ed.blocks[CMS_SETTINGS_BLOCK_KEY]?.body;
+  const target = readCmsSettingsBlock(body === undefined ? {} : { [CMS_SETTINGS_BLOCK_KEY]: body });
+  if (target.kind === "conflict")
+    return (
+      <Empty
+        kind="error"
+        title="CMS settings unavailable"
+        body={`A block named CMS already exists with type "${target.resolveType || "?"}". Rename it to edit the CMS settings here.`}
+      />
+    );
+  if (!form || target.kind === "absent") return <CmsSettingsPage block={target.block} onOpenForm={() => onForm(true)} />;
+  return (
+    <>
+      <SiteDraftViewHeader back={{ label: "Back to Settings", onClick: () => onForm(false) }} />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <BlockEditor name={CMS_SETTINGS_BLOCK_KEY} isPage={false} screen={screen} setScreen={setScreen} onTrail={() => {}} />
+      </div>
+    </>
+  );
+}
+
+function ContentSkeletonPane() {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
+      <Skeleton className="h-5 w-32" />
+      {Array.from({ length: 6 }, (_, i) => (
+        <Skeleton key={i} className="h-9" />
+      ))}
     </div>
   );
 }
