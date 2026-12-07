@@ -4,7 +4,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./env";
-import { endSession, randomId, readSession, startSession, writeSessionKv, b64url, type Session } from "./session";
+import { endSession, randomId, readSession, sameOrigin, startSession, writeSessionKv, b64url, type Session } from "./session";
 import { authorizeScope, callbackUrl, exchangeCode, refreshToken, studioClient, studioOrigin, userinfo } from "./studio";
 
 export const auth = new Hono<{ Bindings: Env }>();
@@ -69,6 +69,7 @@ auth.get("/studio/callback", async (c) => {
 });
 
 auth.post("/logout", async (c) => {
+  if (!sameOrigin(c)) return c.json({ error: "bad_origin" }, 403);
   await endSession(c);
   return c.json({ ok: true });
 });

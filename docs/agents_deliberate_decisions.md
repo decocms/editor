@@ -231,12 +231,122 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: in `web/editor/store.tsx`, read with `client.schema`, `client.index` and `client.changes` again.
 - Status: open
 
-### 2026-12-04 · feat/open-sites-without-blocks-v8-switch · Explain a switch-off site, do not hide it
+### 2026-12-04 · main · The editor owns drafts, publish, rollback, releases
 
 - Agent: claude-opus-5-5
-- Context: Gimenes asked the editor to list and open every project with a site slug, also when its "Blocks v8 site" switch is off. Of the Studio routes this app calls, only the schema push is refused while the switch is off.
-- Decision: Show all sections as for a switch-on site. When the draft has no schema and the switch is off, "No schema yet" (Editor, Experiments, Calendar) says that Studio refuses `deco schema push` until an org admin turns the switch on. Settings shows the state of the switch. The site picker shows no mark.
-- Other options: hide sections for a switch-off site (they work, so this removes features for no reason); show a banner on every page (noise during the migration of about 44 sites).
+- Context: Gimenes approved the plan "o deco Editor é dono de drafts, labels, publish, rollback e releases" (decisions D1–D16) as it is, with its proposals for the open questions: the CLI refuses API keys for now; a rollback goes on with the live hosts when the domains fail; the owner is the org's id when the project list gives it; the drafts index relies on the Durable Object's 30-day point-in-time recovery. This entry records the choices the plan left to the agent.
+- Decision:
+  - The owner of a site's drafts is the org's id (`organization_id`, which `COLLECTION_VIRTUAL_MCP_LIST` returns). So every write route reads the project (not only the routes that build links), and only writes are checked against the owner. Reads (`GET drafts`, `GET releases`) are not, as the plan says.
+  - Without the purge configuration, only publish and rollback answer 503 `hosted_delivery_unconfigured` (before they write); drafts, saves and labels still work. The plan's text could be read as "every route".
+  - A content RPC joins its draft's lock only when it writes (`blocks.apply`, `changes.discard`): the boot batch and reads never wait behind a publish.
+  - `CmsSite` builds the vendored Hono app for each request (it needs the request's purge state and context).
+  - The vendored `cms-lifecycle.test.ts` waits 2 ms between its two publishes: revision ids sort by millisecond, and the test was flaky (Studio's too).
+  - `siteAccess` refuses when the project list fails (before: the site opened without a title). It uses the same checks as the CMS routes, as the plan says.
+  - The CLI's Bearer path reaches only owned sites; a site on hold answers 409 `site_not_on_editor`.
+  - The latency gate failed (boot p50 1721 ms against 866 ms), so the boot batch's read-ahead came back as the plan says (p50 1482 ms after it). The rest of the gap is the per-request checks (the project list alone is about 620 ms); the plan keeps them uncached, so it stays. See "The boot is one round, with no cache" for what came after.
+- Other options: the org slug as the owner (no project read on deletes and renames, but it breaks when an org is renamed); 503 on every route without the purge (nothing testable until the token exists); every RPC in the lock (a save would wait behind a long publish for reads too).
+- Risk: medium
+- Undo: `src/cms/direct.ts` (`ROUTES`, the owner), `src/cms/site-object.ts` (`buckets`, `lockName`).
+- Status: open
+
+### 2026-12-04 · main · The cutover is held to demo-storefront
+
+- Agent: claude-opus-5-5
+- Context: The Cloudflare token for the purge (Zone › Cache Purge on decocms.com) could not be made with the credentials the agent has (wrangler's OAuth token has no API-token permission), and the plan says to tell the teams before their Postgres drafts leave the editor. Gimenes said: do not deploy the switch-over in a state that breaks publishing for real sites; keep publish and rollback on Studio's routes until the secret is set.
+- Decision: The var `CMS_EDITOR_SITES` lists the sites the editor owns (today `demo-storefront`; `*` is all). Every other site keeps the path of 4e2a761 (`src/cms/legacy.ts`): Studio's drafts table, publish, rollback and releases, labels in `metadata.releases`. The server gives the UI the same answers on both paths (labels in the drafts rows, `PATCH drafts/:name`, releases through `cms/`), so the UI has one path. A draft cannot move between the two paths, so the whole drafts ownership is held, not only publish.
+- Other options: lift the hold automatically when the secret exists (no time to tell the teams, and publish with a real purge would be untested); keep publish on Studio's route while drafts live in the editor (Studio's publish looks the draft up in Postgres and would not find it).
 - Risk: low
-- Undo: remove `NoSchema` (`web/editor/empty.tsx`), the `blocksV8` prop of `EditorProvider` and the "Blocks v8 site switch" fact in Settings.
+- Undo: set `CMS_EDITOR_SITES` to `*` in `wrangler.jsonc` (both blocks) and deploy; then delete `src/cms/legacy.ts` and its branches.
+- Status: open
+
+### 2026-12-04 · main · The boot is one round, with no cache
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked why the demo-storefront boot went from 866 ms (60 s project cache, 10 s access cache) to 1482 ms, and to make it faster without a cache of permissions or of the preview metadata. Measured per check (Server-Timing, 12 runs, p50): read 235 ms, write 227 ms, org 220 ms, user 0 ms (identity cache), project list (`meta`) 610 to 650 ms, the object 140 to 260 ms. The boot was `access` (read, org and meta: 776 ms), then the boot batch (write, org, meta, then the object: 650 ms), and the draft (meta, then the object: 936 ms). The project list is slow in Studio itself: `COLLECTION_VIRTUAL_MCP_LIST` takes about 600 ms when it returns this site's project (46 KB of metadata, mostly `sandboxMap` and `releases`), with or without a `where` filter on `siteSlug` (tested), and about 250 ms for a small project.
+- Decision:
+  - A content RPC of pure reads does not ask for the project list: it builds no link and writes nothing, and the owner is checked only on writes. Its permission checks (write, org, user) stay.
+  - Every pure read (`GET drafts`, `GET drafts/:name`, `GET releases`, the boot batch) starts in the object while Studio checks (read-ahead), and its answer is dropped unless every check passed. The Worker builds a draft's `previewUrl` from the project after the checks (`draftPreviewUrl`, the same as Studio's `draftResource`, with a test against it).
+  - `siteAccess` reads the live release beside its checks, not after them.
+  - The standalone page starts the draft used last and its boot batch with its script (`cmsClient`, one client per site), so the editor does not wait for `access`: the boot is one round of parallel requests.
+  - Result (12 runs, p50, from Brazil): the old shape (access and drafts, then the boot batch) 1545 ms → 1036 ms; the four boot requests in parallel (the new client) 990 ms → 802 ms; a real page load, from navigation start until the last boot answer (it includes about 220 ms of HTML and script before the first request), 1086 ms. Per request: access 694 ms, draft 693 ms, boot batch 391 ms, drafts list 289 ms.
+- Other options: the preview origin from `previewHosts` of latest.json instead of the project (Gimenes' idea; it cannot tell the preview server from the production domains when a site has several, so the link could change); a `where` filter on the project list (no gain, measured); the read check in place of the write check for the boot batch (no gain: they run in parallel, and Studio's own rpc route asks CMS write).
+- Risk: low. Nothing is cached. A refused request can still cost one read in the object, whose answer nobody sees.
+- What remains: `access` and the draft each wait for the project list (about 0.6 s); the boot floor is that one Studio call. Only a faster Studio tool (or a cache, which is not approved) removes it.
+- Undo: `readAheadOf` in `src/cms/site-object.ts` back to the RPC only; `needs` in `directCmsCall`; the `pageDraft` block in `web/standalone.tsx`.
+- Status: open
+
+### 2026-12-04 · feat/app-token · Studio issues the editor's app token
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the plan: Studio is the identity provider, permissions come from an app-registered catalog (first-party, static), tokens live at most 5 minutes, publish and rollback trust the token alone (2026-12-05), and the site's settings move into the site's Durable Object. The choices below were the agent's.
+- Decision:
+  - Studio signs with Better Auth's `jwt` plugin key (no separate secret; `kid` = the `jwks` row id, served at `/api/auth/jwks`). A session JWT (`set-auth-jwt`) uses the same key but has no `typ` and Studio's URL as `aud`, so requiring `typ` at+jwt and `aud` deco:editor keeps it out. Only OKP Ed25519 keys of the set are imported.
+  - Inside Studio the proxy sends both `x-deco-app-token` and the generic `x-studio-token` (the plan said "instead of"): hosting, assets, monitoring and the site pickers still call Studio's routes and need a Studio credential. The CMS never takes the generic token.
+  - An API key needs `editor:*` in its allowlist besides `CMS_*`. Agents with on-behalf-of keys, Studio-signed JWT callers and impersonated sessions get no app token (refused at Studio).
+  - The settings permission is `editor:settings.write`; RPC needs `editor:draft.write`, as Studio's rpc route needs CMS write.
+  - `productionUrl` is imported once from Studio with the other settings and is editable in the editor.
+  - Read-ahead was removed: nothing reaches the object before the token is verified, and with no Studio call per request there is nothing to overlap.
+  - The object checks the owner (the org's Studio id) on reads too; an owner recorded as a slug is upgraded when the slug matches.
+  - `previewHosts` at publish: loopback, the preview server, the production address and the live hosts. The deco.cx domains (a Studio call) are no longer read.
+  - Previews bind no delivery bucket and no purge zone (the CMS answers 503 there).
+  - A token names at most 100 sites; the proxy truncates, the exchange endpoint answers 422 `too_many_sites` (the editor always asks for one site).
+- Other options: Better Auth's JWKS with a custom claim (one key for two audiences); only the app token in Studio's proxy (hosting, assets and monitoring would break inside Studio); a shared HMAC secret (rule 4 forbids it); keep read-ahead (it starts DO work for unverified callers).
+- Risk: medium. Revocation (role change, removed member, deleted API key) takes up to 5 minutes, for publish and rollback too. Studio's Settings › Site still edits its metadata, which no longer changes what the editor uses. Studio's proxy mints a token on every editor tool call (a few DB queries).
+- Undo: revert `feat/app-token` here and `feat/editor-app-token` in Studio.
+- Status: open
+
+### 2026-12-05 · feat/app-token · Security review fixes on the app-token path
+
+- Agent: claude-opus-5-5
+- Context: three security reviews of `feat/app-token` (relayed by the coordinator) asked for E1 to E7; the shape of each fix was the agent's.
+- Decision:
+  - The object records its site (`meta.site`) on any first request, not only on a write, so a read cannot be pointed at another site's name either.
+  - Owners are typed (`id:` / `slug:`). An old slug owner matches case-insensitively; a write upgrades it only with a project id, and only when the project recorded with the owner (if any) is the token's. Old objects recorded no project, so for them a slug match plus Studio granting the site to that org is the check.
+  - Retired settings hosts are tracked in `meta.retired_hosts` (hosts of a replaced preview server or production address) and dropped from the next release; other live hosts are treated as Studio's and kept.
+  - JWKS: single flight is a shared promise of plain data with a 6 s cap for waiters (Workers may cancel the request that started the fetch); the background refresh is fire-and-forget (no `waitUntil` at that depth).
+  - Hosting writes (deploy, domains, env) and asset uploads and deletes need `editor:draft.write`.
+  - Previews also lose the `CMS_SITE` binding (E7): a preview is a version of the same Worker.
+- Other options: refuse every slug owner (breaks existing objects on deploy); a per-request allowlist of preview hosts in the token (Studio change).
+- Risk: low
+- Undo: `src/cms/site-object.ts`, `src/cms/drafts-table.ts`, `src/app-token.ts` (keyFor), `wrangler.jsonc` previews.
+- Status: open
+
+### 2026-12-05 · feat/typed-cms-tools · Typed CMS tools replace cms_call
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided on one door: the UI, AI agents and the CLI use the same typed MCP tools, the app token decides, and the generic `cms_call` (a raw path, the source of the traversal fixed in 0bc6aa0) goes. The shape of the tools and of the adapters was the agent's.
+- Decision:
+  - Twelve tools (`src/cms/tools.ts`): `list_drafts`, `get_draft`, `create_draft`, `update_draft`, `delete_draft`, `content_rpc`, `publish`, `list_releases`, `rollback`, `get_site_settings`, `update_site_settings`, `list_site_tokens`. The content RPC is named `content_rpc`, not `save` (Gimenes' example): the same call carries the reads of the boot batch, and a tool named `save` that reads would mislead an agent. It keeps `editor:draft.write` for every call, as the permission table says, so a read-only token cannot read draft content through it.
+  - Every draft tool takes `draft` (the draft's name; `create_draft` too, not `name`), and `content_rpc` takes `{ method, params }` calls and answers `{ results: [{ result } | { error }] }` in order (no JSON-RPC ids for agents). Its methods are an enum of the protocol's and Studio's methods; a new protocol method needs a line here.
+  - A draft name is stricter than Studio's rule: no empty, `.` or `..` segment. Studio's own names (`<prefix>-<random>`) pass.
+  - A refusal is a tool result with `isError` and `structuredContent` `{ status, code, error }`, not a JSON-RPC error, so an agent can correct its call; wrong arguments are 400 `invalid_arguments` before the token is read.
+  - The standalone app calls the tools through `POST /api/:org/:site/tools/:name` (cookie and `Origin`, no Bearer), which answers the MCP result. `PATCH /api/:org/:site/settings` is removed (the tool replaces it).
+  - `/api/:org/:site/cms/*` stays for the `deco` CLI (decocms/blocks#880 calls these paths, not `cms_call`): each path is parsed into a tool and runs as that tool, with Studio's answers. An invalid draft or revision in a path is 404, as Studio answers.
+  - `hosting_call` and `monitor_call` keep their allowlisted paths (out of this change).
+- Other options: keep the standalone app on `/cms/*` paths (the client would need a second, inverse mapping of tools to paths); let the CLI call the tools route with a Bearer (it widens the rule 4 exception: a human decision); one tool per content method (ten more tools, and the boot batch would be three requests).
+- Risk: medium. A CLI that sends a content method outside the enum, an unknown body key, or a message over 10,000 characters now gets 400 where Studio's route accepted it. Inside Studio, a refused CMS call is now an `isError` result: if Studio's proxy drops `structuredContent` on errors, the UI shows the text with status 502.
+- Undo: revert the branch `feat/typed-cms-tools`.
+- Status: open
+
+### 2026-12-05 · feat/typed-cms-tools · The CLI's Bearer on the tools route
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that the CLI calls `POST /api/:org/:site/tools/:name` with its Bearer (the cookie never used, no Origin). Some details were the agent's.
+- Decision:
+  - A Bearer call carries no Studio credential, as on `/cms/*` before: it cannot reach the sites on hold (their drafts are Studio's) or `list_site_tokens` (401 `studio_sign_in_required`).
+  - The client's draft-name rule is the server's (`src/cms/names.ts`, shared by `web/editor/cms.ts` and `src/cms/tools.ts`).
+  - The vendored `cmsError` (routes-cms.ts) answers an unknown error with `code: "internal"` and no message; the README lists the change.
+- Other options: pass the Studio token of a Bearer call on (the CLI could then list site tokens, but its drafts on a site on hold would go to Studio's Postgres).
+- Risk: low
+- Undo: `cmsCredentials` in `src/api.ts`.
+- Status: open
+
+### 2026-12-07 · feat/open-sites-without-blocks-v8-switch · The editor never reads the Blocks v8 switch
+
+- Agent: claude-opus-5-5
+- Context: Gimenes: Studio's "Blocks v8 site" switch (`metadata.blocksV8`) is Studio's only; the editor must open any site. This branch first only removed the list filter and added a "switch off" note in Settings and in "No schema yet". Gimenes then asked for a simpler change: remove every read of the switch, and keep the rest (the site list still comes from Studio's projects).
+- Decision: Remove `blocksV8` from `Project` and `SiteAccess`, the filters of `/api/:org/sites`, `list_sites` and `open_site_editor`, and Studio's unused `isBlocksV8Project` copy. Do not keep the Settings line or the `NoSchema` note of the first commit (they read the switch). The pickers say "sites", not "v8 sites".
+- Other options: keep the Settings line as information only (it still reads the switch).
+- Risk: low. A project with a site slug that has no v8 release shows in the picker and opens to "No schema yet".
+- Undo: filter `p.site && p.blocksV8` again in `src/api.ts` and `src/mcp.ts`.
 - Status: open

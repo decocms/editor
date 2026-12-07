@@ -1,7 +1,7 @@
 // Experiments and Calendar: the two well-known blocks of a v8 site (`experiments`, type `split-traffic`: test name →
 // share of visitors; `campaigns`, type `calendar`: campaign name → { start, end }). Edits go into the current draft like
 // any other block and go live with Publish. Variants that use them are edited on the sections (`multivariate`).
-import { Empty, NoSchema } from "./empty";
+import { Empty } from "./empty";
 import {
   experimentStatus,
   namedRuleKindInfo,
@@ -142,8 +142,6 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
         empty={
           status === "none" ? (
             <EmptyRules kind={kind} onNew={() => setAdding(true)} />
-          ) : support === "missing" && !ed.meta ? (
-            <NoSchema blocksV8={ed.blocksV8} />
           ) : support === "missing" ? (
             <Empty kind="setup" title={copy.missingTitle} body={copy.missing} />
           ) : read?.kind === "conflict" ? (

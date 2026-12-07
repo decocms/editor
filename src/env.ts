@@ -13,6 +13,18 @@ export interface Env {
   DELIVERY?: R2Bucket;
   /** One Durable Object per site, next to the delivery bucket, that runs checked saves (src/cms/site-object.ts). */
   CMS_SITE?: DurableObjectNamespace;
+  /** Cloudflare API token with only Zone › Cache Purge on decocms.com: purges latest.json after a publish or rollback. Secret. */
+  CF_PURGE_API_TOKEN?: string;
+  /** The decocms.com zone (delivery.decocms.com), for the purge. */
+  CF_DELIVERY_ZONE_ID?: string;
+  /**
+   * The sites whose drafts, publish, rollback and releases this editor owns (comma list, `*` = every site). The other
+   * sites stay on Studio's routes (src/cms/legacy.ts) until the purge token is set and the teams were told.
+   */
+  CMS_EDITOR_SITES?: string;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
 }
+
+/** deco Studio's origin (the identity provider): `STUDIO_ORIGIN`, without a trailing slash. */
+export const studioOrigin = (env: Pick<Env, "STUDIO_ORIGIN">) => (env.STUDIO_ORIGIN || "https://studio.decocms.com").replace(/\/+$/, "");

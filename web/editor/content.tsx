@@ -1,6 +1,6 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
-import { Empty, NoSchema } from "./empty";
+import { Empty } from "./empty";
 import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
 import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
 import { studioModulesOrigin } from "../studio-modules-origin";
@@ -444,7 +444,7 @@ export function BlockEditor({
   const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" ? "SEO" : screen.kind === "settings" && raw ? (isPage ? "Page settings" : "Settings") : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
 
-  if (!ed.meta) return <NoSchema blocksV8={ed.blocksV8} />;
+  if (!ed.meta) return <Empty kind="setup" title="No schema yet" body="Run deco publish in the site's repository to edit its content here." />;
   if (!loaded)
     return (
       <div className="flex flex-col gap-2 p-4">

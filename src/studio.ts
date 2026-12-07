@@ -1,11 +1,14 @@
-// deco Studio is the identity provider and the source of truth for orgs, members, projects and site access.
-// This Worker stores no org or member: every decision asks Studio (cached for a few seconds per isolate).
+// deco Studio is the identity provider and the source of truth for orgs, members and projects. The CMS decides from
+// Studio's app token alone (src/app-token.ts): no call to Studio per CMS request. The other calls to Studio here are
+// the sign-in, the org and site pickers, assets, hosting, monitoring and the list of site tokens.
 import * as z from "zod/mini";
-import { directCmsCall, forgetDraft, isDirectRoute, Refused, rememberDrafts, studioChecks } from "./cms/direct";
-import type { CmsDraftRow } from "./cms/studio/shared";
-import type { Env } from "./env";
+import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
+import { directCmsCall, editorContext, fail, ownsSite, permOf } from "./cms/direct";
+import { legacyCmsCall } from "./cms/legacy";
+import { previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
+import { studioOrigin, type Env } from "./env";
 
-export const studioOrigin = (env: Pick<Env, "STUDIO_ORIGIN">) => (env.STUDIO_ORIGIN || "https://studio.decocms.com").replace(/\/+$/, "");
+export { studioOrigin };
 export const callbackUrl = (origin: string) => `${origin}/auth/studio/callback`;
 
 const SCOPE = "openid profile email offline_access";
@@ -83,12 +86,13 @@ export async function userinfo(env: Env, accessToken: string) {
   return parsed.success ? parsed.data : null;
 }
 
-/** How a call proves who the user is: the session's OAuth access token, or the x-studio-token Studio sends to MCP. */
+/**
+ * How a call to Studio (not the CMS) proves who the user is: the session's OAuth access token, or the x-studio-token
+ * Studio sends to MCP. The CMS never takes the x-studio-token: it takes only an app token (src/app-token.ts).
+ */
 export type StudioAuth = { bearer: string } | { studioToken: string };
 
-// Studio already accepts its own x-studio-token as a Bearer token on every route (no Studio change): with it, an org
-// owner or admin passes the CMS checks; a plain member does not (the token carries the connection's tool scopes, not
-// the member's role). Decided with the PO (27/11): only admins edit from inside Studio for now.
+// Studio accepts its own x-studio-token as a Bearer token on its routes (hosting, assets, monitoring, the pickers).
 export const authHeaders = (auth: StudioAuth): Record<string, string> => ({ authorization: `Bearer ${"bearer" in auth ? auth.bearer : auth.studioToken}` });
 
 export class StudioError extends Error {
@@ -118,18 +122,7 @@ export async function organizations(env: Env, auth: StudioAuth): Promise<Organiz
   return Array.isArray(out) ? out : (out.organizations ?? []);
 }
 
-/** The site settings that live in the Studio project's metadata (the same keys as Studio › Project settings › Site). */
-export interface SiteSettings {
-  /** The site's address, where the editor previews drafts (`metadata.previewServerUrl`). */
-  previewServerUrl: string | null;
-  /** The deco.cx production address (`metadata.productionUrl`); read only here. Studio previews on it when no preview server is set. */
-  productionUrl: string | null;
-  /** "Instant preview (experimental)": refresh edits in place through the site's /live/previews route (`metadata.fastPreviewInPlace`). */
-  fastPreviewInPlace: boolean;
-}
-
-/** The settings that this app may write. Each key is merged into the project's metadata by Studio. */
-export type SiteSettingsPatch = Partial<Pick<SiteSettings, "previewServerUrl" | "fastPreviewInPlace">>;
+export type { SiteSettings, SiteSettingsPatch };
 
 /** A project of the org, as Studio's own management MCP lists it (`COLLECTION_VIRTUAL_MCP_LIST`). */
 export interface Project {
@@ -138,20 +131,18 @@ export interface Project {
   icon: string | null;
   /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
   site: string | null;
-  /**
-   * `metadata.blocksV8 === true`: the project's "Blocks v8 site" switch in Studio is on. This app opens a site with the
-   * switch off too; of the Studio routes it calls, only `deco schema push` (not called here) is refused while it is off.
-   */
-  blocksV8: boolean;
+  /** The settings in the Studio project's metadata. Only the sites on hold (src/cms/legacy.ts) still read them. */
   settings: SiteSettings;
   /** `metadata.assetStorageConfigId`: an explicit asset storage, else the site's managed one is matched by slug. */
   assetStorageConfigId: string | null;
+  /** The org's id (`organization_id`), when Studio lists it. */
+  organizationId: string | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
-function toProject(raw: unknown): Project | null {
-  const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; metadata?: Record<string, unknown> | null };
+export function toProject(raw: unknown): Project | null {
+  const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; organization_id?: unknown; metadata?: Record<string, unknown> | null };
   if (typeof vm?.id !== "string") return null;
   const m = vm.metadata ?? {};
   return {
@@ -159,9 +150,9 @@ function toProject(raw: unknown): Project | null {
     title: str(vm.title) ?? vm.id,
     icon: str(vm.icon),
     site: str(m.siteSlug),
-    blocksV8: m.blocksV8 === true,
     settings: { previewServerUrl: str(m.previewServerUrl), productionUrl: str(m.productionUrl), fastPreviewInPlace: m.fastPreviewInPlace === true },
     assetStorageConfigId: str(m.assetStorageConfigId),
+    organizationId: str(vm.organization_id),
   };
 }
 
@@ -169,8 +160,8 @@ function toProject(raw: unknown): Project | null {
  * Call one tool of Studio's management MCP (`POST /api/:org/mcp/self`, stateless JSON-RPC) as the person. These are the
  * tools the Studio app itself uses, so Studio applies the same permission checks. No Studio change.
  */
-export async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>): Promise<unknown> {
-  const res = await fetch(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
+export async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>, f: typeof fetch = fetch): Promise<unknown> {
+  const res = await f(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
     method: "POST",
     headers: { ...authHeaders(auth), "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
@@ -188,228 +179,81 @@ export async function selfTool(env: Env, org: string, auth: StudioAuth, name: st
 }
 
 /** The org's projects. Studio applies the person's project scope. */
-export async function projects(env: Env, org: string, auth: StudioAuth): Promise<Project[]> {
-  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 })) as { items?: unknown[] };
+export async function projects(env: Env, org: string, auth: StudioAuth, f: typeof fetch = fetch): Promise<Project[]> {
+  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 }, f)) as { items?: unknown[] };
   return (out.items ?? []).flatMap((raw) => toProject(raw) ?? []);
 }
 
-/** A site address as Studio stores it: an http(s) URL, without path. Null clears it. */
-export function cleanSiteUrl(value: unknown): string | null | undefined {
-  if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
-  const raw = /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`;
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
-    return u.origin;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The body of a settings change, or null when a key is wrong. Unknown keys are refused. */
-export function parseSettingsPatch(body: unknown): SiteSettingsPatch | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const out: SiteSettingsPatch = {};
-  for (const [k, v] of Object.entries(body)) {
-    if (k === "previewServerUrl") {
-      const url = cleanSiteUrl(v);
-      if (url === undefined) return null;
-      out.previewServerUrl = url;
-    } else if (k === "fastPreviewInPlace" && typeof v === "boolean") out.fastPreviewInPlace = v;
-    else return null;
-  }
-  return Object.keys(out).length ? out : null;
-}
-
-/** Write site settings into the project's metadata with Studio's own update tool (Studio merges the keys). */
-export async function updateSiteSettings(env: Env, org: string, site: string, auth: StudioAuth, patch: SiteSettingsPatch): Promise<Project> {
-  const project = (await projects(env, org, auth)).find((p) => p.site === site);
-  if (!project) throw new StudioError(404, "Site not found in this organization.");
-  const metadata: Record<string, unknown> = {};
-  if (patch.previewServerUrl !== undefined) metadata.previewServerUrl = patch.previewServerUrl;
-  if (patch.fastPreviewInPlace !== undefined) metadata.fastPreviewInPlace = patch.fastPreviewInPlace;
-  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: project.id, data: { metadata } })) as { item?: unknown };
-  forgetAccess(org, site);
-  return toProject(out.item) ?? project;
-}
+/** The CMS routes this app answers, below `cms/`, besides the owned sites' routes (`permOf`): the list of site tokens. */
+export const cmsRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && (permOf(method, path) !== null || (method === "GET" && path === "site-tokens"));
 
 /**
- * A draft's display name and color, the way Studio stores them: an entry of the project's `metadata.releases`
- * (`{ branch, name, color, createdBy?, createdAt? }`), whose `branch` is the CMS draft's name. The draft's name in R2
- * never changes, so a rename only rewrites this entry, and Studio's version switcher shows the same name and color.
+ * A CMS path's segments must be plain names: no `.`/`..`, no backslash, no encoded backslash. The route
+ * regexes alone accept `..\\victim\\…`, which the URL parser turns into another site's path (security fix).
  */
-export interface DraftLabel {
-  branch: string;
-  name: string;
-  color: string;
-}
-
-/** Studio's cap on `metadata.releases` (RELEASES_MAX). */
-export const DRAFT_LABELS_MAX = 300;
-
-/** A change to one draft's label: set its name and/or color (an entry is added when missing), or remove it. */
-export type DraftLabelOp = { branch: string; name?: string; color?: string } | { branch: string; remove: true };
-
-const LABEL_COLORS = new Set(["orange", "violet", "blue", "pink", "amber", "teal"]);
-
-/** The body of a label change, or null when it is wrong. */
-export function parseDraftLabelOp(body: unknown): DraftLabelOp | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const b = body as Record<string, unknown>;
-  if (typeof b.branch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9/._-]{0,254}$/.test(b.branch)) return null;
-  for (const k of Object.keys(b)) if (!["branch", "name", "color", "remove"].includes(k)) return null;
-  if (b.remove === true) return Object.keys(b).length === 2 ? { branch: b.branch, remove: true } : null;
-  if (b.remove !== undefined) return null;
-  const op: { branch: string; name?: string; color?: string } = { branch: b.branch };
-  if (b.name !== undefined) {
-    if (typeof b.name !== "string" || !b.name.trim() || b.name.trim().length > 80) return null;
-    op.name = b.name.trim();
+export function cmsPathSafe(path: string, search = ""): boolean {
+  if (/[\\#]/.test(path) || /[\\#]/.test(search)) return false;
+  for (const seg of path.split("/")) {
+    if (!/^[A-Za-z0-9._~%-]+$/.test(seg)) return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("\\")) return false;
   }
-  if (b.color !== undefined) {
-    if (typeof b.color !== "string" || !LABEL_COLORS.has(b.color)) return null;
-    op.color = b.color;
-  }
-  return op.name !== undefined || op.color !== undefined ? op : null;
+  return true;
 }
 
-/** The labels in a project's raw `metadata.releases` (entries that are not well formed are skipped). */
-export function labelsOf(releases: unknown): DraftLabel[] {
-  if (!Array.isArray(releases)) return [];
-  return releases.flatMap((r) => {
-    const e = r as Record<string, unknown> | null;
-    return e && typeof e.branch === "string" && typeof e.name === "string" ? [{ branch: e.branch, name: e.name, color: typeof e.color === "string" ? e.color : "" }] : [];
-  });
-}
-
-/** Apply a label change to the raw `metadata.releases`, keeping every other entry and field as Studio wrote it. */
-export function applyDraftLabel(releases: unknown, op: DraftLabelOp, who: string | null, now = new Date().toISOString()): unknown[] {
-  const list = Array.isArray(releases) ? [...releases] : [];
-  const at = list.findIndex((r) => (r as { branch?: unknown } | null)?.branch === op.branch);
-  if ("remove" in op) return at < 0 ? list : list.filter((_, i) => i !== at);
-  if (at >= 0) {
-    list[at] = { ...(list[at] as object), ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}) };
-    return list;
-  }
-  if (list.length >= DRAFT_LABELS_MAX) throw new StudioError(400, `A site holds at most ${DRAFT_LABELS_MAX} named drafts.`);
-  const entry: Record<string, unknown> = { branch: op.branch, name: op.name ?? op.branch, color: op.color ?? "orange", createdAt: now };
-  if (who) entry.createdBy = who;
-  return [...list, entry];
-}
-
-/** The site's project as Studio lists it, with its raw metadata. */
-async function rawProject(env: Env, org: string, site: string, auth: StudioAuth): Promise<{ id: string; metadata: Record<string, unknown> }> {
-  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 })) as { items?: unknown[] };
-  const raw = (out.items ?? []).find((r) => toProject(r)?.site === site) as { id: string; metadata?: Record<string, unknown> | null } | undefined;
-  if (!raw) throw new StudioError(404, "Site not found in this organization.");
-  return { id: raw.id, metadata: raw.metadata ?? {} };
-}
-
-/** The site's draft labels (Studio's `metadata.releases`). */
-export async function draftLabels(env: Env, org: string, site: string, auth: StudioAuth): Promise<DraftLabel[]> {
-  return labelsOf((await rawProject(env, org, site, auth)).metadata.releases);
-}
-
-/**
- * Change one draft's label: read the project's `metadata.releases` fresh, change that entry and write the whole list
- * back with Studio's update tool (Studio merges metadata by key, so `releases` is replaced as a whole, as Studio does).
- */
-export async function updateDraftLabel(env: Env, org: string, site: string, auth: StudioAuth, op: DraftLabelOp, who: string | null = null): Promise<DraftLabel[]> {
-  const project = await rawProject(env, org, site, auth);
-  const next = applyDraftLabel(project.metadata.releases, op, who);
-  await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: project.id, data: { metadata: { releases: next } } });
-  forgetAccess(org, site); // the project changed: the next access read sees it
-  return labelsOf(next);
-}
-
-/**
- * The Studio CMS routes this app may call, below `/api/cms/:site/` (method + path). Schema pushes are left out on
- * purpose: they are the site's build, not editing. Site tokens are listed (key ids only) for Settings; issuing one is
- * refused here and stays in Studio › Settings › Site.
- */
-const CMS_ROUTES: Array<[string, RegExp]> = [
-  ["GET", /^drafts$/],
-  ["POST", /^drafts$/],
-  ["GET", /^drafts\/[^/]+$/],
-  ["DELETE", /^drafts\/[^/]+$/],
-  ["POST", /^drafts\/[^/]+\/rpc$/],
-  ["POST", /^drafts\/[^/]+\/publish$/],
-  ["GET", /^releases$/],
-  ["POST", /^releases\/[^/]+\/rollback$/],
-  ["GET", /^site-tokens$/],
-];
-
-export const cmsRouteAllowed = (method: string, path: string) => CMS_ROUTES.some(([m, re]) => m === method && re.test(path));
-
-/** Largest request body forwarded to Studio's CMS (Studio's own RPC limit is 8 MiB). */
+/** Largest request body forwarded to the CMS (Studio's own RPC limit is 8 MiB). */
 export const CMS_MAX_BODY = 8 * 1024 * 1024;
 
 /**
- * One call of the editor to the hosted CMS (`/api/cms/:site/<path>`), as the person. `GET drafts/:name` and
- * `POST drafts/:name/rpc` are served here from the delivery bucket (src/cms/direct.ts); the rest is forwarded to
- * Studio and its answer returned as is (the drafts table, publish, rollback, releases and site tokens are Studio's).
- * Every call checks, uncached, that the site is in `org`; Studio checks the person's CMS permission on each call.
- * `path` is the part after the site, already URL-encoded per segment; `search` keeps the query (release cursors).
+ * The CMS gate: one call to the hosted CMS (`cms/<path>`), as the person. Only the CMS tools (src/cms/tools.ts), which
+ * build `path` from validated identifiers, and `siteSettingsCall` call it; no caller passes a path through. The app token (`cred`) is verified here and
+ * must name the URL's org and the site with the route's permission (`permOf`); then a site this editor owns
+ * (`ownsSite`) is served by its Durable Object (src/cms/direct.ts), with no call to Studio. A site on hold keeps
+ * Studio's routes (src/cms/legacy.ts) and needs a Studio credential (`studio`). The list of site tokens is Studio's
+ * (it needs `studio` too). `path` is the part after `cms/`, URL-encoded per segment; `search` keeps the query.
  */
-export async function cmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null): Promise<Response> {
-  if (!cmsRouteAllowed(method, path)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
-  if (isDirectRoute(method, path)) return directCmsCall(env, org, site, auth, method, path, body);
-  const inOrg = studioChecks(env, org, site, auth).project();
-  inOrg.catch(() => {});
-  // A write goes to Studio only after the org check; a read runs beside it and is answered after it.
-  if (method !== "GET") {
-    try {
-      await inOrg;
-    } catch (e) {
-      if (e instanceof Refused) return e.response;
-      throw e;
-    }
-  }
-  const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/${path}${search}`, {
-    method,
-    headers: { ...authHeaders(auth), accept: "application/json", ...(body !== null ? { "content-type": "application/json" } : {}) },
-    body,
-  });
+export async function cmsCall(
+  env: Env,
+  org: string,
+  site: string,
+  cred: AppCredential,
+  studio: StudioAuth | null,
+  method: string,
+  path: string,
+  search: string,
+  body: string | null,
+): Promise<Response> {
+  if (!cmsRouteAllowed(method, path) || !cmsPathSafe(path, search)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
+  let access: AppAccess;
   try {
-    await inOrg;
+    access = await appAccess(env, cred, org, site);
+    requirePerm(access.grant, permOf(method, path) ?? PERMS.read);
   } catch (e) {
-    await res.body?.cancel();
-    if (e instanceof Refused) return e.response;
+    if (e instanceof AppTokenError) return e.response();
     throw e;
   }
-  const text = await res.text();
-  // Keep the draft names → slugs this isolate knows in step (src/cms/direct.ts reads ahead with them).
-  if (res.ok && method === "GET" && path === "drafts") rememberDrafts(site, ((parseJson(text) as { drafts?: CmsDraftRow[] } | null)?.drafts ?? []) as CmsDraftRow[]);
-  if (res.ok && method === "POST" && path === "drafts") {
-    const row = parseJson(text) as { name?: unknown; slug?: unknown } | null;
-    if (typeof row?.name === "string" && typeof row.slug === "string") rememberDrafts(site, [{ name: row.name, slug: row.slug }]);
+  if (path === "site-tokens") {
+    if (!studio) return fail(401, "studio_sign_in_required", "The list of site tokens needs a deco Studio sign-in.");
+    const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
+    return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
   }
-  if (method === "DELETE" && /^drafts\/[^/]+$/.test(path)) {
-    try {
-      forgetDraft(site, decodeURIComponent(path.slice("drafts/".length)));
-    } catch {}
-  }
-  return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+  if (ownsSite(env, site)) return directCmsCall(env, site, editorContext(access), method, path, search, body);
+  // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
+  // Postgres otherwise).
+  if (!studio || path === "settings") return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: use Studio's API.");
+  return legacyCmsCall(env, org, site, studio, method, path, search, body, editorContext(access));
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-/** One release of a v8 site, as Studio's `GET /api/cms/:site/releases` lists it. */
+/** One release of a v8 site, as `GET cms/releases` lists it. */
 export interface Release {
   id: string;
   status: "current" | "listed" | "unreadable";
   meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string };
-}
-
-export async function releases(env: Env, site: string, auth: StudioAuth, cursor?: string | null) {
-  const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return studioGet<{ live: string | null; revisions: Release[]; nextCursor: string | null }>(env, `/api/cms/${encodeURIComponent(site)}/releases${q}`, auth);
 }
 
 /** One JSON-RPC answer, sent as JSON or as one SSE `data:` event. */
@@ -422,33 +266,24 @@ function parseRpc(text: string): { result?: unknown; error?: unknown } | null {
   }
 }
 
-/** What this Worker knows about a person's access to a v8 site, from routes Studio already has. */
+/** What this Worker knows about a person's access to a v8 site, from the app token and the site's object. */
 export interface SiteAccess {
   org: { slug: string };
   site: string;
-  /** The project is not known without a Studio change; the site slug stands in for its title. */
-  project: { id: string; title: string; assetStorageConfigId: string | null } | null;
-  /** The site settings from the project, or null when the project could not be read. */
+  /** The site's Studio project (the site slug stands in for its title), or null when none is linked. */
+  project: { id: string; title: string } | null;
+  /** The site's settings (the site's object owns them), or null when they could not be read. */
   settings: SiteSettings | null;
-  /** The project's "Blocks v8 site" switch (true when the project is not known). Off: Studio refuses the schema push. */
-  blocksV8: boolean;
-  /** Not known without a Studio change. */
+  /** Not in the token. */
   role: string | null;
   canRead: boolean;
-  /** Assumed equal to canRead; Studio still refuses a write the person may not make. */
+  /** The token has editor:draft.write. */
   canWrite: boolean;
+  /** The editor permissions the token names for this site. */
+  perms: string[];
   previewUrl: string | null;
   /** Studio's settings page of the project (General, Views, Repository…), or null when the project is not known. */
   studioSettingsUrl: string | null;
-}
-
-// A few seconds per isolate: a permission removed in Studio stops working within ACCESS_TTL_MS.
-const ACCESS_TTL_MS = 10_000;
-const accessCache = new Map<string, { at: number; value: SiteAccess }>();
-
-/** Drop the cached access of a site (after a settings change), so the next read sees it. */
-function forgetAccess(org: string, site: string) {
-  for (const key of accessCache.keys()) if (key.startsWith(`${org}/${site}/`)) accessCache.delete(key);
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -466,50 +301,51 @@ export async function previewUrl(env: Env, site: string): Promise<string | null>
 export const deliveryOrigin = (env: Pick<Env, "DELIVERY_ORIGIN">) => (env.DELIVERY_ORIGIN || "https://delivery.decocms.com").replace(/\/+$/, "");
 
 /**
- * May this person open this v8 site? Asked to Studio's existing CMS route (`GET /api/cms/:site/drafts`): it admits
- * members of the site's org who hold CMS read (or, with x-studio-token, org owners and admins). No Studio change.
+ * The settings of a site, read in its object for `siteAccess` (the gate of `get_site_settings`, src/cms/tools.ts); throws
+ * AppTokenError. Changes go through the tool `update_site_settings`.
  */
-export async function siteAccess(env: Env, org: string, site: string, auth: StudioAuth): Promise<SiteAccess> {
-  const who = "bearer" in auth ? `b:${auth.bearer}` : `s:${auth.studioToken}`;
-  const key = `${org}/${site}/${await sha256(who)}`;
-  const hit = accessCache.get(key);
-  if (hit && Date.now() - hit.at < ACCESS_TTL_MS) return hit.value;
-  // No sharing of an in-flight check between requests: a Worker request cannot await I/O started by another request
-  // ("Cannot perform I/O on behalf of a different request"), which turned concurrent cache misses into 502s.
-  return readSiteAccess(env, org, site, auth, key);
+export async function siteSettingsCall(env: Env, org: string, site: string, cred: AppCredential): Promise<SiteSettings & { source?: string }> {
+  const res = await cmsCall(env, org, site, cred, null, "GET", "settings", "", null);
+  const body = (await res.json().catch(() => null)) as (SiteSettings & { source?: string; error?: string; code?: string }) | null;
+  if (!res.ok || !body) {
+    const status = ([401, 403, 404, 409, 422, 503] as const).find((s) => s === res.status) ?? 502;
+    throw new AppTokenError(status, body?.code ?? "settings", body?.error ?? `Settings: HTTP ${res.status}`);
+  }
+  return { previewServerUrl: body.previewServerUrl ?? null, productionUrl: body.productionUrl ?? null, fastPreviewInPlace: body.fastPreviewInPlace === true, ...(body.source ? { source: body.source } : {}) };
 }
 
-async function readSiteAccess(env: Env, org: string, site: string, auth: StudioAuth, key: string): Promise<SiteAccess> {
-  // The two reads in parallel: on a cache miss (each new isolate, every ACCESS_TTL_MS) they sat in front of every editor
-  // call, a save included, one after the other.
-  // The project gives the title; it also proves the site is in this org. Best effort: with x-studio-token a plain
-  // member may not list projects, and then the site still opens without a title.
-  const [, project] = await Promise.all([
-    studioGet<unknown>(env, `/api/cms/${encodeURIComponent(site)}/drafts`, auth),
-    projects(env, org, auth).then((all) => all.find((p) => p.site === site) ?? null, () => undefined),
-  ]);
-  if (project === null) throw new StudioError(404, "Site not found in this organization.");
-  const value: SiteAccess = {
+/**
+ * May this person open this v8 site? The app token decides (site.read), with no call to Studio; the settings come from
+ * the site's object (imported once from the token), and the live release (a public CDN read) is the preview fallback.
+ */
+export async function siteAccess(env: Env, org: string, site: string, cred: AppCredential, timing: string[] = []): Promise<SiteAccess> {
+  const t = performance.now();
+  const access = await appAccess(env, cred, org, site);
+  timing.push(`token;dur=${Math.round(performance.now() - t)}`);
+  const t2 = performance.now();
+  const live = previewUrl(env, site);
+  live.catch(() => {});
+  const settings = ownsSite(env, site)
+    ? await siteSettingsCall(env, org, site, cred).catch((e: unknown) => {
+        console.warn(JSON.stringify({ event: "site.settings_unreadable", site, error: e instanceof Error ? e.message : String(e) }));
+        return null;
+      })
+    : access.grant.settings;
+  timing.push(`settings;dur=${Math.round(performance.now() - t2)}`);
+  const projectId = access.grant.projectId;
+  return {
     org: { slug: org },
     site,
-    project: project ? { id: project.id, title: project.title, assetStorageConfigId: project.assetStorageConfigId } : null,
-    settings: project ? project.settings : null,
-    blocksV8: project ? project.blocksV8 : true,
+    project: projectId ? { id: projectId, title: site } : null,
+    settings: settings ? { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl, fastPreviewInPlace: settings.fastPreviewInPlace } : null,
     role: null,
     canRead: true,
-    canWrite: true,
-    // Like Studio: the preview server, then the production address, then a host of the live release.
-    previewUrl: cleanSiteUrl(project?.settings.previewServerUrl) || cleanSiteUrl(project?.settings.productionUrl) || (await previewUrl(env, site)),
-    studioSettingsUrl: project ? `${studioOrigin(env)}/${encodeURIComponent(org)}/projects/${encodeURIComponent(project.id)}/settings` : null,
+    canWrite: access.grant.perms.has(PERMS.draft),
+    perms: [...access.grant.perms],
+    // As Studio: the preview server, then the production address (`resolvePreviewServerUrl`), then a host of the live release.
+    previewUrl: (settings ? previewOriginOf(settings) : null) ?? (await live),
+    studioSettingsUrl: projectId ? `${studioOrigin(env)}/${encodeURIComponent(org)}/projects/${encodeURIComponent(projectId)}/settings` : null,
   };
-  if (accessCache.size > 5_000) accessCache.clear();
-  accessCache.set(key, { at: Date.now(), value });
-  return value;
-}
-
-async function sha256(s: string) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -524,11 +360,11 @@ const MONITOR_ROUTES: Record<string, (org: string, site: string) => string> = {
   "analytics/status": (o, s) => `/api/${o}/hosting/${s}/analytics/status`,
   "analytics/data": (o, s) => `/api/${o}/hosting/${s}/analytics/data`,
 };
-export const monitorRouteAllowed = (path: string) => Object.hasOwn(MONITOR_ROUTES, path);
+export const monitorRouteAllowed = (path: string) => cmsPathSafe(path) && Object.hasOwn(MONITOR_ROUTES, path);
 const MONITOR_PARAMS = new Set(["view", "range", "kinds", "levels", "services", "q", "cursor", "source"]);
 
 export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string): Promise<Response> {
-  const route = MONITOR_ROUTES[path];
+  const route = monitorRouteAllowed(path) ? MONITOR_ROUTES[path] : undefined;
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
   for (const [k, v] of new URLSearchParams(search)) if (MONITOR_PARAMS.has(k)) q.set(k, v.slice(0, 500));
@@ -556,9 +392,8 @@ const HOSTING_ROUTES: Array<[string, RegExp]> = [
   ["PUT", /^env$/],
   ["POST", /^deploy$/],
 ];
-/** A dot segment (also percent-encoded) would let the URL climb out of the site's hosting routes. */
-const DOT_SEGMENT = /(^|\/)(\.|%2e){1,2}(\/|$)/i;
-export const hostingRouteAllowed = (method: string, path: string) => !DOT_SEGMENT.test(path) && HOSTING_ROUTES.some(([m, re]) => m === method && re.test(path));
+/** Plain segments only (no dot segments, backslashes, encoded or not), as for the CMS (`cmsPathSafe`). */
+export const hostingRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && HOSTING_ROUTES.some(([m, re]) => m === method && re.test(path));
 const HOSTING_PARAMS = new Set(["limit", "commit", "env"]);
 
 /** The body of a hosting write, or null when its shape is wrong (checked here so a bad call never reaches Studio). */

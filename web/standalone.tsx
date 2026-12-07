@@ -2,6 +2,8 @@
 // navigation, and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { ContentSkeleton } from "./editor/content";
+import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { storedDraft } from "./editor/store";
 import { followSystemTheme } from "./theme";
 followSystemTheme();
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
@@ -21,7 +23,6 @@ import { Check, ChevronSelectorVertical, Globe01, LogOut01, Menu01 } from "@unti
 import { useEffect, useState, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
-import type { DraftLabel } from "../src/studio";
 
 interface Org {
   id: string;
@@ -50,30 +51,50 @@ async function failure(r: Response, what: string): Promise<Error> {
   if (r.status === 404) return new Error("Site not found in this organization.");
   const body = (await r.json().catch(() => null)) as {
     message?: string;
+    /** A tool's error (`POST /api/:org/:site/tools/:name`). */
+    structuredContent?: { error?: string };
   } | null;
-  return new Error(body?.message || `Could not ${what} (HTTP ${r.status}).`);
+  return new Error(body?.message || body?.structuredContent?.error || `Could not ${what} (HTTP ${r.status}).`);
 }
 
 const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
 
 // The first reads of a site page start with the page's script, beside /api/me, instead of after it answers (each is a
-// Studio round trip). Each one is used once, by the first caller of that URL.
+// Studio round trip). Each one is used once, by the first caller of that URL (or tool call).
 const ahead = new Map<string, Promise<Response>>();
 const getOnce = (url: string) => {
   const p = ahead.get(url);
   ahead.delete(url);
   return p ?? fetch(url);
 };
-{
+/** A CMS tool (src/cms/tools.ts), the same as inside an MCP host: `POST /api/:org/:site/tools/:name`. */
+const postTool = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) =>
+  fetch(`${base(org, site)}/tools/${tool}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+const toolKey = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => `tool:${org}/${site}:${tool}:${JSON.stringify(args)}`;
+/** Read tools started ahead are taken once; writes always go out. */
+const toolOnce = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => {
+  const key = toolKey(org, site, tool, args);
+  const p = ahead.get(key);
+  ahead.delete(key);
+  return p ?? postTool(org, site, tool, args);
+};
+/** The site of this page (`/:org/:site/...`), when the path names one. */
+const pageSite = (() => {
   const [, org, site] = location.pathname.split("/");
   const slug = /^[a-z0-9][a-z0-9-]{0,62}$/i;
-  if (org && site && slug.test(org) && slug.test(site)) {
-    for (const url of [`${base(org, site)}/access`, `${base(org, site)}/cms/drafts`]) {
-      const p = fetch(url);
-      p.catch(() => {});
-      ahead.set(url, p);
-    }
-  }
+  return org && site && slug.test(org) && slug.test(site) ? { org, site } : null;
+})();
+// The draft used last on the site: it is read too (the draft, and its boot batch below, once `host` exists), so the
+// editor does not wait for access before it starts them.
+const pageDraft = pageSite ? storedDraft(pageSite.org, pageSite.site) : null;
+if (pageSite) {
+  const { org, site } = pageSite;
+  const access = fetch(`${base(org, site)}/access`);
+  ahead.set(`${base(org, site)}/access`, access);
+  const reads: Array<[CmsToolName, Record<string, unknown>]> = [["list_drafts", {}]];
+  if (pageDraft) reads.push(["get_draft", { draft: pageDraft }]);
+  for (const [tool, args] of reads) ahead.set(toolKey(org, site, tool, args), postTool(org, site, tool, args));
+  for (const p of ahead.values()) p.catch(() => {});
 }
 
 const host: Host = {
@@ -83,41 +104,15 @@ const host: Host = {
     if (!r.ok) throw await failure(r, "open this site");
     return r.json();
   },
-  async releases(org, site, cursor) {
-    const r = await fetch(`${base(org, site)}/releases${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
-    if (!r.ok) throw await failure(r, "list the releases");
-    return r.json();
-  },
   async saveSettings(org, site, patch) {
-    const r = await fetch(`${base(org, site)}/settings`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(patch),
-    });
+    const r = await postTool(org, site, "update_site_settings", patch);
     if (!r.ok) throw await failure(r, "change the settings of this site");
-    return ((await r.json()) as { settings: SiteSettings }).settings;
+    return ((await r.json()) as { structuredContent: { settings: SiteSettings } }).structuredContent.settings;
   },
-  draftLabels: (org, site) => {
-    const call = async (method: "GET" | "PATCH", body?: unknown) => {
-      const r = await fetch(`${base(org, site)}/draft-labels`, {
-        method,
-        headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
-      if (!r.ok) throw await failure(r, method === "GET" ? "read the draft names" : "rename this draft");
-      return ((await r.json()) as { labels: DraftLabel[] }).labels;
-    };
-    return { list: () => call("GET"), save: (op) => call("PATCH", op) };
-  },
-  cms: (org, site) => async (method, path, body) => {
-    const url = `${base(org, site)}/cms/${path}`;
-    const r = await (method === "GET" && body === undefined ? getOnce(url) : fetch(url, {
-      method,
-      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    }));
+  cms: (org, site) => async (tool, args) => {
+    const r = await toolOnce(org, site, tool, args);
     if (r.status === 401) login();
-    return { status: r.status, body: await r.json().catch(() => null) };
+    return toolAnswer((await r.json().catch(() => null)) ?? { isError: true, structuredContent: { status: r.status, error: `HTTP ${r.status}` } });
   },
   monitor: (org, site) => async (path, query) => {
     const r = await fetch(`${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`);
@@ -272,7 +267,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           ) : me.organizations.length === 0 ? (
             <Empty kind="none" title="No organizations" body="You are not in any organization in deco Studio yet." />
           ) : sites.items?.length === 0 ? (
-            <Empty kind="none" title="No v8 sites here" body="This organization has no v8 site yet. Pick another organization on the left." />
+            <Empty kind="none" title="No sites here" body="This organization has no site yet. Pick another organization on the left." />
           ) : (
             <Empty kind="pick" title="Pick a site" body="Choose a site on the left to preview and edit it." />
           )}
@@ -353,13 +348,13 @@ function SiteSidebar({ me, route, sites, go }: { me: Me; route: Route; sites: Si
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · v8 sites</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{org?.name ?? route.org} · sites</DropdownMenuLabel>
             {sites.error ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>
             ) : !sites.items ? (
               <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading…</p>
             ) : sites.items.length === 0 ? (
-              <p className="px-2 py-1.5 text-sm text-muted-foreground">No v8 sites in this organization yet.</p>
+              <p className="px-2 py-1.5 text-sm text-muted-foreground">No sites in this organization yet.</p>
             ) : (
               sites.items.map((s) => (
                 <DropdownMenuItem key={s.id} onSelect={() => go(`/${route.org}/${s.site}/${route.site ? route.section : "editor"}`)}>
@@ -492,5 +487,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
     </SiteEditor>
   );
 }
+
+if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
 createRoot(document.getElementById("root")!).render(<App />);

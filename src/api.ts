@@ -1,9 +1,11 @@
 // JSON API of the standalone app (cookie session). The MCP app reaches the same data through /mcp tools instead.
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, type AppCredential, type Perm } from "./app-token";
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { CMS_MAX_BODY, cmsCall, draftLabels, hostingCall, monitorCall, organizations, parseDraftLabelOp, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateDraftLabel, updateSiteSettings } from "./studio";
+import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
+import { CMS_MAX_BODY, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -12,16 +14,25 @@ api.use("*", async (c, next) => {
   await next();
 });
 
-// A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest.
+/**
+ * A CMS call that carries its own credential (the `deco` CLI): `Authorization` on `/api/:org/:site/cms/*` and
+ * `/api/:org/:site/tools/:name` only.
+ */
+const CMS_PATH = /^\/api\/[^/]+\/[^/]+\/(?:cms\/|tools\/[^/]+$)/;
+export const isBearerCmsCall = (req: Request) => req.headers.has("authorization") && CMS_PATH.test(new URL(req.url).pathname);
+
+// A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest. A
+// Bearer CMS call is not an ambient credential (no cookie is used for it), so it needs no Origin (AGENTS.md, rule 4).
 api.use("*", async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") !== new URL(c.req.url).origin) {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !isBearerCmsCall(c.req.raw) && c.req.header("origin") !== new URL(c.req.url).origin) {
     return c.json({ error: "bad_origin" }, 403);
   }
   await next();
 });
 
-/** Studio's status for the client: 401/403/404 as they are, the rest as 502. 400 carries Studio's message. */
+/** Studio's status for the client: 401/403/404 as they are, the rest as 502. 400 carries Studio's message. An app token refusal keeps its own answer. */
 function studioFail(c: import("hono").Context, e: unknown) {
+  if (e instanceof AppTokenError) return e.response();
   const status = e instanceof StudioError ? e.status : 502;
   if (status === 400) return c.json({ error: "studio", status, message: (e as Error).message }, 400);
   return c.json({ error: "studio", status }, status === 401 || status === 403 || status === 404 ? status : 502);
@@ -34,14 +45,50 @@ api.get("/me", async (c) => {
   return c.json({ email: s.email, name: s.name, organizations: orgs });
 });
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/i;
+/** Org and site slugs: lowercase only (a Durable Object name and an R2 prefix are case-sensitive). */
+const validSlugs = (org: string, site?: string) => ORG_SLUG.test(org) && (site === undefined || SITE_SLUG.test(site));
 
-/** The org's sites (projects with a site slug, whatever their "Blocks v8 site" switch), for the site picker. */
+type C = Context<{ Bindings: Env }>;
+
+/**
+ * The body of a CMS call as text, or null when it is over `CMS_MAX_BODY` bytes: a declared `content-length` over it is
+ * refused before the body is read, and the bytes read are counted too (a chunked body has no length).
+ */
+async function cmsBody(c: C): Promise<string | null> {
+  const declared = Number(c.req.header("content-length") ?? "NaN");
+  if (Number.isFinite(declared) && declared > CMS_MAX_BODY) return null;
+  const bytes = await c.req.arrayBuffer();
+  if (bytes.byteLength > CMS_MAX_BODY) return null;
+  return new TextDecoder().decode(bytes);
+}
+
+/** The credentials of a CMS call: its Bearer token when it has one (the cookie is then never read), else the session's. */
+async function cmsCredentials(c: C): Promise<{ cred: AppCredential; studio: StudioAuth | null; bearer: boolean } | { refuse: Response }> {
+  const authorization = c.req.header("authorization");
+  if (authorization !== undefined) {
+    const b = bearerOf(authorization);
+    if ("refuse" in b) return { refuse: c.json({ error: b.refuse, code: "unauthenticated" }, 401) };
+    // A Bearer call never reaches Studio's routes of a site on hold (its drafts would land in Postgres), so it carries no
+    // Studio credential.
+    return { cred: b.cred, studio: null, bearer: true };
+  }
+  const s = await sessionCredentials(c);
+  if (!s) return { refuse: c.json({ error: "unauthenticated" }, 401) };
+  return { ...s, bearer: false };
+}
+
+/** The signed-in session's credentials: its Studio token for Studio, exchanged for app tokens for the CMS. */
+async function sessionCredentials(c: C): Promise<{ cred: AppCredential; studio: StudioAuth } | null> {
+  const s = await currentSession(c);
+  return s ? { cred: { studioBearer: s.accessToken }, studio: { bearer: s.accessToken } } : null;
+}
+
+/** The org's sites (projects with a site slug; Studio's "Blocks v8 site" switch is not read), for the site picker. */
 api.get("/:org/sites", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
   const { org } = c.req.param();
-  if (!SLUG.test(org)) return c.json({ error: "bad_request" }, 400);
+  if (!validSlugs(org)) return c.json({ error: "bad_request" }, 400);
   try {
     const all = await projects(c.env, org, { bearer: s.accessToken });
     return c.json({ sites: all.filter((p) => p.site).map(({ settings: _, ...p }) => p) });
@@ -51,112 +98,106 @@ api.get("/:org/sites", async (c) => {
 });
 
 api.get("/:org/:site/access", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
   const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  try {
-    return c.json(await siteAccess(c.env, org, site, { bearer: s.accessToken }));
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
-api.get("/:org/:site/releases", async (c) => {
-  const s = await currentSession(c);
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
   try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth); // the site must be in this org
-    return c.json(await releases(c.env, site, auth, c.req.query("cursor")));
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
-api.patch("/:org/:site/settings", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  const patch = parseSettingsPatch(await c.req.json().catch(() => null));
-  if (!patch) return c.json({ error: "bad_request", message: "previewServerUrl must be an http(s) address or null; fastPreviewInPlace a boolean." }, 400);
-  try {
-    const project = await updateSiteSettings(c.env, org, site, { bearer: s.accessToken }, patch);
-    return c.json({ settings: project.settings });
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
-/** The drafts' display names and colors (Studio's `metadata.releases`). */
-api.get("/:org/:site/draft-labels", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  try {
-    return c.json({ labels: await draftLabels(c.env, org, site, { bearer: s.accessToken }) });
-  } catch (e) {
-    return studioFail(c, e);
-  }
-});
-
-/** Rename, recolor or forget one draft's label. */
-api.patch("/:org/:site/draft-labels", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
-  const op = parseDraftLabelOp(await c.req.json().catch(() => null));
-  if (!op) return c.json({ error: "bad_request", message: "A draft label needs a branch, and a name (1-80 characters) or a color, or remove: true." }, 400);
-  try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth); // the site must be in this org
-    return c.json({ labels: await updateDraftLabel(c.env, org, site, auth, op) });
+    const started = performance.now();
+    const timing: string[] = [];
+    const access = await siteAccess(c.env, org, site, s.cred, timing);
+    c.header("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+    return c.json(access);
   } catch (e) {
     return studioFail(c, e);
   }
 });
 
 /**
- * The editor's calls to the hosted CMS: drafts, the content RPC, publish, releases, rollback (see cmsCall). Every call
- * checks, uncached, the person's access to the site in this org and their CMS read/write.
+ * The CMS tools over HTTP: `POST /api/:org/:site/tools/:name` with the tool's arguments as JSON. The same function as
+ * MCP's `tools/call` (src/cms/tools.ts), the same result (`content`, `structuredContent`, `isError`), with the CMS's
+ * status as the HTTP status. The standalone app sends its session cookie and its own `Origin`; the `deco` CLI sends
+ * `Authorization: Bearer <an app token, or its Studio OAuth token>` (Gimenes, 2026-12-05, AGENTS.md rule 4): then the
+ * cookie is never read and no `Origin` is needed (no ambient credential, so no CSRF).
+ */
+api.post("/:org/:site/tools/:name", async (c) => {
+  const { org, site, name } = c.req.param();
+  if (!isCmsTool(name)) return c.json(toolError(404, "unknown_tool", `Unknown tool: ${name}`), 404);
+  if (!validSlugs(org, site)) return c.json(toolError(400, "bad_request", "site and org must be lowercase slugs."), 400);
+  const s = await cmsCredentials(c);
+  if ("refuse" in s) {
+    const b = (await s.refuse.json()) as { error: string };
+    return c.json(toolError(401, "unauthenticated", b.error === "unauthenticated" ? "Sign in again." : b.error), 401);
+  }
+  const raw = await cmsBody(c);
+  if (raw === null) return c.json(toolError(413, "too_large", "The arguments are too large."), 413);
+  let args: unknown = {};
+  try {
+    args = raw ? JSON.parse(raw) : {};
+  } catch {
+    return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
+  }
+  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio });
+  const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
+  return c.json(out, status as 200);
+});
+
+/**
+ * The Bearer token of a CMS call, or a refusal: an app token from Studio (preferred), or a Studio OAuth access token,
+ * which is exchanged for one. The tokens this Worker's own OAuth provider issues (`<user>:<grant>:<secret>`) are refused
+ * and never sent to Studio.
+ */
+export function bearerOf(header: string): { cred: AppCredential; studio: StudioAuth | null } | { refuse: string } {
+  const m = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  if (!m) return { refuse: "Authorization must be `Bearer <deco Editor app token or deco Studio access token>`." };
+  const token = m[1]!;
+  if (/^[^:]+:[^:]+:[^:]+$/.test(token)) return { refuse: "This token is deco Editor's own MCP token; send a deco Studio access token." };
+  if (looksLikeAppToken(token)) return { cred: { appToken: token }, studio: null };
+  return { cred: { studioBearer: token }, studio: { bearer: token } };
+}
+
+/**
+ * Studio's CMS paths and answers (`/api/cms/:site/*`), for the `deco` CLI: each path is parsed into one of the CMS tools
+ * (src/cms/tools.ts `restCall`) and runs as that tool, so it can do nothing a tool call cannot. Every call is decided
+ * from the person's app token. The CLI sends `Authorization: Bearer <an app token, or its Studio OAuth token>`
+ * (Gimenes, 2026-12-04, an exception to AGENTS.md rule 4): when the header is there it is the only credential (no
+ * cookie fallback). The cookie still works here, but the app itself uses the tools route above. No CORS.
  */
 api.all("/:org/:site/cms/*", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const creds = await cmsCredentials(c);
+  if ("refuse" in creds) return creds.refuse;
   const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
   const url = new URL(c.req.url);
   const prefix = `/api/${org}/${site}/cms/`;
   const path = url.pathname.slice(prefix.length);
   const method = c.req.method;
   let body: string | null = null;
-  if (method === "POST") {
-    body = await c.req.text();
-    if (body.length > CMS_MAX_BODY) return c.json({ error: "too large", code: "too_large" }, 413);
+  if (method === "POST" || method === "PATCH") {
+    body = await cmsBody(c);
+    if (body === null) return c.json({ error: "too large", code: "too_large" }, 413);
     if (!body) body = "{}";
   }
   try {
-    // No cached siteAccess here: cmsCall asks Studio for the person's access on every call.
-    return await cmsCall(c.env, org, site, { bearer: s.accessToken }, method, path, url.search, body);
+    return await restCmsCall(c.env, org, site, method, path, url.search, body, { cred: creds.cred, studio: creds.studio });
   } catch (e) {
     return studioFail(c, e);
   }
 });
 
-/** The site's assets: its storage and a page of files (newest first), or `storage: null` when the site has none. */
-async function storageOf(c: import("hono").Context<{ Bindings: Env }>) {
-  const s = await currentSession(c);
-  if (!s) return { fail: c.json({ error: "unauthenticated" }, 401) } as const;
+/**
+ * The site's assets: its storage and a page of files (newest first), or `storage: null` when the site has none. The
+ * app token decides that the person may open the site; the storage is Studio's (its project names an explicit one).
+ */
+async function storageOf(c: C, perm: Perm = PERMS.read) {
   const { org, site } = c.req.param() as { org: string; site: string };
-  if (!SLUG.test(org) || !SLUG.test(site)) return { fail: c.json({ error: "bad_request" }, 400) } as const;
-  const auth = { bearer: s.accessToken };
-  const access = await siteAccess(c.env, org, site, auth);
-  const storage = await assetStorage(c.env, org, site, access.project, auth);
+  if (!validSlugs(org, site)) return { fail: c.json({ error: "bad_request" }, 400) } as const;
+  const s = await sessionCredentials(c);
+  if (!s) return { fail: c.json({ error: "unauthenticated" }, 401) } as const;
+  requirePerm((await appAccess(c.env, s.cred, org, site)).grant, perm);
+  const auth = s.studio;
+  const project = (await projects(c.env, org, auth)).find((p) => p.site === site) ?? null;
+  const storage = await assetStorage(c.env, org, site, project, auth);
   return { org, site, auth, storage } as const;
 }
 
@@ -178,7 +219,7 @@ api.post("/:org/:site/assets", async (c) => {
   const length = Number(c.req.header("content-length") ?? "NaN");
   if (Number.isFinite(length) && length > ASSET_MAX_BYTES) return c.json({ error: "too_large", message: "Files are limited to 100 MB." }, 413);
   try {
-    const r = await storageOf(c);
+    const r = await storageOf(c, PERMS.draft);
     if ("fail" in r) return r.fail;
     if (!r.storage) return c.json({ error: "no_storage", message: "This site has no asset storage in Studio." }, 409);
     const body = c.req.raw.body ?? "";
@@ -199,7 +240,7 @@ api.delete("/:org/:site/assets", async (c) => {
   const key = c.req.query("key");
   if (!key) return c.json({ error: "bad_request" }, 400);
   try {
-    const r = await storageOf(c);
+    const r = await storageOf(c, PERMS.draft);
     if ("fail" in r) return r.fail;
     if (!r.storage) return c.json({ error: "no_storage" }, 409);
     await deleteAsset(c.env, r.org, r.auth, r.storage.id, key);
@@ -211,16 +252,15 @@ api.delete("/:org/:site/assets", async (c) => {
 
 /** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|audience|analytics/...>. */
 api.get("/:org/:site/monitor/*", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
   const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
   const url = new URL(c.req.url);
   const path = url.pathname.slice(`/api/${org}/${site}/monitor/`.length);
   try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth);
-    return await monitorCall(c.env, org, site, auth, path, url.search);
+    await appAccess(c.env, s.cred, org, site);
+    return await monitorCall(c.env, org, site, s.studio, path, url.search);
   } catch (e) {
     return studioFail(c, e);
   }
@@ -228,18 +268,17 @@ api.get("/:org/:site/monitor/*", async (c) => {
 
 /** Hosting (see hostingCall): GET/PUT/POST/DELETE /api/:org/:site/hosting/<path>, the calls of Studio's Hosting tab. */
 api.all("/:org/:site/hosting/*", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
   const { org, site } = c.req.param();
-  if (!SLUG.test(org) || !SLUG.test(site)) return c.json({ error: "bad_request" }, 400);
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
   const url = new URL(c.req.url);
   const path = url.pathname.slice(`/api/${org}/${site}/hosting/`.length);
   const method = c.req.method;
   const body = method === "PUT" || method === "POST" ? await c.req.json().catch(() => null) : undefined;
   try {
-    const auth = { bearer: s.accessToken };
-    await siteAccess(c.env, org, site, auth);
-    return await hostingCall(c.env, org, site, auth, method, path, url.search, body);
+    requirePerm((await appAccess(c.env, s.cred, org, site)).grant, method === "GET" ? PERMS.read : PERMS.draft);
+    return await hostingCall(c.env, org, site, s.studio, method, path, url.search, body);
   } catch (e) {
     return studioFail(c, e);
   }

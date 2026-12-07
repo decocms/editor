@@ -5,16 +5,20 @@
 // Who is acting (decided with the PO, 27/11):
 // - Every client connects through OAuth (src/connect.ts), so by default the tools act as the person who connected
 //   (Claude Desktop, Claude Code, Cursor...).
-// - Inside deco Studio, every proxied call also carries `x-studio-token`, a short-lived JWT naming the person who is
-//   looking at the app. When it is there, the tools act as that person instead of whoever connected the server.
-//   This Worker does not verify the token (it does not hold Studio's secret): it forwards it to Studio's access
-//   endpoint, which verifies it (and that it was issued for a connection to this server) and answers with that
-//   person's access. The decoded org slug below only picks the default org.
+// - Inside deco Studio, every proxied call to the editor's own connection carries the viewing person's app token
+//   (`x-deco-app-token`, aud deco:editor, verified here with Studio's public key) and Studio's generic `x-studio-token`.
+//   When they are there, the tools act as that person instead of whoever connected the server. The CMS (drafts,
+//   publish, rollback, settings) takes only the app token; the generic token is passed on only to Studio's own routes
+//   (hosting, assets, monitoring, the pickers), which verify it. Without an app token, the CMS answers 401.
+// - The CMS is typed tools (src/cms/tools.ts), the same functions the standalone app and the CLI reach over HTTP: an
+//   agent and the editor's own UI get the same answers, and the token decides what each may do.
 import bundledHtml from "../dist-mcp/index.html";
+import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { cmsCall, draftLabels, organizations, parseDraftLabelOp, parseSettingsPatch, projects, releases, siteAccess, StudioError, updateDraftLabel, updateSiteSettings, type StudioAuth } from "./studio";
+import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
+import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -31,7 +35,8 @@ const EDITOR_URI = "ui://sites/editor";
 // be listed in the app's CSP frame-src (Studio's csp-injector accepts exact hosts and *.wildcards).
 export const FRAME_DOMAINS = ["https://*.decocms.com", "https://*.deco-cx.workers.dev", "https://*.workers.dev", "https://*.deco.site", "https://*.deco.page"];
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/i;
+const SLUG = ORG_SLUG;
+const SITE_SLUG_RE = SITE_SLUG;
 
 const siteArgs = {
   type: "object",
@@ -46,7 +51,7 @@ const TOOLS = [
   {
     name: "open_site_editor",
     description:
-      "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only v8 site, else the app shows a site picker.",
+      "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker.",
     inputSchema: { ...siteArgs, required: [] },
     _meta: { ui: { resourceUri: EDITOR_URI } },
   },
@@ -57,33 +62,13 @@ const TOOLS = [
   },
   {
     name: "list_sites",
-    description: "The sites of an organization (projects with a site slug; the \"Blocks v8 site\" switch is not required).",
+    description: "The sites of an organization (projects with a site slug).",
     inputSchema: { type: "object", properties: { org: siteArgs.properties.org } },
   },
   {
     name: "site_access",
     description: "The current user's access to a v8 site (role, read/write, preview URL). Used by the editor app.",
     inputSchema: siteArgs,
-  },
-  {
-    name: "list_releases",
-    description: "The published releases of a v8 site, newest first (`live` is the release on the air).",
-    inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, cursor: { type: "string", description: "nextCursor of the previous page." } } },
-  },
-  {
-    name: "cms_call",
-    description:
-      "Low-level call to the site's hosted CMS, used by the editor app: drafts (GET/POST drafts, GET/DELETE drafts/<name>), the content JSON-RPC (POST drafts/<name>/rpc), publish (POST drafts/<name>/publish), releases and rollback, the list of site tokens (GET site-tokens; key ids only).",
-    inputSchema: {
-      ...siteArgs,
-      properties: {
-        ...siteArgs.properties,
-        method: { type: "string", enum: ["GET", "POST", "DELETE"] },
-        path: { type: "string", description: "Path after /api/cms/<site>/, URL-encoded per segment, e.g. drafts/Draft%201/rpc" },
-        body: { description: "JSON body for POST." },
-      },
-      required: ["site", "method", "path"],
-    },
   },
   {
     name: "monitor_call",
@@ -136,38 +121,7 @@ const TOOLS = [
     description: "Delete one file from the site's asset storage, by key (pages that use its URL break).",
     inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, key: { type: "string" } }, required: ["site", "key"] },
   },
-  {
-    name: "update_site_settings",
-    description: "Change a v8 site's settings in its Studio project: previewServerUrl (the address that previews drafts, or null) and fastPreviewInPlace.",
-    inputSchema: {
-      ...siteArgs,
-      properties: {
-        ...siteArgs.properties,
-        previewServerUrl: { type: ["string", "null"], description: "https address of the site, or null to clear it." },
-        fastPreviewInPlace: { type: "boolean", description: "Instant preview (experimental)." },
-      },
-    },
-  },
-  {
-    name: "list_draft_labels",
-    description: "The display names and colors of a v8 site's drafts (Studio's metadata.releases; branch is the draft's name).",
-    inputSchema: siteArgs,
-  },
-  {
-    name: "update_draft_label",
-    description: "Rename or recolor one draft of a v8 site (its display name; the draft's own name never changes), or remove its label.",
-    inputSchema: {
-      ...siteArgs,
-      properties: {
-        ...siteArgs.properties,
-        branch: { type: "string", description: "The draft's name." },
-        name: { type: "string", description: "The new display name." },
-        color: { type: "string", enum: ["orange", "violet", "blue", "pink", "amber", "teal"] },
-        remove: { type: "boolean", description: "true drops the label." },
-      },
-      required: ["site", "branch"],
-    },
-  },
+  ...cmsToolList(siteArgs),
 ];
 
 /** About 4 MB of file, as base64. */
@@ -175,42 +129,71 @@ const MCP_UPLOAD_B64 = Math.ceil((4 * 1024 * 1024 * 4) / 3);
 
 const rpcError = (id: unknown, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
-/** The org slug inside Studio's x-studio-token, unverified (Studio verifies the token when we forward it). */
-function tokenOrg(token: string): string | null {
+/** The claims of Studio's x-studio-token, unverified (Studio verifies the token when we forward it). */
+function studioTokenClaims(token: string): { sub: string | null; org: string | null } {
   try {
     const part = token.split(".")[1] ?? "";
     const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
     const slug = json?.metadata?.organizationSlug;
-    return typeof slug === "string" ? slug : null;
+    const sub = json?.sub ?? json?.metadata?.userId;
+    return { sub: typeof sub === "string" ? sub : null, org: typeof slug === "string" ? slug : null };
   } catch {
-    return null;
+    return { sub: null, org: null };
   }
 }
+const tokenOrg = (token: string) => studioTokenClaims(token).org;
 
-async function callTool(env: Env, name: string, args: Record<string, unknown>, auth: StudioAuth) {
-  if (name === "list_organizations") return { organizations: await organizations(env, auth) };
+/** Who the tool acts as: `studio` for Studio's own routes, `cred` (an app token, or a Studio OAuth token to exchange) for the CMS. */
+export interface ToolAuth {
+  studio: StudioAuth | null;
+  cred: AppCredential | null;
+  /** The org of the verified app token (inside Studio), the default org. */
+  org: string | null;
+}
+
+/** The org a call names when it names none: the app token's (inside Studio), else the x-studio-token's. */
+const defaultOrgOf = (ta: ToolAuth) => ta.org ?? (ta.studio && "studioToken" in ta.studio ? tokenOrg(ta.studio.studioToken) : null);
+
+/**
+ * A CMS tool (src/cms/tools.ts): the same function the standalone app calls through `POST /api/:org/:site/tools/:name`.
+ * The credential decides; an agent and the embedded app get the same answers.
+ */
+function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], args: Record<string, unknown>, ta: ToolAuth): Promise<ToolResult> {
+  const { org = defaultOrgOf(ta) ?? "", site = "", ...rest } = args;
+  return callCmsTool(env, name, String(org), String(site), rest, { cred: ta.cred, studio: ta.studio });
+}
+
+const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
+
+async function callTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth) {
+  const needStudio = (): StudioAuth => {
+    if (!ta.studio) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
+    return ta.studio;
+  };
+  const needCred = (): AppCredential => {
+    if (!ta.cred) throw noAppToken();
+    return ta.cred;
+  };
+  const defaultOrg = defaultOrgOf(ta);
+  if (name === "list_organizations") return { organizations: await organizations(env, needStudio()) };
   if (name === "list_sites") {
-    const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
+    const auth = needStudio();
+    const org = String(args.org ?? defaultOrg ?? "");
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
     return { org, sites: (await projects(env, org, auth)).filter((p) => p.site) };
   }
-  if (!["open_site_editor", "site_access", "list_releases", "update_site_settings", "list_draft_labels", "update_draft_label", "cms_call", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
-  const org = String(args.org ?? ("studioToken" in auth ? tokenOrg(auth.studioToken) : "") ?? "");
+  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  const org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
-    // Studio's project app view calls this tool with no arguments. The x-studio-token names the org (not the project),
-    // so open the org's only site, or hand the app the list to pick from.
-    const sites = (await projects(env, org, auth)).filter((p) => p.site);
+    // Studio's project app view calls this tool with no arguments. The token names the org (not the project), so open
+    // the org's only site, or hand the app the list to pick from.
+    const sites = (await projects(env, org, needStudio())).filter((p) => p.site);
     if (sites.length !== 1) return { org, site: null, sites };
     args = { ...args, site: sites[0]!.site };
   }
   const site = String(args.site ?? "");
-  if (!SLUG.test(site) || !SLUG.test(org)) throw new Error("site and org must be slugs (org is required outside deco Studio)");
+  if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
   // Check the input before any call to Studio.
-  const { site: _s, org: _o, ...rest } = args;
-  const patch = name === "update_site_settings" ? parseSettingsPatch(rest) : null;
-  if (name === "update_site_settings" && !patch) throw new Error("previewServerUrl must be an http(s) address or null; fastPreviewInPlace a boolean.");
-  const labelOp = name === "update_draft_label" ? parseDraftLabelOp(rest) : null;
-  if (name === "update_draft_label" && !labelOp) throw new Error("A draft label needs a branch, and a name (1-80 characters) or a color, or remove: true.");
   let upload: Uint8Array | null = null;
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
@@ -223,18 +206,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     }
   }
   if (name === "delete_asset" && typeof args.key !== "string") throw new Error("key is required.");
-  if (name === "cms_call") {
-    // No cached siteAccess here: cmsCall asks Studio for the person's access on every call.
-    const [path = "", search = ""] = String(args.path ?? "").split(/(?=\?)/);
-    const method = String(args.method ?? "GET");
-    const res = await cmsCall(env, org, site, auth, method, path, search, method === "POST" ? JSON.stringify(args.body ?? {}) : null);
-    return { status: res.status, body: await res.json().catch(() => null) };
-  }
-  const access = await siteAccess(env, org, site, auth);
-  if (!access.canRead) throw new StudioError(403, "No access to this site.");
-  if (name === "list_releases") return { org, site, ...(await releases(env, site, auth, typeof args.cursor === "string" ? args.cursor : null)) };
-  if (name === "list_draft_labels") return { labels: await draftLabels(env, org, site, auth) };
-  if (labelOp) return { labels: await updateDraftLabel(env, org, site, auth, labelOp) };
+  if (name === "open_site_editor" || name === "site_access") return { org, site, access: await siteAccess(env, org, site, needCred()) };
+  // The rest is Studio's (monitoring, hosting, assets): the app token decides that the person may open the site, and
+  // may write drafts for an asset upload or delete and a hosting write (Studio still checks its own roles).
+  const writes = name === "upload_asset" || name === "delete_asset" || (name === "hosting_call" && String(args.method ?? "GET") !== "GET");
+  requirePerm((await appAccess(env, needCred(), org, site)).grant, writes ? PERMS.draft : PERMS.read);
+  const auth = needStudio();
   if (name === "monitor_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
     const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`);
@@ -246,7 +223,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
     return { status: res.status, body: await res.json().catch(() => null) };
   }
   if (name === "list_assets" || name === "upload_asset" || name === "delete_asset") {
-    const storage = await assetStorage(env, org, site, access.project, auth);
+    const project = (await projects(env, org, auth)).find((p) => p.site === site) ?? null;
+    const storage = await assetStorage(env, org, site, project, auth);
     if (name === "list_assets") {
       if (!storage) return { org, site, storage: null, items: [], next: null };
       return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined })) };
@@ -264,10 +242,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, a
       replace: typeof args.replace === "string" ? args.replace : null,
     });
   }
-  if (patch) {
-    return { org, site, settings: (await updateSiteSettings(env, org, site, auth, patch)).settings };
-  }
-  return { org, site, access };
+  throw new Error(`Unknown tool: ${name}`);
 }
 
 /**
@@ -295,7 +270,8 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           protocolVersion: "2024-11-05",
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
-          instructions: "deco Editor: the v8 site editor. Use open_site_editor with the site slug.",
+          instructions:
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish.",
         };
         break;
       case "ping":
@@ -306,10 +282,33 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
         break;
       case "tools/call": {
         const studioToken = request.headers.get("x-studio-token") ?? request.headers.get("x-mesh-token");
-        const auth: StudioAuth | null = studioToken ? { studioToken } : grant;
-        if (!auth) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
+        const appToken = request.headers.get(APP_TOKEN_HEADER);
+        const embedded = !!(studioToken || appToken);
+        const ta: ToolAuth = {
+          studio: studioToken ? { studioToken } : embedded ? null : grant,
+          // Inside Studio only Studio's app token; a generic x-studio-token never reaches the CMS.
+          cred: appToken ? { appToken } : embedded ? null : grant ? { studioBearer: grant.bearer } : null,
+          org: null,
+        };
+        if (!ta.studio && !ta.cred) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
+        // An app token never mixes with another person's credential: not with an OAuth grant (that is a client outside
+        // Studio adding the header), and inside Studio its user and org must be the x-studio-token's.
+        if (appToken && grant) throw new AppTokenError(401, "mixed_credentials", "An app token is accepted only from deco Studio's proxy.");
+        if (appToken) {
+          const claims = await verifyAppToken(env, appToken);
+          if (studioToken) {
+            const other = studioTokenClaims(studioToken);
+            if (other.sub !== claims.sub || other.org !== claims.org.slug) throw new AppTokenError(401, "mixed_credentials", "The deco Editor token and the deco Studio token name different people or organizations.");
+          }
+          ta.org = claims.org.slug;
+        }
         const args = p.arguments && typeof p.arguments === "object" ? (p.arguments as Record<string, unknown>) : {};
-        const out = await callTool(env, String(p.name), args, auth);
+        const name = String(p.name);
+        if (isCmsTool(name)) {
+          result = await callCmsToolAs(env, name, args, ta);
+          break;
+        }
+        const out = await callTool(env, name, args, ta);
         result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
         break;
       }
@@ -333,6 +332,10 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
     }
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } catch (e) {
+    if (e instanceof AppTokenError && body.method === "tools/call") {
+      const text = e.status === 404 ? "Site not found in this organization." : e.status === 403 ? "You do not have access to this site." : e.message;
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
+    }
     if (e instanceof StudioError && body.method === "tools/call") {
       const text = e.status === 401 || e.status === 400 ? e.message : e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });

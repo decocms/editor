@@ -9,6 +9,7 @@ describe("cms proxy allowlist", () => {
       ["POST", "drafts"],
       ["GET", "drafts/Draft-1"],
       ["DELETE", "drafts/Draft-1"],
+      ["PATCH", "drafts/Draft-1"],
       ["POST", "drafts/Draft-1/rpc"],
       ["POST", "drafts/feat%2Fx/publish"],
       ["GET", "releases"],

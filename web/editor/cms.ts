@@ -1,10 +1,25 @@
-// The client of Studio's hosted CMS (Blocks v8), through this app's backend (Host.cms). The protocol is Studio's:
-// drafts (R2), the content JSON-RPC (cms.index, cms.blocks, blocks.apply, changes.*, schema.get) and publish.
-// See docs/architecture.md, "Editor".
+// The client of the hosted CMS (Blocks v8), through this app's backend (Host.cms): the typed CMS tools
+// (src/cms/tools.ts), the same ones agents call. Drafts, the content JSON-RPC (cms.index, cms.blocks, blocks.apply,
+// changes.*, schema.get), publish, releases, rollback. See docs/architecture.md, "Editor".
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
+import type { CmsToolName } from "../../src/cms/tools";
 
-/** How the editor reaches `/api/cms/:site/<path>` (the Host gives one per transport). */
-export type CmsTransport = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
+export type { CmsToolName };
+
+/**
+ * How the editor calls a CMS tool of its site (the Host gives one per transport: `app.callServerTool` inside an MCP
+ * host, `POST /api/:org/:site/tools/:name` standalone). `body` is the tool's structured result; on an error, `status`
+ * is the CMS's status and `body` has `error` and `code`.
+ */
+export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
+
+/** A tool result (MCP's `CallToolResult`) as `{ status, body }`. */
+export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }> }): { status: number; body: unknown } {
+  const body = (r.structuredContent ?? null) as { status?: unknown; error?: unknown } | null;
+  if (!r.isError) return { status: 200, body };
+  const text = r.content?.find((c) => c.type === "text")?.text;
+  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? "The call failed.", ...(body ?? {}) } };
+}
 
 export interface DraftRow {
   name: string;
@@ -12,6 +27,22 @@ export interface DraftRow {
   createdBy: string;
   via: string;
   createdAt: string;
+  /** The display name and color (deco Editor's drafts index), when someone set them. */
+  label?: string | null;
+  color?: string | null;
+}
+
+/** A publish or rollback whose purge of latest.json at the CDN failed: the edge may show the old release for up to 1 h. */
+export interface PurgeFailure {
+  ok: false;
+  error: string;
+}
+
+/** One page of releases (`GET releases`). */
+export interface ReleasesPage {
+  live: string | null;
+  revisions: Array<{ id: string; status: "current" | "listed" | "unreadable"; meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string } }>;
+  nextCursor: string | null;
 }
 
 export interface DraftResource extends DraftRow {
@@ -59,10 +90,8 @@ export class CmsError extends Error {
   }
 }
 
-/** Studio's draft names: a letter or digit, then letters, digits, `/ . _ -`, at most 255. */
-export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9/._-]{0,254}$/;
-
-const enc = encodeURIComponent;
+/** Draft names: the server's rule (src/cms/names.ts), stricter than Studio's (no empty, `.` or `..` segment). */
+export { DRAFT_NAME } from "../../src/cms/names";
 
 /** What the editor reads when it opens a draft: the schema, the index and the changes. */
 export interface DraftBoot {
@@ -101,8 +130,19 @@ class ConditionalCache {
   }
 }
 
+/**
+ * The page's client of a site (`scope` = `<org>/<site>`), shared: the standalone page starts the last draft's boot
+ * read with its script (web/standalone.tsx), and the editor that mounts later takes that read from the same client.
+ * The transport of the first caller is kept (one Host per page).
+ */
+const clients = new Map<string, CmsClient>();
+export function cmsClient(call: CmsTransport, scope: string): CmsClient {
+  let c = clients.get(scope);
+  if (!c) clients.set(scope, (c = new CmsClient(call, scope)));
+  return c;
+}
+
 export class CmsClient {
-  private seq = 0;
   private readonly cache: ConditionalCache;
   private readonly boots = new Map<string, Promise<DraftBoot>>();
   /** `scope` (`<org>/<site>`) keys this browser's copies of the schema and indexes; without it nothing is kept. */
@@ -113,8 +153,8 @@ export class CmsClient {
     this.cache = new ConditionalCache(scope);
   }
 
-  private async json<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
-    const r = await this.call(method, path, body);
+  private async json<T>(tool: CmsToolName, args: Record<string, unknown> = {}): Promise<T> {
+    const r = await this.call(tool, args);
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string };
       throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code);
@@ -122,30 +162,25 @@ export class CmsClient {
     return r.body as T;
   }
 
-  listDrafts = () => this.json<{ drafts: DraftRow[] }>("GET", "drafts").then((r) => r.drafts);
-  createDraft = (name: string) => this.json<DraftResource & { created: boolean }>("POST", "drafts", { name });
-  getDraft = (name: string) => this.json<DraftResource>("GET", `drafts/${enc(name)}`);
-  deleteDraft = (name: string) => this.json<{ discarded: true }>("DELETE", `drafts/${enc(name)}`);
+  listDrafts = () => this.json<{ drafts: DraftRow[] }>("list_drafts").then((r) => r.drafts);
+  createDraft = (name: string) => this.json<DraftResource & { created: boolean }>("create_draft", { draft: name });
+  getDraft = (name: string) => this.json<DraftResource>("get_draft", { draft: name });
+  deleteDraft = (name: string) => this.json<{ discarded: true }>("delete_draft", { draft: name });
+  /** Rename or recolor a draft (its display name; the draft's own name never changes). */
+  labelDraft = (name: string, patch: { label?: string; color?: string }) => this.json<DraftRow>("update_draft", { draft: name, ...patch });
   publish = (name: string, message: string) =>
-    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean }>("POST", `drafts/${enc(name)}/publish`, {
-      message,
-    });
-  rollback = (revision: string, message: string) =>
-    this.json<{ result: "published" | "up-to-date"; revision: string }>("POST", `releases/${enc(revision)}/rollback`, { message });
+    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message });
+  rollback = (revision: string, message: string) => this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("rollback", { revision, message });
+  releases = (cursor: string | null) => this.json<ReleasesPage>("list_releases", cursor ? { cursor } : {});
 
-  /** One JSON-RPC batch on a draft (at most 10 calls). Each answer is a result, or a CmsError. */
+  /** One content batch on a draft (`content_rpc`, at most 10 calls). Each answer is a result, or a CmsError. */
   async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>): Promise<Array<unknown | CmsError>> {
-    const ids = calls.map(() => ++this.seq);
-    const body = calls.map((c, i) => ({ jsonrpc: "2.0", id: ids[i], method: c.method, params: c.params ?? {} }));
-    const r = await this.call("POST", `drafts/${enc(draft)}/rpc`, body);
-    if (r.status >= 400) {
-      const b = (r.body ?? {}) as { error?: string; code?: string };
-      throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code);
-    }
-    const answers = (Array.isArray(r.body) ? r.body : [r.body]) as Array<{ id: number; result?: unknown; error?: { code: number; message: string; data?: unknown } }>;
-    const byId = new Map(answers.map((a) => [a.id, a]));
-    return ids.map((id) => {
-      const a = byId.get(id);
+    const { results } = await this.json<{ results?: Array<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }> }>("content_rpc", {
+      draft,
+      calls: calls.map((c) => ({ method: c.method, params: c.params ?? {} })),
+    });
+    return calls.map((_, i) => {
+      const a = results?.[i];
       if (!a) return new CmsError("No answer", 502);
       if (a.error) return new CmsError(a.error.message, 200, a.error.code, a.error.data);
       return a.result;

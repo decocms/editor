@@ -144,22 +144,21 @@ describe("hosting routes", () => {
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 
-test("hosting_call goes to Studio's hosting route as the person, after the access check", async () => {
+test("hosting_call goes to Studio's hosting route as the person, after the app token's site.read", async () => {
   const { handleMcp } = await import("../src/mcp");
-  const m = new Map<string, string>();
-  const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: { get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: string) => void m.set(k, v) }, SESSION_SECRET: "x", ASSETS: {} } as never;
+  const { claims, fakeStudio, memoryKv, mint, resetTokenCaches } = await import("./app-token-helpers");
+  resetTokenCaches();
+  const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {} } as never;
   const calls: Array<{ url: string; method: string; body: string | null; auth: string | null }> = [];
   const real = globalThis.fetch;
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    calls.push({ url: String(url), method: init?.method ?? "GET", body: (init?.body as string) ?? null, auth: new Headers(init?.headers).get("authorization") });
-    if (String(url).startsWith("https://delivery.decocms.com/")) return new Response("", { status: 404 });
-    if (String(url).endsWith("/mcp/self")) {
-      const items = [{ id: "vir_1", title: "Docs", metadata: { siteSlug: "hdocs", blocksV8: true } }];
-      return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "{}" }], structuredContent: { items } } });
-    }
-    if (String(url).includes("/hosting/")) return Response.json({ ok: true }, { status: 202 });
-    return Response.json({ drafts: [] });
-  }) as typeof fetch;
+  const studio = fakeStudio(async (url, init) => {
+    calls.push({ url, method: init?.method ?? "GET", body: (init?.body as string) ?? null, auth: new Headers(init?.headers).get("authorization") });
+    if (url.includes("/hosting/")) return Response.json({ ok: true }, { status: 202 });
+    return new Response("unexpected", { status: 599 });
+  });
+  let perms = ["editor:site.read", "editor:draft.write"];
+  studio.issue = () => mint(claims({ org: { id: "org_1", slug: "acme" }, sites: { hdocs: { projectId: "vir_1", perms } } }));
+  globalThis.fetch = studio.fetch;
   try {
     const req = (args: unknown) =>
       handleMcp(
@@ -169,14 +168,27 @@ test("hosting_call goes to Studio's hosting route as the person, after the acces
       ).then((r) => r.json() as Promise<any>);
     const out = await req({ org: "acme", site: "hdocs", method: "POST", path: "deploy", body: { mode: "x" } });
     expect(out.result.structuredContent).toEqual({ status: 202, body: { ok: true } });
-    const hit = calls.find((c) => c.url.includes("/hosting/"))!;
-    expect(hit).toEqual({ url: "https://studio.test/api/acme/hosting/hdocs/deploy", method: "POST", body: '{"mode":"current"}', auth: "Bearer grant-token" });
-    expect(calls.findIndex((c) => c.url.includes("/api/cms/hdocs/drafts"))).toBeLessThan(calls.indexOf(hit));
+    expect(calls.find((c) => c.url.endsWith("/hosting/hdocs/deploy"))).toEqual({ url: "https://studio.test/api/acme/hosting/hdocs/deploy", method: "POST", body: '{"mode":"current"}', auth: "Bearer grant-token" });
+    expect(studio.calls.indexOf("/api/_apps/editor/token")).toBeLessThan(studio.calls.indexOf("/api/acme/hosting/hdocs/deploy"));
     const q = await req({ org: "acme", site: "hdocs", method: "GET", path: "deployments/history", query: { limit: "50", evil: "1" } });
     expect(q.result.isError).toBe(false);
     expect(calls.at(-1)!.url).toBe("https://studio.test/api/acme/hosting/hdocs/deployments/history?limit=50");
     const denied = await req({ org: "acme", site: "hdocs", method: "GET", path: "e2e/runs" });
     expect(denied.result.structuredContent.status).toBe(404);
+    // A site the token does not name never reaches Studio's hosting.
+    const before = calls.length;
+    const other = await req({ org: "acme", site: "other", method: "GET", path: "domains" });
+    expect(other.result.isError).toBe(true);
+    expect(calls.length).toBe(before);
+    // A read-only token reads hosting but never writes it (deploy, domains, env need editor:draft.write).
+    perms = ["editor:site.read"];
+    resetTokenCaches();
+    (env as unknown as { OAUTH_KV: ReturnType<typeof memoryKv> }).OAUTH_KV.map.clear();
+    const n = calls.length;
+    const ro = await req({ org: "acme", site: "hdocs", method: "POST", path: "deploy", body: {} });
+    expect(ro.result.isError).toBe(true);
+    expect(calls.length).toBe(n);
+    expect((await req({ org: "acme", site: "hdocs", method: "GET", path: "domains" })).result.structuredContent.status).toBe(202);
   } finally {
     globalThis.fetch = real;
   }

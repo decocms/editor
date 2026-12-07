@@ -33,6 +33,28 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 | Secret | Where |
 |---|---|
 | `SESSION_SECRET` | `bunx wrangler secret put SESSION_SECRET`, and `bunx wrangler preview base-config secret put SESSION_SECRET` for previews. |
+| Studio: no secret | Studio signs app tokens with Better Auth's `jwt` plugin key pair (Ed25519, its `jwks` table), published at `/api/auth/jwks`. Rotation is Better Auth's (a new `jwks` row); this Worker keeps keys 10 minutes and refetches on an unknown `kid` (at most once per 30 s). Deploy Studio before this Worker. |
+| `CF_PURGE_API_TOKEN` | A Cloudflare API token with only **Zone › Cache Purge › Purge** on the zone **decocms.com** (`CF_DELIVERY_ZONE_ID` in `wrangler.jsonc`). A human makes it in the Cloudflare dashboard (My Profile › API Tokens › Create Token › Custom token), then runs `bunx wrangler secret put CF_PURGE_API_TOKEN`. Not in previews: previews have no delivery bucket and must not purge production (delete it there with `bunx wrangler preview base-config secret delete CF_PURGE_API_TOKEN`). Without it, publish and rollback of the owned sites answer 503 `hosted_delivery_unconfigured` before they write. |
+
+## The CMS hold
+
+The editor owns the drafts, publish, rollback and releases only of the sites in `CMS_EDITOR_SITES` (`wrangler.jsonc`, in `vars` and in `previews.vars`). To give it every site:
+
+1. Set `CF_PURGE_API_TOKEN` (see "Secrets").
+2. On `demo-storefront`: publish, check that `curl -sI https://delivery.decocms.com/sites/demo-storefront/latest.json` shows the new revision at once, roll back, publish again.
+3. Tell the teams: drafts that are not published stay in Studio's Postgres and leave the editor (their files stay in R2). They publish or discard them first.
+4. Set `CMS_EDITOR_SITES` to `*` in both blocks, deploy, then delete `src/cms/legacy.ts` and its branches in a later change.
+
+## Previews have no CMS
+
+The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket, no `CF_DELIVERY_ZONE_ID` and no `CMS_SITE` namespace (a preview is a version of the production Worker, so a `CMS_SITE` binding there would reach the production site objects), so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.
+
+## Runbook: the CMS cutover
+
+- The default is to fix forward.
+- Emergency only: `bunx wrangler rollback` goes back to the Worker version before the cutover (Studio's proxy). The drafts made in the Durable Objects leave the UI (they stay in the objects and in R2), and the old editor makes new drafts in Postgres for people who "have none". The next deploy of `main` undoes the rollback.
+- A publish that answers `purge.ok: false`: the release is live; the CDN may show the old latest.json for up to 1 hour. Publish again (an `up-to-date` publish purges too).
+- A publish that answers 502 `publish_unknown`: the object broke during the call. Releases shows what is live.
 
 ## Check before release
 
@@ -42,7 +64,7 @@ Do these checks before you merge a change that a person can see. Put the result 
 2. **Empty and error states.** Make sure that the page shows a clear message when it has no data and when a request fails.
 3. **Both entry points.** `web/editor.tsx` is shared. Look at the change in the standalone app and in the MCP app.
 4. **Light and dark.** Look at the change in the two themes.
-5. **demo-storefront only.** Test only on `demo-storefront`. Discard each test edit in your draft. Do not publish (`AGENTS.md`, rule 1).
+5. **demo-storefront only.** Test only on `demo-storefront`. Discard each test edit in your draft. Publish and rollback are allowed on `demo-storefront` only, to test them; put its content back as it was and publish again after the test (`AGENTS.md`, rule 1).
 
 ## Release
 

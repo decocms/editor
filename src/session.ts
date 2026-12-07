@@ -79,4 +79,15 @@ export async function endSession(c: C) {
   deleteCookie(c, COOKIE, { path: "/" });
 }
 
+/**
+ * A state-changing request that a cookie authenticates must come from this origin's own pages: `Origin` equal to ours
+ * (and `Sec-Fetch-Site: same-origin` when the browser sends it). SameSite=Lax alone lets a same-site page (another
+ * decocms.com subdomain) post with the cookie.
+ */
+export function sameOrigin(c: C): boolean {
+  const fetchSite = c.req.header("sec-fetch-site");
+  if (fetchSite !== undefined && fetchSite !== "same-origin") return false;
+  return c.req.header("origin") === new URL(c.req.url).origin;
+}
+
 export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);

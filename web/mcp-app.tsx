@@ -7,9 +7,9 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
-import { SECTIONS, SectionView, SiteEditor, type Host, type Release, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
-import type { DraftLabel } from "../src/studio";
+import { toolAnswer } from "./editor/cms";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -17,7 +17,7 @@ const followHostTheme = hostThemeFollower();
 
 /** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
-/** open_site_editor without a site (Studio's project app view): the org's v8 sites to pick from. */
+/** open_site_editor without a site (Studio's project app view): the org's sites to pick from. */
 type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
 type State = Opened | Picking | { error: string };
 
@@ -30,12 +30,7 @@ async function call<T>(name: string, args: Record<string, unknown>): Promise<T> 
 const host: Host = {
   kind: "mcp",
   access: async (org, site) => (await call<Opened>("site_access", { org, site })).access,
-  releases: (org, site, cursor) => call<{ live: string | null; revisions: Release[]; nextCursor: string | null }>("list_releases", { org, site, ...(cursor ? { cursor } : {}) }),
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
-  draftLabels: (org, site) => ({
-    list: async () => (await call<{ labels: DraftLabel[] }>("list_draft_labels", { org, site })).labels,
-    save: async (op) => (await call<{ labels: DraftLabel[] }>("update_draft_label", { org, site, ...op })).labels,
-  }),
   monitor: (org, site) => (path, query) => call<{ status: number; body: unknown }>("monitor_call", { org, site, path, query }),
   openLink: (url) => void app.openLink({ url }),
   hosting: (org, site) => (method, path, body, query) =>
@@ -51,7 +46,8 @@ const host: Host = {
     },
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),
-  cms: (org, site) => (method, path, body) => call<{ status: number; body: unknown }>("cms_call", { org, site, method, path, ...(body !== undefined ? { body } : {}) }),
+  // The CMS tools are the ones agents call (src/cms/tools.ts); a refusal is a result with its status, not a throw.
+  cms: (org, site) => async (tool, args) => toolAnswer(await app.callServerTool({ name: tool, arguments: { ...args, org, site } })),
 };
 
 let setOpened: (o: State) => void = () => {};
@@ -138,7 +134,7 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
       setBusy(null);
     }
   };
-  if (!picking.sites.length) return <p className="p-6 text-sm text-muted-foreground">This organization has no v8 site yet.</p>;
+  if (!picking.sites.length) return <p className="p-6 text-sm text-muted-foreground">This organization has no site yet.</p>;
   return (
     <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
       <h1 className="text-sm font-medium">Pick a site to edit</h1>

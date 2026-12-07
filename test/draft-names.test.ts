@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyDraftLabel, parseDraftLabelOp } from "../src/studio";
+import { applyDraftLabel } from "../src/cms/legacy";
 import { displayDrafts, draftAuthor, nextDraftColor, nextDraftName } from "../web/editor/draft-names";
 
 const row = (name: string, createdAt: string) => ({ name, slug: name, createdBy: "u", via: "studio", createdAt });
@@ -27,7 +27,7 @@ describe("draft names", () => {
     expect(draftAuthor("release-2026", false)).toBe("release-2026");
   });
 
-  test("label changes: rename keeps the entry's other fields, a new entry is added, remove drops it", () => {
+  test("label changes of a site on hold (metadata.releases): rename keeps the entry's other fields, a new entry is added, remove drops it", () => {
     const releases = [{ branch: "a-11111111", name: "Draft 1", color: "orange", runtime: "cms" }];
     expect(applyDraftLabel(releases, { branch: "a-11111111", name: "Hero" }, null)).toEqual([{ branch: "a-11111111", name: "Hero", color: "orange", runtime: "cms" }]);
     expect(applyDraftLabel(releases, { branch: "b-22222222", name: "Draft 2", color: "violet" }, "u1", "T")).toEqual([
@@ -36,15 +36,5 @@ describe("draft names", () => {
     ]);
     expect(applyDraftLabel(releases, { branch: "a-11111111", remove: true }, null)).toEqual([]);
     expect(applyDraftLabel(null, { branch: "a-11111111", remove: true }, null)).toEqual([]);
-  });
-
-  test("label change bodies are checked", () => {
-    expect(parseDraftLabelOp({ branch: "a-11111111", name: "  Hero " })).toEqual({ branch: "a-11111111", name: "Hero" });
-    expect(parseDraftLabelOp({ branch: "a-11111111", remove: true })).toEqual({ branch: "a-11111111", remove: true });
-    expect(parseDraftLabelOp({ branch: "a-11111111" })).toBeNull();
-    expect(parseDraftLabelOp({ branch: "a-11111111", name: " " })).toBeNull();
-    expect(parseDraftLabelOp({ branch: "a-11111111", color: "green" })).toBeNull();
-    expect(parseDraftLabelOp({ branch: "../x", name: "x" })).toBeNull();
-    expect(parseDraftLabelOp({ branch: "a-11111111", name: "x", extra: 1 })).toBeNull();
   });
 });

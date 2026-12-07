@@ -3,6 +3,7 @@
  * record bucket. The delivery bucket is `memoryDeliveryStore`.
  */
 
+import type { CmsDraftRow, DraftStoragePort } from "../../src/cms/studio/shared";
 import { type BlockIndex, indexEntry, META_VERSION } from "../../src/cms/studio/block-meta";
 import {
   readLatestObject,
@@ -19,6 +20,38 @@ import {
   writeDraftFile,
 } from "../../src/cms/studio/cms-drafts";
 import type { DeliveryStore } from "../../src/cms/studio/delivery-store";
+
+export function memoryDraftTable(): DraftStoragePort & {
+  rows: Map<string, CmsDraftRow>;
+} {
+  const rows = new Map<string, CmsDraftRow>();
+  let tick = 0;
+  const key = (site: string, name: string) => `${site}\0${name}`;
+  return {
+    rows,
+    async list(site) {
+      return [...rows.values()]
+        .filter((r) => r.site === site)
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    },
+    async get(site, name) {
+      return rows.get(key(site, name)) ?? null;
+    },
+    async insertIfAbsent(row) {
+      const existing = rows.get(key(row.site, row.name));
+      if (existing) return { row: existing, created: false };
+      const created: CmsDraftRow = {
+        ...row,
+        createdAt: new Date(Date.UTC(2026, 10, 4, 10, 0, tick++)).toISOString(),
+      };
+      rows.set(key(row.site, row.name), created);
+      return { row: created, created: true };
+    },
+    async delete(site, name) {
+      return rows.delete(key(site, name));
+    },
+  };
+}
 
 /**
  * Writes a live revision of `blocks` for tests, as publish would: each

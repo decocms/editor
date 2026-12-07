@@ -8,18 +8,17 @@ import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { CmsClient, type CmsTransport } from "./editor/cms";
+import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
 import { ContentBrowser } from "./editor/content-browser";
 import { Releases } from "./editor/releases";
 import { SectionHeader } from "./editor/ui/section";
-import { EditorProvider, type DraftLabelsApi } from "./editor/store";
+import { EditorProvider, useEditor } from "./editor/store";
 import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 import { HostingView, type HostingTransport } from "./editor/hosting";
-import { SiteTokens } from "./editor/site-tokens";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -28,11 +27,8 @@ import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../sr
 export interface Host {
   kind: "standalone" | "mcp";
   access(org: string, site: string): Promise<SiteAccess>;
-  releases(org: string, site: string, cursor?: string | null): Promise<{ live: string | null; revisions: Release[]; nextCursor: string | null }>;
   saveSettings(org: string, site: string, patch: SiteSettingsPatch): Promise<SiteSettings>;
-  /** The drafts' display names and colors (the Studio project's `metadata.releases`). */
-  draftLabels(org: string, site: string): DraftLabelsApi;
-  /** Calls to Studio's hosted CMS for this site (drafts, content RPC, publish, rollback). */
+  /** Calls to the site's hosted CMS (drafts and their labels, content RPC, publish, releases, rollback). */
   cms(org: string, site: string): CmsTransport;
   /** The site's files in Studio's storage. */
   assets(org: string, site: string): AssetsApi;
@@ -46,12 +42,11 @@ export interface Host {
 
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
-  const client = useMemo(() => new CmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
+  const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
-  const labels = useMemo(() => host.draftLabels(access.org.slug, access.site), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} labelsApi={labels} blocksV8={access.blocksV8}>
+    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
       <AssetsProvider api={assets}>
         <MonitorProvider call={monitor}>{children}</MonitorProvider>
       </AssetsProvider>
@@ -119,7 +114,7 @@ export function SectionView({
       <AssetsView />
     );
   if (section === "hosting") return <SiteHosting access={access} host={host} />;
-  if (section === "releases") return <SiteReleases access={access} host={host} />;
+  if (section === "releases") return <SiteReleases />;
   if (section === "settings")
     return (
       <Settings
@@ -142,33 +137,37 @@ function SiteHosting({ access, host }: { access: SiteAccess; host: Host }) {
   return <HostingView call={call} />;
 }
 
-function SiteReleases({ access, host }: { access: SiteAccess; host: Host }) {
-  const load = useCallback((cursor: string | null) => host.releases(access.org.slug, access.site, cursor), [host, access.org.slug, access.site]);
+function SiteReleases() {
+  const { client } = useEditor();
+  const load = useCallback((cursor: string | null) => client.releases(cursor), [client]);
   return <Releases load={load} />;
 }
 
 function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
   const initial = access.settings;
-  const cms = useMemo(() => host.cms(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
+  const [production, setProduction] = useState(initial?.productionUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
+  const canEdit = access.perms?.includes("editor:settings.write") ?? true;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
   if (!initial)
     return (
       <>
         <SectionHeader title="Settings" description="Preview server and facts of the site" />
-        <Empty kind="error" title="Couldn't load settings" body="The settings of this site could not be read from deco Studio." actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />
+        <Empty kind="error" title="Couldn't load settings" body="The settings of this site could not be read." actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />
       </>
     );
-  const dirty = url.trim() !== (initial.previewServerUrl ?? "") || inPlace !== initial.fastPreviewInPlace;
+  const dirty = url.trim() !== (initial.previewServerUrl ?? "") || production.trim() !== (initial.productionUrl ?? "") || inPlace !== initial.fastPreviewInPlace;
   const save = () => {
     const patch: SiteSettingsPatch = {};
     if (url.trim() !== (initial.previewServerUrl ?? "")) patch.previewServerUrl = url.trim() || null;
+    if (production.trim() !== (initial.productionUrl ?? "")) patch.productionUrl = production.trim() || null;
     if (inPlace !== initial.fastPreviewInPlace) patch.fastPreviewInPlace = inPlace;
     setStatus({ kind: "saving" });
     host.saveSettings(access.org.slug, access.site, patch).then(
       (s) => {
         setUrl(s.previewServerUrl ?? "");
+        setProduction(s.productionUrl ?? "");
         setInPlace(s.fastPreviewInPlace);
         setStatus({ kind: "saved" });
         onSaved(s);
@@ -180,12 +179,12 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
     <>
       <SectionHeader
         title="Settings"
-        description="Saved in the deco Studio project of this site, so Studio and deco Editor use the same values."
+        description="Kept by deco Editor for this site (first copied from its deco Studio project)."
         actions={
           <>
             {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
             {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
-            <Button size="sm" disabled={!dirty || status.kind === "saving"} onClick={save}>
+            <Button size="sm" disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
               {status.kind === "saving" ? "Saving…" : "Save"}
             </Button>
           </>
@@ -202,6 +201,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
                 autoComplete="url"
                 placeholder="https://example.com"
                 value={url}
+                disabled={!canEdit}
                 onChange={(e) => setUrl(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
@@ -213,38 +213,33 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
                 <Label htmlFor="in-place">Instant preview (experimental)</Label>
                 <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
               </div>
-              <Switch id="in-place" checked={inPlace} onCheckedChange={setInPlace} />
+              <Switch id="in-place" checked={inPlace} disabled={!canEdit} onCheckedChange={setInPlace} />
+            </div>
+            <div className="flex flex-col gap-2 p-4">
+              <Label htmlFor="production-url">Production address</Label>
+              <Input
+                id="production-url"
+                inputMode="url"
+                autoComplete="url"
+                placeholder="https://www.example.com"
+                value={production}
+                disabled={!canEdit}
+                onChange={(e) => setProduction(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">Where drafts preview when no preview server is set.</p>
             </div>
           </SettingsCard>
           <SettingsCard>
             <Fact label="Site">
               <code className="font-mono text-xs">{access.site}</code>
             </Fact>
-            <Fact label="Production address">
-              {initial.productionUrl ? (
-                <a className="underline-offset-2 hover:underline" href={initial.productionUrl} target="_blank" rel="noreferrer">
-                  {initial.productionUrl}
-                </a>
-              ) : (
-                <span className="text-muted-foreground">None</span>
-              )}
-            </Fact>
-            <Fact label="Project">
-              <code className="font-mono text-xs">{access.project?.id ?? "unknown"}</code>
-            </Fact>
-            {access.project && (
-              <Fact label="Blocks v8 site switch">
-                {access.blocksV8 ? <span>On</span> : <span className="text-muted-foreground">Off in deco Studio: edit and publish work here; deco schema push is refused</span>}
-              </Fact>
-            )}
           </SettingsCard>
-          <SiteTokens cms={cms} />
           {access.studioSettingsUrl && (
             <SettingsCard>
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
                   <span className="text-sm font-medium">Project settings in deco Studio</span>
-                  <p className="text-xs text-muted-foreground">Name and icon, sidebar views, repository, the Blocks v8 switch, content editing and issuing site tokens stay in deco Studio.</p>
+                  <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
                 </div>
                 <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
                   Open
