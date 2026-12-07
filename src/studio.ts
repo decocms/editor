@@ -3,7 +3,7 @@
 // the sign-in, the org and site pickers, assets, hosting, monitoring and the list of site tokens.
 import * as z from "zod/mini";
 import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
-import { directCmsCall, editorContext, fail, ownsSite, permOf } from "./cms/direct";
+import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
 import { previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
@@ -209,6 +209,9 @@ export function cmsPathSafe(path: string, search = ""): boolean {
 /** Largest request body forwarded to the CMS (Studio's own RPC limit is 8 MiB). */
 export const CMS_MAX_BODY = 8 * 1024 * 1024;
 
+/** Largest schema `push_schema` takes (Studio's `PUT /api/cms/:site/schema` limit). */
+export const SCHEMA_MAX_BYTES = 16 * 1024 * 1024;
+
 /**
  * The CMS gate: one call to the hosted CMS (`cms/<path>`), as the person. Only the CMS tools (src/cms/tools.ts), which
  * build `path` from validated identifiers, and `siteSettingsCall` call it; no caller passes a path through. The app token (`cred`) is verified here and
@@ -242,6 +245,8 @@ export async function cmsCall(
     const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
   }
+  // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
+  if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
   if (ownsSite(env, site)) return directCmsCall(env, site, editorContext(access), method, path, search, body);
   // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
   // Postgres otherwise).

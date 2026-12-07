@@ -350,3 +350,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A project with a site slug that has no v8 release shows in the picker and opens to "No schema yet".
 - Undo: filter `p.site && p.blocksV8` again in `src/api.ts` and `src/mcp.ts`.
 - Status: open
+
+### 2026-12-07 · feat/cli-apis · The CLI's API on the editor, schema push included
+
+- Agent: claude-opus-5-5
+- Context: Gimenes: the `deco` CLI (decocms/blocks) must not call Studio; the editor is authoritative for its APIs, and `deco schema push` must not need Studio's "Blocks v8 site" switch. Some details were the agent's.
+- Decision:
+  - A new tool `push_schema` (not a route that takes a path, rule 4): it writes `sites/<site>/schema.json` in the delivery bucket from the Worker, the key `schema.get` reads, for any site the app token grants (owned or on hold). Its permission is `editor:draft.write` (Studio's route needs `CMS_WRITE`). Limit 16 MiB, as Studio's. It is also listed to MCP clients.
+  - The CLI's API is versioned under `/api/cli/v1/`: the same tools, Bearer only, no Origin; and `GET /api/cli/v1/sites/:site` finds the site's org from the caller's Studio organizations and projects (the editor's own Studio client), so the CLI does not call Studio for it.
+  - The stored schema is the JSON of the parsed object, not the bytes the CLI sent (the tool takes an object).
+- Other options: `editor:site.publish` for the schema (a deploy step, but the CLI's CI keys may not have it); a raw `PUT /api/cli/v1/:org/:site/schema` (a CMS call that is not a tool).
+- Risk: medium. Anyone with `editor:draft.write` on a site can replace its schema; on Studio the same `CMS_WRITE` could, behind the switch.
+- Undo: remove `push_schema` from `src/cms/tools.ts`, `pushSchema` from `src/cms/direct.ts` and the `/cli/v1` routes in `src/api.ts`.
+- Status: open

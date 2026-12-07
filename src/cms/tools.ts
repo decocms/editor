@@ -12,7 +12,7 @@
 import * as z from "zod/mini";
 import { AppTokenError, ORG_SLUG, PERMS, SITE_SLUG, type AppCredential, type Perm } from "../app-token";
 import type { Env } from "../env";
-import { CMS_MAX_BODY, cmsCall, StudioError, type StudioAuth } from "../studio";
+import { CMS_MAX_BODY, cmsCall, SCHEMA_MAX_BYTES, StudioError, type StudioAuth } from "../studio";
 import { LABEL_COLORS } from "./drafts-table";
 import { parseSettingsPatch } from "./settings";
 
@@ -35,7 +35,7 @@ const write = (destructive: boolean, idempotent: boolean): Annotations => ({ rea
 
 /** What a tool sends to the gate: a method and a path it built from validated identifiers. */
 interface CmsRequest {
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   search?: string;
   body?: unknown;
@@ -48,6 +48,8 @@ interface ToolDef<S extends z.ZodMiniType = z.ZodMiniType> {
   annotations: Annotations;
   /** The tool's own arguments (besides `org` and `site`); unknown keys are refused. */
   input: S;
+  /** The largest body this tool sends (default `CMS_MAX_BODY`). */
+  maxBody?: number;
   request(args: z.output<S>): CmsRequest;
   /** The answer in Studio's wire format (`/cms/*`), when it is not the CMS's answer as is. */
   wire?(body: unknown, args: z.output<S>): unknown;
@@ -222,6 +224,16 @@ export const CMS_TOOLS = {
       return { org: at.org, site: at.site, settings: { previewServerUrl: b.previewServerUrl ?? null, productionUrl: b.productionUrl ?? null, fastPreviewInPlace: b.fastPreviewInPlace === true } };
     },
   }),
+  push_schema: tool({
+    title: "Push the site's block schema",
+    description:
+      "Replace the site's block schema (`schema.json`, what `deco schema push` generates; `schema.get` reads it). `schema` is the JSON object. Answers `etag` (the new version) and `blocksMajor` (8 for a Blocks v8 schema, else null). No Studio switch is read.",
+    perm: PERMS.draft,
+    annotations: write(true, true),
+    maxBody: SCHEMA_MAX_BYTES,
+    input: z.strictObject({ schema: z.record(z.string(), z.unknown()) }),
+    request: (a) => ({ method: "PUT", path: "schema", body: a.schema }),
+  }),
   list_site_tokens: tool({
     title: "List site tokens",
     description: "The site's tokens (key ids and dates only), which the site uses to send telemetry. Tokens are issued in deco Studio.",
@@ -294,7 +306,8 @@ export async function runCmsTool(
   if (!parsed.success) throw new ToolInputError(`Wrong arguments for ${name}: ${issuesText(parsed.error.issues)}`);
   const req = def.request(parsed.data);
   const body = req.body === undefined ? null : JSON.stringify(req.body);
-  if (body !== null && byteLength(body) > CMS_MAX_BODY) throw new ToolInputError(`The arguments of ${name} are over ${CMS_MAX_BODY / 1024 / 1024} MiB.`);
+  const maxBody = def.maxBody ?? CMS_MAX_BODY;
+  if (body !== null && byteLength(body) > maxBody) throw new ToolInputError(`The arguments of ${name} are over ${maxBody / 1024 / 1024} MiB.`);
   if (!caller.cred) throw new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
   // The gate: the app token for this org and site, the route's permission, then the site's object (or Studio's routes).
   const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body);
@@ -369,6 +382,7 @@ const seg = (s: string) => {
 export function restCall(method: string, path: string, search: string, body: unknown): { name: CmsToolName; args: Record<string, unknown>; single?: boolean } | null {
   const q = new URLSearchParams(search);
   const obj = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+  if (method === "PUT" && path === "schema") return { name: "push_schema", args: { schema: body } };
   const m = /^(drafts|releases|settings|site-tokens)(?:\/([^/]+)(?:\/(rpc|publish|rollback))?)?$/.exec(path);
   if (!m) return null;
   const [, root, id, action] = m;
