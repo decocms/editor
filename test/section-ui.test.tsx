@@ -90,7 +90,7 @@ describe("no schema", () => {
     const { NoSchema, SCHEMA_DOCS_URL } = await import("../web/editor/empty");
     const html = renderToStaticMarkup(<NoSchema />);
     expect(html).toContain("no schema yet");
-    expect(html).toContain("deco publish");
+    expect(html).toContain("deco schema push");
     expect(html).toContain(SCHEMA_DOCS_URL);
   });
   test("every schema-dependent section is gated", async () => {
