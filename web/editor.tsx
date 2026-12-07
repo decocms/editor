@@ -75,7 +75,7 @@ export const isSection = (s: string | undefined): s is Section => SECTIONS.some(
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
 
 /** The sections that read the site's schema: without one they show NoSchema instead of their body. */
-export const SCHEMA_SECTIONS: ReadonlySet<Section> = new Set<Section>(["editor", "content", "releases", "experiments", "calendar", "blog"]);
+export const SCHEMA_SECTIONS: ReadonlySet<Section> = new Set<Section>(["editor", "content", "experiments", "calendar", "blog"]);
 
 /** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). */
 export function SectionView({
