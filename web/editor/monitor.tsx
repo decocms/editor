@@ -40,6 +40,52 @@ function MonitorSetup({ title, size }: { title: string; size?: "page" | "inline"
   return <EmptyWithPrompt size={size} title={title} body={size === "inline" ? undefined : "Set up telemetry in the site's repository, or copy a prompt for your coding agent."} docs={MONITOR_DOCS} task={MONITOR_TASK} />;
 }
 
+/** Whether the site has monitoring at all, decided once for the whole section before any tab renders. */
+export type Availability = { kind: "loading" } | { kind: "on" } | { kind: "off"; title: string; setup: boolean };
+
+/** The range the availability check reads: the widest, so a site with any telemetry in it counts as set up. */
+export const AVAILABILITY_QUERY = { view: "summary", range: "7d" } as const;
+
+/** Reads Studio's answer to AVAILABILITY_QUERY: off when the plan, access or telemetry is missing; on otherwise (a
+ * transport failure is on, so the tabs show their own errors and can be retried). */
+export function availability(status: number, body: unknown): Availability {
+  const off = why(status, body);
+  if (off) return { kind: "off", title: off.why, setup: off.setup };
+  const reason = (body as { reason?: string } | null)?.reason;
+  if (reason && SETUP_REASONS.has(reason)) return { kind: "off", title: REASONS[reason]!, setup: true };
+  return { kind: "on" };
+}
+
+/** One availability check per transport (one per site), shared by every mount of the section and every tab. */
+const checks = new WeakMap<MonitorTransport, Promise<Availability>>();
+export function checkAvailability(call: MonitorTransport): Promise<Availability> {
+  let p = checks.get(call);
+  if (!p) {
+    p = call("site/data", { ...AVAILABILITY_QUERY }).then(
+      ({ status, body }) => availability(status, body),
+      () => ({ kind: "on" }) as const,
+    );
+    checks.set(call, p);
+    // Don't cache "off" forever: a refresh after setting telemetry up asks again.
+    void p.then((a) => a.kind === "off" && checks.get(call) === p && checks.delete(call));
+  }
+  return p;
+}
+
+function useAvailability(): Availability {
+  const call = useContext(Ctx)!;
+  const [state, setState] = useState<Availability>({ kind: "loading" });
+  useEffect(() => {
+    let live = true;
+    setState({ kind: "loading" });
+    void checkAvailability(call).then((a) => live && setState(a));
+    return () => {
+      live = false;
+    };
+  }, [call]);
+  return state;
+}
+
 function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
   const call = useContext(Ctx)!;
   const [state, setState] = useState<Load<T>>({ kind: "loading" });
@@ -267,6 +313,23 @@ const Bar = ({ v, max }: { v: number; max: number }) => (
 type Tab = "health" | "logs" | "traffic";
 
 export function MonitorView() {
+  const avail = useAvailability();
+  if (avail.kind === "loading")
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center" role="status" aria-label="Loading monitoring">
+        <RefreshCw01 size={18} className="animate-spin text-muted-foreground" />
+      </div>
+    );
+  if (avail.kind === "off")
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+        {avail.setup ? <MonitorSetup title={avail.title} /> : <Empty kind="setup" title={avail.title} />}
+      </div>
+    );
+  return <MonitorTabs />;
+}
+
+function MonitorTabs() {
   const [tab, setTab] = useState<Tab>("health");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
