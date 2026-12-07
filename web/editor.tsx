@@ -18,6 +18,9 @@ import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
+import { CmsSettings } from "./editor/cms-settings-page";
+import { DraftBar } from "./editor/draft-bar";
+import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingView, type HostingTransport } from "./editor/hosting";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -183,86 +186,86 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
       (e: Error) => setStatus({ kind: "error", message: e.message }),
     );
   };
+  const saveActions = (
+    <>
+      {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
+      {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
+      <Button size="sm" disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
+        {status.kind === "saving" ? "Saving…" : "Save"}
+      </Button>
+    </>
+  );
   return (
     <>
-      <SectionHeader
-        title="Settings"
-        description="Kept by deco Editor for this site (first copied from its deco Studio project)."
-        actions={
-          <>
-            {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
-            {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
-            <Button size="sm" disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
-              {status.kind === "saving" ? "Saving…" : "Save"}
-            </Button>
-          </>
-        }
-      />
+      <SectionHeader title="Settings" description="Preview, telemetry and analytics of the site" actions={<DraftBar />} />
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto flex max-w-2xl flex-col gap-6 p-6">
-          <SettingsCard>
-            <div className="flex flex-col gap-2 p-4">
-              <Label htmlFor="preview-server">Preview server</Label>
-              <Input
-                id="preview-server"
-                inputMode="url"
-                autoComplete="url"
-                placeholder="https://example.com"
-                value={url}
-                disabled={!canEdit}
-                onChange={(e) => setUrl(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.
-              </p>
-            </div>
-            <div className="flex items-start justify-between gap-4 p-4">
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="in-place">Instant preview (experimental)</Label>
-                <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
+        <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
+          <SettingsSection
+            title="Preview"
+            description="Kept by deco Editor for this site (first copied from its deco Studio project)."
+            actions={<div className="flex items-center gap-2">{saveActions}</div>}
+          >
+            <StudioCard>
+              <div className="flex flex-col gap-2 p-4">
+                <Label htmlFor="preview-server">Preview server</Label>
+                <Input
+                  id="preview-server"
+                  inputMode="url"
+                  autoComplete="url"
+                  placeholder="https://example.com"
+                  value={url}
+                  disabled={!canEdit}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.
+                </p>
               </div>
-              <Switch id="in-place" checked={inPlace} disabled={!canEdit} onCheckedChange={setInPlace} />
-            </div>
-            <div className="flex flex-col gap-2 p-4">
-              <Label htmlFor="production-url">Production address</Label>
-              <Input
-                id="production-url"
-                inputMode="url"
-                autoComplete="url"
-                placeholder="https://www.example.com"
-                value={production}
-                disabled={!canEdit}
-                onChange={(e) => setProduction(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">Where drafts preview when no preview server is set.</p>
-            </div>
-          </SettingsCard>
-          <SettingsCard>
-            <Fact label="Site">
-              <code className="font-mono text-xs">{access.site}</code>
-            </Fact>
-          </SettingsCard>
-          {access.studioSettingsUrl && (
-            <SettingsCard>
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
-                  <span className="text-sm font-medium">Project settings in deco Studio</span>
-                  <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
+                  <Label htmlFor="in-place">Instant preview (experimental)</Label>
+                  <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
                 </div>
-                <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
-                  Open
-                </Button>
+                <Switch id="in-place" checked={inPlace} disabled={!canEdit} onCheckedChange={setInPlace} />
               </div>
-            </SettingsCard>
-          )}
+              <div className="flex flex-col gap-2 p-4">
+                <Label htmlFor="production-url">Production address</Label>
+                <Input
+                  id="production-url"
+                  inputMode="url"
+                  autoComplete="url"
+                  placeholder="https://www.example.com"
+                  value={production}
+                  disabled={!canEdit}
+                  onChange={(e) => setProduction(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">Where drafts preview when no preview server is set.</p>
+              </div>
+            </StudioCard>
+          </SettingsSection>
+          <CmsSettings />
+          <SettingsSection title="Site">
+            <StudioCard>
+              <Fact label="Site">
+                <code className="font-mono text-xs">{access.site}</code>
+              </Fact>
+              {access.studioSettingsUrl && (
+                <div className="flex items-start justify-between gap-4 p-4">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium">Project settings in deco Studio</span>
+                    <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
+                  </div>
+                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
+                    Open
+                  </Button>
+                </div>
+              )}
+            </StudioCard>
+          </SettingsSection>
         </div>
       </div>
     </>
   );
-}
-
-function SettingsCard({ children }: { children: ReactNode }) {
-  return <section className="divide-y divide-border rounded-xl border border-border bg-card">{children}</section>;
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

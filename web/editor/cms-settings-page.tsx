@@ -11,7 +11,6 @@ import {
   Input,
 } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
-import { ScrollArea } from "@decocms/ui/components/scroll-area.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import {
@@ -19,7 +18,6 @@ import {
   SettingsCardItem,
   SettingsSection,
 } from "@/components/settings/settings-section";
-import { SiteDraftViewHeader } from "@/components/site-draft-bar/view-header";
 import { useT } from "@/i18n/use-t.ts";
 import { SaveStatus } from "@/components/sandbox/content/blog/save-status";
 import {
@@ -35,6 +33,10 @@ import {
   readCmsSettingsField,
 } from "@/components/sandbox/content/cms-settings";
 import { useEditor } from "./store";
+import { useEffect } from "react";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { hasCmsSettingsType, readCmsSettingsBlock } from "@/components/sandbox/content/cms-settings";
+import { BlockEditor, type Screen } from "./content";
 
 type Props = {
   /** The `CMS` block, or a stand-in holding only its type when absent. */
@@ -149,14 +151,12 @@ function CmsSettingsPageForm({ block, onOpenForm }: Props) {
   };
 
   return (
-    <div className="flex h-full flex-col" data-testid="cms-settings-page">
-      {/* The sidebar's Settings row names the view, as on Experiments. */}
-      <SiteDraftViewHeader
-        intro={t("sandbox.cmsSettingsPage.intro")}
-        actions={<SaveStatus isPending={isPending} isError={ed.save.kind === "error"} />}
-      />
-      <ScrollArea className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-        <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
+    <div className="flex flex-col gap-8" data-testid="cms-settings-page">
+      {/* Studio's view intro and save status, as a row of the Settings section (its header holds the draft bar). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t("sandbox.cmsSettingsPage.intro")}</p>
+        <SaveStatus isPending={isPending} isError={ed.save.kind === "error"} />
+      </div>
           <SettingsSection
             title={t("sandbox.cmsSettingsPage.telemetry.title")}
             description={t("sandbox.cmsSettingsPage.telemetry.description")}
@@ -228,8 +228,6 @@ function CmsSettingsPageForm({ block, onOpenForm }: Props) {
               )}
             </SettingsCard>
           </SettingsSection>
-        </div>
-      </ScrollArea>
     </div>
   );
 }
@@ -413,4 +411,57 @@ function CollectorRow({
       }
     />
   );
+}
+
+/**
+ * Studio's CmsSettingsEditor (standalone), inside the editor's Settings: the page, a conflict message, or the block's
+ * generic form for what the page shows read-only. Nothing when the site's framework has no `cms-settings` type.
+ */
+export function CmsSettings() {
+  const ed = useEditor();
+  const [form, setForm] = useState(false);
+  const [screen, setScreen] = useState<Screen>({ kind: "list" });
+  const saved = !!ed.index && (Object.hasOwn(ed.index.entries, CMS_SETTINGS_BLOCK_KEY) || Object.hasOwn(ed.index.draft, CMS_SETTINGS_BLOCK_KEY));
+  const loaded = ed.blocks[CMS_SETTINGS_BLOCK_KEY];
+  useEffect(() => {
+    void ed.ensureDraft().catch(() => {});
+  }, [ed.ensureDraft]);
+  useEffect(() => {
+    if (saved && !loaded) void ed.load([CMS_SETTINGS_BLOCK_KEY]).catch(() => {});
+  }, [saved, loaded, ed.load]);
+  if (!hasCmsSettingsType(ed.meta ?? undefined) && !saved) return null;
+  if (!ed.index || ed.draftStatus !== "ready" || (saved && !loaded))
+    return (
+      <div className="flex flex-col gap-2 px-4">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-40" />
+      </div>
+    );
+  const target = readCmsSettingsBlock(loaded ? { [CMS_SETTINGS_BLOCK_KEY]: loaded.body } : {});
+  if (target.kind === "conflict")
+    return (
+      <SettingsSection title="CMS settings unavailable">
+        <p className="px-4 text-sm text-muted-foreground">
+          {`A block named CMS already exists with type "${target.resolveType || "?"}". Rename it to edit the CMS settings here.`}
+        </p>
+      </SettingsSection>
+    );
+  if (form && target.kind === "saved")
+    return (
+      <SettingsSection
+        title={CMS_SETTINGS_BLOCK_KEY}
+        actions={
+          <Button type="button" variant="outline" size="sm" onClick={() => setForm(false)}>
+            Back to Settings
+          </Button>
+        }
+      >
+        <SettingsCard>
+          <div className="flex min-h-96 flex-col">
+            <BlockEditor name={CMS_SETTINGS_BLOCK_KEY} isPage={false} screen={screen} setScreen={setScreen} onTrail={() => {}} />
+          </div>
+        </SettingsCard>
+      </SettingsSection>
+    );
+  return <CmsSettingsPage block={target.block} onOpenForm={() => setForm(true)} />;
 }
