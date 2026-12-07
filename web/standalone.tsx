@@ -274,6 +274,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
         setSwitcherOpen((o) => !o);
         return;
       }
+      // [ and ⌘B are left to text fields (⌘B is bold in rich text).
       if (isTyping(e.target)) return;
       if ((e.key === "[" && !mod && !e.altKey) || (mod && e.key.toLowerCase() === "b")) {
         e.preventDefault();
