@@ -1,4 +1,5 @@
 import { Button } from "@decocms/ui/components/button.tsx";
+import { useCopy } from "@decocms/ui/hooks/use-copy.ts";
 import { EmptyState } from "@decocms/ui/components/empty-state.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertCircle, Clock, CursorClick01, PlusSquare, SearchMd, Tool02 } from "@untitledui/icons";
@@ -93,19 +94,40 @@ function ActionLink({ a }: { a: EmptyAction }) {
 /** Where to read about publishing a site's schema and content. */
 export const SCHEMA_DOCS_URL = "https://docs.decocms.com/storefront/blocks/hosted-publishing";
 
+/** The CLI reference of deco Blocks v8. */
+export const CLI_DOCS_URL = "https://docs.decocms.com/storefront/blocks/cli";
+
+/** A short prompt for a coding agent (Claude Code, Cursor...) run in the site's repository: read the docs, set up deco
+ * Blocks v8 and push the schema. Names the site when known. */
+export function schemaPrompt(org?: string, site?: string): string {
+  const name = site ? `the site "${site}"${org ? ` (org "${org}")` : ""}` : "this site";
+  return [
+    `Set up the deco Blocks v8 framework in this repository and publish the schema for ${name} with \`deco schema push\`.`,
+    `Read these docs first and follow them (install, DECO_SITE, login, generating and pushing the schema):`,
+    `- ${SCHEMA_DOCS_URL}#publishing-the-schema`,
+    `- ${CLI_DOCS_URL}`,
+    `If something is unclear or needs me (e.g. a Studio admin setting), stop and point me to the relevant docs section.`,
+  ].join("\n");
+}
+
 /** The site has no published schema: nothing in the CMS can be edited (or previewed) until one is published from the
- * site's repository. Shown centered in place of a whole section (see SCHEMA_SECTIONS in ../editor.tsx). */
-export function NoSchema({ openLink }: { openLink?(url: string): void }) {
+ * site's repository. Shown centered in place of a whole section (see SCHEMA_SECTIONS in ../editor.tsx). "Copy prompt"
+ * copies schemaPrompt for a coding agent. */
+export function NoSchema({ openLink, org, site }: { openLink?(url: string): void; org?: string; site?: string }) {
+  const { handleCopy, copied } = useCopy();
   return (
     <Empty
       kind="setup"
       title="This site has no schema yet"
       body={
         <>
-          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> in the site's repository, then reload this page.
+          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> in the site's repository, then reload this page. Or copy a prompt for your coding agent.
         </>
       }
-      actions={[{ label: "Read the docs", primary: true, ...(openLink ? { onClick: () => openLink(SCHEMA_DOCS_URL) } : { href: SCHEMA_DOCS_URL }) }]}
+      actions={[
+        { label: "Read the docs", primary: true, ...(openLink ? { onClick: () => openLink(SCHEMA_DOCS_URL) } : { href: SCHEMA_DOCS_URL }) },
+        { label: copied ? "Copied" : "Copy prompt", onClick: () => void handleCopy(schemaPrompt(org, site)).catch(() => {}) },
+      ]}
       className="h-full"
     />
   );
