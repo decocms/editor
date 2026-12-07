@@ -1,6 +1,6 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 // Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
-import { Empty, NoSchema } from "./editor/empty";
+import { Empty, NoSchema, PromptSiteProvider } from "./editor/empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
@@ -45,12 +45,15 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
+  const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
   return (
-    <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
-      <AssetsProvider api={assets}>
-        <MonitorProvider call={monitor}>{children}</MonitorProvider>
-      </AssetsProvider>
-    </EditorProvider>
+    <PromptSiteProvider value={promptSite}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
+        <AssetsProvider api={assets}>
+          <MonitorProvider call={monitor}>{children}</MonitorProvider>
+        </AssetsProvider>
+      </EditorProvider>
+    </PromptSiteProvider>
   );
 }
 
@@ -93,7 +96,7 @@ export function SectionView({
 }) {
   const meta = SECTIONS.find((s) => s.id === section)!;
   const { schemaStatus } = useEditor();
-  if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema openLink={host.openLink} org={access.org.slug} site={access.site} />;
+  if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema />;
   if (section === "editor")
     return (
 <ContentView mode="editor" />

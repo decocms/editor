@@ -10,7 +10,10 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { DotsHorizontal, LinkExternal01, Plus } from "@untitledui/icons";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Empty } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt } from "./empty";
+
+const HOSTING_DOCS = [DOCS.hosting, DOCS.deployment];
+const HOSTING_TASK = "Set up deco hosting and the first deployment for {site}";
 import {
   DOMAIN_STATUS,
   EVENT_STATUS,
@@ -205,10 +208,11 @@ export function HostingView({ call }: { call: HostingTransport }) {
         loading={loading && !data}
         empty={
           nothing && (
-            <Empty
-              kind="none"
+            <EmptyWithPrompt
               title="Nothing hosted yet"
-              body="This site has no deployments, domains or variables on deco hosting."
+              body="This site has no deployments, domains or variables on deco hosting. Read how to host it, or copy a prompt for your coding agent."
+              docs={HOSTING_DOCS}
+              task={HOSTING_TASK}
               actions={canWrite ? [{ label: "Deploy", primary: true, onClick: () => void redeploy() }] : []}
             />
           )
@@ -263,11 +267,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
               {data.deployments.error ? (
                 <Empty kind="error" size="inline" title="Couldn't load deployments" body={data.deployments.error} />
               ) : data.deployments.data.length === 0 ? (
-                <Empty
-                  kind="none"
+                <EmptyWithPrompt
                   size="inline"
                   title="Nothing live"
                   body="The site has no deployment serving traffic."
+                  docs={HOSTING_DOCS}
+                  task={HOSTING_TASK}
                   actions={canWrite ? [{ label: "Deploy", onClick: () => void redeploy() }] : []}
                 />
               ) : (

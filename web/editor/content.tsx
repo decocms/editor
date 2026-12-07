@@ -1,6 +1,6 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
-import { Empty, NoSchema } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt, NoSchema } from "./empty";
 import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
 import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
 import { studioModulesOrigin } from "../studio-modules-origin";
@@ -919,7 +919,7 @@ export function DraftPreview({
     return () => ro.disconnect();
   }, [box]);
   if (!src && ed.draft)
-    return <Empty kind="setup" title="No preview server" body="Set one in Settings to see drafts as you edit." />;
+    return <EmptyWithPrompt title="No preview server" body="Set one in Settings to see drafts as you edit." docs={[DOCS.drafts]} task="Set up draft previews (a preview server) for {site}" />;
   const size = VIEWPORTS[viewport].size;
   // The phone's bezel around the page.
   const bezel = 12;
