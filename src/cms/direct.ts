@@ -14,7 +14,7 @@ import { CTX_HEADER, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge } from "./studio/delivery-purge";
-import { deliveryKeys } from "./studio/delivery-store";
+import { bareEtag, CACHE_SCHEMA, deliveryKeys } from "./studio/delivery-store";
 import { viaOf } from "./studio/via";
 
 /** The routes the site's object serves, below `cms/` (method + path), and the permission each one needs. */
@@ -30,6 +30,7 @@ const ROUTES: Array<[string, RegExp, Perm]> = [
   ["POST", /^releases\/[^/]+\/rollback$/, PERMS.rollback],
   ["GET", /^settings$/, PERMS.read],
   ["PATCH", /^settings$/, PERMS.settings],
+  ["PUT", /^schema$/, PERMS.draft],
 ];
 export const permOf = (method: string, path: string): Perm | null => ROUTES.find(([m, re]) => m === method && re.test(path))?.[2] ?? null;
 
@@ -103,4 +104,27 @@ function withTiming(res: Response, started: number, desc: string): Response {
   const out = new Response(res.body, res);
   out.headers.set("server-timing", `do;desc="${desc.replace(/"/g, "")}";dur=${Math.round(performance.now() - started)}`);
   return out;
+}
+
+/** `blocksMajor` of a Blocks v8 schema (Studio's packages/shared/src/blocks-major.ts). */
+const BLOCKS_V8_MAJOR = 8;
+
+/**
+ * `deco schema push`: replace the site's `schema.json` in the delivery bucket, the key `schema.get` reads
+ * (src/cms/studio/cms-storage.ts `readSiteSchema`). As Studio's `PUT /api/cms/:site/schema`, without its "Blocks v8 site"
+ * switch: the app token's `editor:draft.write` (Studio's CMS_WRITE) is the only gate (Gimenes, 2026-12-07). The caller
+ * checked the token and the size; the body is a JSON object.
+ */
+export async function pushSchema(env: Env, site: string, body: string | null): Promise<Response> {
+  if (!env.DELIVERY) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY).");
+  let schema: unknown;
+  try {
+    schema = JSON.parse(body ?? "");
+  } catch {
+    return fail(400, "invalid_body", "The schema isn't JSON");
+  }
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return fail(400, "invalid_body", "The schema isn't a JSON object");
+  const { etag } = await createR2DeliveryStore(env.DELIVERY).putText(deliveryKeys.schema(site), body!, CACHE_SCHEMA);
+  const blocksMajor = (schema as { blocksMajor?: unknown }).blocksMajor === BLOCKS_V8_MAJOR ? BLOCKS_V8_MAJOR : null;
+  return Response.json({ etag: bareEtag(etag), blocksMajor }, { headers: { "cache-control": "no-store" } });
 }

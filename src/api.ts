@@ -5,7 +5,7 @@ import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
-import { CMS_MAX_BODY, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -18,13 +18,16 @@ api.use("*", async (c, next) => {
  * A CMS call that carries its own credential (the `deco` CLI): `Authorization` on `/api/:org/:site/cms/*` and
  * `/api/:org/:site/tools/:name` only.
  */
-const CMS_PATH = /^\/api\/[^/]+\/[^/]+\/(?:cms\/|tools\/[^/]+$)/;
+const CMS_PATH = /^\/api\/(?:cli\/v1\/(?:sites\/[^/]+$|[^/]+\/[^/]+\/tools\/[^/]+$)|[^/]+\/[^/]+\/(?:cms\/|tools\/[^/]+$))/;
 export const isBearerCmsCall = (req: Request) => req.headers.has("authorization") && CMS_PATH.test(new URL(req.url).pathname);
+
+/** The CLI's API (`/api/cli/v1/*`) reads no cookie at all, so it needs no Origin either: no ambient credential. */
+const isCliPath = (req: Request) => new URL(req.url).pathname.startsWith("/api/cli/v1/");
 
 // A write must come from this app's own pages: the cookie is SameSite=Lax, and the Origin check closes the rest. A
 // Bearer CMS call is not an ambient credential (no cookie is used for it), so it needs no Origin (AGENTS.md, rule 4).
 api.use("*", async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !isBearerCmsCall(c.req.raw) && c.req.header("origin") !== new URL(c.req.url).origin) {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && !isBearerCmsCall(c.req.raw) && !isCliPath(c.req.raw) && c.req.header("origin") !== new URL(c.req.url).origin) {
     return c.json({ error: "bad_origin" }, 403);
   }
   await next();
@@ -54,11 +57,11 @@ type C = Context<{ Bindings: Env }>;
  * The body of a CMS call as text, or null when it is over `CMS_MAX_BODY` bytes: a declared `content-length` over it is
  * refused before the body is read, and the bytes read are counted too (a chunked body has no length).
  */
-async function cmsBody(c: C): Promise<string | null> {
+async function cmsBody(c: C, limit = CMS_MAX_BODY): Promise<string | null> {
   const declared = Number(c.req.header("content-length") ?? "NaN");
-  if (Number.isFinite(declared) && declared > CMS_MAX_BODY) return null;
+  if (Number.isFinite(declared) && declared > limit) return null;
   const bytes = await c.req.arrayBuffer();
-  if (bytes.byteLength > CMS_MAX_BODY) return null;
+  if (bytes.byteLength > limit) return null;
   return new TextDecoder().decode(bytes);
 }
 
@@ -120,8 +123,10 @@ api.get("/:org/:site/access", async (c) => {
  * `Authorization: Bearer <an app token, or its Studio OAuth token>` (Gimenes, 2026-12-05, AGENTS.md rule 4): then the
  * cookie is never read and no `Origin` is needed (no ambient credential, so no CSRF).
  */
-api.post("/:org/:site/tools/:name", async (c) => {
-  const { org, site, name } = c.req.param();
+api.post("/:org/:site/tools/:name", (c) => toolsRoute(c, c.req.param("org"), c.req.param("site"), c.req.param("name")));
+
+/** One tool call over HTTP (the tools route, and the CLI's `/api/cli/v1/:org/:site/tools/:name`). */
+async function toolsRoute(c: C, org: string, site: string, name: string) {
   if (!isCmsTool(name)) return c.json(toolError(404, "unknown_tool", `Unknown tool: ${name}`), 404);
   if (!validSlugs(org, site)) return c.json(toolError(400, "bad_request", "site and org must be lowercase slugs."), 400);
   const s = await cmsCredentials(c);
@@ -129,7 +134,8 @@ api.post("/:org/:site/tools/:name", async (c) => {
     const b = (await s.refuse.json()) as { error: string };
     return c.json(toolError(401, "unauthenticated", b.error === "unauthenticated" ? "Sign in again." : b.error), 401);
   }
-  const raw = await cmsBody(c);
+  // The schema may be larger than other arguments (Studio takes 16 MiB); the tool checks its own limit again.
+  const raw = await cmsBody(c, name === "push_schema" ? SCHEMA_MAX_BYTES + 1024 : CMS_MAX_BODY);
   if (raw === null) return c.json(toolError(413, "too_large", "The arguments are too large."), 413);
   let args: unknown = {};
   try {
@@ -140,6 +146,50 @@ api.post("/:org/:site/tools/:name", async (c) => {
   const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio });
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
   return c.json(out, status as 200);
+}
+
+/**
+ * The `deco` CLI's API, version 1 (Gimenes, 2026-12-07: the CLI no longer calls deco Studio). Bearer only (a Studio API
+ * key `DECO_TOKEN`, the `decocms auth login` OAuth token, or an app token), no cookie, no CORS:
+ * - `POST /api/cli/v1/:org/:site/tools/:name`: the CMS tools, as the tools route above (push_schema included);
+ * - `GET /api/cli/v1/sites/:site`: the organization of a site, among the caller's organizations (Studio's list, as the
+ *   site picker reads it). The CMS calls are still decided by the app token alone.
+ */
+api.post("/cli/v1/:org/:site/tools/:name", async (c) => {
+  if (!c.req.header("authorization")) return c.json(toolError(401, "unauthenticated", "Send `Authorization: Bearer <DECO_TOKEN or decocms auth token>`."), 401);
+  return toolsRoute(c, c.req.param("org"), c.req.param("site"), c.req.param("name"));
+});
+
+api.get("/cli/v1/sites/:site", async (c) => {
+  const { site } = c.req.param();
+  const header = c.req.header("authorization");
+  if (!header) return c.json({ error: "Send `Authorization: Bearer <DECO_TOKEN or decocms auth token>`.", code: "unauthenticated" }, 401);
+  if (!SITE_SLUG.test(site)) return c.json({ error: "site must be a lowercase slug.", code: "bad_request" }, 400);
+  const b = bearerOf(header);
+  if ("refuse" in b) return c.json({ error: b.refuse, code: "unauthenticated" }, 401);
+  if (!b.studio) return c.json({ error: "An app token names its organization: set DECO_ORG.", code: "org_required" }, 400);
+  const studio = b.studio;
+  try {
+    const orgs = await organizations(c.env, studio);
+    const found = (
+      await Promise.all(
+        orgs.map(async (o) => {
+          // An org the credential cannot list (an API key fenced to another org) has no site for it.
+          const list = await projects(c.env, o.slug, studio).catch((e) => {
+            if (e instanceof StudioError && (e.status === 401 || e.status === 403 || e.status === 404)) return [];
+            throw e;
+          });
+          return list.filter((p) => p.site === site).map((p) => ({ org: o.slug, project: { id: p.id, title: p.title } }));
+        }),
+      )
+    ).flat();
+    if (found.length === 0) return c.json({ error: `No project of your organizations has site ${site}.`, code: "site_not_found" }, 404);
+    if (found.length > 1) return c.json({ error: `${found.length} projects have site ${site}: set DECO_ORG.`, code: "site_ambiguous", orgs: [...new Set(found.map((f) => f.org))] }, 409);
+    return c.json({ org: found[0]!.org, site, project: found[0]!.project });
+  } catch (e) {
+    if (e instanceof StudioError && e.status === 401) return c.json({ error: "deco Studio refused the token.", code: "unauthenticated" }, 401);
+    return studioFail(c, e);
+  }
 });
 
 /**
@@ -173,8 +223,8 @@ api.all("/:org/:site/cms/*", async (c) => {
   const path = url.pathname.slice(prefix.length);
   const method = c.req.method;
   let body: string | null = null;
-  if (method === "POST" || method === "PATCH") {
-    body = await cmsBody(c);
+  if (method === "POST" || method === "PATCH" || method === "PUT") {
+    body = await cmsBody(c, method === "PUT" ? SCHEMA_MAX_BYTES : CMS_MAX_BODY);
     if (body === null) return c.json({ error: "too large", code: "too_large" }, 413);
     if (!body) body = "{}";
   }

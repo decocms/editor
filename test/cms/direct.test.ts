@@ -124,7 +124,7 @@ describe("nothing reaches the object before the token is verified", () => {
 
   test("an unknown route is 404 before anything", async () => {
     const t = harness();
-    expect((await t.call(await mint(), "PUT", "schema")).status).toBe(404);
+    expect((await t.call(await mint(), "POST", "schema")).status).toBe(404);
     expect(studio.calls).toEqual([]);
   });
 });

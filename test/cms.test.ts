@@ -15,12 +15,13 @@ describe("cms proxy allowlist", () => {
       ["GET", "releases"],
       ["POST", "releases/abc/rollback"],
       ["GET", "site-tokens"],
+      ["PUT", "schema"],
     ] as const)
       expect(cmsRouteAllowed(m, p)).toBe(true);
   });
-  test("schema pushes, issuing a site token and odd paths are refused", () => {
+  test("issuing a site token and odd paths are refused", () => {
     for (const [m, p] of [
-      ["PUT", "schema"],
+      ["POST", "schema"],
       ["POST", "site-tokens"],
       ["DELETE", "site-tokens"],
       ["GET", "site-tokens/x"],
