@@ -95,7 +95,7 @@ describe("no schema", () => {
   });
   test("every schema-dependent section is gated", async () => {
     const { SCHEMA_SECTIONS } = await import("../web/editor");
-    for (const s of ["editor", "content", "releases", "experiments", "calendar", "blog"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(true);
-    for (const s of ["assets", "monitoring", "hosting", "settings"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(false);
+    for (const s of ["editor", "content", "experiments", "calendar", "blog"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(true);
+    for (const s of ["releases", "assets", "monitoring", "hosting", "settings"] as const) expect(SCHEMA_SECTIONS.has(s)).toBe(false);
   });
 });
