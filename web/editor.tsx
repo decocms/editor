@@ -18,6 +18,7 @@ import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
+import { TelemetrySettings } from "./editor/telemetry-settings";
 import { HostingView, type HostingTransport } from "./editor/hosting";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -237,6 +238,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
               <p className="text-xs text-muted-foreground">Where drafts preview when no preview server is set.</p>
             </div>
           </SettingsCard>
+          <TelemetrySettings />
           <SettingsCard>
             <Fact label="Site">
               <code className="font-mono text-xs">{access.site}</code>
