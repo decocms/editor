@@ -459,8 +459,16 @@ function Sidebar({
   };
   return (
     <aside className={cn("flex shrink-0 flex-col transition-[width] duration-150 motion-reduce:transition-none", collapsed ? "w-[52px]" : "w-60")}>
-      <div className={cn("flex shrink-0 items-center py-2", collapsed ? "justify-center px-1.5" : "px-2")}>
+      <div className={cn("flex shrink-0 items-center gap-1 py-2", collapsed ? "flex-col px-1.5" : "px-2")}>
         <Switcher me={me} route={route} sites={sites} go={go} collapsed={collapsed} open={switcherOpen} onOpen={onSwitcherOpen} />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" className="shrink-0 text-sidebar-foreground/70" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onToggle}>
+              <LayoutLeft size={16} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side={collapsed ? "right" : "bottom"}>{collapsed ? "Expand sidebar" : "Collapse sidebar"} ([ or ⌘B)</TooltipContent>
+        </Tooltip>
       </div>
       <nav
         aria-label={route.site ? "Site" : "Sites"}
@@ -499,19 +507,6 @@ function Sidebar({
         ) : null}
       </nav>
       <div className={cn("flex shrink-0 flex-col gap-0.5 pt-2 pb-3", collapsed ? "items-center px-1.5" : "px-2")}>
-        <NavRow
-          collapsed={collapsed}
-          label={theme === "dark" ? "Light theme" : "Dark theme"}
-          onClick={flipTheme}
-          icon={theme === "dark" ? <Sun size={16} className="shrink-0 text-sidebar-foreground/70" /> : <Moon01 size={16} className="shrink-0 text-sidebar-foreground/70" />}
-        />
-        <NavRow
-          collapsed={collapsed}
-          label={collapsed ? "Expand sidebar  [" : "Collapse sidebar"}
-          onClick={onToggle}
-          icon={<LayoutLeft size={16} className="shrink-0 text-sidebar-foreground/70" />}
-          trailing={<kbd className="text-2xs text-muted-foreground">[</kbd>}
-        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -531,6 +526,14 @@ function Sidebar({
               <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={(e) => {
+                e.preventDefault();
+                flipTheme();
+              }}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon01 size={16} />} {theme === "dark" ? "Light theme" : "Dark theme"}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={logout}>
               <LogOut01 size={16} /> Sign out
             </DropdownMenuItem>
