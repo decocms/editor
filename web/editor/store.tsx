@@ -82,6 +82,9 @@ export interface EditorState {
   releasesChanged(): void;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
+  /** The preview address comes from the site's settings (preview server or production address), not the live-release
+   * fallback. Only Publish uses it: without it, the dialog shows the change list alone. */
+  previewFromSettings: boolean;
 }
 
 /** Whether an edit is still under way for the toolbar ("Saving…", Publish disabled): the save itself, or the preview's
@@ -134,12 +137,14 @@ export function EditorProvider({
   site,
   client,
   person,
+  previewFromSettings = false,
   children,
 }: {
   org: string;
   site: string;
   client: CmsClient;
   person?: string | null;
+  previewFromSettings?: boolean;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
@@ -516,8 +521,9 @@ export function EditorProvider({
         p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
+      previewFromSettings,
     }),
-    [client, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
+    [previewFromSettings, client, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

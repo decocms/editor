@@ -20,6 +20,7 @@ import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/mo
 import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar } from "./editor/draft-bar";
+import { previewFromSettings } from "./editor/publish-dialog";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingView, type HostingTransport } from "./editor/hosting";
 
@@ -51,7 +52,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
   return (
     <PromptSiteProvider value={promptSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>{children}</MonitorProvider>
         </AssetsProvider>
