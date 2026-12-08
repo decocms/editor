@@ -42,6 +42,8 @@ export function DraftBar() {
   const [q, setQ] = useState("");
   const [all, setAll] = useState(false);
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
+  // The draft whose ⋮ menu is open.
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const save = ed.save;
@@ -136,9 +138,14 @@ export function DraftBar() {
           </span>
           {!sub && <span className="shrink-0 text-xs text-muted-foreground">{draftWhen(d)}</span>}
         </DropdownMenuItem>
-        <DropdownMenuSub>
+        {/* Radix opens a sub menu when the pointer rests on its trigger; this one opens only on click, Enter or Space. */}
+        <DropdownMenuSub open={actionsFor === d.name} onOpenChange={(v) => !v && setActionsFor((n) => (n === d.name ? null : n))}>
           <DropdownMenuSubTrigger
             aria-label="More actions"
+            onClick={() => setActionsFor(d.name)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") setActionsFor(d.name);
+            }}
             className="mr-1 size-7 shrink-0 justify-center p-0 opacity-0 hover:bg-transparent focus:bg-transparent data-[highlighted]:bg-transparent data-[state=open]:bg-transparent group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
           >
             <DotsVertical size={16} />
