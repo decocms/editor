@@ -72,6 +72,8 @@ export interface EditorState {
   edit(name: string, body: unknown): void;
   /** Delete a saved block in the draft. */
   remove(name: string): Promise<void>;
+  /** Save a new block (a new page) into the draft at once, guarded to not exist yet, and reread the index. */
+  create(name: string, body: unknown): Promise<void>;
   /** The new release (null: nothing new), and whether the CDN purge of latest.json failed (the edge may lag 1 h). */
   publish(message: string): Promise<{ revision: string | null; purgeFailed: boolean }>;
   discardChanges(names: string[]): Promise<void>;
@@ -481,6 +483,15 @@ export function EditorProvider({
         const ifMatch = { [name]: indexRef.current?.draft[name]?.version ?? null };
         await client.apply(d, { delete: [name], ifMatch });
         await refresh();
+      },
+      async create(name, body) {
+        await flush();
+        const d = draftRef.current;
+        if (!d) throw new Error("No draft open");
+        const r = await client.apply(d, { set: { [name]: body }, ifMatch: { [name]: null } });
+        setBlocks((b) => ({ ...b, [name]: { body, version: r.versions[name] ?? "" } }));
+        await refresh();
+        client.getDraft(d).then(setDraft, () => {});
       },
       async publish(message) {
         const d = draftRef.current;
