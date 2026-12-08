@@ -1,12 +1,12 @@
 // The Editor's page picker: a search field, the pages changed in this draft first, then every page, and "Add page",
 // which opens Studio's create-page dialog (name, path, template) and saves the new page into the draft.
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type RefObject } from "react";
 import { Check, ChevronDown, ChevronSelectorVertical, LayoutAlt01, Plus } from "@untitledui/icons";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@decocms/ui/components/command.tsx";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { normalizePagePath, validatePagePath } from "@/components/sections-editor/page-path-utils";
@@ -68,6 +68,7 @@ export function PagePicker({
   path,
   onPick,
   onAdd,
+  anchor,
 }: {
   pages: PickerPage[];
   current: string | null;
@@ -75,6 +76,8 @@ export function PagePicker({
   path: string;
   onPick(name: string): void;
   onAdd(): void;
+  /** The element the popover centers on (the select with its reload and new-tab buttons); the trigger when absent. */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -105,6 +108,7 @@ export function PagePicker({
   );
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      {anchor && <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />}
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -119,7 +123,7 @@ export function PagePicker({
           <ChevronDown className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      {/* At least as wide as the trigger, 28rem at least, centered under it, never past the viewport: long names and paths truncate (the path
+      {/* At least as wide as the trigger, 28rem at least, centered under the anchor, never past the viewport: long names and paths truncate (the path
           first); about ten rows show, the rest scroll. */}
       <PopoverContent
         align="center"
