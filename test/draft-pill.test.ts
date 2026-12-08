@@ -3,20 +3,22 @@ import { pillView, type PillInput } from "../web/editor/draft-pill";
 
 const base: PillInput = { status: "ready", label: "Draft 2", count: 0, saving: false };
 
-describe("draft pill (C1)", () => {
-  test("loading and creating show a placeholder slot, no menu header", () => {
-    expect(pillView({ ...base, status: "loading", label: null })).toMatchObject({ slot: "loading", tipTitle: "Loading draft…", head: null });
+describe("Publish ▾ button (V4)", () => {
+  test("loading and creating: a spinner/placeholder, 'Draft', neutral, cannot publish", () => {
+    expect(pillView({ ...base, status: "loading", label: null })).toMatchObject({ slot: "loading", text: "Draft", lime: false, chip: null, tipTitle: "Loading draft…", canPublish: false });
     expect(pillView({ ...base, status: "creating", label: null })).toMatchObject({ slot: "creating", tipTitle: "Creating draft…" });
   });
 
-  test("idle: the draft's dot; counts go in the tooltip", () => {
-    expect(pillView(base)).toMatchObject({ slot: "dot", tipTitle: "Draft 2", tipDetail: "No changes vs. production · autosaved" });
-    expect(pillView({ ...base, count: 1 }).tipDetail).toBe("1 unpublished change · saved");
-    expect(pillView({ ...base, count: 12 }).head?.text).toBe("12 changes · autosaved");
+  test("no changes: neutral Publish, Review & publish disabled", () => {
+    expect(pillView(base)).toMatchObject({ slot: "none", text: "Publish", lime: false, chip: null, canPublish: false, publishNote: "No changes to publish", tipDetail: "No changes vs. production · autosaved" });
   });
 
-  test("saving shows a spinner; the pill only has neutral slots (errors go to a toast)", () => {
-    expect(pillView({ ...base, saving: true })).toMatchObject({ slot: "saving", tipDetail: "Saving…", head: { text: "Saving…" } });
-    expect(pillView({ ...base, count: 3 }).slot).toBe("dot");
+  test("changes: lime with the count", () => {
+    expect(pillView({ ...base, count: 3 })).toMatchObject({ lime: true, chip: 3, canPublish: true, publishNote: null });
+    expect(pillView({ ...base, count: 1 }).tipDetail).toBe("1 unpublished change · saved");
+  });
+
+  test("saving: spinner, keeps lime and count, publish waits (errors go to a toast)", () => {
+    expect(pillView({ ...base, count: 3, saving: true })).toMatchObject({ slot: "saving", lime: true, chip: 3, canPublish: false, publishNote: "Saving…", tipDetail: "Saving…" });
   });
 });
