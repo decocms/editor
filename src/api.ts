@@ -4,6 +4,7 @@ import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, PERMS, requirePe
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
+import { mapCapped, MAX_SITES, siteStatus, SITES_AT_ONCE } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
 
@@ -98,6 +99,36 @@ api.get("/:org/sites", async (c) => {
   } catch (e) {
     return studioFail(c, e);
   }
+});
+
+/**
+ * The state of the org's sites for the org home's cards (src/site-status.ts): `GET /api/:org/sites/status?sites=a,b`.
+ * Read as the person (the same CMS tools and Monitoring route as the editor), SITES_AT_ONCE sites at a time; a part
+ * the person can't read is null.
+ */
+api.get("/:org/sites/status", async (c) => {
+  const { org } = c.req.param();
+  const sites = [...new Set((c.req.query("sites") ?? "").split(",").filter(Boolean))];
+  if (!validSlugs(org) || !sites.length || sites.length > MAX_SITES || !sites.every((s) => SITE_SLUG.test(s))) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const started = performance.now();
+  const statuses = await mapCapped(sites, SITES_AT_ONCE, (site) =>
+    siteStatus(site, {
+      tool: async (name, args) => {
+        const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio });
+        return { status: out.isError ? Number(out.structuredContent.status) || 500 : 200, body: out.structuredContent };
+      },
+      monitor: async (path, query) => {
+        await appAccess(c.env, s.cred, org, site);
+        const r = await monitorCall(c.env, org, site, s.studio, path, `?${new URLSearchParams(query)}`);
+        return { status: r.status, body: await r.json().catch(() => null) };
+      },
+    }),
+  );
+  c.header("server-timing", `total;dur=${Math.round(performance.now() - started)}`);
+  c.header("cache-control", "private, max-age=30");
+  return c.json({ statuses });
 });
 
 api.get("/:org/:site/access", async (c) => {

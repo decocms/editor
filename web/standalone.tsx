@@ -33,7 +33,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { ArrowRight, Check, Globe01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Check, Edit03, Globe01, Pin02, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
@@ -303,7 +303,6 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
   );
 }
 
-/** The organization's home: its sites, when no site is open. */
 const host_ = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 const ago = (iso: string): string | null => {
   const t = Date.parse(iso);
@@ -318,6 +317,8 @@ const ago = (iso: string): string | null => {
 /** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
 function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void }) {
   const [query, setQuery] = useState("");
+  const statuses = useStatuses(org, sites.items);
+  const [pins, togglePin] = usePins(me.email, org);
   const o = me.organizations.find((x) => x.slug === org);
   const name = o?.name ?? org;
   if (sites.items?.length === 0)
@@ -331,7 +332,12 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
     );
   if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   const q = query.trim().toLowerCase();
-  const list = (sites.items ?? []).filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q));
+  // Most recent activity first (the publish or the newest draft; Studio's update time until the status answers).
+  const activity = (x: SiteItem) => Date.parse(statuses?.get(x.site)?.activityAt ?? x.updatedAt ?? "") || 0;
+  const list = (sites.items ?? [])
+    .filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q))
+    .sort((a, b) => activity(b) - activity(a));
+  const pinnedCount = list.filter((x) => pins.has(x.site)).length;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10 md:py-16">
@@ -360,42 +366,221 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
         </div>
         {sites.items && list.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
-        ) : (
+        ) : !sites.items ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {sites.items
-              ? list.map((s) => {
-                  const when = s.updatedAt ? ago(s.updatedAt) : null;
-                  return (
-                    <a
-                      key={s.id}
-                      href={`/${org}/${s.site}/editor`}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                        e.preventDefault();
-                        go(`/${org}/${s.site}/editor`);
-                      }}
-                      className="group flex flex-col gap-4 rounded-xl border border-border bg-background p-4 shadow-xs transition-all hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm focus-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate font-medium text-foreground">{s.title}</span>
-                          <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : s.site}</span>
-                        </div>
-                        <ArrowRight size={16} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <Globe01 size={12} className="shrink-0" />
-                        <span className="truncate">{s.site}</span>
-                        {when && <span className="ml-auto shrink-0">Updated {when}</span>}
-                      </div>
-                    </a>
-                  );
-                })
-              : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[110px] rounded-xl" />)}
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-[150px] rounded-xl" />
+            ))}
           </div>
+        ) : (
+          [
+            { title: "Pinned", items: list.filter((x) => pins.has(x.site)) },
+            { title: pinnedCount ? "Recent activity" : null, items: list.filter((x) => !pins.has(x.site)) },
+          ]
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <section key={g.title ?? "all"} className="flex flex-col gap-3">
+                {g.title && <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.title}</h2>}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {g.items.map((x) => (
+                    <SiteCard key={x.id} org={org!} site={x} status={statuses?.get(x.site)} loading={!statuses} pinned={pins.has(x.site)} onPin={() => togglePin(x.site)} go={go} />
+                  ))}
+                </div>
+              </section>
+            ))
         )}
       </div>
+    </div>
+  );
+}
+
+/** A site's state on the org home (src/site-status.ts). */
+interface SiteStatus {
+  site: string;
+  draft: { changes: number; by: string[] } | null;
+  published: { at: string | null; by: string | null } | null;
+  health: { level: "ok" | "warn" | "bad"; availability: number; p95Ms: number | null; requests: number } | null;
+  next: { name: string; at: string } | null;
+  activityAt: string | null;
+}
+
+const statusCache = new Map<string, Map<string, SiteStatus>>();
+/** The sites' state, read after the cards show (null until it answers; empty when it fails: the cards stay plain). */
+function useStatuses(org: string | null, items: SiteItem[] | undefined): Map<string, SiteStatus> | null {
+  const key = org && items ? `${org}:${items.map((s) => s.site).join(",")}` : null;
+  const [state, setState] = useState<{ key: string; map: Map<string, SiteStatus> } | null>(null);
+  useEffect(() => {
+    if (!key || !org || !items) return;
+    const cached = statusCache.get(key);
+    if (cached) return setState({ key, map: cached });
+    let live = true;
+    const chunks: string[][] = [];
+    for (let i = 0; i < items.length; i += 60) chunks.push(items.slice(i, i + 60).map((s) => s.site));
+    Promise.all(
+      chunks.map((c) =>
+        fetch(`/api/${encodeURIComponent(org)}/sites/status?sites=${c.join(",")}`)
+          .then((r) => (r.ok ? (r.json() as Promise<{ statuses: SiteStatus[] }>) : { statuses: [] }))
+          .catch(() => ({ statuses: [] as SiteStatus[] })),
+      ),
+    ).then((answers) => {
+      const map = new Map(answers.flatMap((a) => a.statuses.map((s) => [s.site, s] as const)));
+      statusCache.set(key, map);
+      if (live) setState({ key, map });
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return state?.key === key ? state.map : null;
+}
+
+/** The person's pinned sites in an org, kept in this browser. */
+function usePins(person: string, org: string | null): [Set<string>, (site: string) => void] {
+  const k = `editor.pins:${person}:${org}`;
+  const read = () => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem(k) ?? "[]"));
+    } catch {
+      return new Set<string>();
+    }
+  };
+  const [pins, setPins] = useState(read);
+  useEffect(() => setPins(read()), [k]);
+  const toggle = (site: string) =>
+    setPins((p) => {
+      const n = new Set(p);
+      if (!n.delete(site)) n.add(site);
+      localStorage.setItem(k, JSON.stringify([...n]));
+      return n;
+    });
+  return [pins, toggle];
+}
+
+const who = (email: string) => email.split("@")[0] ?? email;
+const when = (iso: string) => {
+  const d = new Date(iso);
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (days === 0) return `today ${time}`;
+  if (days === 1) return `tomorrow ${time}`;
+  return d.toLocaleString(undefined, { weekday: days < 7 ? "short" : undefined, day: days < 7 ? undefined : "numeric", month: days < 7 ? undefined : "short", hour: "2-digit", minute: "2-digit" });
+};
+const HEALTH_DOT = { ok: "bg-success", warn: "bg-warning", bad: "bg-destructive animate-pulse" } as const;
+
+function Chip({ icon, children, className }: { icon: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex min-w-0 items-center gap-2 text-xs text-muted-foreground", className)}>
+      <span className="flex w-4 shrink-0 justify-center">{icon}</span>
+      <span className="min-w-0 truncate">{children}</span>
+    </div>
+  );
+}
+
+/** A site on the org home: name and address, then its state (draft, last publish, health, next campaign). */
+function SiteCard({
+  org,
+  site: s,
+  status,
+  loading,
+  pinned,
+  onPin,
+  go,
+}: {
+  org: string;
+  site: SiteItem;
+  status: SiteStatus | undefined;
+  loading: boolean;
+  pinned: boolean;
+  onPin(): void;
+  go(path: string): void;
+}) {
+  const h = status?.health;
+  return (
+    <div className="group relative rounded-xl border border-border bg-background shadow-xs transition-all focus-within:border-foreground/20 hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+      <a
+        href={`/${org}/${s.site}/editor`}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          go(`/${org}/${s.site}/editor`);
+        }}
+        className="flex flex-col gap-3.5 rounded-xl p-4 focus-ring"
+      >
+        <div className="flex items-center gap-3 pr-7">
+          <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="flex items-center gap-2">
+              <span className="truncate font-medium text-foreground">{s.title}</span>
+              {h && (
+                <span
+                  className={cn("size-2 shrink-0 rounded-full", HEALTH_DOT[h.level])}
+                  title={`${(h.availability * 100).toFixed(2)}% without 5xx${h.p95Ms != null ? ` · p95 ${Math.round(h.p95Ms)} ms` : ""} (24 h)`}
+                />
+              )}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : s.site}</span>
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {loading ? (
+            <>
+              <Skeleton className="h-3.5 w-4/5" />
+              <Skeleton className="h-3.5 w-3/5" />
+            </>
+          ) : (
+            <>
+              {status?.draft && status.draft.changes > 0 && (
+                <Chip icon={<Edit03 size={13} />} className="text-foreground">
+                  <span className="rounded bg-warning/15 px-1.5 py-px font-medium text-warning-foreground dark:text-warning">
+                    {status.draft.changes} unpublished {status.draft.changes === 1 ? "change" : "changes"}
+                  </span>
+                  {status.draft.by.length > 0 && <span className="text-muted-foreground"> · {status.draft.by.map(who).join(", ")}</span>}
+                </Chip>
+              )}
+              {status?.published?.at ? (
+                <Chip icon={<UploadCloud01 size={13} />}>
+                  Published {ago(status.published.at)}
+                  {status.published.by && (
+                    <>
+                      {" "}
+                      by <Avatar shape="circle" fallback={status.published.by} size="3xs" className="mx-0.5 inline-flex align-[-2px]" /> {who(status.published.by)}
+                    </>
+                  )}
+                </Chip>
+              ) : (
+                status && <Chip icon={<UploadCloud01 size={13} />}>Not published yet</Chip>
+              )}
+              {h && (
+                <Chip icon={<span className={cn("size-2 rounded-full", HEALTH_DOT[h.level])} />}>
+                  {(h.availability * 100).toFixed(h.availability >= 0.9995 ? 2 : 1)}% ok{h.p95Ms != null && ` · p95 ${Math.round(h.p95Ms)} ms`} · 24 h
+                </Chip>
+              )}
+              {status?.next && (
+                <Chip icon={<Calendar size={13} />}>
+                  Next: {when(status.next.at)} · {status.next.name}
+                </Chip>
+              )}
+            </>
+          )}
+        </div>
+      </a>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-pressed={pinned}
+            aria-label={pinned ? `Unpin ${s.title}` : `Pin ${s.title}`}
+            onClick={onPin}
+            className={cn(
+              "absolute top-3 right-3 flex size-7 items-center justify-center rounded-md transition-[opacity,color] hover:bg-accent focus-ring",
+              pinned ? "text-foreground" : "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+            )}
+          >
+            <Pin02 size={14} className={pinned ? "fill-current" : undefined} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{pinned ? "Unpin" : "Pin to the top"}</TooltipContent>
+      </Tooltip>
     </div>
   );
 }
