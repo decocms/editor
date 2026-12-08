@@ -79,6 +79,12 @@ export interface Change {
   baseVersion: string | null;
 }
 
+/** `changes.get`: both sides of each entry. */
+export interface ChangesGetResult {
+  entries: Record<string, { kind: "set" | "delete" | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null; version: string | null; baseVersion: string | null }>;
+  diagnostics?: Array<{ name?: string; side: "before" | "after"; message?: string }>;
+}
+
 export class CmsError extends Error {
   constructor(
     message: string,
@@ -314,6 +320,8 @@ export class CmsClient {
   }
 
   changes = (draft: string) => this.one<{ revision: string; changes: Record<string, Change> }>(draft, "changes.list", {});
+  /** Both sides of changed entries (`changes.get`, at most 20 names a call): the base (live) and the draft. */
+  changesGet = (draft: string, names: string[]) => this.one<ChangesGetResult>(draft, "changes.get", { names });
   discard = (draft: string, names: string[]) => this.one<unknown>(draft, "changes.discard", { names });
 }
 

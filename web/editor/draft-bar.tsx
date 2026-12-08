@@ -1,8 +1,6 @@
 // The top-right of the editor: the draft pill with the save state, the draft selector and the Publish button.
-import { Empty } from "./empty";
-import { Badge } from "@decocms/ui/components/badge.tsx";
+import { PublishDialog } from "./publish-dialog";
 import { Button } from "@decocms/ui/components/button.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,8 +28,7 @@ import { Check, ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchM
 import type { DraftRow } from "./cms";
 import { useMemo, useState } from "react";
 import { displayDrafts, dotClass, draftAuthor } from "./draft-names";
-import { blockLabel } from "./cms";
-import { editCycleRunning, PURGE_WARNING, useEditor } from "./store";
+import { editCycleRunning, useEditor } from "./store";
 
 const OTHERS_SHOWN = 3;
 
@@ -247,7 +244,7 @@ export function DraftBar() {
       <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
         Publish
       </Button>
-      <PublishDialog open={open} onOpenChange={setOpen} title={current?.label ?? ed.draft?.name} />
+      <PublishDialog open={open} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -277,74 +274,4 @@ function draftWhen(d: DraftRow): string {
 /** How and when a draft was made: "Studio · 2 days ago". */
 function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
-}
-
-function PublishDialog({ open, onOpenChange, title }: { open: boolean; onOpenChange(v: boolean): void; title?: string }) {
-  const ed = useEditor();
-  const [message, setMessage] = useState("");
-  const [state, setState] = useState<{ kind: "idle" | "publishing" | "done" | "error"; text?: string }>({ kind: "idle" });
-  const changes = Object.entries(ed.changes ?? {});
-  const publish = async () => {
-    setState({ kind: "publishing" });
-    try {
-      const { revision: rev, purgeFailed } = await ed.publish(message.trim() || `Changed ${changes.map(([n]) => blockLabel(n)).slice(0, 3).join(", ")}`);
-      const text = rev ? `Published release ${rev.slice(0, 10)}.` : "Nothing new to publish.";
-      setState({ kind: "done", text: purgeFailed ? `${rev ? "Published." : text} ${PURGE_WARNING}` : text });
-      setMessage("");
-    } catch (e) {
-      setState({ kind: "error", text: e instanceof Error ? e.message : String(e) });
-    }
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        onOpenChange(v);
-        if (!v) setState({ kind: "idle" });
-      }}
-    >
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Publish {title}</DialogTitle>
-          <DialogDescription>These changes go live on the site. You can roll back from Releases.</DialogDescription>
-        </DialogHeader>
-        {state.kind === "done" ? (
-          <p className="text-sm text-foreground">{state.text}</p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <ul className="max-h-64 divide-y divide-border overflow-auto rounded-lg border border-border">
-              {changes.length === 0 && (
-                <li>
-                  <Empty kind="none" size="inline" title="No changes in this draft" />
-                </li>
-              )}
-              {changes.map(([name, c]) => (
-                <li key={name} className="flex items-center gap-2 px-3 py-2 text-sm">
-                  <Badge variant={c.kind === "delete" ? "destructive" : c.baseVersion ? "secondary" : "success"} size="sm">
-                    {c.kind === "delete" ? "Deleted" : c.baseVersion ? "Changed" : "New"}
-                  </Badge>
-                  <span className="min-w-0 flex-1 truncate">{blockLabel(name)}</span>
-                  <Button variant="ghost" size="xs" onClick={() => void ed.discardChanges([name])} disabled={state.kind === "publishing"}>
-                    Discard
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            <Input placeholder="What changed? (optional)" value={message} onChange={(e) => setMessage(e.target.value)} />
-            {state.kind === "error" && <p className="text-sm text-destructive">{state.text}</p>}
-          </div>
-        )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {state.kind === "done" ? "Close" : "Cancel"}
-          </Button>
-          {state.kind !== "done" && (
-            <Button onClick={() => void publish()} disabled={changes.length === 0 || state.kind === "publishing"}>
-              {state.kind === "publishing" ? "Publishing…" : "Publish"}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
