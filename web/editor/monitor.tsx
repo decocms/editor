@@ -9,7 +9,9 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { countryStats, Globe, timelineRequests, type CountryStat } from "./globe";
 
 /** GET one monitoring path with its query; resolves to Studio's status and JSON body. */
 export type MonitorTransport = (path: string, query: Record<string, string>) => Promise<{ status: number; body: unknown }>;
@@ -86,28 +88,72 @@ function useAvailability(): Availability {
   return state;
 }
 
-function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
+/** `keep`: a refresh keeps the data on screen (no skeletons) and a failed refresh is a toast, not an error state. */
+function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number, keep = false): Load<T> {
   const call = useContext(Ctx)!;
   const [state, setState] = useState<Load<T>>({ kind: "loading" });
+  const shown = useRef(false);
   const key = JSON.stringify(query);
   useEffect(() => {
     let live = true;
-    setState({ kind: "loading" });
+    const quiet = keep && shown.current;
+    if (!quiet) setState({ kind: "loading" });
     call(path, query).then(
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
+        if (off && quiet && status >= 500) return void toast.error("Could not refresh monitoring", { id: "monitor-refresh", description: off.why });
         if (off) return setState({ kind: "off", ...off });
         const b = body as { data?: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } };
+        shown.current = true;
         setState({ kind: "ok", data: (b.data ?? body) as T, reason: b.reason, window: b.window });
       },
-      (e) => live && setState({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+      (e) => {
+        if (!live) return;
+        const message = e instanceof Error ? e.message : String(e);
+        if (quiet) return void toast.error("Could not refresh monitoring", { id: "monitor-refresh", description: message });
+        setState({ kind: "error", message });
+      },
     );
     return () => {
       live = false;
     };
   }, [call, path, key, refreshKey]);
+  useEffect(() => {
+    shown.current = false;
+  }, [call, path, key]);
   return state;
+}
+
+/** A tick every `ms` while the page is visible; paused while hidden, and one tick on coming back after a pause
+ * long enough to have missed one. */
+export function useVisibleTick(ms: number): number {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let last = Date.now();
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const bump = () => {
+      last = Date.now();
+      setTick((n) => n + 1);
+    };
+    const start = () => {
+      if (timer || document.hidden) return;
+      if (Date.now() - last >= ms) bump();
+      timer = setInterval(bump, ms);
+    };
+    const stop = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    const onVis = () => (document.hidden ? stop() : start());
+    start();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [ms]);
+  return tick;
 }
 
 const REASONS: Record<string, string> = {
@@ -310,7 +356,7 @@ const Bar = ({ v, max }: { v: number; max: number }) => (
   </div>
 );
 
-type Tab = "health" | "logs" | "traffic";
+type Tab = "live" | "health" | "logs" | "traffic";
 
 export function MonitorView() {
   const avail = useAvailability();
@@ -324,10 +370,10 @@ export function MonitorView() {
   return <MonitorTabs />;
 }
 
-/** While the availability check runs: the section's real frame with the Health tab's skeletons, and every control
+/** While the availability check runs: the section's real frame with the Live tab's skeletons, and every control
  * inert so nothing can be opened before the answer. */
 export function MonitorTabs({ pending = false }: { pending?: boolean }) {
-  const [tab, setTab] = useState<Tab>("health");
+  const [tab, setTab] = useState<Tab>("live");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
   // Like Studio: refresh every minute on the last hour.
@@ -343,7 +389,7 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
         description="Requests, latency, errors and logs of the live site"
         actions={
           <>
-            <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+            <Segmented<Range> disabled={pending || tab === "live"} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
             <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
               <RefreshCw01 size={14} />
             </Button>
@@ -351,11 +397,12 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
         }
       />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={[["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
+        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={[["live", "Live"], ["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
-          {pending && <HealthSkeleton />}
+          {pending && <LiveSkeleton />}
+          {!pending && tab === "live" && <Live nonce={nonce} />}
           {!pending && tab === "health" && <Health range={range} nonce={nonce} />}
           {!pending && tab === "logs" && <Logs range={range} nonce={nonce} />}
           {!pending && tab === "traffic" && <Traffic range={range} nonce={nonce} />}
@@ -378,25 +425,76 @@ function Segmented<T extends string>({ value, onChange, options, disabled }: { v
 }
 
 const LOADING: Load<never> = { kind: "loading" };
+const LIVE_POLL_MS = 60_000;
 
-/** The Health tab's layout with every card loading, shown before the availability check answers. */
-function HealthSkeleton() {
-  const card = (title: string) => (
-    <Card title={title}>
-      <Body state={LOADING}>{() => null}</Body>
-    </Card>
-  );
+function LiveLayout({ globe, visitors, requests, table }: { globe: ReactNode; visitors: ReactNode; requests: ReactNode; table: ReactNode }) {
   return (
-    <>
-      <Kpis state={LOADING} />
-      {card("Requests")}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {card("Top routes")}
-        {card("Releases")}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <Card title="Visitors by country" action={<span className="text-xs text-muted-foreground">last 24 h · refreshes every minute</span>}>
+        {globe}
+      </Card>
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className="text-xs text-muted-foreground">Visitors (24 h)</p>
+            {visitors}
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4">
+            <p className="text-xs text-muted-foreground">Requests (last hour)</p>
+            {requests}
+          </div>
+        </div>
+        <Card title="Top countries">{table}</Card>
       </div>
-      {card("Errors")}
-      {card("Upstream calls")}
-    </>
+    </div>
+  );
+}
+
+function LiveSkeleton() {
+  return <LiveLayout globe={<Skeleton className="aspect-[4/3] w-full rounded-lg" />} visitors={<Skeleton className="mt-2 h-7 w-20" />} requests={<Skeleton className="mt-2 h-7 w-20" />} table={<Body state={LOADING} rows={6}>{() => null}</Body>} />;
+}
+
+/** Live: the globe of visitors by country (audience countries, 24 h: the shortest window traffic has) and the
+ * requests of the last hour, polled every minute while the page is visible. Not real time: pulses animate the totals. */
+function Live({ nonce }: { nonce: number }) {
+  const tick = useVisibleTick(LIVE_POLL_MS);
+  const key = nonce * 1e6 + tick;
+  const countries = useMonitor<unknown>("audience", { view: "countries", range: "24h" }, key, true);
+  const visitors = useMonitor<{ summary?: { visitors: number }; visitors?: number }>("audience", { view: "summary", range: "24h" }, key, true);
+  const hour = useMonitor<unknown>("site/data", { view: "timeline", range: "1h" }, key, true);
+  const stats = useMemo<CountryStat[]>(() => (countries.kind === "ok" ? countryStats(countries.data) : []), [countries]);
+  const big = (v: string) => <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{v}</p>;
+  const stat = <T,>(s: Load<T>, value: (d: T) => string) =>
+    s.kind === "loading" ? <Skeleton className="mt-2 h-7 w-20" /> : s.kind === "ok" && !s.reason ? big(value(s.data)) : s.kind === "ok" && s.reason === "no_requests" ? big("0") : <p className="mt-1 text-2xl font-semibold text-muted-foreground" title={s.kind === "off" ? s.why : s.kind === "error" ? s.message : undefined}>–</p>;
+  return (
+    <LiveLayout
+      globe={
+        countries.kind === "ok" && stats.length > 0 ? (
+          <Globe countries={stats} className="aspect-[4/3] w-full rounded-lg" />
+        ) : (
+          <Body state={countries} rows={8}>
+            {() => <Empty size="inline" kind="results" title="No visitors in the last 24 hours." />}
+          </Body>
+        )
+      }
+      visitors={stat(visitors, (d) => fmt.n(d.summary?.visitors ?? d.visitors ?? 0))}
+      requests={stat(hour, (d) => fmt.n(timelineRequests(d)))}
+      table={
+        <Body state={countries} rows={6}>
+          {() => (
+            <Table
+              rows={stats.slice(0, 10)}
+              empty="No visitors yet."
+              cols={[
+                { label: "Country", grow: true, cell: (r) => <span title={r.code}>{r.name}</span> },
+                { label: "Visitors", right: true, cell: (r) => fmt.n(r.visitors) },
+                { label: "Share", right: true, cell: (r) => fmt.pct(r.share) },
+              ]}
+            />
+          )}
+        </Body>
+      }
+    />
   );
 }
 

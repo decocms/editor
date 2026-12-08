@@ -35,10 +35,10 @@ describe("monitoring availability", () => {
     expect(await checkAvailability(async () => Promise.reject(new Error("net")))).toEqual({ kind: "on" });
   });
 
-  test("while the check runs: header and Health skeletons, every control inert, no spinner", () => {
+  test("while the check runs: header and Live skeletons, every control inert, no spinner", () => {
     const html = renderToStaticMarkup(<MonitorTabs pending />);
     expect(html).toContain("Monitoring");
-    for (const t of ["Requests", "Top routes", "Releases", "Errors", "Upstream calls", "Latency p95"]) expect(html).toContain(t);
+    for (const t of ["Visitors by country", "Visitors (24 h)", "Requests (last hour)", "Top countries"]) expect(html).toContain(t);
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain("animate-spin");
     const buttons = html.match(/<button[^>]*>/g) ?? [];

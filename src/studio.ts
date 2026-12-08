@@ -358,7 +358,7 @@ export async function siteAccess(env: Env, org: string, site: string, cred: AppC
 
 /**
  * Monitoring reads of a site, as the person (Studio's REST routes; no MCP tool wraps them). GET only, allowlisted:
- * `site/data` and `site/events` (the v8 site's OpenTelemetry: requests, latency, errors, logs), `audience` (traffic),
+ * `site/data` and `site/events` (the v8 site's OpenTelemetry: requests, latency, errors, logs), `audience` (traffic: view summary, timeline, pages, sources, countries, devices),
  * `analytics/status` and `analytics/data` (Deco Analytics: Web Vitals). Studio checks org ownership and the plan.
  */
 const MONITOR_ROUTES: Record<string, (org: string, site: string) => string> = {
