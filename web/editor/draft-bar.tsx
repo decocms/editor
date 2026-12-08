@@ -1,4 +1,5 @@
-// The top-right of the editor: one "Publish ▾" button (V4) with the save state; its menu is the draft selector and Review & publish.
+// The top-right of the editor: a split "Publish · N | ▾" button (V4) with the save state. The main segment opens the publish
+// dialog; the ▾ segment opens the draft selector.
 import { PublishDialog } from "./publish-dialog";
 import {
   DropdownMenu,
@@ -32,10 +33,11 @@ import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-/** "Publish ▾" (32px, the height of the top bar's other controls): brand lime with the change count when the draft has changes,
- * neutral when not, a spinner while loading or saving; details in its tooltip. A failed save or a conflict shows as a toast with
- * Retry / Reload (one per error, dismissed once it is resolved). Clicking always opens the menu: search, Production, the current
- * draft, the other drafts (newest first; ⋮ on each row to rename or delete), New draft, and Review & publish (the brand lime). */
+/** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Publish · N": brand lime when the
+ * draft has changes and opens the publish dialog; neutral and disabled when not; a spinner while loading or saving; the draft's
+ * name and details in its tooltip. The ▾ segment opens the drafts menu: search, Production, the current draft, the other drafts
+ * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
+ * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -190,39 +192,40 @@ export function DraftBar() {
           }
         }}
       >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                disabled={!ed.draft}
-                aria-label={[view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
-                data-slot-state={view.slot}
-                className={cn(
-                  BUTTON, view.lime ? LIME : NEUTRAL,
-                )}
-              >
-                <PillSlotIcon slot={view.slot} lime={view.lime} />
-                {view.text}
-                {view.chip !== null && (
-                  <span
-                    className={cn(
-                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1.5 text-[10.5px] font-medium tabular-nums",
-                      view.lime ? "bg-brand-foreground/15" : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {view.chip}
-                  </span>
-                )}
-                <ChevronDown size={14} className={cn("shrink-0", view.lime ? "opacity-80" : "text-muted-foreground")} />
-              </button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="max-w-60">
-            <span className="block font-semibold">{view.tipTitle}</span>
-            {view.tipDetail && <span className="block opacity-70">{view.tipDetail}</span>}
-          </TooltipContent>
-        </Tooltip>
+        <div className={cn(SPLIT, view.lime ? LIME : NEUTRAL)} data-slot-state={view.slot}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* A disabled button gets no pointer events; the span keeps the tooltip working. */}
+              <span className="flex h-full">
+                <button
+                  type="button"
+                  disabled={!view.canPublish}
+                  onClick={() => setOpen(true)}
+                  aria-label={[view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
+                  className={cn(SEGMENT, "rounded-l-full pr-2.5 pl-3", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
+                >
+                  <PillSlotIcon slot={view.slot} lime={view.lime} />
+                  {view.text}
+                </button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-60">
+              <span className="block font-semibold">{view.tipTitle}</span>
+              {view.tipDetail && <span className="block opacity-70">{view.tipDetail}</span>}
+            </TooltipContent>
+          </Tooltip>
+          <span aria-hidden className={cn("h-4 w-px shrink-0", view.lime ? "bg-brand-foreground/25" : "bg-border")} />
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={!ed.draft}
+              aria-label={current ? `Drafts (current: ${current.label})` : "Drafts"}
+              className={cn(SEGMENT, "rounded-r-full pr-2.5 pl-2", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
+            >
+              <ChevronDown size={14} className={cn("shrink-0", view.lime ? "opacity-80" : "text-muted-foreground")} />
+            </button>
+          </DropdownMenuTrigger>
+        </div>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
           {list.length > 8 && (
             <div className="relative p-1">
@@ -263,15 +266,6 @@ export function DraftBar() {
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> New draft
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={!view.canPublish}
-            onSelect={() => setOpen(true)}
-            className="justify-center bg-brand font-semibold text-brand-foreground focus:bg-brand/85 focus:text-brand-foreground data-[disabled]:bg-muted data-[disabled]:text-muted-foreground data-[disabled]:opacity-100"
-          >
-            Review &amp; publish{view.canPublish && view.chip !== null ? ` · ${view.chip}` : ""}
-          </DropdownMenuItem>
-          {view.publishNote && <p className="px-2 pt-1 pb-0.5 text-center text-xs text-muted-foreground">{view.publishNote}</p>}
         </DropdownMenuContent>
       </DropdownMenu>
       <PublishDialog open={open} onOpenChange={setOpen} />
@@ -323,17 +317,23 @@ function PillSlotIcon({ slot, lime }: { slot: PillSlot; lime: boolean }) {
 }
 
 const BAR = "flex h-8 min-w-0 items-center gap-1.5";
-const BUTTON = "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default";
-const LIME = "bg-brand text-brand-foreground hover:bg-brand/85";
-const NEUTRAL = "border border-border bg-card hover:bg-accent disabled:hover:bg-card";
+const SPLIT = "flex h-8 shrink-0 items-center overflow-hidden rounded-full text-xs font-semibold whitespace-nowrap";
+const SEGMENT = "flex h-full items-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-default";
+const LIME = "bg-brand text-brand-foreground";
+const NEUTRAL = "border border-border bg-card";
+const LIME_HOVER = "hover:bg-black/10 data-[state=open]:bg-black/10";
+const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:hover:bg-transparent data-[state=open]:bg-accent";
 
-/** "Publish ▾" while the editor loads, in the same box as DraftBar's button (neutral, as before the count is known). */
+/** The split "Publish | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known). */
 export function DraftBarSkeleton() {
   return (
     <div className={BAR} aria-hidden>
-      <span className={cn(BUTTON, NEUTRAL, "pointer-events-none")}>
-        Publish
-        <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+      <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>
+        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>Publish</span>
+        <span className="h-4 w-px shrink-0 bg-border" />
+        <span className={cn(SEGMENT, "pr-2.5 pl-2")}>
+          <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+        </span>
       </span>
     </div>
   );

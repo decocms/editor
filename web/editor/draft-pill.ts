@@ -1,6 +1,7 @@
-// What the "Publish ▾" button shows (V4, GitHub style): one button that always opens the draft menu. Lime with the change
-// count when the draft has changes, neutral when it has none; a spinner while the draft loads or saves. Save errors and
-// conflicts are not shown here: they go to a toast (draft-bar.tsx). Words ("Saving…") go in the tooltip and the menu, never in the button.
+// What the split "Publish · N | ▾" button shows (V4): the main segment opens the publish dialog; lime with the change count
+// when the draft has changes, neutral and disabled when it has none; a spinner while the draft loads or saves. The ▾ segment
+// opens the drafts menu. Save errors and conflicts are not shown here: they go to a toast (draft-bar.tsx). Words ("Saving…")
+// go in the tooltip and aria-label, never in the button.
 
 /** The status slot on the left of the button. */
 export type PillSlot = "loading" | "creating" | "saving" | "none";
@@ -16,18 +17,16 @@ export interface PillInput {
 
 export interface PillView {
   slot: PillSlot;
-  /** "Draft" while the draft loads, "Publish" otherwise. */
+  /** "Publish", or "Publish · N" with changes. */
   text: string;
   /** The brand lime: the draft has changes. */
   lime: boolean;
-  /** The count chip, when there are changes. */
+  /** The change count, when there are changes. */
   chip: number | null;
   tipTitle: string;
   tipDetail: string | null;
-  /** Review & publish in the menu can open (changes, nothing loading or saving). */
+  /** The main segment can open the publish dialog (changes, nothing loading or saving). */
   canPublish: boolean;
-  /** The muted line under Review & publish when it cannot open. */
-  publishNote: string | null;
 }
 
 const changes = (n: number) => `${n} unpublished ${n === 1 ? "change" : "changes"}`;
@@ -35,18 +34,18 @@ const changes = (n: number) => `${n} unpublished ${n === 1 ? "change" : "changes
 export function pillView(p: PillInput): PillView {
   if (p.status === "loading" || p.status === "creating" || !p.label) {
     const creating = p.status === "creating";
-    return { slot: creating ? "creating" : "loading", text: "Draft", lime: false, chip: null, tipTitle: creating ? "Creating draft…" : "Loading draft…", tipDetail: null, canPublish: false, publishNote: "Loading…" };
+    return { slot: creating ? "creating" : "loading", text: "Publish", lime: false, chip: null, tipTitle: creating ? "Creating draft…" : "Loading draft…", tipDetail: null, canPublish: false };
   }
   const chip = p.count > 0 ? p.count : null;
-  if (p.saving) return { slot: "saving", text: "Publish", lime: !!chip, chip, tipTitle: p.label, tipDetail: "Saving…", canPublish: false, publishNote: "Saving…" };
+  const text = chip ? `Publish · ${chip}` : "Publish";
+  if (p.saving) return { slot: "saving", text, lime: !!chip, chip, tipTitle: p.label, tipDetail: "Saving…", canPublish: false };
   return {
     slot: "none",
-    text: "Publish",
+    text,
     lime: !!chip,
     chip,
     tipTitle: p.label,
     tipDetail: `${p.count > 0 ? changes(p.count) : "No changes vs. production"} · ${p.count > 0 ? "saved" : "autosaved"}`,
     canPublish: !!chip,
-    publishNote: chip ? null : "No changes to publish",
   };
 }
