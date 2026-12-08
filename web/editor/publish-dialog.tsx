@@ -116,6 +116,12 @@ export function changeDigest(change: PublishChange, sides: Sides | undefined): s
   return lines;
 }
 
+/** Whether the site's settings name a preview address (preview server, else the legacy production address). Without
+ * one the editor previews on the live release, which can't show a before/after, so Publish lists the changes alone. */
+export function previewFromSettings(s: { previewServerUrl?: string | null; productionUrl?: string | null } | null | undefined): boolean {
+  return !!(s?.previewServerUrl?.trim() || s?.productionUrl?.trim());
+}
+
 export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
   const lock = useRef(false);
   return (
@@ -255,7 +261,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     </div>
   );
 
-  const pane = selected && !done ? (
+  const pane = !ed.previewFromSettings ? null : selected && !done ? (
     <div className={cn(REVIEW_PANE, "relative")}>
       <div className="absolute inset-0 flex">
         <PublishCompare key={selected.name} change={selected} sides={sides[selected.name]} sidesPending={sidesPending} />
@@ -268,7 +274,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   return (
     <>
       {pane}
-      <div className="flex min-h-0 w-full flex-1 flex-col max-md:border-t md:w-[380px] md:flex-none md:shrink-0 md:border-l">
+      <div className={cn("flex min-h-0 w-full flex-1 flex-col", pane && "max-md:border-t md:w-[380px] md:flex-none md:shrink-0 md:border-l")}>
         <div className="flex min-h-0 flex-1 flex-col" data-publish-state={sidesPending ? "manifest" : "ready"}>
           <div className="space-y-0.5 px-4 py-3 pr-12">
             <div className="flex items-center gap-2 text-sm font-medium">

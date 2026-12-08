@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoNote, changeDigest, compareUrls, lineDiff, publishChanges } from "../web/editor/publish-dialog";
+import { autoNote, changeDigest, compareUrls, lineDiff, previewFromSettings, publishChanges } from "../web/editor/publish-dialog";
 
 const index = {
   revision: "r",
@@ -33,5 +33,13 @@ describe("publish dialog", () => {
   });
   test("line diff", () => {
     expect(lineDiff(["a", "b"], ["a", "c"]).map((r) => r.op + r.line)).toEqual([" a", "-b", "+c"]);
+  });
+
+  test("before/after only when the settings name a preview address", () => {
+    expect(previewFromSettings(null)).toBe(false);
+    expect(previewFromSettings({ previewServerUrl: null, productionUrl: null })).toBe(false);
+    expect(previewFromSettings({ previewServerUrl: "  ", productionUrl: "" })).toBe(false);
+    expect(previewFromSettings({ previewServerUrl: "https://preview.example.com", productionUrl: null })).toBe(true);
+    expect(previewFromSettings({ previewServerUrl: null, productionUrl: "https://www.example.com" })).toBe(true);
   });
 });
