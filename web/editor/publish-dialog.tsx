@@ -1,0 +1,686 @@
+// The Publish dialog, as Studio's (apps/web/src/components/thread/repository/publish-dialog.tsx and
+// cms-publish-{frame,change-card,compare}.tsx): the selected change compared live vs draft on the left (side by side,
+// before, after, code), the change list with discards, the release note and Publish on the right.
+import { Button, buttonVariants } from "@decocms/ui/components/button.tsx";
+import { Dialog, DialogContent, DialogTitle } from "@decocms/ui/components/dialog.tsx";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@decocms/ui/components/alert-dialog.tsx";
+import { Input } from "@decocms/ui/components/input.tsx";
+import { Spinner } from "@decocms/ui/components/spinner.tsx";
+import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
+import { Textarea } from "@decocms/ui/components/textarea.tsx";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { CheckCircle, Eye, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, Plus, Trash01 } from "@untitledui/icons";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
+import { blockLabel, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
+import { PURGE_WARNING, useEditor } from "./store";
+
+/** Studio's MAX_TITLE_LENGTH for the release note. */
+const MAX_NOTE = 200;
+
+export type ChangeStatus = "new" | "edited" | "removed";
+
+export interface PublishChange {
+  name: string;
+  label: string;
+  kind: "page" | "block";
+  status: ChangeStatus;
+  /** A page's path (`/`, `/p/:slug`), from the index. */
+  pagePath: string | null;
+}
+
+/** The draft's changes as Studio's cards: pages first (by path), then blocks. */
+export function publishChanges(changes: Record<string, Change>, index: ContentIndex | null, meta: LiveMeta | null): { pages: PublishChange[]; blocks: PublishChange[] } {
+  const pageTypes = new Set(Object.keys(meta?.manifest?.blocks?.pages ?? {}));
+  if (pageTypes.size === 0) pageTypes.add("page");
+  const pages: PublishChange[] = [];
+  const blocks: PublishChange[] = [];
+  for (const [name, c] of Object.entries(changes)) {
+    const m = index?.entries[name]?.meta;
+    const isPage = (!!m?.type && pageTypes.has(m.type)) || (!m?.type && name.startsWith("pages-"));
+    const status: ChangeStatus = c.kind === "delete" ? "removed" : c.baseVersion ? "edited" : "new";
+    const change: PublishChange = { name, label: blockLabel(name), kind: isPage ? "page" : "block", status, pagePath: isPage ? (m?.path ?? null) : null };
+    (isPage ? pages : blocks).push(change);
+  }
+  pages.sort((a, b) => (a.pagePath === "/" ? -1 : b.pagePath === "/" ? 1 : (a.pagePath ?? "").localeCompare(b.pagePath ?? "")));
+  blocks.sort((a, b) => a.label.localeCompare(b.label));
+  return { pages, blocks };
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+function listNames(names: string[]): string {
+  return names.length <= 3 ? joinNames(names) : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+}
+
+/** Studio's buildAutoNote: "Updated Home, added the Sale page and changed Footer". */
+export function autoNote({ pages, blocks }: { pages: PublishChange[]; blocks: PublishChange[] }): string {
+  const seg: string[] = [];
+  const by = (s: ChangeStatus) => pages.filter((p) => p.status === s).map((p) => p.label);
+  const edited = by("edited");
+  const added = by("new");
+  const removed = by("removed");
+  if (edited.length) seg.push(`updated ${listNames(edited)}`);
+  if (added.length) seg.push(`added the ${listNames(added)} ${added.length === 1 ? "page" : "pages"}`);
+  if (removed.length) seg.push(`removed the ${listNames(removed)} ${removed.length === 1 ? "page" : "pages"}`);
+  if (blocks.length) seg.push(`changed ${listNames(blocks.map((b) => b.label))}`);
+  if (!seg.length) return "";
+  const note = joinNames(seg);
+  return (note.charAt(0).toUpperCase() + note.slice(1)).slice(0, MAX_NOTE);
+}
+
+type Sides = ChangesGetResult["entries"][string];
+
+/** How much changed, as counts (Studio's publishChangeDigest): sections that differ and other fields that differ. */
+export function changeDigest(change: PublishChange, sides: Sides | undefined): string[] {
+  if (!sides) return [];
+  const before = sides.before ?? {};
+  const after = sides.after ?? {};
+  const sectionsOf = (b: Record<string, unknown>) => (Array.isArray(b.sections) ? (b.sections as unknown[]) : null);
+  if (change.status === "new" && change.kind === "page") {
+    const n = sectionsOf(after)?.length ?? 0;
+    return [n === 1 ? "New page with 1 section" : `New page with ${n} sections`];
+  }
+  if (change.status !== "edited") return [];
+  const lines: string[] = [];
+  const bs = sectionsOf(before);
+  const as = sectionsOf(after);
+  if (bs || as) {
+    const a = as ?? [];
+    const b = bs ?? [];
+    let n = 0;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) n++;
+    if (n) lines.push(n === 1 ? "1 section changed" : `${n} sections changed`);
+  }
+  let fields = 0;
+  let settings = false;
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (k === "sections" || JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+    if (change.kind === "page") settings = true;
+    else fields++;
+  }
+  if (fields) lines.push(fields === 1 ? "1 field changed" : `${fields} fields changed`);
+  if (settings) lines.push("Page settings changed");
+  return lines;
+}
+
+export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
+  const lock = useRef(false);
+  return (
+    <Dialog open={open} onOpenChange={(v) => (v || !lock.current) && onOpenChange(v)}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row"
+        closeButtonClassName="top-3.5 right-3.5"
+      >
+        <DialogTitle className="sr-only">Publish</DialogTitle>
+        {open && <PublishBody lock={lock} onOpenChange={onOpenChange} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const REVIEW_PANE = "flex h-[45%] min-h-0 min-w-0 shrink-0 md:h-auto md:flex-1";
+
+function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<boolean>; onOpenChange(v: boolean): void }) {
+  const ed = useEditor();
+  const draftName = ed.draft?.name ?? null;
+  const summary = publishChanges(ed.changes ?? {}, ed.index, ed.meta);
+  const changes = [...summary.pages, ...summary.blocks];
+  const count = changes.length;
+  const [sides, setSides] = useState<Record<string, Sides>>({});
+  const [sidesPending, setSidesPending] = useState(true);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [discardAll, setDiscardAll] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [editedNote, setEditedNote] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [lastPublished, setLastPublished] = useState<{ when: string; name: string } | null>(null);
+  const note = editedNote ?? autoNote(summary);
+  const selected = changes.find((c) => c.name === activeId) ?? changes[0] ?? null;
+  const namesKey = changes.map((c) => `${c.name}@${ed.changes?.[c.name]?.version}`).join("|");
+
+  // Both sides of every change (changes.get, 20 names a call), for the sub-lines and the Code tab.
+  useEffect(() => {
+    if (!draftName || !changes.length) return setSidesPending(false);
+    let live = true;
+    setSidesPending(true);
+    const names = changes.map((c) => c.name);
+    const chunks: string[][] = [];
+    for (let i = 0; i < names.length; i += 20) chunks.push(names.slice(i, i + 20));
+    Promise.all(chunks.map((n) => ed.client.changesGet(draftName, n)))
+      .then((rs) => live && setSides(Object.assign({}, ...rs.map((r) => r.entries))))
+      .catch(() => {})
+      .finally(() => live && setSidesPending(false));
+    return () => {
+      live = false;
+    };
+  }, [draftName, namesKey]);
+
+  useEffect(() => {
+    let live = true;
+    ed.client.releases(null).then(
+      (r) => {
+        const m = r.revisions.find((x) => x.id === r.live)?.meta ?? r.revisions[0]?.meta;
+        if (live && m) setLastPublished({ when: relativeTime(m.publishedAt), name: m.author.split("@")[0] ?? "" });
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [ed.client]);
+
+  const discard = async (names: string[]) => {
+    setDiscarding(true);
+    try {
+      await ed.discardChanges(names);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDiscarding(false);
+    }
+  };
+  const publish = async () => {
+    setPublishing(true);
+    lock.current = true;
+    setError(null);
+    try {
+      const { revision, purgeFailed } = await ed.publish(note.trim() || autoNote(summary) || "Publish");
+      setDone(`${revision ? `Published release ${revision.slice(0, 10)}.` : "Nothing new to publish."}${purgeFailed ? ` ${PURGE_WARNING}` : ""}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      lock.current = false;
+      setPublishing(false);
+    }
+  };
+
+  const title = count === 0 ? "Publish" : count === 1 ? "Publish 1 change" : `Publish ${count} changes`;
+  const subLine = lastPublished ? `Last published ${lastPublished.when}${lastPublished.name ? ` by ${lastPublished.name}` : ""}` : null;
+  const busy = publishing || discarding;
+
+  const group = (label: string, list: PublishChange[]) =>
+    list.length === 0 ? null : (
+      <div className="space-y-1.5">
+        <div className="px-0.5 text-2xs font-medium text-muted-foreground">{label}</div>
+        {list.map((c) => (
+          <ChangeCard
+            key={c.name}
+            change={c}
+            subLines={changeDigest(c, sides[c.name])}
+            bodyPending={sidesPending}
+            selected={selected?.name === c.name}
+            onSelect={() => setActiveId(c.name)}
+            confirming={confirmingId === c.name}
+            onConfirmingChange={(v) => setConfirmingId(v ? c.name : null)}
+            onDiscard={() => void discard([c.name])}
+            busy={busy}
+          />
+        ))}
+      </div>
+    );
+
+  const body = done ? (
+    <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
+      <CheckCircle className="mb-1 size-5 text-success" />
+      <p className="text-sm font-medium">Published</p>
+      <p className="text-xs text-muted-foreground">{done}</p>
+    </div>
+  ) : count === 0 ? (
+    <div className="flex flex-col items-center gap-1 py-10 text-center">
+      <CheckCircle className="mb-1 size-5 text-success" />
+      <p className="text-sm font-medium">Everything is published</p>
+      <p className="text-xs text-muted-foreground">Your latest changes are already live.</p>
+    </div>
+  ) : (
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-2 [scrollbar-width:thin]">
+      {group("Pages", summary.pages)}
+      {group("Blocks", summary.blocks)}
+    </div>
+  );
+
+  const pane = selected && !done ? (
+    <div className={cn(REVIEW_PANE, "relative")}>
+      <div className="absolute inset-0 flex">
+        <PublishCompare key={selected.name} change={selected} sides={sides[selected.name]} sidesPending={sidesPending} />
+      </div>
+    </div>
+  ) : (
+    <div className={cn(REVIEW_PANE, "bg-muted/40")} />
+  );
+
+  return (
+    <>
+      {pane}
+      <div className="flex min-h-0 w-full flex-1 flex-col max-md:border-t md:w-[380px] md:flex-none md:shrink-0 md:border-l">
+        <div className="flex min-h-0 flex-1 flex-col" data-publish-state={sidesPending ? "manifest" : "ready"}>
+          <div className="space-y-0.5 px-4 py-3 pr-12">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Globe01 className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate">{title}</span>
+              {count > 1 && !done && (
+                <button
+                  type="button"
+                  className="ml-auto shrink-0 text-2xs text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                  onClick={() => setDiscardAll(true)}
+                  disabled={busy}
+                >
+                  Discard all
+                </button>
+              )}
+            </div>
+            {subLine && <div className="pl-6 text-xs text-muted-foreground">{subLine}</div>}
+          </div>
+          <div className="border-t" />
+          <div className="flex min-h-0 flex-1 flex-col">
+            {body}
+            {count > 0 && !done && (
+              <div className="space-y-1.5 border-t px-4 py-3">
+                <span className="text-sm font-medium">Release note</span>
+                <Textarea
+                  value={note}
+                  onChange={(e) => setEditedNote(e.target.value)}
+                  placeholder="Describe this update…"
+                  rows={2}
+                  maxLength={MAX_NOTE}
+                  className="resize-none text-sm"
+                  disabled={publishing}
+                />
+              </div>
+            )}
+          </div>
+          <div className="border-t" />
+          <div className="space-y-2 px-4 py-3">
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => ed.draft?.previewUrl && window.open(ed.draft.previewUrl, "_blank", "noopener,noreferrer")} disabled={!ed.draft?.previewUrl}>
+                <Eye className="size-4" />
+                Preview
+              </Button>
+              {done ? (
+                <Button type="button" variant="outline" className="flex-1" onClick={() => onOpenChange(false)}>
+                  Close
+                </Button>
+              ) : (
+                <Button type="button" variant="brand" className="flex-1" onClick={() => void publish()} disabled={busy || count === 0}>
+                  {publishing && <Spinner className="size-4 motion-reduce:animate-none" />}
+                  {publishing ? "Publishing…" : title}
+                </Button>
+              )}
+            </div>
+            {error && <p className="text-xs text-destructive">{error}</p>}
+          </div>
+        </div>
+      </div>
+      <AlertDialog open={discardAll} onOpenChange={setDiscardAll}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard all changes?</AlertDialogTitle>
+            <AlertDialogDescription>This can't be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void discard(changes.map((c) => c.name))} disabled={discarding} className={cn(buttonVariants({ variant: "destructive" }))}>
+              Discard all
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+function relativeTime(iso: string): string {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (Number.isNaN(s)) return "";
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  if (s < 60) return rtf.format(-Math.round(s), "second");
+  if (s < 3600) return rtf.format(-Math.round(s / 60), "minute");
+  if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
+  return rtf.format(-Math.round(s / 86400), "day");
+}
+
+const STATUS_LABEL: Record<ChangeStatus, string> = { new: "New", edited: "Edited", removed: "Removed" };
+
+function ChangeCard({
+  change,
+  subLines,
+  bodyPending,
+  selected,
+  onSelect,
+  confirming,
+  onConfirmingChange,
+  onDiscard,
+  busy,
+}: {
+  change: PublishChange;
+  subLines: string[];
+  bodyPending: boolean;
+  selected: boolean;
+  onSelect(): void;
+  confirming: boolean;
+  onConfirmingChange(v: boolean): void;
+  onDiscard(): void;
+  busy: boolean;
+}) {
+  const Icon = change.kind === "block" ? LayoutAlt01 : File06;
+  const detail = change.kind === "page" ? change.pagePath : "Global section";
+  return (
+    <div
+      className={cn("cursor-pointer rounded-lg border bg-card px-3 py-2.5 transition-colors hover:bg-accent", selected && "border-foreground/30 bg-accent")}
+      data-change-id={change.name}
+      onClick={onSelect}
+    >
+      <div className="flex items-center gap-2.5">
+        <span title={STATUS_LABEL[change.status]} className="flex shrink-0">
+          <Icon className={cn("size-4", change.status === "new" && "text-brand", change.status === "edited" && "text-warning", change.status === "removed" && "text-destructive")} />
+        </span>
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-pressed={selected}>
+          <span className="truncate text-sm font-medium">{change.label}</span>
+          {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
+        </button>
+        {confirming ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={(e) => {
+                e.stopPropagation();
+                onConfirmingChange(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="text-xs font-medium text-destructive disabled:opacity-50"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onConfirmingChange(false);
+                onDiscard();
+              }}
+            >
+              Discard
+            </button>
+          </div>
+        ) : (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost-destructive"
+                  size="icon-xs"
+                  aria-label="Discard"
+                  className="shrink-0 disabled:pointer-events-auto"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onConfirmingChange(true);
+                  }}
+                >
+                  <Trash01 className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Discard</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
+      {subLines.length > 0 ? (
+        <div className="mt-1 space-y-0.5 pl-[26px] text-xs text-muted-foreground">
+          {subLines.map((l) => (
+            <div key={l} className="truncate">
+              {l}
+            </div>
+          ))}
+        </div>
+      ) : bodyPending && change.status === "edited" ? (
+        <div className="mt-1 pl-[26px]">
+          <div className="h-4 w-2/3 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type View = "split" | "before" | "after" | "code";
+type Device = "desktop" | "mobile";
+const DEVICE_WIDTH: Record<Device, number> = { desktop: 1280, mobile: 412 };
+
+/** Studio's withDeviceHint and `__draft=off` (the live page, as published). */
+export function compareUrls(previewOf: (path: string) => string | null, path: string, device: Device): { before: string | null; after: string | null } {
+  const trimmed = path.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || /(^|\/):/.test(trimmed)) return { before: null, after: null };
+  const after = previewOf(trimmed);
+  if (!after) return { before: null, after: null };
+  const a = new URL(after);
+  a.searchParams.set("deviceHint", device);
+  const b = new URL(a);
+  b.searchParams.set("__draft", "off");
+  return { before: b.toString(), after: a.toString() };
+}
+
+/** The review pane (Studio's PublishCompare): the change's page as published and with the changes, or its JSON. */
+function PublishCompare({ change, sides, sidesPending }: { change: PublishChange; sides: Sides | undefined; sidesPending: boolean }) {
+  const ed = useEditor();
+  const canRender = !!ed.draft?.previewUrl;
+  const [picked, setView] = useState<View | null>(null);
+  const view: View = !canRender ? "code" : (picked ?? "split");
+  const [device, setDevice] = useState<Device>("desktop");
+  const initial = change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : "/";
+  const [path, setPath] = useState(initial);
+  const { before, after } = compareUrls(ed.previewOf, path, device);
+  const hint =
+    change.kind !== "page"
+      ? "Global sections can appear on many pages. Type another address to check it there."
+      : change.pagePath && /(^|\/):/.test(change.pagePath)
+        ? `${change.pagePath} is a dynamic page. Type a real address to compare it.`
+        : null;
+  const missing = "Type a page address to compare.";
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2.5 max-md:pr-12">
+        <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+          <TabsList className="h-8 w-auto" variant="pill">
+            {canRender && (
+              <>
+                <TabsTrigger value="split" className="px-3 text-xs">
+                  Side by side
+                </TabsTrigger>
+                <TabsTrigger value="before" className="px-3 text-xs">
+                  Before
+                </TabsTrigger>
+                <TabsTrigger value="after" className="px-3 text-xs">
+                  After
+                </TabsTrigger>
+              </>
+            )}
+            <TabsTrigger value="code" className="px-3 text-xs">
+              Code
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {canRender && view !== "code" && (
+          <>
+            {change.kind === "page" && change.pagePath && !/(^|\/):/.test(change.pagePath) ? (
+              <span className="max-w-56 truncate px-1 font-mono text-xs text-muted-foreground">{path}</span>
+            ) : (
+              <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder={change.pagePath ?? "/"} aria-label="Page address" className="h-8 w-56 font-mono text-xs" />
+            )}
+            <div className="flex items-center rounded-lg border p-0.5">
+              <DeviceButton active={device === "desktop"} label="Desktop" onClick={() => setDevice("desktop")}>
+                <Monitor01 className="size-3.5" />
+              </DeviceButton>
+              <DeviceButton active={device === "mobile"} label="Mobile" onClick={() => setDevice("mobile")}>
+                <Phone01 className="size-3.5" />
+              </DeviceButton>
+            </div>
+            {after && (
+              <a href={after} target="_blank" rel="noopener noreferrer" className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+                <LinkExternal01 className="size-3.5" />
+                Open in new tab
+              </a>
+            )}
+          </>
+        )}
+      </div>
+      {hint && canRender && view !== "code" && <p className="border-b bg-background px-4 py-1.5 text-2xs text-muted-foreground">{hint}</p>}
+      {view === "code" && (
+        <div className="min-h-0 flex-1 overflow-y-auto bg-background [scrollbar-width:thin]">
+          {sides ? (
+            <JsonDiff before={change.status === "new" ? null : sides.before} after={change.status === "removed" ? null : sides.after} />
+          ) : sidesPending ? (
+            <div className="m-4 h-64 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+          ) : (
+            <p className="px-4 py-6 text-xs text-muted-foreground">The details of this change can't be shown here.</p>
+          )}
+        </div>
+      )}
+      {canRender && (
+        // Hidden, never unmounted: switching tabs must not reload the frames.
+        <div className={cn("flex min-h-0 flex-1 gap-3 p-3", view === "code" && "hidden")}>
+          <ComparePane label="Before" hidden={view === "after"}>
+            {change.status === "new" ? (
+              <Placeholder icon={<Plus className="size-5 text-brand" />} title={change.kind === "page" ? "New page" : "New block"} description="It isn't on the live site yet." />
+            ) : (
+              <CompareFrame url={before} device={device} title="Before" missing={missing} />
+            )}
+          </ComparePane>
+          <ComparePane label="After" highlight hidden={view === "before"}>
+            {change.status === "removed" ? (
+              <Placeholder icon={<Trash01 className="size-5 text-destructive" />} title={change.kind === "page" ? "Page removed" : "Block removed"} description="Publishing takes it off the live site." />
+            ) : (
+              <CompareFrame url={after} device={device} title="After" missing={missing} />
+            )}
+          </ComparePane>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DeviceButton({ active, label, onClick, children }: { active: boolean; label: string; onClick(): void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active}
+      title={label}
+      onClick={onClick}
+      className={cn("flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground", active && "bg-accent text-foreground")}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ComparePane({ label, highlight = false, hidden = false, children }: { label: string; highlight?: boolean; hidden?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-1.5", hidden && "hidden")}>
+      <div className="flex items-center gap-1.5 px-0.5 text-2xs font-medium text-muted-foreground">
+        <span className={cn("size-1.5 rounded-full bg-muted-foreground/50", highlight && "bg-brand")} />
+        {label}
+      </div>
+      <div className={cn("relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-background", highlight && "border-brand/60")}>{children}</div>
+    </div>
+  );
+}
+
+function Placeholder({ icon, title, description }: { icon: ReactNode; title: string; description: string }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
+      <div className="mb-1">{icon}</div>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="text-xs text-muted-foreground">{description}</p>
+    </div>
+  );
+}
+
+/** The page at a fixed logical width, scaled to the pane (Studio's CompareFrame): a miniature, not a reflow. */
+function CompareFrame({ url, device, title, missing }: { url: string | null; device: Device; title: string; missing: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [loaded, setLoaded] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && e.contentRect.width > 0 && setSize({ width: e.contentRect.width, height: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [url]);
+  if (!url) return <p className="flex h-full items-center justify-center px-6 text-center text-xs text-muted-foreground">{missing}</p>;
+  const w = DEVICE_WIDTH[device];
+  const style: CSSProperties = size.width
+    ? (() => {
+        const scale = Math.min(size.width / w, 1);
+        return { left: Math.max((size.width - w * scale) / 2, 0), width: w, height: size.height / scale, transform: `scale(${scale})`, transformOrigin: "top left" };
+      })()
+    : { visibility: "hidden", width: w };
+  return (
+    <div ref={ref} className="absolute inset-0">
+      {/* Cross-origin site, so `allow-same-origin` keeps ITS origin, not ours. */}
+      {/* oxlint-disable-next-line react/iframe-missing-sandbox */}
+      <iframe key={url} src={url} title={title} sandbox="allow-scripts allow-same-origin" onLoad={() => setLoaded(url)} className="absolute top-0 border-0 bg-white" style={style} />
+      {loaded !== url && (
+        <div className="absolute inset-0 flex items-center justify-center bg-background/60">
+          <Spinner className="size-5 motion-reduce:animate-none" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A line diff of the two sides as JSON (Studio's Code tab shows the same through its diff editor). */
+export function lineDiff(a: string[], b: string[]): Array<{ op: " " | "-" | "+"; line: string }> {
+  const n = a.length;
+  const m = b.length;
+  if (n * m > 4_000_000) return [...a.map((line) => ({ op: "-" as const, line })), ...b.map((line) => ({ op: "+" as const, line }))];
+  const lcs: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: Array<{ op: " " | "-" | "+"; line: string }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ op: " ", line: a[i]! });
+      i++;
+      j++;
+    } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ op: "-", line: a[i++]! });
+    else out.push({ op: "+", line: b[j++]! });
+  }
+  while (i < n) out.push({ op: "-", line: a[i++]! });
+  while (j < m) out.push({ op: "+", line: b[j++]! });
+  return out;
+}
+
+function JsonDiff({ before, after }: { before: unknown; after: unknown }) {
+  const lines = (v: unknown) => (v == null ? [] : JSON.stringify(v, null, 2).split("\n"));
+  const rows = lineDiff(lines(before), lines(after));
+  return (
+    <pre className="min-w-max p-3 font-mono text-xs leading-5">
+      {rows.map((r, k) => (
+        <div key={k} className={cn("px-2", r.op === "+" && "bg-success/15 text-success-foreground", r.op === "-" && "bg-destructive/15 text-destructive")}>
+          <span className="mr-2 inline-block w-3 select-none text-muted-foreground">{r.op}</span>
+          {r.line}
+        </div>
+      ))}
+    </pre>
+  );
+}
