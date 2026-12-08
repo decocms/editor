@@ -675,13 +675,13 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
             <button
               type="button"
               aria-label={`${orgName} / ${siteName}, switch organization or site`}
-              // A RailItem's tap target (64px: the rail minus the nav's px-1; 60px: icon + label), no label, a bigger avatar.
-              className="flex h-15 w-16 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
+              // A 64×64 tap target (the rail minus the nav's px-1), no label; the avatar keeps its size.
+              className="flex size-16 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
-                <Avatar url={current.icon ?? undefined} fallback={current.title} size="lg" className="rounded-xl" />
+                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
               ) : (
-                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="lg" className="rounded-xl" />
+                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
               )}
             </button>
           </PopoverTrigger>
