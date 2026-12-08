@@ -124,6 +124,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     toast.success(`Page "${name}" created`);
     open(key);
   };
+  const pickerBar = useRef<HTMLDivElement>(null);
   const pagePicker = (
     <PagePicker
       pages={pickerPages}
@@ -132,6 +133,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       path={previewPath}
       onPick={open}
       onAdd={() => setCreating(true)}
+      anchor={pickerBar}
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
@@ -174,7 +176,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </Tooltip>
       </div>
       {withPreview && (
-        <div className="mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
+        <div ref={pickerBar} className="mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
           {pagePicker}
           <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
