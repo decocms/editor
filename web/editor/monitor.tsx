@@ -8,7 +8,11 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { RefreshCw01, SearchMd } from "@untitledui/icons";
+import { RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
+import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
+import { useOpenPage } from "./settings-link";
+import { useEditorOptional } from "./store";
+import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 /** GET one monitoring path with its query; resolves to Studio's status and JSON body. */
@@ -86,6 +90,12 @@ function useAvailability(): Availability {
   return state;
 }
 
+/** A read that failed: one toast per view (the block itself hides). */
+function failed(path: string, query: Record<string, string>, message: string) {
+  const what = query.view ? `${path} ${query.view}` : path;
+  toast.error(`Monitoring: couldn't read ${what}`, { id: `monitor:${what}`, description: message });
+}
+
 function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
   const call = useContext(Ctx)!;
   const [state, setState] = useState<Load<T>>({ kind: "loading" });
@@ -97,11 +107,19 @@ function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: 
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
-        if (off) return setState({ kind: "off", ...off });
+        if (off) {
+          if (!off.setup) failed(path, query, off.why);
+          return setState({ kind: "off", ...off });
+        }
         const b = body as { data?: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } };
         setState({ kind: "ok", data: (b.data ?? body) as T, reason: b.reason, window: b.window });
       },
-      (e) => live && setState({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+      (e) => {
+        if (!live) return;
+        const message = e instanceof Error ? e.message : String(e);
+        failed(path, query, message);
+        setState({ kind: "error", message });
+      },
     );
     return () => {
       live = false;
@@ -175,105 +193,6 @@ function Delta({ now, before, invert, kind }: { now: number | null; before: numb
     </span>
   );
 }
-
-function Kpis({ state }: { state: Load<{ current: Period; previous: Period }> }) {
-  const tiles = (c?: Period, p?: Period) => [
-    { label: "Requests", value: c ? fmt.n(c.requests) : "", delta: c && p && <Delta now={c.requests} before={p.requests} kind="rel" /> },
-    { label: "5xx error rate", value: c ? fmt.pct(c.errorRate, 2) : "", delta: c && p && <Delta now={c.errorRate} before={p.errorRate} kind="pts" invert /> },
-    { label: "Latency p50", value: c ? fmt.ms(c.p50Ms) : "", delta: c && p && <Delta now={c.p50Ms} before={p.p50Ms} kind="rel" invert /> },
-    { label: "Latency p95", value: c ? fmt.ms(c.p95Ms) : "", delta: c && p && <Delta now={c.p95Ms} before={p.p95Ms} kind="rel" invert /> },
-    { label: "Cache hit rate", value: c ? fmt.pct(c.cacheHitRate, 0) : "", delta: c && p && <Delta now={c.cacheHitRate} before={p.cacheHitRate} kind="pts" /> },
-  ];
-  if (state.kind !== "ok" || state.reason)
-    return (
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {tiles().map((t) => (
-          <div key={t.label} className="rounded-xl border border-border bg-card p-4">
-            <p className="text-xs text-muted-foreground">{t.label}</p>
-            {state.kind === "loading" ? <Skeleton className="mt-2 h-7 w-20" /> : <p className="mt-1 text-2xl font-semibold text-muted-foreground">–</p>}
-          </div>
-        ))}
-      </div>
-    );
-  return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-      {tiles(state.data.current, state.data.previous).map((t) => (
-        <div key={t.label} className="rounded-xl border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t.label}</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{t.value}</p>
-          <div className="mt-0.5 h-4">{t.delta}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-type Point = { t: number; requests: number; "2xx": number; "3xx": number; "4xx": number; "5xx": number; p95Ms: number | null };
-const STATUS = [
-  { key: "2xx", label: "2xx", color: "var(--chart-1, #4f8cff)" },
-  { key: "3xx", label: "3xx", color: "var(--chart-2, #8b5cf6)" },
-  { key: "4xx", label: "4xx", color: "var(--chart-4, #f59e0b)" },
-  { key: "5xx", label: "5xx", color: "var(--destructive, #ef4444)" },
-] as const;
-
-function Timeline({ points, releases, range }: { points: Point[]; releases: Array<{ release: string; firstSeenMs: number }>; range: Range }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const W = 800,
-    H = 160;
-  const max = Math.max(1, ...points.map((p) => p.requests));
-  const bw = W / Math.max(1, points.length);
-  const t0 = points[0]?.t ?? 0;
-  const t1 = (points.at(-1)?.t ?? 0) + (points.length > 1 ? points[1]!.t - points[0]!.t : 0);
-  const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * W;
-  const h = hover !== null ? points[hover] : null;
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-        {STATUS.map((s) => (
-          <span key={s.key} className="flex items-center gap-1.5">
-            <span className="size-2 rounded-sm" style={{ background: s.color }} />
-            {s.label}
-          </span>
-        ))}
-        <span className="flex items-center gap-1.5">
-          <span className="h-3 w-px bg-foreground/60" /> release
-        </span>
-        <span className="ml-auto tabular-nums">
-          {h ? `${fmt.time(h.t, range)} · ${h.requests} req · 5xx ${h["5xx"]} · p95 ${fmt.ms(h.p95Ms)}` : `peak ${fmt.n(max)} per bucket`}
-        </span>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-40 w-full" preserveAspectRatio="none" onMouseLeave={() => setHover(null)} role="img" aria-label="Requests over time by status">
-        {points.map((p, i) => {
-          let y = H;
-          return (
-            <g key={p.t} onMouseEnter={() => setHover(i)}>
-              <rect x={i * bw} y={0} width={bw} height={H} fill={hover === i ? "var(--muted)" : "transparent"} />
-              {STATUS.map((s) => {
-                const v = p[s.key];
-                if (!v) return null;
-                const bh = (v / max) * (H - 4);
-                y -= bh;
-                return <rect key={s.key} x={i * bw + bw * 0.15} y={y} width={bw * 0.7} height={bh} fill={s.color} rx={1} />;
-              })}
-            </g>
-          );
-        })}
-        {releases
-          .filter((r) => r.firstSeenMs >= t0 && r.firstSeenMs <= t1)
-          .map((r) => (
-            <line key={r.release} x1={x(r.firstSeenMs)} x2={x(r.firstSeenMs)} y1={0} y2={H} stroke="currentColor" strokeOpacity={0.55} strokeDasharray="3 3" vectorEffect="non-scaling-stroke">
-              <title>{`Release ${r.release.slice(0, 12)} · ${new Date(r.firstSeenMs).toLocaleString()}`}</title>
-            </line>
-          ))}
-      </svg>
-      <div className="flex justify-between text-[11px] text-muted-foreground tabular-nums">
-        <span>{points[0] && fmt.time(points[0].t, range)}</span>
-        <span>{points.at(-1) && fmt.time(points.at(-1)!.t, range)}</span>
-      </div>
-    </div>
-  );
-}
-
 function Table<T>({ rows, cols, empty }: { rows: T[]; cols: Array<{ label: string; cell(r: T): ReactNode; right?: boolean; grow?: boolean }>; empty: string }) {
   if (rows.length === 0) return <Empty size="inline" kind="results" title={empty} />;
   return (
@@ -310,7 +229,462 @@ const Bar = ({ v, max }: { v: number; max: number }) => (
   </div>
 );
 
-type Tab = "health" | "logs" | "traffic";
+
+type Point = { t: number; requests: number; "2xx": number; "3xx": number; "4xx": number; "5xx": number; p95Ms: number | null };
+type SiteRelease = { release: string; firstSeenMs: number };
+type ReleaseMeta = NonNullable<ReleasesPage["revisions"][number]["meta"]>;
+type RouteRow = { route: string; requests: number; p50Ms: number; p95Ms: number; errorRate: number };
+type ErrorRow = { message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number };
+type Aud = { visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null };
+type Ranks = { rows: Array<{ key: string; count: number }> };
+type AudienceRange = "24h" | "7d" | "30d";
+
+/** A block of the view: skeleton while loading, hidden when its read failed (a toast says so) or has no data. */
+function Block<T>({ title, state, empty, rows = 3, action, children }: { title: string; state: Load<T>; empty(d: T): boolean; rows?: number; action?(d: T): ReactNode; children(d: T): ReactNode }) {
+  if (state.kind === "loading")
+    return (
+      <Card title={title}>
+        <Body state={state} rows={rows}>
+          {() => null}
+        </Body>
+      </Card>
+    );
+  if (state.kind !== "ok" || state.reason || state.data == null || empty(state.data)) return null;
+  return (
+    <Card title={title} action={action?.(state.data)}>
+      {children(state.data)}
+    </Card>
+  );
+}
+
+const list = <T,>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : []);
+
+/** The releases of the site (cms/releases), by id, for the markers' author and message; empty when unreadable. */
+function useReleaseMeta(): Map<string, ReleaseMeta> {
+  const ed = useEditorOptional();
+  const client = ed?.client;
+  const tick = ed?.releasesTick ?? 0;
+  const [meta, setMeta] = useState<Map<string, ReleaseMeta>>(() => new Map());
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    client.releases(null).then(
+      (page) => {
+        if (!live) return;
+        const m = new Map<string, ReleaseMeta>();
+        for (const r of page.revisions) if (r.meta) m.set(r.id, r.meta);
+        setMeta(m);
+      },
+      (e: unknown) => live && toast.error("Monitoring: couldn't read the releases", { id: "monitor:releases", description: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, tick]);
+  return meta;
+}
+
+/** The meta of a release seen in traffic (`deco.release`, the release's commit SHA): same id, or one id a prefix of the other. */
+export function releaseMetaOf(meta: Map<string, ReleaseMeta>, id: string): ReleaseMeta | null {
+  const exact = meta.get(id);
+  if (exact) return exact;
+  if (id.length < 7) return null;
+  for (const [k, v] of meta) if (k.startsWith(id) || id.startsWith(k)) return v;
+  return null;
+}
+
+/** Requests, 2xx, 5xx rate and mean p95 of the buckets `spanMs` before and after `atMs`, and the change between them. */
+export function aroundRelease(points: Point[], atMs: number, spanMs: number) {
+  const sum = (ps: Point[]) => {
+    const req = ps.reduce((n, p) => n + p.requests, 0);
+    const p95s = ps.map((p) => p.p95Ms).filter((v): v is number => v != null);
+    return { requests: req, ok: ps.reduce((n, p) => n + p["2xx"], 0), rate5xx: req ? ps.reduce((n, p) => n + p["5xx"], 0) / req : null, p95: p95s.length ? p95s.reduce((a, b) => a + b, 0) / p95s.length : null };
+  };
+  const before = sum(points.filter((p) => p.t >= atMs - spanMs && p.t < atMs));
+  const after = sum(points.filter((p) => p.t >= atMs && p.t < atMs + spanMs));
+  return { before, after, empty: before.requests === 0 || after.requests === 0 };
+}
+
+const SPAN: Record<Range, number> = { "1h": 15 * 60_000, "24h": 2 * 3600_000, "7d": 12 * 3600_000 };
+const spanLabel = (r: Range) => (r === "1h" ? "15 min" : r === "24h" ? "2 h" : "12 h");
+
+const SERIES = [
+  { key: "requests", label: "Requests", color: "var(--foreground)", value: (p: Point) => p.requests, show: (v: number) => fmt.n(v) },
+  { key: "5xx", label: "5xx", color: "var(--destructive, #ef4444)", value: (p: Point) => p["5xx"], show: (v: number) => fmt.n(v) },
+  { key: "p95", label: "Latency p95", color: "var(--chart-4, #f59e0b)", value: (p: Point) => p.p95Ms, show: (v: number) => fmt.ms(v) },
+  { key: "2xx", label: "2xx", color: "var(--success, #16a34a)", value: (p: Point) => p["2xx"], show: (v: number) => fmt.n(v) },
+] as const;
+
+function Line({ points, s, releases, open, onOpen, t0, t1 }: { points: Point[]; s: (typeof SERIES)[number]; releases: SiteRelease[]; open: string | null; onOpen(id: string): void; t0: number; t1: number }) {
+  const W = 600,
+    H = 80;
+  const vals = points.map((p) => s.value(p));
+  const nums = vals.filter((v): v is number => v != null);
+  const max = Math.max(1, ...nums);
+  const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * W;
+  const d = points
+    .map((p, i) => (vals[i] == null ? null : `${x(p.t)},${H - ((vals[i] as number) / max) * (H - 4)}`))
+    .filter(Boolean)
+    .map((xy, i) => `${i ? "L" : "M"}${xy}`)
+    .join(" ");
+  const last = nums.at(-1);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-baseline gap-2 text-xs">
+        <span className="font-medium text-foreground">{s.label}</span>
+        <span className="text-muted-foreground tabular-nums">{last == null ? "–" : s.show(last)}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H + 12}`} className="h-24 w-full overflow-visible" preserveAspectRatio="none" role="img" aria-label={`${s.label} over time`}>
+        <path d={d} fill="none" stroke={s.color} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
+        {releases.map((r) => (
+          <g key={r.release} className="cursor-pointer" onClick={() => onOpen(r.release)}>
+            <title>{`Release ${r.release.slice(0, 12)} · ${new Date(r.firstSeenMs).toLocaleString()}`}</title>
+            <line x1={x(r.firstSeenMs)} x2={x(r.firstSeenMs)} y1={0} y2={H} stroke="currentColor" strokeOpacity={open === r.release ? 0.9 : 0.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+            <rect x={x(r.firstSeenMs) - 6} y={H} width={12} height={12} fill="transparent" />
+            <rect x={x(r.firstSeenMs) - 3} y={H + 2} width={6} height={8} className="fill-primary stroke-foreground" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function ReleaseDrawer({ release, meta, points, range, onClose }: { release: SiteRelease; meta: ReleaseMeta | null; points: Point[]; range: Range; onClose(): void }) {
+  const a = aroundRelease(points, release.firstSeenMs, SPAN[range]);
+  const span = spanLabel(range);
+  const tiles: Array<{ label: string; now: number | null; before: number | null; kind: "rel" | "pts"; invert?: boolean }> = [
+    { label: "Requests", now: a.after.requests, before: a.before.requests, kind: "rel" },
+    { label: "5xx rate", now: a.after.rate5xx, before: a.before.rate5xx, kind: "pts", invert: true },
+    { label: "Latency p95", now: a.after.p95, before: a.before.p95, kind: "rel", invert: true },
+    { label: "2xx", now: a.after.ok, before: a.before.ok, kind: "rel" },
+  ];
+  return (
+    <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium">Release</span>
+        <code className="font-mono text-xs">{release.release.slice(0, 12)}</code>
+        <Badge size="sm" variant="secondary">{new Date(release.firstSeenMs).toLocaleString()}</Badge>
+        {meta && (
+          <Badge size="sm" variant="secondary">
+            {meta.author} · {meta.via}
+          </Badge>
+        )}
+        {meta?.message && <span className="min-w-0 truncate text-muted-foreground">“{meta.message}”</span>}
+        <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close" onClick={onClose}>
+          <XClose size={14} />
+        </Button>
+      </div>
+      {!meta && <p className="mt-1 text-xs text-muted-foreground">This release isn't in the site's release list (cms/releases), so its author and message are unknown.</p>}
+      {a.empty ? (
+        <p className="mt-2 text-xs text-muted-foreground">Not enough traffic on both sides of this release to compare.</p>
+      ) : (
+        <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-4">
+          {tiles.map((t) => (
+            <div key={t.label} className="rounded-lg border border-border bg-card p-2">
+              <p className="text-[11px] text-muted-foreground">
+                {t.label} · {span} after vs before
+              </p>
+              <div className="h-5">
+                <Delta now={t.now} before={t.before} kind={t.kind} invert={t.invert} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Timeline({ points, releases, range }: { points: Point[]; releases: SiteRelease[]; range: Range }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const meta = useReleaseMeta();
+  const step = points.length > 1 ? points[1]!.t - points[0]!.t : 0;
+  const t0 = points[0]?.t ?? 0;
+  const t1 = (points.at(-1)?.t ?? 0) + step;
+  const seen = releases.filter((r) => r.firstSeenMs >= t0 && r.firstSeenMs <= t1);
+  const opened = seen.find((r) => r.release === open) ?? null;
+  return (
+    <div>
+      <div className="grid gap-x-6 gap-y-3 lg:grid-cols-2">
+        {SERIES.map((s) => (
+          <Line key={s.key} points={points} s={s} releases={seen} open={open} onOpen={(id) => setOpen(id === open ? null : id)} t0={t0} t1={t1} />
+        ))}
+      </div>
+      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground tabular-nums">
+        <span>{points[0] && fmt.time(points[0].t, range)}</span>
+        {seen.length > 0 && <span>Click a release marker for who published it and what changed after it.</span>}
+        <span>{points.at(-1) && fmt.time(points.at(-1)!.t, range)}</span>
+      </div>
+      {opened && <ReleaseDrawer release={opened} meta={releaseMetaOf(meta, opened.release)} points={points} range={range} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+/** The CMS pages of the open draft (path → page block name), empty until the content index is read. */
+function usePages(): Map<string, string> {
+  const ed = useEditorOptional();
+  const index = ed?.index ?? null;
+  const meta = ed?.meta ?? null;
+  return useMemo(() => new Map(index ? pagesOf(index, meta).map((p) => [p.path, p.name] as const) : []), [index, meta]);
+}
+
+function OpenInEditor({ page }: { page: string | null }) {
+  const open = useOpenPage();
+  if (!open) return null;
+  return (
+    <Button size="xs" variant="outline" className="whitespace-nowrap" onClick={() => open(page)}>
+      Open in editor
+    </Button>
+  );
+}
+
+function ErrorsBlock({ state, limit }: { state: Load<ErrorRow[]>; limit?: number }) {
+  const pages = usePages();
+  return (
+    <Block
+      title="Errors by section / loader"
+      state={state}
+      empty={(d) => list(d).length === 0}
+      action={(d) => <Badge size="sm" variant="destructive">{fmt.n(list(d).reduce((n, e) => n + e.count, 0))}</Badge>}
+    >
+      {(d) => (
+        <Table
+          rows={[...list(d)].sort((a, b) => b.count - a.count).slice(0, limit)}
+          empty="No errors."
+          cols={[
+            { label: "Source", cell: (r) => <code className="font-mono text-xs whitespace-nowrap" title={r.source ?? undefined}>{r.source ? r.source.split("/").pop() : "–"}</code> },
+            { label: "Code", cell: (r) => (r.code ? <Badge size="sm" variant="destructive">{r.code}</Badge> : "–") },
+            { label: "Route", cell: (r) => <code className="font-mono text-xs whitespace-nowrap">{r.route ?? "–"}</code> },
+            { label: "Message", grow: true, cell: (r) => <span title={r.message}>{r.message}</span> },
+            { label: "Count", right: true, cell: (r) => fmt.n(r.count) },
+            { label: "Last seen", right: true, cell: (r) => fmt.ago(r.lastSeenMs) },
+            { label: " ", right: true, cell: (r) => <OpenInEditor page={(r.route && pages.get(r.route)) || null} /> },
+          ]}
+        />
+      )}
+    </Block>
+  );
+}
+
+function RoutesBlock({ state }: { state: Load<RouteRow[]> }) {
+  const pages = usePages();
+  return (
+    <Block title="Routes × CMS pages" state={state} empty={(d) => list(d).length === 0} rows={5}>
+      {(d) => {
+        const rows = list(d);
+        const max = Math.max(1, ...rows.map((r) => r.requests));
+        return (
+          <>
+            <Table
+              rows={rows}
+              empty="No requests."
+              cols={[
+                { label: "Route", cell: (r) => <code className="font-mono text-xs whitespace-nowrap">{r.route}</code> },
+                {
+                  label: "CMS page",
+                  grow: true,
+                  cell: (r) => {
+                    const p = pages.get(r.route);
+                    return p ? <span className="font-medium">{blockLabel(p)}</span> : <span className="text-muted-foreground">no exact match</span>;
+                  },
+                },
+                { label: "Requests", right: true, cell: (r) => <span className="flex items-center justify-end gap-2">{fmt.n(r.requests)} <Bar v={r.requests} max={max} /></span> },
+                { label: "p95", right: true, cell: (r) => fmt.ms(r.p95Ms) },
+                { label: "Errors", right: true, cell: (r) => <span className={r.errorRate > 0.01 ? "text-destructive" : ""}>{fmt.pct(r.errorRate)}</span> },
+                { label: " ", right: true, cell: (r) => (pages.has(r.route) ? <OpenInEditor page={pages.get(r.route)!} /> : null) },
+              ]}
+            />
+            <p className="mt-2 text-xs text-muted-foreground">A route matches a page when the route is exactly the page's path.</p>
+          </>
+        );
+      }}
+    </Block>
+  );
+}
+
+function AudienceBlock({ range, nonce }: { range: AudienceRange; nonce: number }) {
+  const pages = useMonitor<Ranks>("audience", { view: "pages", range }, nonce);
+  const sources = useMonitor<Ranks>("audience", { view: "sources", range }, nonce);
+  const pageRows = pages.kind === "ok" && !pages.reason ? list(pages.data?.rows) : [];
+  const sourceRows = sources.kind === "ok" && !sources.reason ? list(sources.data?.rows) : [];
+  const loading = pages.kind === "loading" || sources.kind === "loading";
+  const state: Load<null> = loading ? LOADING : { kind: "ok", data: null };
+  if (!loading && pageRows.length === 0 && sourceRows.length === 0) return null;
+  return (
+    <Block title="Top pages & sources" state={state} empty={() => false} rows={5}>
+      {() => (
+        <div className={cn("grid gap-6", pageRows.length > 0 && sourceRows.length > 0 && "lg:grid-cols-2")}>
+          {pageRows.length > 0 && (
+            <div>
+              <p className="mb-1 text-xs text-muted-foreground">Pages · pageviews</p>
+              <Ranked rows={pageRows} mono />
+            </div>
+          )}
+          {sourceRows.length > 0 && (
+            <div>
+              <p className="mb-1 text-xs text-muted-foreground">Sources · visitors</p>
+              <Ranked rows={sourceRows} />
+            </div>
+          )}
+        </div>
+      )}
+    </Block>
+  );
+}
+
+const VITALS = [
+  { key: "lcp_p75", label: "LCP", good: 2500, poor: 4000, unit: "ms" },
+  { key: "inp_p75", label: "INP", good: 200, poor: 500, unit: "ms" },
+  { key: "cls_p75", label: "CLS", good: 0.1, poor: 0.25, unit: "" },
+  { key: "fcp_p75", label: "FCP", good: 1800, poor: 3000, unit: "ms" },
+  { key: "ttfb_p75", label: "TTFB", good: 800, poor: 1800, unit: "ms" },
+] as const;
+type VitalsData = { vitals?: Array<Record<string, number | null>>; previous?: Array<Record<string, number | null>> | Record<string, number | null> };
+
+function VitalsBlock({ range, nonce }: { range: Range; nonce: number }) {
+  const status = useMonitor<{ registered?: boolean }>("analytics/status", {}, nonce);
+  const registered = status.kind === "ok" && status.data?.registered === true;
+  const vitals = useVitals(registered, range === "1h" ? "24h" : range, nonce);
+  if (status.kind !== "loading" && !registered) return null;
+  const state: Load<VitalsData> = status.kind === "loading" ? LOADING : vitals;
+  return (
+    <Block title="Core Web Vitals (p75)" state={state} empty={(d) => !VITALS.some((m) => d.vitals?.[0]?.[m.key] != null)}>
+      {(d) => {
+        const v = d.vitals![0]!;
+        const prev = Array.isArray(d.previous) ? d.previous[0] : d.previous;
+        return (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            {VITALS.filter((m) => v[m.key] != null).map((m) => {
+              const val = v[m.key]!;
+              const band = val <= m.good ? "good" : val <= m.poor ? "needs work" : "poor";
+              return (
+                <div key={m.key} className="rounded-lg border border-border p-3">
+                  <p className="text-xs text-muted-foreground">{m.label}</p>
+                  <p className="text-xl font-semibold tabular-nums">{m.unit ? fmt.ms(val) : val.toFixed(3)}</p>
+                  <div className="flex items-center gap-2">
+                    <Badge size="sm" variant={band === "good" ? "success" : band === "poor" ? "destructive" : "warning"}>{band}</Badge>
+                    {prev && <Delta now={val} before={prev[m.key] ?? null} kind="rel" invert />}
+                  </div>
+                </div>
+              );
+            })}
+            {typeof v.samples === "number" && <p className="col-span-full text-xs text-muted-foreground">{fmt.n(v.samples)} samples</p>}
+          </div>
+        );
+      }}
+    </Block>
+  );
+}
+
+type Tile = { label: string; value: string; delta: ReactNode };
+
+function SummaryBlock({ range, nonce }: { range: Range; nonce: number }) {
+  const site = useMonitor<{ current: Period; previous: Period }>("site/data", { view: "summary", range }, nonce);
+  const raw = useMonitor<{ summary?: Aud; previous?: Aud } & Partial<Aud>>("audience", { view: "summary", range: audienceRange(range) }, nonce);
+  const tiles: Tile[] = [];
+  if (site.kind === "ok" && !site.reason && site.data?.current) {
+    const c = site.data.current,
+      p = site.data.previous;
+    tiles.push({ label: "Requests", value: fmt.n(c.requests), delta: p && <Delta now={c.requests} before={p.requests} kind="rel" /> });
+    tiles.push({ label: "5xx error rate", value: fmt.pct(c.errorRate, 2), delta: p && <Delta now={c.errorRate} before={p.errorRate} kind="pts" invert /> });
+    if (c.p95Ms != null) tiles.push({ label: "Latency p95", value: fmt.ms(c.p95Ms), delta: p && <Delta now={c.p95Ms} before={p.p95Ms} kind="rel" invert /> });
+  }
+  if (raw.kind === "ok" && !raw.reason && raw.data) {
+    // Studio answers { summary, previous } (older builds: the summary itself with `previous`).
+    const c = (raw.data.summary ?? raw.data) as Aud,
+      p = raw.data.previous;
+    if (typeof c.visitors === "number") tiles.push({ label: "Visitors", value: fmt.n(c.visitors), delta: p && <Delta now={c.visitors} before={p.visitors} kind="rel" /> });
+    if (typeof c.pageviews === "number") tiles.push({ label: "Pageviews", value: fmt.n(c.pageviews), delta: p && <Delta now={c.pageviews} before={p.pageviews} kind="rel" /> });
+    if (c.bounceRate != null) tiles.push({ label: "Bounce rate", value: fmt.pct(c.bounceRate, 0), delta: p && <Delta now={c.bounceRate} before={p.bounceRate} kind="pts" invert /> });
+  }
+  const loading = site.kind === "loading" || raw.kind === "loading";
+  if (!loading && tiles.length === 0) return null;
+  return <Kpis tiles={tiles} loading={loading} />;
+}
+
+const KPI_SKELETON = ["Requests", "5xx error rate", "Latency p95", "Visitors", "Pageviews", "Bounce rate"];
+
+function Kpis({ tiles, loading }: { tiles: Tile[]; loading: boolean }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      {loading
+        ? KPI_SKELETON.map((l) => (
+            <div key={l} className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs text-muted-foreground">{l}</p>
+              <Skeleton className="mt-2 h-7 w-20" />
+            </div>
+          ))
+        : tiles.map((t) => (
+            <div key={t.label} className="rounded-xl border border-border bg-card p-4">
+              <p className="text-xs text-muted-foreground">{t.label}</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{t.value}</p>
+              <div className="mt-0.5 flex h-4 items-center gap-1">
+                {t.delta}
+                {t.delta && <span className="text-[11px] text-muted-foreground">vs previous</span>}
+              </div>
+            </div>
+          ))}
+    </div>
+  );
+}
+
+const audienceRange = (r: Range): AudienceRange => (r === "1h" ? "24h" : r);
+
+function TimelineBlock({ range, nonce }: { range: Range; nonce: number }) {
+  const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
+  const releases = useMonitor<SiteRelease[]>("site/data", { view: "releases", range }, nonce);
+  const rels = releases.kind === "ok" ? list(releases.data) : [];
+  return (
+    <Block title="Timeline" state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} rows={6}>
+      {(pts) => <Timeline points={list(pts)} releases={rels} range={range} />}
+    </Block>
+  );
+}
+
+function Overview({ range, nonce }: { range: Range; nonce: number }) {
+  const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
+  return (
+    <>
+      <SummaryBlock range={range} nonce={nonce} />
+      <TimelineBlock range={range} nonce={nonce} />
+      <ErrorsBlock state={errors} limit={5} />
+    </>
+  );
+}
+
+function PagesTab({ range, nonce }: { range: Range; nonce: number }) {
+  const routes = useMonitor<RouteRow[]>("site/data", { view: "routes", range }, nonce);
+  return (
+    <>
+      <RoutesBlock state={routes} />
+      <AudienceBlock range={audienceRange(range)} nonce={nonce} />
+    </>
+  );
+}
+
+function ErrorsTab({ range, nonce }: { range: Range; nonce: number }) {
+  const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
+  return <ErrorsBlock state={errors} />;
+}
+
+function TrafficTab({ range, nonce }: { range: Range; nonce: number }) {
+  return (
+    <>
+      <AudienceBlock range={audienceRange(range)} nonce={nonce} />
+      <VitalsBlock range={range} nonce={nonce} />
+      {range === "1h" && <p className="text-xs text-muted-foreground">Traffic and vitals use 24 h, their shortest range.</p>}
+    </>
+  );
+}
+
+type Tab = "overview" | "pages" | "errors" | "traffic" | "logs";
+const TABS: Array<[Tab, string]> = [
+  ["overview", "Overview"],
+  ["pages", "Pages"],
+  ["errors", "Errors"],
+  ["traffic", "Traffic & vitals"],
+  ["logs", "Logs"],
+];
 
 export function MonitorView() {
   const avail = useAvailability();
@@ -324,10 +698,10 @@ export function MonitorView() {
   return <MonitorTabs />;
 }
 
-/** While the availability check runs: the section's real frame with the Health tab's skeletons, and every control
+/** While the availability check runs: the section's real frame with the Overview's skeletons, and every control
  * inert so nothing can be opened before the answer. */
 export function MonitorTabs({ pending = false }: { pending?: boolean }) {
-  const [tab, setTab] = useState<Tab>("health");
+  const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
   // Like Studio: refresh every minute on the last hour.
@@ -340,7 +714,7 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <SectionHeader
         title="Monitoring"
-        description="Requests, latency, errors and logs of the live site"
+        description={`Last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : "7 days"}, compared with the period before`}
         actions={
           <>
             <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
@@ -351,14 +725,16 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
         }
       />
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={[["health", "Health"], ["logs", "Logs"], ["traffic", "Traffic & vitals"]]} />
+        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={TABS} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
-          {pending && <HealthSkeleton />}
-          {!pending && tab === "health" && <Health range={range} nonce={nonce} />}
+          {pending && <OverviewSkeleton />}
+          {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
+          {!pending && tab === "pages" && <PagesTab range={range} nonce={nonce} />}
+          {!pending && tab === "errors" && <ErrorsTab range={range} nonce={nonce} />}
+          {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} />}
           {!pending && tab === "logs" && <Logs range={range} nonce={nonce} />}
-          {!pending && tab === "traffic" && <Traffic range={range} nonce={nonce} />}
         </div>
       </div>
     </div>
@@ -379,112 +755,17 @@ function Segmented<T extends string>({ value, onChange, options, disabled }: { v
 
 const LOADING: Load<never> = { kind: "loading" };
 
-/** The Health tab's layout with every card loading, shown before the availability check answers. */
-function HealthSkeleton() {
-  const card = (title: string) => (
-    <Card title={title}>
-      <Body state={LOADING}>{() => null}</Body>
-    </Card>
-  );
+/** The Overview's layout with every block loading, shown before the availability check answers. */
+function OverviewSkeleton() {
   return (
     <>
-      <Kpis state={LOADING} />
-      {card("Requests")}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {card("Top routes")}
-        {card("Releases")}
-      </div>
-      {card("Errors")}
-      {card("Upstream calls")}
-    </>
-  );
-}
-
-function Health({ range, nonce }: { range: Range; nonce: number }) {
-  const summary = useMonitor<{ current: Period; previous: Period }>("site/data", { view: "summary", range }, nonce);
-  const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
-  const releases = useMonitor<Array<{ release: string; firstSeenMs: number }>>("site/data", { view: "releases", range }, nonce);
-  const routes = useMonitor<Array<{ route: string; requests: number; p50Ms: number; p95Ms: number; errorRate: number }>>("site/data", { view: "routes", range }, nonce);
-  const errors = useMonitor<Array<{ message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number }>>("site/data", { view: "errors", range }, nonce);
-  const upstreams = useMonitor<Array<{ provider: string; operation: string; calls: number; p95Ms: number; errorRate: number; cachedRate: number }>>("site/data", { view: "upstreams", range }, nonce);
-  const rels = releases.kind === "ok" && Array.isArray(releases.data) ? releases.data : [];
-  if (summary.kind === "off") return summary.setup ? <MonitorSetup title={summary.why} /> : <Empty size="inline" kind="setup" title={summary.why} />;
-  if (summary.kind === "ok" && summary.reason && SETUP_REASONS.has(summary.reason)) return <MonitorSetup title={REASONS[summary.reason]!} />;
-  return (
-    <>
-      <Kpis state={summary} />
-      <Card title="Requests">
-        <Body state={timeline}>{(pts) => <Timeline points={pts} releases={rels} range={range} />}</Body>
-      </Card>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Top routes">
-          <Body state={routes}>
-            {(rows) => {
-              const max = Math.max(...rows.map((r) => r.requests), 1);
-              return (
-                <Table
-                  rows={rows}
-                  empty="No requests."
-                  cols={[
-                    { label: "Route", grow: true, cell: (r) => <code className="font-mono text-xs">{r.route}</code> },
-                    { label: "Requests", right: true, cell: (r) => <span className="flex items-center justify-end gap-2">{fmt.n(r.requests)} <Bar v={r.requests} max={max} /></span> },
-                    { label: "p95", right: true, cell: (r) => fmt.ms(r.p95Ms) },
-                    { label: "Errors", right: true, cell: (r) => <span className={r.errorRate > 0.01 ? "text-destructive" : ""}>{fmt.pct(r.errorRate)}</span> },
-                  ]}
-                />
-              );
-            }}
-          </Body>
-        </Card>
-        <Card title="Releases">
-          <Body state={releases}>
-            {(rows) => (
-              <Table
-                rows={[...rows].sort((a, b) => b.firstSeenMs - a.firstSeenMs)}
-                empty="No release seen in this period."
-                cols={[
-                  { label: "Release", grow: true, cell: (r) => <code className="font-mono text-xs">{r.release.slice(0, 16)}</code> },
-                  { label: "First seen", right: true, cell: (r) => <span title={new Date(r.firstSeenMs).toLocaleString()}>{fmt.ago(r.firstSeenMs)}</span> },
-                ]}
-              />
-            )}
-          </Body>
-        </Card>
-      </div>
-      <Card title="Errors" action={errors.kind === "ok" && errors.data.length > 0 ? <Badge size="sm" variant="destructive">{errors.data.reduce((n, e) => n + e.count, 0)}</Badge> : undefined}>
-        <Body state={errors}>
-          {(rows) => (
-            <Table
-              rows={rows}
-              empty="No errors logged in this period."
-              cols={[
-                { label: "Message", grow: true, cell: (r) => <span title={r.message}>{r.message}</span> },
-                { label: "Route", cell: (r) => <code className="font-mono text-xs whitespace-nowrap">{r.route ?? "–"}</code> },
-                { label: "Count", right: true, cell: (r) => fmt.n(r.count) },
-                { label: "Last", right: true, cell: (r) => fmt.ago(r.lastSeenMs) },
-              ]}
-            />
-          )}
-        </Body>
-      </Card>
-      <Card title="Upstream calls">
-        <Body state={upstreams}>
-          {(rows) => (
-            <Table
-              rows={rows}
-              empty="No upstream calls in this period."
-              cols={[
-                { label: "Provider", cell: (r) => <span className="whitespace-nowrap">{r.provider}</span> },
-                { label: "Operation", grow: true, cell: (r) => <code className="font-mono text-xs">{r.operation}</code> },
-                { label: "Calls", right: true, cell: (r) => fmt.n(r.calls) },
-                { label: "p95", right: true, cell: (r) => fmt.ms(r.p95Ms) },
-                { label: "Errors", right: true, cell: (r) => <span className={r.errorRate > 0.01 ? "text-destructive" : ""}>{fmt.pct(r.errorRate)}</span> },
-                { label: "Cached", right: true, cell: (r) => fmt.pct(r.cachedRate, 0) },
-              ]}
-            />
-          )}
-        </Body>
-      </Card>
+      <Kpis tiles={[]} loading />
+      <Block title="Timeline" state={LOADING} empty={() => true} rows={6}>
+        {() => null}
+      </Block>
+      <Block title="Errors by section / loader" state={LOADING} empty={() => true}>
+        {() => null}
+      </Block>
     </>
   );
 }
@@ -621,94 +902,6 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   );
 }
 
-type AudienceRange = "24h" | "7d" | "30d";
-const VITALS = [
-  { key: "lcp_p75", label: "LCP", good: 2500, poor: 4000, unit: "ms" },
-  { key: "inp_p75", label: "INP", good: 200, poor: 500, unit: "ms" },
-  { key: "cls_p75", label: "CLS", good: 0.1, poor: 0.25, unit: "" },
-  { key: "ttfb_p75", label: "TTFB", good: 800, poor: 1800, unit: "ms" },
-  { key: "fcp_p75", label: "FCP", good: 1800, poor: 3000, unit: "ms" },
-] as const;
-
-function Traffic({ range, nonce }: { range: Range; nonce: number }) {
-  const ar: AudienceRange = range === "1h" ? "24h" : range;
-  type Aud = { visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null };
-  const raw = useMonitor<{ summary?: Aud; previous?: Aud } & Partial<Aud>>("audience", { view: "summary", range: ar }, nonce);
-  // Studio answers { summary, previous } (older builds: the summary itself with `previous`).
-  const summary: Load<Aud & { previous?: Aud }> = raw.kind === "ok" ? { ...raw, data: { ...((raw.data.summary ?? raw.data) as Aud), previous: raw.data.previous } } : raw;
-  const timeline = useMonitor<{ points: Array<{ t: number; visitors: number; pageviews: number }> }>("audience", { view: "timeline", range: ar }, nonce);
-  const pages = useMonitor<{ rows: Array<{ key: string; count: number }> }>("audience", { view: "pages", range: ar }, nonce);
-  const sources = useMonitor<{ rows: Array<{ key: string; count: number }> }>("audience", { view: "sources", range: ar }, nonce);
-  const status = useMonitor<{ registered?: boolean; configured?: boolean }>("analytics/status", {}, nonce);
-  const registered = status.kind === "ok" && (status.data as { registered?: boolean }).registered === true;
-  const vitals = useVitals(registered, range === "1h" ? "24h" : range, nonce);
-  return (
-    <>
-      <p className="text-xs text-muted-foreground">Traffic ranges: {ar === "24h" && range === "1h" ? "24 h (the shortest for traffic)" : ar}.</p>
-      <Card title="Visitors">
-        <Body state={summary}>
-          {(s) => (
-            <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                {[
-                  ["Visitors", fmt.n(s.visitors), s.previous && <Delta now={s.visitors} before={s.previous.visitors} kind="rel" />],
-                  ["Pageviews", fmt.n(s.pageviews), s.previous && <Delta now={s.pageviews} before={s.previous.pageviews} kind="rel" />],
-                  ["Bounce rate", fmt.pct(s.bounceRate, 0), null],
-                  ["Visit duration", s.visitDurationS == null ? "–" : `${Math.round(s.visitDurationS)} s`, null],
-                ].map(([l, v, d]) => (
-                  <div key={l as string}>
-                    <p className="text-xs text-muted-foreground">{l}</p>
-                    <p className="text-xl font-semibold tabular-nums">{v}</p>
-                    <div className="h-4">{d}</div>
-                  </div>
-                ))}
-              </div>
-              {timeline.kind === "ok" && timeline.data.points?.length > 0 && <Spark points={timeline.data.points} />}
-            </div>
-          )}
-        </Body>
-      </Card>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Top pages">
-          <Body state={pages}>{(d) => <Ranked rows={d.rows ?? []} mono />}</Body>
-        </Card>
-        <Card title="Sources">
-          <Body state={sources}>{(d) => <Ranked rows={d.rows ?? []} />}</Body>
-        </Card>
-      </div>
-      <Card title="Core Web Vitals (p75)">
-        {status.kind === "loading" ? (
-          <Skeleton className="h-16" />
-        ) : !registered ? (
-          <Empty size="inline" kind="setup" title="This site doesn't send Deco Analytics yet. Install it from Studio to see Web Vitals." />
-        ) : (
-          <Body state={vitals}>
-            {(d) => {
-              const v = (d.vitals?.[0] ?? {}) as Record<string, number | null>;
-              return (
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                  {VITALS.map((m) => {
-                    const val = v[m.key];
-                    const band = val == null ? null : val <= m.good ? "good" : val <= m.poor ? "needs work" : "poor";
-                    return (
-                      <div key={m.key} className="rounded-lg border border-border p-3">
-                        <p className="text-xs text-muted-foreground">{m.label}</p>
-                        <p className="text-xl font-semibold tabular-nums">{val == null ? "–" : m.unit ? fmt.ms(val) : val.toFixed(3)}</p>
-                        {band && <Badge size="sm" variant={band === "good" ? "success" : band === "poor" ? "destructive" : "warning"}>{band}</Badge>}
-                      </div>
-                    );
-                  })}
-                  <p className="col-span-full text-xs text-muted-foreground">{v.samples ? `${fmt.n(v.samples as number)} samples` : ""}</p>
-                </div>
-              );
-            }}
-          </Body>
-        )}
-      </Card>
-    </>
-  );
-}
-
 function useVitals(enabled: boolean, range: "24h" | "7d", nonce: number): Load<{ vitals?: Array<Record<string, number | null>> }> {
   const call = useContext(Ctx)!;
   const [s, set] = useState<Load<{ vitals?: Array<Record<string, number | null>> }>>({ kind: "loading" });
@@ -719,9 +912,14 @@ function useVitals(enabled: boolean, range: "24h" | "7d", nonce: number): Load<{
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
+        if (off && !off.setup) failed("analytics/data", { view: "vitals" }, off.why);
         set(off ? { kind: "off", ...off } : { kind: "ok", data: ((body as { data?: unknown }).data ?? {}) as never });
       },
-      (e) => live && set({ kind: "error", message: String(e) }),
+      (e) => {
+        if (!live) return;
+        failed("analytics/data", { view: "vitals" }, String(e));
+        set({ kind: "error", message: String(e) });
+      },
     );
     return () => {
       live = false;
@@ -746,18 +944,3 @@ function Ranked({ rows, mono }: { rows: Array<{ key: string; count: number }>; m
   );
 }
 
-function Spark({ points }: { points: Array<{ t: number; visitors: number; pageviews: number }> }) {
-  const W = 800,
-    H = 80;
-  const max = Math.max(1, ...points.map((p) => p.pageviews));
-  const path = (k: "visitors" | "pageviews") =>
-    points.map((p, i) => `${i ? "L" : "M"}${(i / Math.max(1, points.length - 1)) * W},${H - (p[k] / max) * (H - 4)}`).join(" ");
-  const area = useMemo(() => `${path("pageviews")} L${W},${H} L0,${H} Z`, [points]);
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-20 w-full" preserveAspectRatio="none" role="img" aria-label="Pageviews and visitors over time">
-      <path d={area} fill="var(--primary)" fillOpacity={0.1} />
-      <path d={path("pageviews")} fill="none" stroke="var(--primary)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-      <path d={path("visitors")} fill="none" stroke="var(--muted-foreground)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}

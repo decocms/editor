@@ -38,7 +38,7 @@ import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
-import { NoPreviewUrl } from "./settings-link";
+import { clearPageFocus, NoPreviewUrl, peekPageFocus } from "./settings-link";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -49,7 +49,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const ed = useEditor();
   // The page the person picked; until then, the home page (derived, not set in an effect, so the first render with the
   // index already shows it instead of "Pick a page").
-  const [chosen, setSelected] = useState<string | null>(null);
+  const [chosen, setSelected] = useState<string | null>(() => (mode === "editor" ? peekPageFocus() : null));
+  useEffect(() => clearPageFocus(), []);
   const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
   const selected = chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");

@@ -107,6 +107,11 @@ export function useEditor(): EditorState {
   return v;
 }
 
+/** The editing state, or null outside an EditorProvider (the Monitoring skeleton renders without one). */
+export function useEditorOptional(): EditorState | null {
+  return useContext(Ctx);
+}
+
 const storeKey = (org: string, site: string) => `sites:draft:${org}/${site}`;
 /** The draft this browser used last on the site (the likely pick), or null. */
 export const storedDraft = (org: string, site: string) => readStored(storeKey(org, site));
