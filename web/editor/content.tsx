@@ -98,6 +98,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     void ed.ensureDraft().catch(() => {});
   }, [ed.ensureDraft]);
 
+  const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!ed.index) return <ContentSkeleton mode={mode} />;
   const q = query.trim().toLowerCase();
@@ -124,7 +125,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     toast.success(`Page "${name}" created`);
     open(key);
   };
-  const pickerBar = useRef<HTMLDivElement>(null);
   const pagePicker = (
     <PagePicker
       pages={pickerPages}
