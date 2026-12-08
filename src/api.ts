@@ -94,7 +94,7 @@ api.get("/:org/sites", async (c) => {
   if (!validSlugs(org)) return c.json({ error: "bad_request" }, 400);
   try {
     const all = await projects(c.env, org, { bearer: s.accessToken });
-    return c.json({ sites: all.filter((p) => p.site).map(({ settings: _, ...p }) => p) });
+    return c.json({ sites: all.filter((p) => p.site).map(({ settings, ...p }) => ({ ...p, url: settings.productionUrl })) });
   } catch (e) {
     return studioFail(c, e);
   }

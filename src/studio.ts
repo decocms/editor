@@ -137,12 +137,14 @@ export interface Project {
   assetStorageConfigId: string | null;
   /** The org's id (`organization_id`), when Studio lists it. */
   organizationId: string | null;
+  /** When Studio last changed the project (`updated_at`), if listed. */
+  updatedAt: string | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 export function toProject(raw: unknown): Project | null {
-  const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; organization_id?: unknown; metadata?: Record<string, unknown> | null };
+  const vm = raw as { id?: unknown; title?: unknown; icon?: unknown; organization_id?: unknown; updated_at?: unknown; metadata?: Record<string, unknown> | null };
   if (typeof vm?.id !== "string") return null;
   const m = vm.metadata ?? {};
   return {
@@ -153,6 +155,7 @@ export function toProject(raw: unknown): Project | null {
     settings: { previewServerUrl: str(m.previewServerUrl), productionUrl: str(m.productionUrl), fastPreviewInPlace: m.fastPreviewInPlace === true },
     assetStorageConfigId: str(m.assetStorageConfigId),
     organizationId: str(vm.organization_id),
+    updatedAt: str(vm.updated_at),
   };
 }
 
