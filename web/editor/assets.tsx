@@ -1,5 +1,6 @@
 // Assets: the site's files in Studio's storage (https://assets.decocms.com/<site>/… for v8 sites). A gallery with
 // upload (button or drop), search, copy URL and delete; and the picker that image fields open.
+import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
@@ -69,7 +70,6 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
   const [uploading, setUploading] = useState<string[]>([]);
-  const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Asset | null>(null);
   const [drag, setDrag] = useState(false);
@@ -77,7 +77,6 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
 
   const upload = async (files: FileList | File[]) => {
     const arr = Array.from(files);
-    setNote(null);
     setUploading(arr.map((f) => f.name));
     const failed: string[] = [];
     let last: { key: string; publicUrl: string } | null = null;
@@ -89,7 +88,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
       }
     }
     setUploading([]);
-    if (failed.length) setNote(failed.join(" · "));
+    if (failed.length) toast.error(failed.length === 1 ? "Could not upload the file" : `Could not upload ${failed.length} files`, { description: failed.join(" · ") });
     await list.load(null);
     if (onPick && last && arr.length === 1 && !failed.length) onPick({ key: last.key, publicUrl: last.publicUrl, size: arr[0]!.size, lastModified: null });
   };
@@ -133,7 +132,6 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
         <input ref={input} type="file" multiple={!onPick} accept={ACCEPT} className="hidden" onChange={(e) => e.target.files && void upload(e.target.files)} />
         {compact && uploadButton}
       </div>
-      {note && <p className={cn("text-xs text-destructive", compact ? "pb-2" : "px-4 pt-3")}>{note}</p>}
       {list.error && list.page && <p className={cn("text-sm text-destructive", compact ? "" : "px-4 pt-3")}>{list.error}</p>}
       <SectionBody
         className={cn(compact ? "max-h-[60vh]" : "p-4")}
@@ -223,7 +221,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
                 try {
                   await api.remove(a.key);
                 } catch (e) {
-                  setNote(e instanceof Error ? e.message : String(e));
+                  toast.error("Could not delete the file", { description: e instanceof Error ? e.message : String(e) });
                 }
                 await list.load(null);
               }}

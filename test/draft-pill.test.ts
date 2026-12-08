@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pillView, type PillInput } from "../web/editor/draft-pill";
 
-const base: PillInput = { status: "ready", label: "Draft 2", count: 0, saving: false, error: null };
+const base: PillInput = { status: "ready", label: "Draft 2", count: 0, saving: false };
 
 describe("draft pill (C1)", () => {
   test("loading and creating show a placeholder slot, no menu header", () => {
@@ -15,13 +15,8 @@ describe("draft pill (C1)", () => {
     expect(pillView({ ...base, count: 12 }).head?.text).toBe("12 changes · autosaved");
   });
 
-  test("saving, error and conflict change the slot and the menu header", () => {
-    expect(pillView({ ...base, saving: true })).toMatchObject({ slot: "saving", tipDetail: "Saving…" });
-    expect(pillView({ ...base, saving: true, error: { message: "network", conflict: false } })).toMatchObject({
-      slot: "error",
-      tipTitle: "Not saved",
-      head: { text: "network", tone: "error", action: "retry" },
-    });
-    expect(pillView({ ...base, error: { message: "changed", conflict: true } })).toMatchObject({ slot: "conflict", head: { tone: "warn", action: "reload" } });
+  test("saving shows a spinner; the pill only has neutral slots (errors go to a toast)", () => {
+    expect(pillView({ ...base, saving: true })).toMatchObject({ slot: "saving", tipDetail: "Saving…", head: { text: "Saving…" } });
+    expect(pillView({ ...base, count: 3 }).slot).toBe("dot");
   });
 });

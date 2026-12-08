@@ -6,13 +6,13 @@ import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import { SchemaForm } from "@/components/sections-editor/schema-form";
 import type { Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
-import { Toaster } from "@decocms/ui/components/sonner.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { useEditor } from "./store";
+import { OneToaster } from "./toaster";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -100,20 +100,6 @@ export function BlockForm({
       </FormHostProvider>
     </QueryClientProvider>
   );
-}
-
-// The form reports upload errors with toasts; one Toaster however many forms are open.
-let toasters = 0;
-function OneToaster() {
-  const [first, setFirst] = useState(false);
-  useEffect(() => {
-    toasters++;
-    if (toasters === 1) setFirst(true);
-    return () => {
-      toasters--;
-    };
-  }, []);
-  return first ? <Toaster position="bottom-right" /> : null;
 }
 
 /** A block whose type has no schema here: its JSON. */

@@ -1,5 +1,6 @@
 // Releases: the published versions of the site as a timeline. The live release sits at the top, highlighted; the
 // others follow grouped by day, newest first. Each one can be made live again (Roll back).
+import { toast } from "sonner";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -81,7 +82,12 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         setState((s) => ({ live: page.live, rows: cursor ? [...s.rows, ...page.revisions] : page.revisions, next: page.nextCursor, loading: false }));
         if (expect && raw.live !== expect && tries < 3) setTimeout(() => mine === seq.current && load(null, expect, tries + 1), 1000 * (tries + 1));
       },
-      (e: Error) => mine === seq.current && setState((s) => ({ ...s, loading: false, error: e.message })),
+      (e: Error) => {
+        if (mine !== seq.current) return;
+        setState((s) => ({ ...s, loading: false, error: e.message }));
+        // With releases on screen, a failed page is a toast; with none, the section shows the error with Retry.
+        if (cursor) toast.error("Couldn't load more releases", { id: "releases-more", description: e.message });
+      },
     );
   };
   useEffect(() => load(null), [fetchPage]);
@@ -107,7 +113,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         void ed.refresh().catch(() => {});
       }
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      toast.error("Could not roll back", { description: e instanceof Error ? e.message : String(e) });
       // Interrupted (the server cannot tell whether it went live): show what is live now.
       if (e instanceof CmsError && e.code === "publish_unknown") load(null);
     } finally {
@@ -144,7 +150,6 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
               <ol>{g.items.map((r) => item(r, false))}</ol>
             </section>
           ))}
-          {state.error && <p className="pt-2 pl-7 text-xs text-destructive">{state.error}</p>}
           {state.next && (
             <div className="pt-2 pl-7">
               <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
