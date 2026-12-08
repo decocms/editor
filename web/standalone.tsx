@@ -554,7 +554,7 @@ function RailItem({ label, icon, active, href, onClick, tooltip }: { label: stri
         onClick();
       }}
       className={cn(
-        "flex w-full shrink-0 items-center justify-center rounded-lg px-0.5 py-1.5 transition-colors",
+        "flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
@@ -599,7 +599,7 @@ function Rail({
   };
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
-      <div className="flex w-full shrink-0 justify-center px-1 pt-3 pb-2">
+      <div className="flex shrink-0 justify-center pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
       <nav
@@ -675,13 +675,12 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
             <button
               type="button"
               aria-label={`${orgName} / ${siteName}, switch organization or site`}
-              // As tall as a RailItem (icon + label) with no label: a bigger avatar fills the tap target.
-              className="flex w-full shrink-0 items-center justify-center rounded-lg px-0.5 py-1.5 text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-ring data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
-                <Avatar url={current.icon ?? undefined} fallback={current.title} size="lg" className="rounded-xl" />
+                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
               ) : (
-                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="lg" className="rounded-xl" />
+                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
               )}
             </button>
           </PopoverTrigger>
