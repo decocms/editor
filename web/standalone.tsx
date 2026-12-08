@@ -1,5 +1,5 @@
-// editor.decocms.com: sign in with deco Studio. The layout: one sidebar (an org + site switcher on top, the site's
-// sections, account and theme below; collapsible to icons) and the main panel. URL: /:org/:site/:section.
+// editor.decocms.com: sign in with deco Studio. The layout: a nav rail (the org + site switcher on top, the site's
+// sections as icons with small labels, the account menu below) and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { ContentSkeleton } from "./editor/content";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
@@ -33,7 +33,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Check, ChevronSelectorVertical, Globe01, LayoutLeft, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Check, Globe01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
@@ -249,43 +249,24 @@ function SignIn() {
   );
 }
 
-const COLLAPSED_KEY = "editor.sidebar.collapsed";
-const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-
 function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
-  const [menuOpen, setMenuOpen] = useState(false); // the sidebar drawer on narrow screens
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "1");
+  const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const sites = useSites(route.org);
   const nav = (path: string) => {
     setMenuOpen(false);
     go(path);
   };
-  const toggleCollapsed = () =>
-    setCollapsed((c) => {
-      localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
-      return !c;
-    });
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherOpen((o) => !o);
-        return;
-      }
-      // [ and ⌘B are left to text fields (⌘B is bold in rich text).
-      if (isTyping(e.target)) return;
-      if ((e.key === "[" && !mod && !e.altKey) || (mod && e.key.toLowerCase() === "b")) {
-        e.preventDefault();
-        toggleCollapsed();
       }
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, []);
-  // The drawer on narrow screens always shows labels.
-  const iconOnly = collapsed && !menuOpen;
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
@@ -295,16 +276,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           menuOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <Sidebar
-          me={me}
-          route={route}
-          sites={sites}
-          go={nav}
-          collapsed={iconOnly}
-          onToggle={toggleCollapsed}
-          switcherOpen={switcherOpen}
-          onSwitcherOpen={setSwitcherOpen}
-        />
+        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
       </div>
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
@@ -374,71 +346,48 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
   );
 }
 
-/** A sidebar row; icon-only with a tooltip when the sidebar is collapsed. */
-function NavRow({
-  collapsed,
-  label,
-  icon,
-  active,
-  href,
-  onClick,
-  trailing,
-}: {
-  collapsed: boolean;
-  label: string;
-  icon: ReactNode;
-  active?: boolean;
-  href?: string;
-  onClick(): void;
-  trailing?: ReactNode;
-}) {
-  const cls = cn(
-    "flex h-8 shrink-0 items-center gap-2 rounded-lg px-2 text-sm transition-colors",
-    collapsed && "w-8 justify-center px-0",
-    active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground",
-  );
-  const body = (
-    <>
-      {icon}
-      {!collapsed && <span className="min-w-0 flex-1 truncate text-left">{label}</span>}
-      {!collapsed && trailing}
-    </>
-  );
-  const el = href ? (
+
+/** A rail item: a big icon with a small label under it. */
+function RailItem({ label, icon, active, href, onClick, tooltip }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void; tooltip?: string }) {
+  const el = (
     <a
       href={href}
       aria-current={active ? "page" : undefined}
-      aria-label={collapsed ? label : undefined}
-      className={cls}
       onClick={(e) => {
         e.preventDefault();
         onClick();
       }}
+      className={cn(
+        "group/rail flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
+        active ? "text-sidebar-accent-foreground" : "text-sidebar-foreground/70 hover:text-sidebar-foreground",
+      )}
     >
-      {body}
+      <span
+        className={cn(
+          "flex h-8 w-10 items-center justify-center rounded-lg transition-colors",
+          active ? "bg-sidebar-accent text-foreground" : "group-hover/rail:bg-sidebar-accent",
+        )}
+      >
+        {icon}
+      </span>
+      <span className={cn("w-full truncate text-center text-[10px] leading-tight", active && "font-medium")}>{label}</span>
     </a>
-  ) : (
-    <button type="button" aria-label={collapsed ? label : undefined} className={cls} onClick={onClick}>
-      {body}
-    </button>
   );
-  if (!collapsed) return el;
+  if (!tooltip) return el;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{el}</TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent side="right">{tooltip}</TooltipContent>
     </Tooltip>
   );
 }
 
-/** One-level sidebar: the org + site switcher on top, the site's sections, and account, theme and collapse below. */
-function Sidebar({
+/** The nav rail: the site avatar (org + site switcher) on top, the site's sections, and the account menu below. */
+function Rail({
   me,
   route,
   sites,
   go,
-  collapsed,
-  onToggle,
   switcherOpen,
   onSwitcherOpen,
 }: {
@@ -446,8 +395,6 @@ function Sidebar({
   route: Route;
   sites: Sites;
   go(path: string): void;
-  collapsed: boolean;
-  onToggle(): void;
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
 }) {
@@ -458,69 +405,55 @@ function Sidebar({
     setTheme(next);
   };
   return (
-    <aside className={cn("flex shrink-0 flex-col transition-[width] duration-150 motion-reduce:transition-none", collapsed ? "w-[52px]" : "w-60")}>
-      <div className={cn("flex shrink-0 items-center gap-1 py-2", collapsed ? "flex-col px-1.5" : "px-2")}>
-        <Switcher me={me} route={route} sites={sites} go={go} collapsed={collapsed} open={switcherOpen} onOpen={onSwitcherOpen} />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="shrink-0 text-sidebar-foreground/70" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={onToggle}>
-              <LayoutLeft size={16} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side={collapsed ? "right" : "bottom"}>{collapsed ? "Expand sidebar" : "Collapse sidebar"} ([ or ⌘B)</TooltipContent>
-        </Tooltip>
+    <aside className="flex w-[72px] shrink-0 flex-col items-center">
+      <div className="flex shrink-0 justify-center pt-3 pb-2">
+        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
       <nav
         aria-label={route.site ? "Site" : "Sites"}
-        className={cn("flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto pt-2 pb-2", collapsed ? "items-center px-1.5" : "px-2")}
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {route.site ? (
           SECTIONS.map((s) => (
             <Fragment key={s.id}>
-              {s.id === "monitoring" && <div role="separator" className={cn("my-1.5 h-px shrink-0 bg-border", collapsed ? "w-6" : "mx-2")} />}
-              <NavRow
-                collapsed={collapsed}
+              {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
+              <RailItem
                 label={s.label}
                 active={s.id === route.section}
                 href={`/${route.org}/${route.site}/${s.id}`}
                 onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
-                icon={<s.icon size={16} className={cn("shrink-0", s.id === route.section ? "text-foreground" : "text-sidebar-foreground/70")} />}
-                trailing={!s.ready && <span className="text-2xs text-muted-foreground">soon</span>}
+                icon={<s.icon size={20} />}
               />
             </Fragment>
           ))
         ) : sites.items ? (
           sites.items.map((s) => (
-            <NavRow
+            <RailItem
               key={s.id}
-              collapsed={collapsed}
               label={s.title}
+              tooltip={s.title}
               href={`/${route.org}/${s.site}/editor`}
               onClick={() => go(`/${route.org}/${s.site}/editor`)}
               icon={<SiteIcon site={s} />}
             />
           ))
-        ) : sites.error ? (
-          !collapsed && <p className="px-2 text-xs text-muted-foreground">{sites.error}</p>
-        ) : route.org ? (
-          [0, 1, 2].map((i) => <Skeleton key={i} className={cn("my-1 h-6", collapsed ? "w-6" : "mx-2")} />)
+        ) : route.org && !sites.error ? (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="my-1 size-8 rounded-lg" />)
         ) : null}
       </nav>
-      <div className={cn("flex shrink-0 flex-col gap-0.5 pt-2 pb-3", collapsed ? "items-center px-1.5" : "px-2")}>
+      <div className="flex shrink-0 justify-center pt-2 pb-3">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              className={cn(
-                "flex h-9 shrink-0 items-center gap-2 rounded-lg text-left text-sm transition-colors hover:bg-sidebar-accent focus-ring",
-                collapsed ? "w-9 justify-center" : "px-1.5",
-              )}
-              aria-label="Account"
-            >
-              <Avatar shape="circle" fallback={me.name || me.email} size="xs" className="shrink-0" />
-              {!collapsed && <span className="min-w-0 flex-1 truncate text-sidebar-foreground/80">{me.name || me.email}</span>}
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} className="w-56">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
+                  <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
+                </button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="right">{me.name || me.email}</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent side="right" align="end" className="w-56">
             <DropdownMenuLabel className="flex flex-col">
               <span className="truncate text-sm font-medium">{me.name || me.email}</span>
               <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
@@ -545,71 +478,38 @@ function Sidebar({
 }
 
 /**
- * The org + site switcher: org (small) over site (bold); collapsed, the site's avatar. Opens a popover with a search,
- * the organizations on the left and the sites of the highlighted one on the right. Keys: ↑/↓ move, ←/→/Tab switch
- * columns, Enter picks, Esc closes; ⌘K opens it from anywhere.
+ * The org + site switcher: the site's avatar (the org's when no site is open), with org / site in a tooltip. Opens a
+ * popover with a search, the organizations on the left and the sites of the highlighted one on the right. Keys: ↑/↓
+ * move, ←/→/Tab switch columns, Enter picks, Esc closes; ⌘K opens it from anywhere.
  */
-function Switcher({
-  me,
-  route,
-  sites,
-  go,
-  collapsed,
-  open,
-  onOpen,
-}: {
-  me: Me;
-  route: Route;
-  sites: Sites;
-  go(path: string): void;
-  collapsed: boolean;
-  open: boolean;
-  onOpen(open: boolean): void;
-}) {
+function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void }) {
   const org = me.organizations.find((o) => o.slug === route.org);
   const current = sites.items?.find((s) => s.site === route.site);
   const orgName = org?.name ?? route.org ?? "Organization";
   const siteName = current?.title ?? (route.site || "Select a site");
-  const trigger = (
-    <button
-      type="button"
-      aria-label={collapsed ? `${orgName} / ${siteName}` : undefined}
-      className={cn(
-        "flex min-w-0 items-center gap-2 rounded-lg text-left transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent",
-        collapsed ? "size-9 justify-center" : "h-11 flex-1 pr-1.5 pl-1.5",
-      )}
-    >
-      {current ? (
-        <Avatar url={current.icon ?? undefined} fallback={current.title} size="xs" className="shrink-0 rounded-md" />
-      ) : (
-        <Avatar url={org?.logo ?? undefined} fallback={orgName} size="xs" className="shrink-0 rounded-md" />
-      )}
-      {!collapsed && (
-        <>
-          <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-xs text-muted-foreground">{orgName}</span>
-            <span className="truncate text-sm font-semibold text-foreground">{siteName}</span>
-          </span>
-          <ChevronSelectorVertical size={14} className="shrink-0 text-muted-foreground" />
-        </>
-      )}
-    </button>
-  );
   return (
     <Popover open={open} onOpenChange={onOpen}>
-      {collapsed ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            {orgName} / {siteName}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      )}
-      <PopoverContent align="start" side={collapsed ? "right" : "bottom"} className="w-[min(560px,calc(100vw-1rem))] p-0">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`${orgName} / ${siteName}, switch organization or site`}
+              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
+            >
+              {current ? (
+                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
+              ) : (
+                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
+              )}
+            </button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          {orgName} / {siteName}
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent align="start" side="right" className="w-[min(560px,calc(100vw-1rem))] p-0">
         {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} />}
       </PopoverContent>
     </Popover>
