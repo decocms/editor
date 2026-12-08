@@ -111,12 +111,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <SelectValue placeholder="Pick a page">{page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}</SelectValue>
         <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground">{previewPath}</span>
       </SelectTrigger>
-      <SelectContent>
+      {/* As wide as the trigger, never the content: long names and paths truncate (the path first) and the list scrolls. */}
+      <SelectContent className="w-(--radix-select-trigger-width) max-h-[min(20rem,var(--radix-select-content-available-height))]">
         {pages.map((p) => (
-          <SelectItem key={p.name} value={p.name}>
-            <span className="font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
-            <span className="text-muted-foreground">{p.path}</span>
-            {changed(p.name) && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
+          <SelectItem key={p.name} value={p.name} className="*:[span]:last:min-w-0 *:[span]:last:flex-1">
+            <span className="min-w-0 shrink truncate font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.path}</span>
+            {changed(p.name) && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
           </SelectItem>
         ))}
       </SelectContent>
