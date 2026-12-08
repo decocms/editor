@@ -221,6 +221,14 @@ describe("settings", () => {
     expect((await t.call("POST", "drafts", { name: "d" })).body.previewUrl).toStartWith("https://new.acme.com/?__draft=");
   });
 
+  test("a site with no linked Studio project previews drafts on its preview server too", async () => {
+    const t = site();
+    const bare = ctx({ projectId: null, seed: null });
+    expect((await t.call("PATCH", "settings", { previewServerUrl: "https://preview.acme.com" }, bare)).status).toBe(200);
+    expect((await t.call("POST", "drafts", { name: "d" }, bare)).body.previewUrl).toStartWith("https://preview.acme.com/?__draft=");
+    expect((await t.call("GET", "drafts/d", undefined, bare)).body.previewUrl).toStartWith("https://preview.acme.com/?__draft=");
+  });
+
   test("without a seed there are defaults, and nothing is stored until one comes", async () => {
     const t = site();
     expect((await t.call("GET", "settings", undefined, ctx({ seed: null }))).body).toMatchObject({ previewServerUrl: null, source: "default" });

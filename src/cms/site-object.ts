@@ -199,6 +199,8 @@ export class CmsSite {
           organizationId: ctx.owner.id,
           site: c.req.param("site") ?? "",
           project: ctx.projectId ? { id: ctx.projectId, metadata: { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl } } : null,
+          // The editor's settings hold without a linked Studio project too (a site whose token names none).
+          settings: { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl },
           userId: ctx.userId,
           via: ctx.via,
         }),

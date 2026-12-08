@@ -83,6 +83,11 @@ export interface CmsSite {
   site: string;
   /** The project `org_sites` links to the site, if any. */
   project: { id: string; metadata: Record<string, unknown> | null } | null;
+  /**
+   * deco Editor: the site's own preview settings (the site's object owns them). They win over the project's metadata,
+   * and they hold without a linked Studio project.
+   */
+  settings?: { previewServerUrl: string | null; productionUrl: string | null } | null;
   userId: string;
   via: CmsVia;
 }
@@ -131,7 +136,9 @@ function fail(
 /** The origin of the site's preview server, or null when it has none. */
 function previewOrigin(site: CmsSite): string | null {
   const url = resolvePreviewServerUrl(
-    site.project?.metadata as Parameters<typeof resolvePreviewServerUrl>[0],
+    (site.settings ?? site.project?.metadata) as Parameters<
+      typeof resolvePreviewServerUrl
+    >[0],
   );
   if (!url) return null;
   try {
@@ -224,7 +231,7 @@ function publishDeps(c: Context<CmsEnv>, options: CmsRoutesOptions) {
   const { store, purge } = c.get("buckets");
   return sitePreviewHosts({
     site: site.site,
-    metadata: site.project?.metadata,
+    metadata: site.settings ?? site.project?.metadata,
     domains: options.siteDomains,
   }).then((previewHosts) => ({
     store,
