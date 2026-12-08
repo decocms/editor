@@ -33,7 +33,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Check, Globe01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { ArrowRight, Check, Globe01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
@@ -56,6 +56,10 @@ interface SiteItem {
   title: string;
   icon: string | null;
   site: string;
+  /** The production address, when the project's settings name one. */
+  url?: string | null;
+  /** When Studio last changed the project. */
+  updatedAt?: string | null;
 }
 
 /** A fetch answer as an Error with a person-readable message. */
@@ -300,52 +304,101 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
 }
 
 /** The organization's home: its sites, when no site is open. */
+const host_ = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+const ago = (iso: string): string | null => {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [["year", 31536e6], ["month", 2592e6], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
+  const d = t - Date.now();
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  for (const [u, ms] of units) if (Math.abs(d) >= ms) return rtf.format(Math.round(d / ms), u);
+  return "just now";
+};
+
+/** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
 function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void }) {
-  const name = me.organizations.find((o) => o.slug === org)?.name ?? org;
+  const [query, setQuery] = useState("");
+  const o = me.organizations.find((x) => x.slug === org);
+  const name = o?.name ?? org;
   if (sites.items?.length === 0)
     return (
       <Empty
         kind="none"
-        title="No sites here"
-        body="This organization has no site yet. Pick another organization."
+        title={`No sites in ${name}`}
+        body="This organization has no site yet. Create one in deco Studio, or pick another organization."
         actions={[{ label: "Switch organization", primary: true, onClick: onSwitch }]}
       />
     );
+  if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
+  const q = query.trim().toLowerCase();
+  const list = (sites.items ?? []).filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q));
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-lg font-semibold text-foreground">{name}</h1>
-        <p className="text-sm text-muted-foreground">Pick a site to preview and edit it.</p>
-      </div>
-      {sites.error ? (
-        <p className="text-sm text-muted-foreground">{sites.error}</p>
-      ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
-          {sites.items
-            ? sites.items.map((s) => (
-                <a
-                  key={s.id}
-                  href={`/${org}/${s.site}/editor`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    go(`/${org}/${s.site}/editor`);
-                  }}
-                  className="flex items-center gap-3 rounded-xl border border-border bg-background p-3 text-sm transition-colors hover:bg-accent"
-                >
-                  <Avatar url={s.icon ?? undefined} fallback={s.title} size="sm" className="shrink-0" />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-foreground">{s.title}</span>
-                    <span className="truncate text-xs text-muted-foreground">{s.site}</span>
-                  </span>
-                </a>
-              ))
-            : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[58px] rounded-xl" />)}
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10 md:py-16">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Avatar url={o?.logo ?? undefined} fallback={name ?? "?"} size="md" className="shrink-0" />
+            <div className="flex flex-col">
+              <h1 className="text-xl font-semibold text-foreground">{name}</h1>
+              <p className="text-sm text-muted-foreground">
+                {sites.items ? `${sites.items.length} ${sites.items.length === 1 ? "site" : "sites"} · pick one to preview and edit` : "Loading sites…"}
+              </p>
+            </div>
+          </div>
+          {(sites.items?.length ?? 0) > 6 && (
+            <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:ring-2 focus-within:ring-ring/30 sm:w-64">
+              <SearchSm size={16} className="shrink-0 text-muted-foreground" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search sites"
+                aria-label="Search sites"
+                className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              />
+            </label>
+          )}
         </div>
-      )}
+        {sites.items && list.length === 0 ? (
+          <p className="py-12 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {sites.items
+              ? list.map((s) => {
+                  const when = s.updatedAt ? ago(s.updatedAt) : null;
+                  return (
+                    <a
+                      key={s.id}
+                      href={`/${org}/${s.site}/editor`}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                        e.preventDefault();
+                        go(`/${org}/${s.site}/editor`);
+                      }}
+                      className="group flex flex-col gap-4 rounded-xl border border-border bg-background p-4 shadow-xs transition-all hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm focus-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate font-medium text-foreground">{s.title}</span>
+                          <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : s.site}</span>
+                        </div>
+                        <ArrowRight size={16} className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                      </div>
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Globe01 size={12} className="shrink-0" />
+                        <span className="truncate">{s.site}</span>
+                        {when && <span className="ml-auto shrink-0">Updated {when}</span>}
+                      </div>
+                    </a>
+                  );
+                })
+              : [0, 1, 2].map((i) => <Skeleton key={i} className="h-[110px] rounded-xl" />)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
-
 
 /** A rail item: a big icon with a small label under it. */
 function RailItem({ label, icon, active, href, onClick, tooltip }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void; tooltip?: string }) {
@@ -426,19 +479,6 @@ function Rail({
               />
             </Fragment>
           ))
-        ) : sites.items ? (
-          sites.items.map((s) => (
-            <RailItem
-              key={s.id}
-              label={s.title}
-              tooltip={s.title}
-              href={`/${route.org}/${s.site}/editor`}
-              onClick={() => go(`/${route.org}/${s.site}/editor`)}
-              icon={<SiteIcon site={s} />}
-            />
-          ))
-        ) : route.org && !sites.error ? (
-          [0, 1, 2].map((i) => <Skeleton key={i} className="my-1 size-8 rounded-lg" />)
         ) : null}
       </nav>
       <div className="flex shrink-0 justify-center pt-2 pb-3">
