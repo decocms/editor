@@ -117,8 +117,15 @@ export function DraftBar() {
     // The last of the person's drafts stays, as in Studio: there would be nothing to edit in.
     const deleteBlocked = me && mineAll.length <= 1;
     return (
-      <div key={d.name} className={cn("group flex min-h-11 items-center rounded-lg", selected && "bg-accent/60")}>
-        <DropdownMenuItem onSelect={() => pick(d)} title={`Draft ${d.name}`} className="min-w-0 flex-1 self-stretch py-2">
+      // One hover region: the row carries the highlight, so the ⋮ button sits inside the item's rounded background.
+      <div
+        key={d.name}
+        className={cn(
+          "group flex min-h-11 items-center rounded-lg hover:bg-accent has-[[data-highlighted]]:bg-accent has-[[data-state=open]]:bg-accent",
+          selected && "bg-accent/60",
+        )}
+      >
+        <DropdownMenuItem onSelect={() => pick(d)} className="min-w-0 flex-1 self-stretch py-2 focus:bg-transparent data-[highlighted]:bg-transparent">
           <span className={cn("size-2.5 shrink-0 rounded-full", dot)} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="min-w-0 truncate">
@@ -128,12 +135,11 @@ export function DraftBar() {
             {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
           </span>
           {!sub && <span className="shrink-0 text-xs text-muted-foreground">{draftWhen(d)}</span>}
-          {selected && <Check size={14} />}
         </DropdownMenuItem>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger
             aria-label="More actions"
-            className="mr-1 size-7 shrink-0 justify-center p-0 opacity-0 group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
+            className="mr-1 size-7 shrink-0 justify-center p-0 opacity-0 hover:bg-transparent focus:bg-transparent data-[highlighted]:bg-transparent data-[state=open]:bg-transparent group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
           >
             <DotsVertical size={16} />
           </DropdownMenuSubTrigger>
