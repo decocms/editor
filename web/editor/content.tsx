@@ -7,22 +7,12 @@ import { studioModulesOrigin } from "../studio-modules-origin";
 import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
-import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
 import { isLazyWrapper, unwrapLazy, wrapLazy } from "@/components/sections-editor/lazy-value";
-import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@decocms/ui/components/dropdown-menu.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, DotsHorizontal, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 
@@ -409,7 +399,7 @@ export function BlockEditor({
   screen,
   setScreen,
   onTrail,
-  onJson,
+  onJson: _onJson,
 }: {
   name: string;
   isPage: boolean;
