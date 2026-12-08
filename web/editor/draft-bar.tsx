@@ -24,51 +24,54 @@ import {
 } from "@decocms/ui/components/alert-dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
+import { AlertCircle, ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, SwitchHorizontal01, Trash01 } from "@untitledui/icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
+import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
 import { useMemo, useState } from "react";
-import { displayDrafts, dotClass, draftAuthor } from "./draft-names";
+import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-const OTHERS_SHOWN = 3;
-
-/** The draft pill: the draft's color and display name with the save state ("2 changes" / "Saved"), its menu (search,
- * Production, your drafts, other people's drafts folded to the latest three, new; ⋮ on each row to rename or delete),
+/** The draft pill (24px): a status slot (the draft's dot, a spinner while saving, ! on a failed save, ⇄ on a conflict), the display name and a change count; details in its tooltip. Its menu
+ * has the error or conflict with Retry / Reload on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
  * and Publish. */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [all, setAll] = useState(false);
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
   // The draft whose ⋮ menu is open.
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const save = ed.save;
-  const state =
-    save.kind === "error"
-      ? { text: "Not saved", cls: "text-destructive", title: save.message }
-      : editCycleRunning(save, ed.previewCycle)
-        ? { text: "Saving…", cls: "text-muted-foreground animate-pulse" }
-        : count > 0
-          ? { text: `${count} ${count === 1 ? "change" : "changes"}`, cls: "text-muted-foreground" }
-          : { text: "Saved", cls: "text-muted-foreground", icon: true };
   const list = ed.drafts ?? [];
   const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
   const show = (name: string) => shown.get(name) ?? { label: name, dot: dotClass(undefined, name), stored: false };
   const isMine = (d: DraftRow) => d.name.startsWith(`${ed.prefix}-`);
   const needle = q.trim().toLowerCase();
-  const match = (d: DraftRow) => !needle || `${show(d.name).label} ${draftAuthor(d.name, isMine(d))} ${d.name}`.toLowerCase().includes(needle);
+  const match = (d: DraftRow) => !needle || `${show(d.name).label} ${d.name}`.toLowerCase().includes(needle);
   const newest = (a: DraftRow, b: DraftRow) => b.createdAt.localeCompare(a.createdAt);
   const mineAll = list.filter(isMine);
-  const mine = mineAll.filter(match).sort(newest);
-  const others = list.filter((d) => !isMine(d) && match(d)).sort(newest);
-  const shownOthers = all || needle ? others : others.slice(0, OTHERS_SHOWN);
+  const matching = list.filter(match).sort(newest);
   const live = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const pick = (d: DraftRow) => d.name !== ed.draft?.name && ed.selectDraft(d.name);
   const current = ed.draft ? show(ed.draft.name) : null;
+  const view = pillView({
+    status: ed.draftStatus,
+    label: current?.label ?? null,
+    count,
+    saving: editCycleRunning(save, ed.previewCycle),
+    error: save.kind === "error" ? { message: save.message, conflict: !!save.conflict } : null,
+  });
+  const [busy, setBusy] = useState(false);
+  const headAction = (run: () => Promise<void>) => {
+    setBusy(true);
+    run()
+      .catch((err) => setFailure(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(false));
+  };
   const saveRename = () => {
     const e = editing;
     setEditing(null);
@@ -81,7 +84,7 @@ export function DraftBar() {
     if (!d) return;
     ed.deleteDraft(d.name).catch((err) => setFailure(`Could not delete the draft: ${err instanceof Error ? err.message : String(err)}`));
   };
-  const row = (d: DraftRow, sub: string | null) => {
+  const row = (d: DraftRow, sub: string) => {
     const me = isMine(d);
     const { label, dot } = show(d.name);
     const selected = d.name === ed.draft?.name;
@@ -130,14 +133,10 @@ export function DraftBar() {
         <DropdownMenuItem onSelect={() => pick(d)} className="min-w-0 flex-1 self-stretch py-2 focus:bg-transparent data-[highlighted]:bg-transparent">
           <span className={cn("size-2.5 shrink-0 rounded-full", dot)} />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="min-w-0 truncate">
-              {label}
-              <span className="ml-1.5 text-xs font-normal text-muted-foreground">{draftAuthor(d.name, me)}</span>
-            </span>
+            <span className="min-w-0 truncate">{label}</span>
             {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
           </span>
-          {!sub && <span className="shrink-0 text-xs text-muted-foreground">{draftWhen(d)}</span>}
-        </DropdownMenuItem>
+                  </DropdownMenuItem>
         {/* Radix opens a sub menu when the pointer rests on its trigger; this one opens only on click, Enter or Space. */}
         <DropdownMenuSub open={actionsFor === d.name} onOpenChange={(v) => !v && setActionsFor((n) => (n === d.name ? null : n))}>
           <DropdownMenuSubTrigger
@@ -170,35 +169,68 @@ export function DraftBar() {
     );
   };
   return (
-    <div className="flex h-8 min-w-0 items-center rounded-full border border-border bg-card pr-0.5 pl-1">
+    <div className="flex h-8 min-w-0 items-center gap-1.5">
       <DropdownMenu
         onOpenChange={(v) => {
           if (!v) {
             setQ("");
-            setAll(false);
             setEditing(null);
           }
         }}
       >
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            disabled={!ed.draft}
-            title={state.title ?? (ed.draft ? `Draft ${ed.draft.name}` : undefined)}
-            className="flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-xs transition-colors hover:bg-accent disabled:opacity-60"
-          >
-            <span className={cn("size-2 shrink-0 rounded-full", current ? current.dot : "bg-muted-foreground")} />
-            <span className="hidden min-w-0 max-w-36 font-medium lg:flex">{current ? <span className="min-w-0 truncate">{current.label}</span> : "Loading…"}</span>
-            <span className={cn("hidden shrink-0 items-center gap-1 sm:inline-flex", state.cls)}>
-              <span className="hidden lg:inline">·</span>
-              {state.icon && <Check size={12} />}
-              {state.text}
-            </span>
-            <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
-          </button>
-        </DropdownMenuTrigger>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                disabled={!ed.draft}
+                aria-label={[view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
+                data-slot-state={view.slot}
+                className="flex h-6 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-2 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card"
+              >
+                <PillSlotIcon slot={view.slot} dot={current?.dot} />
+                {view.slot === "loading" || view.slot === "creating" ? (
+                  <span className="hidden h-2 w-12 animate-pulse rounded bg-muted sm:block" />
+                ) : (
+                  <span className="hidden max-w-24 min-w-0 truncate font-medium sm:block">{current?.label}</span>
+                )}
+                {count > 0 && view.slot !== "loading" && view.slot !== "creating" && (
+                  <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">
+                    {count}
+                  </span>
+                )}
+                <ChevronDown size={12} className="hidden shrink-0 text-muted-foreground sm:block" />
+              </button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="max-w-60">
+            <span className="block font-semibold">{view.tipTitle}</span>
+            {view.tipDetail && <span className="block opacity-70">{view.tipDetail}</span>}
+          </TooltipContent>
+        </Tooltip>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
-          {save.kind === "error" && <p className="px-2 py-1.5 text-xs text-destructive">{save.message}</p>}
+          {view.head && (
+            <div
+              className={cn(
+                "mb-1 flex items-start gap-1.5 border-b border-border px-2 py-1.5 text-xs",
+                view.head.tone === "error" ? "text-destructive" : view.head.tone === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+              )}
+            >
+              {view.head.tone === "error" && <AlertCircle size={14} className="mt-px shrink-0" />}
+              {view.head.tone === "warn" && <SwitchHorizontal01 size={14} className="mt-px shrink-0" />}
+              <span className="min-w-0 flex-1">{view.head.text}</span>
+              {view.head.action && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="shrink-0 font-medium underline underline-offset-2 disabled:opacity-50"
+                  onClick={() => headAction(view.head!.action === "retry" ? ed.retrySave : ed.reloadDraft)}
+                >
+                  {view.head.action === "retry" ? "Retry" : "Reload"}
+                </button>
+              )}
+            </div>
+          )}
           {failure && <p className="px-2 py-1.5 text-xs text-destructive">{failure}</p>}
           {list.length > 8 && (
             <div className="relative p-1">
@@ -226,28 +258,10 @@ export function DraftBar() {
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Your drafts</DropdownMenuLabel>
-          {mine.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
-          {mine.map((d) =>
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Drafts</DropdownMenuLabel>
+          {matching.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
+          {matching.map((d) =>
             row(d, [draftNote(d), d.name === ed.draft?.name && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")),
-          )}
-          {others.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Other people's drafts · {others.length}</DropdownMenuLabel>
-              {shownOthers.map((d) => row(d, null))}
-              {shownOthers.length < others.length && (
-                <DropdownMenuItem
-                  className="text-xs text-muted-foreground"
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    setAll(true);
-                  }}
-                >
-                  Show all {others.length} <ChevronDown size={12} />
-                </DropdownMenuItem>
-              )}
-            </>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
@@ -288,4 +302,29 @@ function draftWhen(d: DraftRow): string {
 /** How and when a draft was made: "Studio · 2 days ago". */
 function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
+}
+
+/** The pill's status slot. */
+function PillSlotIcon({ slot, dot }: { slot: PillSlot; dot: string | undefined }) {
+  switch (slot) {
+    case "loading":
+    case "saving":
+      return <span aria-hidden className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-border border-t-muted-foreground" />;
+    case "creating":
+      return <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-muted-foreground/50" />;
+    case "error":
+      return (
+        <span aria-hidden className="flex size-3 shrink-0 items-center justify-center rounded-full bg-destructive text-[9px] leading-none font-bold text-white">
+          !
+        </span>
+      );
+    case "conflict":
+      return (
+        <span aria-hidden className="flex size-3 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white">
+          <SwitchHorizontal01 size={8} strokeWidth={3} />
+        </span>
+      );
+    default:
+      return <span aria-hidden className={cn("size-[7px] shrink-0 rounded-full", dot ?? "bg-muted-foreground")} />;
+  }
 }
