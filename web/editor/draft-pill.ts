@@ -1,5 +1,5 @@
 // What the split "Publish · N | ▾" button shows (V4): the main segment opens the publish dialog; lime with the change count
-// when the draft has changes, neutral and disabled when it has none; a spinner while the draft loads or saves. The ▾ segment
+// when the draft has changes; with none it shows the draft's name, neutral, and opens the drafts menu; a spinner while the draft loads or saves. The ▾ segment
 // opens the drafts menu. Save errors and conflicts are not shown here: they go to a toast (draft-bar.tsx). Words ("Saving…")
 // go in the tooltip and aria-label, never in the button.
 
@@ -17,7 +17,7 @@ export interface PillInput {
 
 export interface PillView {
   slot: PillSlot;
-  /** "Publish", or "Publish · N" with changes. */
+  /** "Publish · N" with changes; the draft's name with none; "Publish" while the draft loads. */
   text: string;
   /** The brand lime: the draft has changes. */
   lime: boolean;
@@ -27,6 +27,8 @@ export interface PillView {
   tipDetail: string | null;
   /** The main segment can open the publish dialog (changes, nothing loading or saving). */
   canPublish: boolean;
+  /** The main segment shows the draft's name (no changes) and opens the drafts menu instead of the publish dialog. */
+  showsDraft: boolean;
 }
 
 const changes = (n: number) => `${n} unpublished ${n === 1 ? "change" : "changes"}`;
@@ -34,11 +36,12 @@ const changes = (n: number) => `${n} unpublished ${n === 1 ? "change" : "changes
 export function pillView(p: PillInput): PillView {
   if (p.status === "loading" || p.status === "creating" || !p.label) {
     const creating = p.status === "creating";
-    return { slot: creating ? "creating" : "loading", text: "Publish", lime: false, chip: null, tipTitle: creating ? "Creating draft…" : "Loading draft…", tipDetail: null, canPublish: false };
+    return { slot: creating ? "creating" : "loading", text: "Publish", lime: false, chip: null, tipTitle: creating ? "Creating draft…" : "Loading draft…", tipDetail: null, canPublish: false, showsDraft: false };
   }
   const chip = p.count > 0 ? p.count : null;
-  const text = chip ? `Publish · ${chip}` : "Publish";
-  if (p.saving) return { slot: "saving", text, lime: !!chip, chip, tipTitle: p.label, tipDetail: "Saving…", canPublish: false };
+  const text = chip ? `Publish · ${chip}` : p.label;
+  const showsDraft = !chip;
+  if (p.saving) return { slot: "saving", text, lime: !!chip, chip, tipTitle: p.label, tipDetail: "Saving…", canPublish: false, showsDraft };
   return {
     slot: "none",
     text,
@@ -47,5 +50,6 @@ export function pillView(p: PillInput): PillView {
     tipTitle: p.label,
     tipDetail: `${p.count > 0 ? changes(p.count) : "No changes vs. production"} · ${p.count > 0 ? "saved" : "autosaved"}`,
     canPublish: !!chip,
+    showsDraft,
   };
 }

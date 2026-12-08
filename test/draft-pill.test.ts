@@ -9,12 +9,14 @@ describe("split Publish button (V4)", () => {
     expect(pillView({ ...base, status: "creating", label: null })).toMatchObject({ slot: "creating", tipTitle: "Creating draft…" });
   });
 
-  test("no changes: neutral Publish, disabled", () => {
-    expect(pillView(base)).toMatchObject({ slot: "none", text: "Publish", lime: false, chip: null, canPublish: false, tipDetail: "No changes vs. production · autosaved" });
+  test("no changes: neutral, shows the draft's name and opens the drafts menu", () => {
+    expect(pillView(base)).toMatchObject({ slot: "none", text: "Draft 2", lime: false, chip: null, canPublish: false, showsDraft: true, tipDetail: "No changes vs. production · autosaved" });
+    expect(pillView({ ...base, saving: true })).toMatchObject({ slot: "saving", text: "Draft 2", showsDraft: true });
+    expect(pillView({ ...base, status: "loading", label: null }).showsDraft).toBe(false);
   });
 
   test("changes: lime with the count", () => {
-    expect(pillView({ ...base, count: 3 })).toMatchObject({ text: "Publish · 3", lime: true, chip: 3, canPublish: true });
+    expect(pillView({ ...base, count: 3 })).toMatchObject({ text: "Publish · 3", lime: true, chip: 3, canPublish: true, showsDraft: false });
     expect(pillView({ ...base, count: 1 }).tipDetail).toBe("1 unpublished change · saved");
   });
 
