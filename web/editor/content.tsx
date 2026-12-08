@@ -12,9 +12,10 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
+import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
 import type { ParsedSection } from "@/components/sections-editor/parse-sections";
 import { appendPageVariantSections } from "@/components/sections-editor/page-variants";
@@ -169,8 +170,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
-  // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
-  // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
+    // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
   // path in its tooltip).
   const path = [title, trail.label, ...crumbs.map(crumbLabel)].filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
@@ -201,20 +201,19 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
-      {selected && <PaneToggle json={json} onChange={setJson} />}
     </header>
   );
   const topbar = (
     <header className={TOPBAR}>
       <div className="flex shrink-0 items-center">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={dock ? "Hide the editor" : "Show the editor"} aria-pressed={dock} onClick={() => setDock(!dock)} className={cn(dock ? "text-foreground" : "text-muted-foreground")}>
-              <LayoutLeft size={16} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{dock ? "Hide the editor" : "Show the editor"}</TooltipContent>
-        </Tooltip>
+        <PaneToggle
+          mode={paneModeOf(dock, json)}
+          onChange={(m) => {
+            const next = applyPaneMode(m, json);
+            setDock(next.dock);
+            setJson(next.json);
+          }}
+        />
       </div>
       {withPreview && (
         <div ref={pickerBar} className={PICKER_BAR}>
@@ -450,18 +449,15 @@ export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "conte
             <div className="flex min-w-0 flex-1 items-center px-1">
               <Skeleton className="h-4 w-24" />
             </div>
-            <div className="pointer-events-none" aria-hidden>
-              <PaneToggle json={false} onChange={() => {}} />
-            </div>
           </header>
           <SectionListSkeleton />
         </section>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <header className={TOPBAR}>
             <div className="flex shrink-0 items-center">
-              <Button variant="ghost" size="icon-sm" disabled aria-label="Hide the editor" className="text-foreground">
-                <LayoutLeft size={16} />
-              </Button>
+              <div className="pointer-events-none" aria-hidden>
+                <PaneToggle mode="form" onChange={() => {}} />
+              </div>
             </div>
             <div className={PICKER_BAR}>
               <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 pr-2.5 pl-2">
@@ -925,25 +921,35 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
   );
 }
 
-/** The Form | JSON switch in the editor pane's header. */
-export function PaneToggle({ json, onChange }: { json: boolean; onChange(json: boolean): void }) {
+const PANE_MODES: { mode: PaneMode; label: string; icon: typeof List }[] = [
+  { mode: "none", label: "Hide the editor", icon: EyeOff },
+  { mode: "form", label: "Form", icon: List },
+  { mode: "json", label: "JSON", icon: Code01 },
+];
+
+/** The editor's tri-state at the top bar's left: hidden (preview full width), Form or JSON; icon-only, 28px tall. */
+export function PaneToggle({ mode, onChange }: { mode: PaneMode; onChange(mode: PaneMode): void }) {
   return (
-    <div role="radiogroup" aria-label="Editor mode" className="flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-xs">
-      {([false, true] as const).map((v) => (
-        <button
-          key={String(v)}
-          type="button"
-          role="radio"
-          aria-checked={json === v}
-          onClick={() => onChange(v)}
-          className={cn(
-            "inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium transition-colors",
-            json === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {v ? <Code01 size={13} /> : <List size={13} />}
-          {v ? "JSON" : "Form"}
-        </button>
+    <div role="radiogroup" aria-label="Editor" className="flex h-7 shrink-0 items-center rounded-md bg-muted p-0.5">
+      {PANE_MODES.map(({ mode: m, label, icon: Icon }) => (
+        <Tooltip key={m}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === m}
+              aria-label={label}
+              onClick={() => onChange(m)}
+              className={cn(
+                "inline-flex size-6 items-center justify-center rounded-[5px] transition-colors",
+                mode === m ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon size={14} />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
       ))}
     </div>
   );
