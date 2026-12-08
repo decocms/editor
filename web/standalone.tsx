@@ -554,16 +554,13 @@ function RailItem({ label, icon, active, href, onClick, tooltip }: { label: stri
         onClick();
       }}
       className={cn(
-        "group/rail flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
-        active ? "text-sidebar-accent-foreground" : "text-sidebar-foreground/70 hover:text-sidebar-foreground",
+        "flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
+        active
+          ? "bg-sidebar-accent text-sidebar-accent-foreground"
+          : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
       )}
     >
-      <span
-        className={cn(
-          "flex h-8 w-10 items-center justify-center rounded-lg transition-colors",
-          active ? "bg-sidebar-accent text-foreground" : "group-hover/rail:bg-sidebar-accent",
-        )}
-      >
+      <span className={cn("flex h-8 w-10 items-center justify-center", active && "text-foreground")}>
         {icon}
       </span>
       <span className={cn("w-full truncate text-center text-[10px] leading-tight", active && "font-medium")}>{label}</span>
