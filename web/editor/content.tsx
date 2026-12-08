@@ -191,7 +191,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <div className="flex shrink-0 items-center justify-end gap-2">
         {withPreview && (
-          <div className="hidden items-center rounded-lg bg-muted p-0.5 md:flex">
+          <div className="hidden h-8 items-center rounded-lg bg-muted p-1 md:flex">
             {(Object.keys(VIEWPORTS) as Viewport[]).map((v) => {
               const Icon = VIEWPORTS[v].icon;
               return (

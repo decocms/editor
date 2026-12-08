@@ -33,9 +33,9 @@ import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-/** The draft pill (24px): a status slot (the draft's dot, or a spinner while saving), the display name and a change count; details in its tooltip. A failed save
+/** The draft pill (32px, the height of the top bar's other controls): a status slot (the draft's dot, or a spinner while saving), the display name and a change count; details in its tooltip. A failed save
  * or a conflict shows as a toast with Retry / Reload (one per error, dismissed once it is resolved). Its menu has the save state on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
- * and Publish. */
+ * and Review & publish (the brand lime). */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -193,7 +193,7 @@ export function DraftBar() {
                 disabled={!ed.draft}
                 aria-label={[view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
                 data-slot-state={view.slot}
-                className="flex h-6 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-2 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card"
+                className="flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-2 pl-2.5 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card"
               >
                 <PillSlotIcon slot={view.slot} dot={current?.dot} />
                 {view.slot === "loading" || view.slot === "creating" ? (
@@ -254,8 +254,8 @@ export function DraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
-        Publish
+      <Button size="sm" className="h-8 shrink-0 rounded-full px-3 bg-brand text-brand-foreground hover:bg-brand/85" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
+        Review &amp; publish
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
