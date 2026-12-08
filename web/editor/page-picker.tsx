@@ -119,10 +119,10 @@ export function PagePicker({
           <ChevronDown className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground" />
         </button>
       </PopoverTrigger>
-      {/* At least as wide as the trigger, 28rem at least, never past the viewport: long names and paths truncate (the path
+      {/* At least as wide as the trigger, 28rem at least, centered under it, never past the viewport: long names and paths truncate (the path
           first); about ten rows show, the rest scroll. */}
       <PopoverContent
-        align="start"
+        align="center"
         className="w-[max(var(--radix-popover-trigger-width),28rem)] max-w-[calc(100vw-1rem)] min-w-(--radix-popover-trigger-width) p-0"
       >
         <Command shouldFilter={false} value={active} onValueChange={setActive} loop>
