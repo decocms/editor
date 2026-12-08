@@ -24,7 +24,7 @@ import { SettingsCard as StudioCard, SettingsSection } from "@/components/settin
 import { HostingView, type HostingTransport } from "./editor/hosting";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
-import type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
+import type { SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 
 /** How the editor reaches the backend: fetch with the session cookie (standalone) or Studio-proxied tool calls (MCP). */
 export interface Host {
@@ -88,7 +88,7 @@ export function SectionView({
   access,
   host,
   section,
-  onSection,
+  onSection: _onSection,
   onAccess,
 }: {
   access: SiteAccess;

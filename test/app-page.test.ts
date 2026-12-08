@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { APP_FRAME_SRC, appPage, appPageCsp, studioOrigins, STUDIO_ORIGINS_META } = await import("../src/app-page");
-const { FRAME_DOMAINS, handleMcp } = await import("../src/mcp");
+const { handleMcp } = await import("../src/mcp");
 const hostTransport = await import("../web/host-transport");
 
 const env = { STUDIO_ORIGIN: "https://studio.test" };
