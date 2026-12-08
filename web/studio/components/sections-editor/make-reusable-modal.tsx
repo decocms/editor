@@ -18,12 +18,19 @@ export function MakeReusableModal({
   defaultBlockId = "",
   isPending = false,
   onSubmit,
+  title,
+  description,
+  submitLabel,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultBlockId?: string;
   isPending?: boolean;
   onSubmit: (blockId: string) => void | Promise<void>;
+  /** Overrides for reusing the dialog to name a new block (defaults: "Save as global"). */
+  title?: string;
+  description?: string;
+  submitLabel?: string;
 }) {
   const [blockId, setBlockId] = useState(defaultBlockId);
   const [prevOpen, setPrevOpen] = useState(open);
@@ -56,10 +63,10 @@ export function MakeReusableModal({
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>
-              {t("sectionsEditor.makeReusableModal.title")}
+              {title ?? t("sectionsEditor.makeReusableModal.title")}
             </DialogTitle>
             <DialogDescription>
-              {t("sectionsEditor.makeReusableModal.description")}
+              {description ?? t("sectionsEditor.makeReusableModal.description")}
             </DialogDescription>
           </DialogHeader>
 
@@ -95,7 +102,7 @@ export function MakeReusableModal({
                   {t("sectionsEditor.makeReusableModal.saving")}
                 </>
               ) : (
-                t("sectionsEditor.makeReusableModal.save")
+                (submitLabel ?? t("sectionsEditor.makeReusableModal.save"))
               )}
             </Button>
           </DialogFooter>
