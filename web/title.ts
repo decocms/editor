@@ -3,7 +3,7 @@ import { SECTIONS, type Section } from "./editor";
 
 export function pageTitle(route: { org: string | null; site: string | null; section: Section }, names: { org?: string; site?: string } = {}): string {
   if (route.org && route.site) {
-    const label = SECTIONS.find((s) => s.id === route.section)?.label ?? "Editor";
+    const label = SECTIONS.find((s) => s.id === route.section)?.label ?? "Preview";
     return `${label} · ${names.site || route.site} · deco`;
   }
   if (route.org) return `${names.org || route.org} · deco`;

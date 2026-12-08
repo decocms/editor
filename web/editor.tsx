@@ -69,7 +69,7 @@ type Icon = ComponentType<{ size?: number; className?: string }>;
 
 // The sections of a site: CMS (editor, content, releases, experiments, calendar, blog, assets), Monitoring, Hosting, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
-  { id: "editor", label: "Editor", icon: LayoutAlt01, ready: true },
+  { id: "editor", label: "Preview", icon: LayoutAlt01, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
   { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
