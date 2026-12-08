@@ -169,8 +169,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
-  // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
-  // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
+    // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
   // path in its tooltip).
   const path = [title, trail.label, ...crumbs.map(crumbLabel)].filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
@@ -201,7 +200,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
-      {selected && <PaneToggle json={json} onChange={setJson} />}
     </header>
   );
   const topbar = (
@@ -215,6 +213,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </TooltipTrigger>
           <TooltipContent side="bottom">{dock ? "Hide the editor" : "Show the editor"}</TooltipContent>
         </Tooltip>
+        {dock && selected && <PaneToggle json={json} onChange={setJson} />}
       </div>
       {withPreview && (
         <div ref={pickerBar} className={PICKER_BAR}>
@@ -450,9 +449,6 @@ export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "conte
             <div className="flex min-w-0 flex-1 items-center px-1">
               <Skeleton className="h-4 w-24" />
             </div>
-            <div className="pointer-events-none" aria-hidden>
-              <PaneToggle json={false} onChange={() => {}} />
-            </div>
           </header>
           <SectionListSkeleton />
         </section>
@@ -462,6 +458,9 @@ export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "conte
               <Button variant="ghost" size="icon-sm" disabled aria-label="Hide the editor" className="text-foreground">
                 <LayoutLeft size={16} />
               </Button>
+              <div className="pointer-events-none" aria-hidden>
+                <PaneToggle json={false} onChange={() => {}} />
+              </div>
             </div>
             <div className={PICKER_BAR}>
               <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 pr-2.5 pl-2">
@@ -925,25 +924,29 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
   );
 }
 
-/** The Form | JSON switch in the editor pane's header. */
+/** The Form | JSON switch, right of the editor's collapse button: icon-only, the collapse button's height. */
 export function PaneToggle({ json, onChange }: { json: boolean; onChange(json: boolean): void }) {
   return (
-    <div role="radiogroup" aria-label="Editor mode" className="flex shrink-0 items-center rounded-lg bg-muted p-0.5 text-xs">
+    <div role="radiogroup" aria-label="Editor mode" className="ml-1 flex h-7 shrink-0 items-center rounded-md bg-muted p-0.5">
       {([false, true] as const).map((v) => (
-        <button
-          key={String(v)}
-          type="button"
-          role="radio"
-          aria-checked={json === v}
-          onClick={() => onChange(v)}
-          className={cn(
-            "inline-flex h-6 items-center gap-1 rounded-md px-2 font-medium transition-colors",
-            json === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {v ? <Code01 size={13} /> : <List size={13} />}
-          {v ? "JSON" : "Form"}
-        </button>
+        <Tooltip key={String(v)}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={json === v}
+              aria-label={v ? "JSON" : "Form"}
+              onClick={() => onChange(v)}
+              className={cn(
+                "inline-flex size-6 items-center justify-center rounded-[5px] transition-colors",
+                json === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {v ? <Code01 size={14} /> : <List size={14} />}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{v ? "JSON" : "Form"}</TooltipContent>
+        </Tooltip>
       ))}
     </div>
   );
