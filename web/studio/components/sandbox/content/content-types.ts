@@ -572,15 +572,9 @@ export function summaryValue(entry: ContentEntry, field: string): string {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 }
 
-/** Whether `query` finds an entry (its name, key, path or summary fields). */
-export function entryMatches(
-  entry: ContentEntry,
-  query: string,
-  fields: readonly string[] = [],
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const hay = [
+/** The text a search looks in for an entry (name, key, path, redirect paths, summary fields), lowercased. */
+export function entryHaystack(entry: ContentEntry, fields: readonly string[] = []): string {
+  return [
     entryName(entry),
     entry.key,
     pagePathOf(entry),
@@ -589,8 +583,20 @@ export function entryMatches(
       ? [redirectRowOf(entry).from, redirectRowOf(entry).to]
       : []),
     ...fields.map((f) => summaryValue(entry, f)),
-  ];
-  return hay.some((s) => s.toLowerCase().includes(q));
+  ]
+    .join("\n")
+    .toLowerCase();
+}
+
+/** Whether `query` finds an entry (its name, key, path or summary fields). */
+export function entryMatches(
+  entry: ContentEntry,
+  query: string,
+  fields: readonly string[] = [],
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return entryHaystack(entry, fields).includes(q);
 }
 
 /** A redirect's source as path segments (no query, no trailing slash). */

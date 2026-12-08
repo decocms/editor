@@ -3,17 +3,28 @@
 // entries of the chosen type, with search and their draft status; 3) the entry's editor (the same panel as the Editor's
 // left column: a page's SEO row and sections, or a block's form), with View JSON beside it. No preview here.
 import { Empty } from "./empty";
-import { buildContentTypes, entryMatches, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
+import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Globe01, Plus, SearchMd } from "@untitledui/icons";
+import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
+import { validateBlockId } from "@/components/sections-editor/page-sections";
+import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
+import { resolveSchema } from "@/components/sections-editor/resolve-schema";
+import { manifestGroupOf } from "@/components/sandbox/content/content-types";
+import { toast } from "sonner";
+import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
 import { useEditor } from "./store";
+
+/** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
+const LIST_LIMIT = 50;
 
 const STATUS_DOT: Record<ContentEntry["status"], string | null> = {
   published: null,
@@ -37,6 +48,7 @@ export function ContentBrowser() {
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState<"page" | "block" | null>(null);
 
   useEffect(() => {
     void ed.ensureDraft().catch(() => {});
@@ -58,19 +70,82 @@ export function ContentBrowser() {
     if (tree && view.kind === "type" && !tree.all.some((t) => t.id === view.id) && tree.collections[0]) setView({ kind: "type", id: tree.collections[0].id });
   }, [tree]);
 
+  // Hooks stay above the early returns. The entries of the chosen view, indexed once: changed first, lowercase text.
+  const type: ContentType | null = !tree ? null : view.kind === "type" ? (tree.all.find((t) => t.id === view.id) ?? null) : view.kind === "seo" ? tree.pages : null;
+  const rows = useMemo<Array<{ type: ContentType; entry: ContentEntry }>>(
+    () => (!tree ? [] : view.kind === "changes" ? tree.changed : type ? type.entries.map((entry) => ({ type, entry })) : []),
+    [tree, view.kind, type],
+  );
+  const index = useMemo(() => {
+    const fields = new Map<ContentType, string[]>();
+    const fieldsOf = (t: ContentType) => fields.get(t) ?? (fields.set(t, summaryFieldsOf(t)), fields.get(t)!);
+    return indexRows(
+      rows,
+      (r) => `${blockLabel(r.entry.key, ed.blocks[r.entry.key]?.body)}\n${entryHaystack(r.entry, fieldsOf(r.type))}`,
+      (r) => r.entry.status !== "published",
+    );
+  }, [rows, ed.blocks]);
+  const deferredQuery = useDeferredValue(query);
+  const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
+
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!tree) return <ContentSkeleton />;
 
-  const type: ContentType | null = view.kind === "type" ? (tree.all.find((t) => t.id === view.id) ?? null) : view.kind === "seo" ? tree.pages : null;
-  const rows: Array<{ type: ContentType; entry: ContentEntry }> =
-    view.kind === "changes" ? tree.changed : type ? type.entries.map((entry) => ({ type, entry })) : [];
-  const q = query.trim().toLowerCase();
-  const shown = rows.filter((r) => entryMatches(r.entry, q, summaryFieldsOf(r.type)));
+  const q = deferredQuery.trim();
+  const { shown, total } = picked;
   const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
   const isPage = !!openRow && openRow.type.id === tree.pages?.id;
   const open = (key: string, seo = false) => {
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
+  };
+  // "+" creates an entry of the chosen type: a page through the page picker's create-page dialog; a block of any
+  // other schema type (not redirects, whose entries are rules inside one block) named in the global-block dialog.
+  const pagesType = tree.pages;
+  const createKind: "page" | "block" | null =
+    view.kind !== "type" || !type
+      ? null
+      : type.id === pagesType?.id
+        ? "page"
+        : ed.meta && type.id !== tree.redirects?.id && (manifestGroupOf(ed.meta, type.id) ?? "pages") !== "pages"
+          ? "block"
+          : null;
+  const pageTemplates = (pagesType?.entries ?? [])
+    .filter((e) => e.status !== "deleted" && !e.orphan)
+    .map((e) => ({ name: e.key, label: blockLabel(e.key, ed.blocks[e.key]?.body) || entryName(e), path: pagePathOf(e) }));
+  const created = (key: string) => {
+    setCreating(null);
+    setQuery("");
+    open(key);
+  };
+  const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
+    const pathError = newPagePathError(path, pageTemplates);
+    if (pathError) throw new Error(pathError);
+    const draftName = ed.draft?.name;
+    if (!draftName) throw new Error("No draft open");
+    let body: Record<string, unknown>;
+    if (templateKey) {
+      const template = ed.blocks[templateKey]?.body ?? (await ed.client.blocks(draftName, [templateKey])).blocks[templateKey];
+      if (!template || typeof template !== "object" || Array.isArray(template)) throw new Error("Selected template no longer exists.");
+      body = { ...(template as Record<string, unknown>), name, path };
+    } else body = emptyPageBody(name, path, ed.meta, ed.schemaStatus);
+    const key = newPageKey(name);
+    await ed.create(key, body);
+    toast.success(`Page "${name}" created`);
+    created(key);
+  };
+  const createBlock = async (name: string) => {
+    if (!type || !ed.meta || !ed.index) return;
+    const problem = validateBlockId(name, ed.index.entries, ed.meta);
+    if (problem) return void toast.error(problem);
+    const body = applySchemaDefaults(resolveSchema(type.id, ed.meta), { __resolveType: type.id }, ed.meta);
+    try {
+      await ed.create(name, body);
+      toast.success(`"${name}" created`);
+      created(name);
+    } catch (e) {
+      toast.error(`Could not create "${name}"`, { description: e instanceof Error ? e.message : String(e) });
+    }
   };
   const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
@@ -137,7 +212,18 @@ export function ContentBrowser() {
               aria-label="Search entries"
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
+            {createKind && (
+              <button
+                type="button"
+                onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
+                aria-label={createKind === "page" ? "Create page" : `Create ${listTitle || "entry"}`}
+                title={createKind === "page" ? "Create page" : `Create ${listTitle || "entry"}`}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              >
+                <Plus className="size-4" />
+              </button>
+            )}
           </div>
           <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {shown.map(({ type: t, entry }) => {
@@ -164,6 +250,11 @@ export function ContentBrowser() {
                 </li>
               );
             })}
+            {total > shown.length && (
+              <li className="px-2.5 py-2 text-xs text-muted-foreground">
+                +{total - shown.length} more — search to find
+              </li>
+            )}
             {shown.length === 0 && (
               <li>
                 <Empty size="inline" kind={q ? "results" : "none"} title={q ? "Nothing matches your search." : "Nothing here yet."} />
@@ -193,6 +284,15 @@ export function ContentBrowser() {
           </div>
         </section>
       </div>
+      <CreatePageDialog open={creating === "page"} onOpenChange={(o) => !o && setCreating(null)} templates={pageTemplates} onSubmit={createPage} />
+      <MakeReusableModal
+        open={creating === "block"}
+        onOpenChange={(o) => !o && setCreating(null)}
+        title={`New ${listTitle || "entry"}`}
+        description="Name the new entry. It is saved to the draft and opens in its editor."
+        submitLabel="Create"
+        onSubmit={createBlock}
+      />
     </div>
   );
 }
