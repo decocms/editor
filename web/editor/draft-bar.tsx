@@ -159,10 +159,11 @@ export function DraftBar() {
             >
               <Edit01 size={14} /> Rename
             </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" disabled={deleteBlocked} onSelect={() => setPendingDelete(d)}>
-              <Trash01 size={14} /> Delete
-            </DropdownMenuItem>
-            {deleteBlocked && <p className="max-w-48 px-2 pb-1.5 text-xs text-muted-foreground">Keep at least one draft</p>}
+            {!deleteBlocked && (
+              <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(d)}>
+                <Trash01 size={14} /> Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       </div>
