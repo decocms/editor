@@ -1,5 +1,5 @@
 // The top-right of the editor: a split "Publish · N | ▾" button (V4) with the save state. The main segment opens the publish
-// dialog; the ▾ segment opens the draft selector.
+// dialog (with no changes it shows the draft's name and opens the draft selector instead); the ▾ segment opens the draft selector.
 import { PublishDialog } from "./publish-dialog";
 import {
   DropdownMenu,
@@ -34,7 +34,8 @@ import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Publish · N": brand lime when the
- * draft has changes and opens the publish dialog; neutral and disabled when not; a spinner while loading or saving; the draft's
+ * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, and opens
+ * the drafts menu, as ▾ does; a spinner while loading or saving; the draft's
  * name and details in its tooltip. The ▾ segment opens the drafts menu: search, Production, the current draft, the other drafts
  * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
  * Retry / Reload (one per error, dismissed once it is resolved). */
@@ -42,6 +43,7 @@ export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
   // The draft whose ⋮ menu is open.
@@ -185,7 +187,9 @@ export function DraftBar() {
   return (
     <div className={BAR}>
       <DropdownMenu
+        open={menuOpen}
         onOpenChange={(v) => {
+          setMenuOpen(v);
           if (!v) {
             setQ("");
             setEditing(null);
@@ -199,13 +203,13 @@ export function DraftBar() {
               <span className="flex h-full">
                 <button
                   type="button"
-                  disabled={!view.canPublish}
-                  onClick={() => setOpen(true)}
-                  aria-label={[view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
+                  disabled={view.showsDraft ? !ed.draft : !view.canPublish}
+                  onClick={() => (view.showsDraft ? setMenuOpen(true) : setOpen(true))}
+                  aria-label={[view.showsDraft ? "Drafts" : view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
                   className={cn(SEGMENT, "rounded-l-full pr-2.5 pl-3", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
                 >
                   <PillSlotIcon slot={view.slot} lime={view.lime} />
-                  {view.text}
+                  <span className={cn("min-w-0 truncate", view.showsDraft && LABEL_MAX)}>{view.text}</span>
                 </button>
               </span>
             </TooltipTrigger>
@@ -319,12 +323,15 @@ function PillSlotIcon({ slot, lime }: { slot: PillSlot; lime: boolean }) {
 const BAR = "flex h-8 min-w-0 items-center gap-1.5";
 const SPLIT = "flex h-8 shrink-0 items-center overflow-hidden rounded-full text-xs font-semibold whitespace-nowrap";
 const SEGMENT = "flex h-full items-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-default";
+/** A long draft name is cut with an ellipsis so the button keeps the top bar's layout. */
+const LABEL_MAX = "max-w-40";
 const LIME = "bg-brand text-brand-foreground";
 const NEUTRAL = "border border-border bg-card";
 const LIME_HOVER = "hover:bg-black/10 data-[state=open]:bg-black/10";
 const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:hover:bg-transparent data-[state=open]:bg-accent";
 
-/** The split "Publish | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known). */
+/** The split "Publish | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known; DraftBar
+ * also shows "Publish" while its draft loads, then the count or the draft's name). */
 export function DraftBarSkeleton() {
   return (
     <div className={BAR} aria-hidden>
