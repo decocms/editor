@@ -7,7 +7,7 @@ import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsO
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Globe01, Plus, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { validateBlockId } from "@/components/sections-editor/page-sections";
 import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
@@ -99,7 +99,7 @@ export function ContentBrowser() {
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
   };
-  // "+" creates an entry of the chosen type: a page through the page picker's create-page dialog; a block of any
+  // The list header's "New …" button creates an entry of the chosen type: a page through the page picker's create-page dialog; a block of any
   // other schema type (not redirects, whose entries are rules inside one block) named in the global-block dialog.
   const pagesType = tree.pages;
   const createKind: "page" | "block" | null =
@@ -202,6 +202,18 @@ export function ContentBrowser() {
           settings={null}
         />
         <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
+          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5">
+            <span className="truncate text-sm font-semibold">{listTitle || "Content"}</span>
+            {createKind && (
+              <button
+                type="button"
+                onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
+                className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent hover:text-accent-foreground"
+              >
+                {createKind === "page" ? "New page" : `New ${listTitle || "entry"}`}
+              </button>
+            )}
+          </div>
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
             <input
@@ -213,17 +225,6 @@ export function ContentBrowser() {
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
-            {createKind && (
-              <button
-                type="button"
-                onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
-                aria-label={createKind === "page" ? "Create page" : `Create ${listTitle || "entry"}`}
-                title={createKind === "page" ? "Create page" : `Create ${listTitle || "entry"}`}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-              >
-                <Plus className="size-4" />
-              </button>
-            )}
           </div>
           <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {shown.map(({ type: t, entry }) => {
