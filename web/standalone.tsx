@@ -1,7 +1,6 @@
 // editor.decocms.com: sign in with deco Studio. The layout: a nav rail (the org + site switcher on top, the site's
 // sections as icons with small labels, the account menu below) and the main panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
-import { ContentSkeleton } from "./editor/content";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
 import { storedDraft } from "./editor/store";
 import { applyTheme, followSystemTheme, type Theme } from "./theme";
@@ -37,7 +36,7 @@ import { Calendar, Check, Edit03, Globe01, UploadCloud01, LogOut01, Menu01, Moon
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
-import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -373,7 +372,7 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
         ) : !sites.items ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-[150px] rounded-xl" />
+              <SiteCardSkeleton key={i} />
             ))}
           </div>
         ) : (
@@ -456,6 +455,33 @@ function Chip({ icon, children, className }: { icon: ReactNode; children: ReactN
   );
 }
 
+const SITE_CARD = "rounded-xl border border-border bg-background shadow-xs";
+const SITE_CARD_BODY = "flex flex-col gap-3.5 p-4";
+
+/** A site card while the sites load: the avatar, name and address, and the state lines, in the card's own box. */
+function SiteCardSkeleton() {
+  return (
+    <div className={SITE_CARD} aria-hidden>
+      <div className={SITE_CARD_BODY}>
+        <div className="flex min-w-0 items-center gap-3">
+          <Skeleton className="size-10 shrink-0 rounded-xl" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-3 w-20" />
+          </div>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {["w-4/5", "w-3/5", "w-1/2"].map((w) => (
+            <div key={w} className="flex h-5 items-center">
+              <Skeleton className={cn("h-3", w)} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** A site on the org home: name and address, then its state (draft, last publish, health, next campaign). */
 function SiteCard({
   org,
@@ -472,7 +498,7 @@ function SiteCard({
 }) {
   const h = status?.health;
   return (
-    <div className="group relative rounded-xl border border-border bg-background shadow-xs transition-all focus-within:border-foreground/20 hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+    <div className={cn(SITE_CARD, "group relative transition-all focus-within:border-foreground/20 hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm motion-reduce:transition-none motion-reduce:hover:translate-y-0")}>
       <a
         href={`/${org}/${s.site}/editor`}
         onClick={(e) => {
@@ -480,7 +506,7 @@ function SiteCard({
           e.preventDefault();
           go(`/${org}/${s.site}/editor`);
         }}
-        className="flex flex-col gap-3.5 rounded-xl p-4 focus-ring"
+        className={cn(SITE_CARD_BODY, "rounded-xl focus-ring")}
       >
         <div className="flex min-w-0 items-center gap-3">
           <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
@@ -879,14 +905,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
   }, [org, site]);
   if (state.error) return <Empty kind="error" title="Couldn't open this site" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
-    return section === "editor" ? (
-      <ContentSkeleton mode="editor" />
-    ) : (
-      <div className="flex flex-col gap-3 p-4">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-full min-h-64 w-full" />
-      </div>
-    );
+    return <SectionSkeleton section={section} />;
   return (
     <SiteEditor access={state.access} host={host} person={person}>
       <SectionView

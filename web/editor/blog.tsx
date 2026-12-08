@@ -9,7 +9,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowLeft, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useEffect, useMemo, useState } from "react";
-import { DraftBar } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
 import { List, ListSkeleton, Row } from "./ui/list";
@@ -64,8 +64,8 @@ export function BlogView() {
   };
   const header = (
     <SectionHeader
-      title="Blog"
-      description="Posts, authors and categories"
+      title={TITLE}
+      description={DESCRIPTION}
       actions={
         <>
           <DraftBar />
@@ -85,7 +85,7 @@ export function BlogView() {
         <SectionBody
           error={ed.error}
           loading={loading}
-          skeleton={<ListSkeleton thumb rows={5} />}
+          skeleton={BODY_SKELETON}
           empty={
             status === "none" ? (
               <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
@@ -186,5 +186,19 @@ export function BlogView() {
         </List>
       </SectionBody>
     </div>
+  );
+}
+
+const TITLE = "Blog";
+const DESCRIPTION = "Posts, authors and categories";
+const BODY_SKELETON = <ListSkeleton thumb rows={5} />;
+
+/** Blog before the site opens: its header (draft pill) over the loading list. */
+export function BlogSkeleton() {
+  return (
+    <>
+      <SectionHeader title={TITLE} description={DESCRIPTION} actions={<DraftBarSkeleton />} />
+      <SectionBody loading skeleton={BODY_SKELETON} />
+    </>
   );
 }

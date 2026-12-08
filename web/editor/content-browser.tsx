@@ -11,7 +11,7 @@ import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons"
 import { useEffect, useMemo, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
-import { DraftBar } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { useEditor } from "./store";
 
@@ -197,36 +197,58 @@ export function ContentBrowser() {
   );
 }
 
-/** Follows the layout: top bar with the draft pill, the types column, the entries column and the editor. */
+/** Follows the layout, box for box: the header with the draft pill, the types column (search, Changes, groups of
+ * types), the entries column (search bar, two-line rows) and the empty editor. */
 export function ContentSkeleton() {
+  const type = (w: number) => (
+    <div className="flex h-[30px] items-center gap-2.5 rounded-lg px-2.5">
+      <Skeleton className="size-2 shrink-0 rounded-full" />
+      <Skeleton className="h-3" style={{ width: w }} />
+    </div>
+  );
+  const group = (
+    <div className="flex h-9 items-end px-2.5 pb-1.5">
+      <Skeleton className="h-2.5 w-16" />
+    </div>
+  );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" aria-busy>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <div className="flex flex-1">
-          <Skeleton className="h-3.5 w-32" />
+        <div className="flex min-w-0 flex-1 items-center">
+          <Skeleton className="h-3.5 w-16" />
         </div>
-        <Skeleton className="h-8 w-56 rounded-full" />
+        <DraftBarSkeleton />
       </header>
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[232px] shrink-0 flex-col gap-1.5 border-r border-border p-2.5">
-          <Skeleton className="h-8" />
-          <Skeleton className="mt-3 h-3 w-20" />
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-7" />
-          ))}
+        <nav className="flex min-h-0 w-[232px] shrink-0 flex-col border-r">
+          <div className="shrink-0 px-2.5 pt-3 pb-1">
+            <div className="h-8 w-full rounded-lg bg-muted/60" />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-px overflow-hidden px-2.5 pb-4">
+            <div className="mt-1.5 mb-0.5">{type(110)}</div>
+            {group}
+            {type(56)}
+            {type(80)}
+            {group}
+            {type(40)}
+            {type(64)}
+          </div>
+        </nav>
+        <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+            <SearchMd size={14} className="shrink-0 text-muted-foreground" />
+            <Skeleton className="h-3 w-24" />
+          </div>
+          <ul className="min-h-0 flex-1 overflow-hidden p-1.5">
+            {[96, 80, 72, 104, 64].map((w, i) => (
+              <li key={i} className="flex h-[50px] flex-col justify-center gap-1.5 rounded-lg px-2.5 py-2">
+                <Skeleton className="h-3.5" style={{ width: w }} />
+                <Skeleton className="h-3 w-12" />
+              </li>
+            ))}
+          </ul>
         </div>
-        <div className="flex w-[300px] shrink-0 flex-col gap-1.5 border-r border-border p-2">
-          <Skeleton className="h-8" />
-          {Array.from({ length: 8 }, (_, i) => (
-            <Skeleton key={i} className="h-11" />
-          ))}
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
-          <Skeleton className="h-5 w-32" />
-          {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="h-9" />
-          ))}
-        </div>
+        <section className="flex min-w-0 flex-1" />
       </div>
     </div>
   );

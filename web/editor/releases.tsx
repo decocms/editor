@@ -127,8 +127,8 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   return (
     <>
       <SectionHeader
-        title="Releases"
-        description="Published versions of the site. Roll back to any of them."
+        title={TITLE}
+        description={DESCRIPTION}
         actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
       />
       <SectionBody
@@ -204,20 +204,41 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
   );
 }
 
+/** The loading timeline, in the boxes of the loaded one: the live release, then a day heading and its releases. */
 function TimelineSkeleton() {
+  const row = (i: number, live: boolean) => (
+    <div key={i} className={cn("relative flex min-h-14 items-center gap-3 py-2.5 pl-7", live && "mb-1 rounded-lg bg-muted/50 pr-3")}>
+      <span aria-hidden className={cn("absolute left-[7px] w-px bg-border", live ? "top-1/2 bottom-0" : "top-0 bottom-0")} />
+      <Skeleton className="absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <Skeleton className="h-3.5" style={{ width: `${64 + ((i * 37) % 60)}px` }} />
+        <Skeleton className="h-3 w-28" />
+      </div>
+      <Skeleton className="hidden h-3 w-8 sm:block" />
+      {!live && <span className="hidden w-[76px] shrink-0 sm:block" />}
+    </div>
+  );
   return (
     <div aria-busy="true" aria-label="Loading" className="px-4 py-4">
-      {[0, 1, 2, 3, 4].map((i) => (
-        <div key={i} className="relative flex min-h-14 items-center gap-3 py-2.5 pl-7">
-          <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
-          <Skeleton className="absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <Skeleton className="h-3.5" style={{ width: `${40 + ((i * 17) % 30)}%` }} />
-            <Skeleton className="h-3 w-40" />
-          </div>
-          <Skeleton className="hidden h-3 w-20 sm:block" />
-        </div>
-      ))}
+      {row(0, true)}
+      <div className="relative flex h-8 items-center pl-7">
+        <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
+        <Skeleton className="h-3 w-16" />
+      </div>
+      {[1, 2, 3, 4].map((i) => row(i, false))}
     </div>
+  );
+}
+
+const TITLE = "Releases";
+const DESCRIPTION = "Published versions of the site. Roll back to any of them.";
+
+/** Releases before the site opens: its header and the loading timeline. */
+export function ReleasesSkeleton() {
+  return (
+    <>
+      <SectionHeader title={TITLE} description={DESCRIPTION} />
+      <SectionBody loading skeleton={<TimelineSkeleton />} />
+    </>
   );
 }

@@ -176,7 +176,7 @@ export function DraftBar() {
     );
   };
   return (
-    <div className="flex h-8 min-w-0 items-center gap-1.5">
+    <div className={BAR}>
       <DropdownMenu
         onOpenChange={(v) => {
           if (!v) {
@@ -193,7 +193,7 @@ export function DraftBar() {
                 disabled={!ed.draft}
                 aria-label={[view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
                 data-slot-state={view.slot}
-                className="flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-2 pl-2.5 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card"
+                className={PILL}
               >
                 <PillSlotIcon slot={view.slot} dot={current?.dot} />
                 {view.slot === "loading" || view.slot === "creating" ? (
@@ -254,7 +254,7 @@ export function DraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" className="h-8 shrink-0 rounded-full px-3 bg-brand text-brand-foreground hover:bg-brand/85" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
+      <Button size="sm" className={PUBLISH} disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
         Review &amp; publish
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
@@ -303,4 +303,25 @@ function PillSlotIcon({ slot, dot }: { slot: PillSlot; dot: string | undefined }
     default:
       return <span aria-hidden className={cn("size-[7px] shrink-0 rounded-full", dot ?? "bg-muted-foreground")} />;
   }
+}
+
+const BAR = "flex h-8 min-w-0 items-center gap-1.5";
+const PILL = "flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-2 pl-2.5 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card";
+const PUBLISH = "h-8 shrink-0 rounded-full px-3 bg-brand text-brand-foreground hover:bg-brand/85";
+
+/** The draft pill and Publish while the editor loads, in the same boxes as DraftBar. */
+export function DraftBarSkeleton() {
+  return (
+    <div className={BAR} aria-hidden>
+      <span className={cn(PILL, "pointer-events-none")}>
+        <span className="size-[7px] shrink-0 rounded-full bg-muted-foreground/40" />
+        <span className="hidden h-2 w-9 animate-pulse rounded bg-muted sm:block" />
+        <span className="h-4 w-[19px] shrink-0 rounded-full bg-muted" />
+        <ChevronDown size={12} className="hidden shrink-0 text-muted-foreground sm:block" />
+      </span>
+      <Button size="sm" className={cn(PUBLISH, "pointer-events-none")} tabIndex={-1}>
+        Review &amp; publish
+      </Button>
+    </div>
+  );
 }

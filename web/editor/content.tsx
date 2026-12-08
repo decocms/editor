@@ -13,7 +13,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
-import { DraftBar } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 
 /** Monaco is served by the standalone app; the MCP app's sandboxed frame (no http origin) gets a text area. */
@@ -144,7 +144,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const current = path.at(-1);
   const back = crumbs.length ? () => setCrumbs(crumbs.slice(0, -1)) : screen.kind !== "list" ? () => setScreen({ kind: "list" }) : null;
   const paneHeader = (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+    <header className={TOPBAR}>
       <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
         {back && (
           <button
@@ -164,7 +164,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </header>
   );
   const topbar = (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+    <header className={TOPBAR}>
       <div className="flex shrink-0 items-center">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -176,7 +176,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         </Tooltip>
       </div>
       {withPreview && (
-        <div ref={pickerBar} className="mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
+        <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
           <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
@@ -191,7 +191,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       )}
       <div className="flex shrink-0 items-center justify-end gap-2">
         {withPreview && (
-          <div className="hidden h-8 items-center rounded-lg bg-muted p-1 md:flex">
+          <div className={VIEWPORT_TOGGLE}>
             {(Object.keys(VIEWPORTS) as Viewport[]).map((v) => {
               const Icon = VIEWPORTS[v].icon;
               return (
@@ -220,7 +220,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // JSON shows the open level's own block: a global section's saved block (its own file), else the page.
   const jsonKey = (screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : selected) ?? "";
   const pane = (
-    <section className={cn("flex flex-col", withPreview ? "w-[400px] shrink-0 border-r border-border" : "min-w-0 flex-1")}>
+    <section className={withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
       {paneHeader}
       <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
@@ -342,68 +342,126 @@ export type Trail = {
   key: string | null;
 };
 
-/** The loading state of the Editor (`editor`) and Content (`content`) views, also shown while the site opens. */
-export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
-  const withPreview = mode === "editor";
-  return withPreview ? (
-      <div className="flex min-h-0 flex-1">
-        <div className="flex w-[400px] shrink-0 flex-col border-r border-border">
-          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-            <Skeleton className="h-4 w-32" />
-            <Skeleton className="h-7 w-28 rounded-lg" />
-          </header>
-          <div className="flex flex-col gap-2 p-4">
-            <Skeleton className="h-4 w-20" />
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
+// The Editor's frame, shared by the loaded view and its skeleton so the two cannot drift apart.
+const TOPBAR = "flex h-12 shrink-0 items-center gap-2 border-b border-border px-3";
+const PICKER_BAR = "mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5";
+const VIEWPORT_TOGGLE = "hidden h-8 items-center rounded-lg bg-muted p-1 md:flex";
+const PANE = "flex flex-col w-[400px] shrink-0 border-r border-border";
+const PREVIEW_AREA = "relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2";
+
+/** The pane's section list while the page loads: the settings row, the "Sections" label, the rows and the Add section
+ * footer, at the sizes of the loaded list. */
+export function SectionListSkeleton() {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" aria-hidden>
+      <div className="min-h-0 flex-1 overflow-hidden py-2">
+        <div className="px-2">
+          <div className={editorRowClassName()}>
+            <Skeleton className="size-4 shrink-0 rounded" />
+            <Skeleton className="h-3.5 w-28" />
           </div>
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-            <div className="flex flex-1">
-              <Skeleton className="size-8 rounded-lg" />
-            </div>
-            <Skeleton className="h-8 w-[min(380px,38%)] rounded-full" />
-            <div className="flex flex-1 justify-end">
-              <Skeleton className="h-8 w-56 rounded-full" />
-            </div>
-          </header>
-          <div className="min-h-0 flex-1 bg-muted/40 p-2">
-            <Skeleton className="size-full rounded-lg" />
+          <div className="flex h-[38px] items-end px-2 pb-1.5">
+            <Skeleton className="h-3 w-16" />
+          </div>
+          <div className="space-y-1">
+            {[60, 44, 72, 52, 64, 40, 56].map((w, i) => (
+              <div key={i} className={editorRowClassName()}>
+                <Skeleton className="size-4 shrink-0 rounded" />
+                <Skeleton className="h-3.5" style={{ width: `${w * 2}px` }} />
+                <span className="h-7" />
+              </div>
+            ))}
           </div>
         </div>
       </div>
-    ) : (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-          <div className="flex flex-1">
-            <Skeleton className="h-4 w-32" />
-          </div>
-          <div className="flex flex-1 justify-end">
-            <Skeleton className="h-8 w-56 rounded-full" />
-          </div>
-        </header>
-        {(
+      <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
+        <Skeleton className="h-8 flex-1 rounded-[var(--studio-button-radius)]" />
+      </div>
+    </div>
+  );
+}
 
-        <div className="flex min-h-0 flex-1">
-          <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
-            <Skeleton className="h-8" />
-            <Skeleton className="h-8" />
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-10" />
-            ))}
-          </div>
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 p-4">
-            <Skeleton className="h-5 w-32" />
-            {Array.from({ length: 8 }, (_, i) => (
-              <Skeleton key={i} className="h-7" />
-            ))}
+/** The loading state of the Editor (`editor`) and Content (`content`) views, also shown while the site opens: the same
+ * frame as the loaded Editor (pane, top bar with the address bar, viewport toggle and draft pill, preview). */
+export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
+  if (mode === "editor")
+    return (
+      <div className="flex min-h-0 flex-1" aria-busy>
+        <section className={PANE}>
+          <header className={TOPBAR}>
+            <div className="flex min-w-0 flex-1 items-center px-1">
+              <Skeleton className="h-4 w-24" />
+            </div>
+            <div className="pointer-events-none" aria-hidden>
+              <PaneToggle json={false} onChange={() => {}} />
+            </div>
+          </header>
+          <SectionListSkeleton />
+        </section>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className={TOPBAR}>
+            <div className="flex shrink-0 items-center">
+              <Button variant="ghost" size="icon-sm" disabled aria-label="Hide the editor" className="text-foreground">
+                <LayoutLeft size={16} />
+              </Button>
+            </div>
+            <div className={PICKER_BAR}>
+              <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 pr-2.5 pl-2">
+                <Skeleton className="size-3.5 shrink-0 rounded" />
+                <Skeleton className="h-3 w-28" />
+              </div>
+              <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" disabled>
+                <RefreshCw01 size={14} />
+              </Button>
+              <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label="Open in a new tab" disabled>
+                <LinkExternal01 size={14} />
+              </Button>
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <div className={VIEWPORT_TOGGLE}>
+                <span className="inline-flex size-6 items-center justify-center rounded-md bg-background text-foreground shadow-xs">
+                  <Laptop01 size={14} />
+                </span>
+                <span className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground">
+                  <Phone01 size={14} />
+                </span>
+              </div>
+              <DraftBarSkeleton />
+            </div>
+          </header>
+          <div className={PREVIEW_AREA}>
+            <Skeleton className="absolute inset-2 rounded-lg" />
           </div>
         </div>
-        )}
       </div>
     );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className={TOPBAR}>
+        <div className="flex flex-1">
+          <Skeleton className="h-4 w-32" />
+        </div>
+        <DraftBarSkeleton />
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <div className="flex w-60 shrink-0 flex-col gap-2 border-r border-border p-3">
+          <Skeleton className="h-8" />
+          <Skeleton className="h-8" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-10" />
+          ))}
+        </div>
+        <section className="flex min-w-0 flex-1 flex-col">
+          <header className={TOPBAR}>
+            <Skeleton className="h-4 w-24" />
+          </header>
+          <div className="mx-auto flex w-full max-w-3xl min-h-0 flex-1 flex-col">
+            <SectionListSkeleton />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }
 
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
@@ -451,16 +509,7 @@ export function BlockEditor({
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
 
   if (!ed.meta) return <NoSchema />;
-  if (!loaded)
-    return (
-      <div className="flex flex-col gap-2 p-4">
-        <Skeleton className="h-5 w-32" />
-        <Skeleton className="mt-2 h-4 w-20" />
-        {Array.from({ length: 8 }, (_, i) => (
-          <Skeleton key={i} className="h-7" />
-        ))}
-      </div>
-    );
+  if (!loaded) return <SectionListSkeleton />;
   const meta = ed.meta;
   const assetBase = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const save = (next: Obj) => ed.edit(name, next);
@@ -971,7 +1020,7 @@ export function DraftPreview({
     )
   );
   return (
-    <div ref={setBox} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2">
+    <div ref={setBox} className={PREVIEW_AREA}>
       {cycle && <PreviewProgressBar />}
       {fit ? (
         // The page's desktop layout, scaled to the panel: the wireframe runs inside the frame, in its own coordinates,

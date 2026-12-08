@@ -9,22 +9,23 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
-import { ContentView } from "./editor/content";
-import { ContentBrowser } from "./editor/content-browser";
-import { Releases } from "./editor/releases";
+import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
+import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
+import { Releases, ReleasesSkeleton } from "./editor/releases";
 import { SectionHeader } from "./editor/ui/section";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { EditorProvider, useEditor } from "./editor/store";
 import { OneToaster } from "./editor/toaster";
-import { RulesView } from "./editor/rules";
-import { BlogView } from "./editor/blog";
-import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
-import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
+import { RulesSkeleton, RulesView } from "./editor/rules";
+import { BlogSkeleton, BlogView } from "./editor/blog";
+import { MonitorProvider, MonitorTabs, MonitorView, type MonitorTransport } from "./editor/monitor";
+import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./editor/assets";
 import { CmsSettings } from "./editor/cms-settings-page";
-import { DraftBar } from "./editor/draft-bar";
+import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
 import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
-import { HostingView, type HostingTransport } from "./editor/hosting";
+import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -211,7 +212,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   );
   return (
     <>
-      <SectionHeader title="Settings" description="Preview, telemetry and analytics of the site" actions={<DraftBar />} />
+      <SectionHeader title="Settings" description={SETTINGS_DESCRIPTION} actions={<DraftBar />} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection
@@ -288,5 +289,93 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <span className="text-muted-foreground">{label}</span>
       <span className={cn("min-w-0 truncate text-right text-foreground")}>{children}</span>
     </div>
+  );
+}
+
+const SETTINGS_DESCRIPTION = "Preview, telemetry and analytics of the site";
+
+/**
+ * A section before the site opens (its access is read first): the section's own loading layout, with the header,
+ * draft pill and panes the loaded section shows, so nothing moves when it arrives. No editor context is needed.
+ */
+export function SectionSkeleton({ section }: { section: Section }) {
+  switch (section) {
+    case "editor":
+      return <EditorSkeleton mode="editor" />;
+    case "content":
+      return <ContentBrowserSkeleton />;
+    case "releases":
+      return <ReleasesSkeleton />;
+    case "experiments":
+      return <RulesSkeleton kind="experiments" />;
+    case "calendar":
+      return <RulesSkeleton kind="campaigns" />;
+    case "blog":
+      return <BlogSkeleton />;
+    case "assets":
+      return <AssetsSkeleton />;
+    case "monitoring":
+      return <MonitorTabs pending />;
+    case "hosting":
+      return <HostingSkeleton />;
+    case "settings":
+      return <SettingsSkeleton />;
+  }
+}
+
+/** Settings while the site opens: the same cards, with bars where the site's values go. */
+function SettingsSkeleton() {
+  const field = (label: string, hint: string) => (
+    <div className="flex flex-col gap-2 p-4">
+      <Label>{label}</Label>
+      <Skeleton className="h-9 rounded-[var(--studio-control-radius,var(--radius-md))]" />
+      <p className="text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
+  return (
+    <>
+      <SectionHeader title="Settings" description={SETTINGS_DESCRIPTION} actions={<DraftBarSkeleton />} />
+      <div className="min-h-0 flex-1 overflow-auto" aria-busy>
+        <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
+          <SettingsSection
+            title="Preview"
+            description="Kept by deco Editor for this site (first copied from its deco Studio project)."
+            actions={
+              <Button size="sm" disabled>
+                Save
+              </Button>
+            }
+          >
+            <StudioCard>
+              {field("Preview server", "Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.")}
+              <div className="flex items-start justify-between gap-4 p-4">
+                <div className="flex flex-col gap-1">
+                  <Label>Instant preview (experimental)</Label>
+                  <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
+                </div>
+                <Switch disabled />
+              </div>
+              {field("Production address", "Where drafts preview when no preview server is set.")}
+            </StudioCard>
+          </SettingsSection>
+          <SettingsSection title="Site">
+            <StudioCard>
+              <Fact label="Site">
+                <Skeleton className="inline-block h-3 w-16 align-middle" />
+              </Fact>
+              <div className="flex items-start justify-between gap-4 p-4">
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-medium">Project settings in deco Studio</span>
+                  <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
+                </div>
+                <Button size="sm" variant="outline" className="shrink-0" disabled>
+                  Open
+                </Button>
+              </div>
+            </StudioCard>
+          </SettingsSection>
+        </div>
+      </div>
+    </>
   );
 }
