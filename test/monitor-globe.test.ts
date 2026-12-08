@@ -44,3 +44,18 @@ describe("live globe data", () => {
     expect(project(0, 180, [0, 0], 100, 0, 0)[2]).toBeLessThan(0);
   });
 });
+
+describe("live globe land", () => {
+  test("land rings decode to valid long/lat and are culled by their cap", async () => {
+    const { landRings } = await import("../web/editor/globe-land");
+    const { prepareLand } = await import("../web/editor/globe");
+    const rings = landRings();
+    expect(rings.length).toBeGreaterThan(50);
+    for (const r of rings) for (const [lo, la] of r) expect(Math.abs(lo) <= 180 && Math.abs(la) <= 90).toBe(true);
+    const square = prepareLand([[[0, 0], [10, 0], [10, 10], [0, 10]]])[0]!;
+    expect(square.center[0]).toBeCloseTo(5, 0);
+    expect(square.center[1]).toBeCloseTo(5, 0);
+    expect(square.minZ).toBeLessThan(0);
+    expect(square.minZ).toBeGreaterThan(-0.2);
+  });
+});

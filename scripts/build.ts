@@ -20,7 +20,7 @@ const css = await Bun.file(`${root}dist/app.css`).text();
 // Monaco (the JSON panel) is served from here, like Studio self-hosts it, not from a CDN.
 await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { recursive: true });
 
-const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
+const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, format: "esm", splitting: true, naming: { entry: "app.js", chunk: "chunks/[name]-[hash].js" } });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
 await Bun.write(`${root}dist/index.html`, Bun.file(`${root}web/index.html`));
 // Static files served as-is at the root: the favicon and the og:image (both from deco Studio's apps/web/public).

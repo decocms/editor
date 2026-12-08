@@ -1,5 +1,6 @@
 // The Live tab's globe: visitors by country (audience view=countries) as lime dots on a canvas sphere. No libraries and
-// no network assets: an orthographic projection, a graticule, and a small inline table of country centroids.
+// no network assets: an orthographic projection, a graticule, land outlines (globe-land.ts, loaded lazily) and a small
+// inline table of country centroids.
 import { useEffect, useRef } from "react";
 
 /** Approximate centroids (lat, long) of ISO 3166-1 alpha-2 countries, the codes the audience countries view answers. */
@@ -93,9 +94,38 @@ export function project(lat: number, long: number, rot: readonly [number, number
 }
 
 const LIME = "208,236,26";
+/** A land ring prepared once: its points, and the cap (center, angular radius) that bounds it, to skip rings on the
+ * far side without projecting them. */
+export interface LandRing {
+  pts: Array<[number, number]>;
+  center: [number, number];
+  /** Visible when the projected z of the center is above this (-sin of the cap radius; -2 for caps past a hemisphere). */
+  minZ: number;
+}
+export function prepareLand(rings: Array<Array<[number, number]>>): LandRing[] {
+  const r = Math.PI / 180;
+  return rings.map((pts) => {
+    let X = 0, Y = 0, Z = 0;
+    const v = pts.map(([lo, la]) => {
+      const p = [Math.cos(la * r) * Math.cos(lo * r), Math.cos(la * r) * Math.sin(lo * r), Math.sin(la * r)] as const;
+      X += p[0]; Y += p[1]; Z += p[2];
+      return p;
+    });
+    const n = Math.hypot(X, Y, Z) || 1;
+    const c = [X / n, Y / n, Z / n];
+    const minDot = Math.min(...v.map((p) => p[0] * c[0]! + p[1] * c[1]! + p[2] * c[2]!));
+    const radius = Math.acos(Math.max(-1, Math.min(1, minDot)));
+    return { pts, center: [Math.asin(c[2]!) / r, Math.atan2(c[1]!, c[0]!) / r], minZ: radius >= Math.PI / 2 ? -2 : -Math.sin(radius) };
+  });
+}
+
+let landLoad: Promise<LandRing[]> | null = null;
+/** The land outlines, loaded once on first use (a separate chunk, out of the main bundle). */
+const loadLand = () => (landLoad ??= import("./globe-land").then((m) => prepareLand(m.landRings())));
+
 const PALETTE = {
-  dark: { sphere: ["#2a2a2a", "#141414"], grid: "rgba(255,255,255,0.09)", dot: `rgb(${LIME})`, halo: `rgba(${LIME},0.25)`, ring: LIME, edge: "rgba(0,0,0,0.5)" },
-  light: { sphere: ["#ffffff", "#e7e7e4"], grid: "rgba(0,0,0,0.09)", dot: `rgb(${LIME})`, halo: `rgba(${LIME},0.35)`, ring: "150,170,0", edge: "rgba(60,70,0,0.55)" },
+  dark: { sphere: ["#2a2a2a", "#141414"], grid: "rgba(255,255,255,0.07)", land: "rgba(255,255,255,0.07)", coast: "rgba(255,255,255,0.22)", dot: `rgb(${LIME})`, halo: `rgba(${LIME},0.25)`, ring: LIME, edge: "rgba(0,0,0,0.5)" },
+  light: { sphere: ["#ffffff", "#e7e7e4"], grid: "rgba(0,0,0,0.07)", land: "rgba(0,0,0,0.07)", coast: "rgba(0,0,0,0.25)", dot: `rgb(${LIME})`, halo: `rgba(${LIME},0.35)`, ring: "150,170,0", edge: "rgba(60,70,0,0.55)" },
 };
 
 /** The globe: draggable, spinning slowly unless the person prefers reduced motion; pulses at countries, more often
@@ -115,6 +145,13 @@ export function Globe({ countries, className }: { countries: CountryStat[]; clas
     let drag: [number, number, number, number] | null = null;
     let pulses: Array<{ c: CountryStat; t: number }> = [];
     let raf = 0;
+    let land: LandRing[] | null = null;
+    let dead = false;
+    void loadLand().then((l) => {
+      if (dead) return;
+      land = l;
+      once();
+    }, () => {});
     let visible = true;
     const draw = () => {
       raf = 0;
@@ -155,6 +192,39 @@ export function Globe({ countries, className }: { countries: CountryStat[]; clas
       };
       for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
       for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 46 }, (_, i) => [-90 + i * 4, lo]));
+      if (land) {
+        g.fillStyle = P.land;
+        g.strokeStyle = P.coast;
+        g.lineWidth = 0.7;
+        for (const ring of land) {
+          if (project(ring.center[0], ring.center[1], rot, 1, 0, 0)[2] <= ring.minZ) continue;
+          // Far-side points go to the horizon (the fill is clipped to the disc); the coast is stroked only where seen.
+          const proj = ring.pts.map(([lo, la]) => project(la, lo, rot, R, cx, cy));
+          g.beginPath();
+          for (const [i, [x, y, z]] of proj.entries()) {
+            let px = x, py = y;
+            if (z <= 0) {
+              const d = Math.hypot(x - cx, y - cy) || 1;
+              px = cx + ((x - cx) / d) * R;
+              py = cy + ((y - cy) / d) * R;
+            }
+            if (i) g.lineTo(px, py);
+            else g.moveTo(px, py);
+          }
+          g.closePath();
+          g.fill();
+          g.beginPath();
+          let pen = false;
+          for (const [x, y, z] of [...proj, proj[0]!]) {
+            if (z > 0) {
+              if (pen) g.lineTo(x, y);
+              else g.moveTo(x, y);
+              pen = true;
+            } else pen = false;
+          }
+          g.stroke();
+        }
+      }
       const cs = data.current.filter((c) => c.at);
       const max = cs[0]?.visitors ?? 1;
       const total = cs.reduce((n, c) => n + c.visitors, 0);
@@ -232,6 +302,7 @@ export function Globe({ countries, className }: { countries: CountryStat[]; clas
     once();
     redraw.current = once;
     return () => {
+      dead = true;
       cancelAnimationFrame(raf);
       io?.disconnect();
       ro?.disconnect();
