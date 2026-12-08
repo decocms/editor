@@ -146,7 +146,7 @@ export function DraftBar() {
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") setActionsFor(d.name);
             }}
-            className="mr-1 size-7 shrink-0 justify-center p-0 opacity-0 hover:bg-transparent focus:bg-transparent data-[highlighted]:bg-transparent data-[state=open]:bg-transparent group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
+            className="mr-1 size-7 shrink-0 cursor-pointer justify-center rounded-md p-0 opacity-0 ring-border hover:bg-transparent hover:ring-1 focus:bg-transparent focus-visible:ring-1 data-[state=open]:ring-1 data-[highlighted]:bg-transparent data-[state=open]:bg-transparent group-hover:opacity-100 focus:opacity-100 data-[state=open]:opacity-100 [&>svg:last-child]:hidden"
           >
             <DotsVertical size={16} />
           </DropdownMenuSubTrigger>
