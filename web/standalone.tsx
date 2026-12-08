@@ -554,7 +554,7 @@ function RailItem({ label, icon, active, href, onClick, tooltip }: { label: stri
         onClick();
       }}
       className={cn(
-        "flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
+        "flex w-full shrink-0 items-center justify-center rounded-lg px-0.5 py-1.5 transition-colors",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
@@ -675,17 +675,14 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
             <button
               type="button"
               aria-label={`${orgName} / ${siteName}, switch organization or site`}
-              // Sized as a RailItem: full rail width, a 40×32 icon box over a small label, the same hover.
-              className="flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-ring data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              // As tall as a RailItem (icon + label) with no label: a bigger avatar fills the tap target.
+              className="flex w-full shrink-0 items-center justify-center rounded-lg px-0.5 py-1.5 text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-ring data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
-              <span className="flex h-8 w-10 items-center justify-center">
-                {current ? (
-                  <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
-                ) : (
-                  <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
-                )}
-              </span>
-              <span className="w-full truncate text-center text-[10px] leading-tight">{current ? siteName : orgName}</span>
+              {current ? (
+                <Avatar url={current.icon ?? undefined} fallback={current.title} size="lg" className="rounded-xl" />
+              ) : (
+                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="lg" className="rounded-xl" />
+              )}
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
