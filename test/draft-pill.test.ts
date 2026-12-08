@@ -5,7 +5,7 @@ const base: PillInput = { status: "ready", label: "Draft 2", count: 0, saving: f
 
 describe("split Publish button (V4)", () => {
   test("loading and creating: a spinner/placeholder, 'Draft', neutral, cannot publish", () => {
-    expect(pillView({ ...base, status: "loading", label: null })).toMatchObject({ slot: "loading", text: "Publish", lime: false, chip: null, tipTitle: "Loading draft…", canPublish: false });
+    expect(pillView({ ...base, status: "loading", label: null })).toMatchObject({ slot: "loading", text: "Review & publish", lime: false, chip: null, tipTitle: "Loading draft…", canPublish: false });
     expect(pillView({ ...base, status: "creating", label: null })).toMatchObject({ slot: "creating", tipTitle: "Creating draft…" });
   });
 
@@ -16,11 +16,11 @@ describe("split Publish button (V4)", () => {
   });
 
   test("changes: lime with the count", () => {
-    expect(pillView({ ...base, count: 3 })).toMatchObject({ text: "Publish · 3", lime: true, chip: 3, canPublish: true, showsDraft: false });
+    expect(pillView({ ...base, count: 3 })).toMatchObject({ text: "Review & publish · 3", lime: true, chip: 3, canPublish: true, showsDraft: false });
     expect(pillView({ ...base, count: 1 }).tipDetail).toBe("1 unpublished change · saved");
   });
 
   test("saving: spinner, keeps lime and count, publish waits (errors go to a toast)", () => {
-    expect(pillView({ ...base, count: 3, saving: true })).toMatchObject({ slot: "saving", lime: true, chip: 3, text: "Publish · 3", canPublish: false, tipDetail: "Saving…" });
+    expect(pillView({ ...base, count: 3, saving: true })).toMatchObject({ slot: "saving", lime: true, chip: 3, text: "Review & publish · 3", canPublish: false, tipDetail: "Saving…" });
   });
 });
