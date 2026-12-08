@@ -12,7 +12,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, Expand06, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { DraftBar } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 
@@ -55,7 +55,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
-  const [viewport, setViewport] = useState<Viewport>("full");
+  const [viewport, setViewport] = useState<Viewport>("desktop");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [dock, setDock] = useState(true);
@@ -672,12 +672,11 @@ export function PaneToggle({ json, onChange }: { json: boolean; onChange(json: b
   );
 }
 
-/** The preview sizes: the panel as it is, desktop and the newest iPhone (iPhone 18 Pro, 402×874 points). Desktop is
- * the legacy admin's (v7) 1280px layout, scaled down to the panel's width and filling its height (see desktopFit); the
- * phone renders at its real size, scaled down to fit. */
-export type Viewport = "full" | "desktop" | "mobile";
+/** The preview sizes, as in Studio's preview: desktop and the newest iPhone (iPhone 18 Pro, 402×874 points). Desktop
+ * is the legacy admin's (v7) 1280px layout, scaled down to the panel's width and filling its height (see desktopFit), so
+ * a narrow panel never shows the site's tablet or mobile layout; the phone renders at its real size, scaled down to fit. */
+export type Viewport = "desktop" | "mobile";
 const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?: { w: number; h: number } }> = {
-  full: { label: "Full width", icon: Expand06 },
   desktop: { label: "Desktop · 1280px", icon: Laptop01 },
   mobile: { label: "iPhone 18 Pro · 402×874", icon: Phone01, size: { w: 402, h: 874 } },
 };
@@ -766,7 +765,7 @@ export type WireSections = { labels: string[]; kinds: WireframeSectionKind[]; ke
 export function DraftPreview({
   path,
   nonce = 0,
-  viewport = "full",
+  viewport = "desktop",
   sections = null,
   editing = false,
   focus = null,

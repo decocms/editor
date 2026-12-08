@@ -363,3 +363,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Anyone with `editor:draft.write` on a site can replace its schema; on Studio the same `CMS_WRITE` could, behind the switch.
 - Undo: remove `push_schema` from `src/cms/tools.ts`, `pushSchema` from `src/cms/direct.ts` and the `/cli/v1` routes in `src/api.ts`.
 - Status: open
+
+### 2026-12-08 · fix/preview-desktop-default · The preview has no "Full width" size
+
+- Agent: claude-opus-5-5
+- Context: Tavano: the preview did not keep the desktop proportion. It opened in "Full width", so a panel narrower than 1280px showed the site's tablet or mobile layout. Studio's preview has no such size: desktop is fluid on a wide panel and scaled down from 1280px on a narrow one. Removing the size was the agent's choice.
+- Decision: Remove the "Full width" size. Desktop is the default. On a panel at least 1280px wide, desktop already fills the panel as "Full width" did.
+- Other options: keep "Full width" and only make desktop the default (two sizes that look the same on a wide panel, and one that shows the wrong layout on a narrow one).
+- Risk: low. A person who wants to see the site's tablet layout in the panel cannot.
+- Undo: put `full` back in `VIEWPORTS` (`web/editor/content.tsx`).
+- Status: open
