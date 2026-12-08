@@ -599,7 +599,7 @@ function Rail({
   };
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
-      <div className="flex shrink-0 justify-center pt-3 pb-2">
+      <div className="flex w-full shrink-0 justify-center px-1 pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
       <nav
@@ -675,13 +675,17 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
             <button
               type="button"
               aria-label={`${orgName} / ${siteName}, switch organization or site`}
-              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
+              // Sized as a RailItem: full rail width, a 40×32 icon box over a small label, the same hover.
+              className="flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-ring data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
-              {current ? (
-                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
-              ) : (
-                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
-              )}
+              <span className="flex h-8 w-10 items-center justify-center">
+                {current ? (
+                  <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
+                ) : (
+                  <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
+                )}
+              </span>
+              <span className="w-full truncate text-center text-[10px] leading-tight">{current ? siteName : orgName}</span>
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
