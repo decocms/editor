@@ -34,8 +34,8 @@ import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Publish · N": brand lime when the
- * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, and opens
- * the drafts menu, as ▾ does; a spinner while loading or saving; the draft's
+ * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
+ * label (not clickable: only ▾ opens the drafts menu); a spinner while loading or saving; the draft's
  * name and details in its tooltip. The ▾ segment opens the drafts menu: search, Production, the current draft, the other drafts
  * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
  * Retry / Reload (one per error, dismissed once it is resolved). */
@@ -43,7 +43,6 @@ export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
   // The draft whose ⋮ menu is open.
@@ -187,9 +186,7 @@ export function DraftBar() {
   return (
     <div className={BAR}>
       <DropdownMenu
-        open={menuOpen}
         onOpenChange={(v) => {
-          setMenuOpen(v);
           if (!v) {
             setQ("");
             setEditing(null);
@@ -201,16 +198,27 @@ export function DraftBar() {
             <TooltipTrigger asChild>
               {/* A disabled button gets no pointer events; the span keeps the tooltip working. */}
               <span className="flex h-full">
-                <button
-                  type="button"
-                  disabled={view.showsDraft ? !ed.draft : !view.canPublish}
-                  onClick={() => (view.showsDraft ? setMenuOpen(true) : setOpen(true))}
-                  aria-label={[view.showsDraft ? "Drafts" : view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
-                  className={cn(SEGMENT, "rounded-l-full pr-2.5 pl-3", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
-                >
-                  <PillSlotIcon slot={view.slot} lime={view.lime} />
-                  <span className={cn("min-w-0 truncate", view.showsDraft && LABEL_MAX)}>{view.text}</span>
-                </button>
+                {view.showsDraft ? (
+                  // Nothing to publish: the draft's name is a plain label; only ▾ opens the drafts menu.
+                  <span className={cn(SEGMENT, "cursor-default rounded-l-full pr-2.5 pl-3")}>
+                    <PillSlotIcon slot={view.slot} lime={view.lime} />
+                    <span className={cn("min-w-0 truncate", LABEL_MAX)}>
+                      <span className="sr-only">Current draft: </span>
+                      {view.text}
+                    </span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!view.canPublish}
+                    onClick={() => setOpen(true)}
+                    aria-label={[view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
+                    className={cn(SEGMENT, "rounded-l-full pr-2.5 pl-3", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
+                  >
+                    <PillSlotIcon slot={view.slot} lime={view.lime} />
+                    <span className="min-w-0 truncate">{view.text}</span>
+                  </button>
+                )}
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom" className="max-w-60">
