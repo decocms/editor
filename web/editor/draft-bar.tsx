@@ -35,7 +35,7 @@ import { editCycleRunning, useEditor } from "./store";
 
 /** The draft pill (24px): a status slot (the draft's dot, or a spinner while saving), the display name and a change count; details in its tooltip. A failed save
  * or a conflict shows as a toast with Retry / Reload (one per error, dismissed once it is resolved). Its menu has the save state on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
- * and Publish. */
+ * and Review & publish (the brand lime). */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -254,8 +254,8 @@ export function DraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" className="h-7 shrink-0 rounded-full" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
-        Publish
+      <Button size="sm" className="h-7 shrink-0 rounded-full bg-brand text-brand-foreground hover:bg-brand/85" disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
+        Review &amp; publish
       </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
