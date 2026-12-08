@@ -191,7 +191,7 @@ export function Globe({ countries, className }: { countries: CountryStat[]; clas
         g.stroke();
       };
       for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
-      for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 46 }, (_, i) => [-90 + i * 4, lo]));
+      // No meridians: they turn with the globe and read as lines sweeping across it. Parallels stay put while it spins.
       if (land) {
         g.fillStyle = P.land;
         g.strokeStyle = P.coast;
@@ -215,7 +215,13 @@ export function Globe({ countries, className }: { countries: CountryStat[]; clas
           g.fill();
           g.beginPath();
           let pen = false;
-          for (const [x, y, z] of [...proj, proj[0]!]) {
+          // Seams the source cuts at the antimeridian and the south pole aren't coast: not stroked (they'd show as a
+          // straight meridian line sweeping across with the spin).
+          for (const [i, [x, y, z]] of [...proj, proj[0]!].entries()) {
+            const a = ring.pts[i % ring.pts.length]!,
+              b = ring.pts[(i - 1 + ring.pts.length) % ring.pts.length]!;
+            const seam = i > 0 && ((Math.abs(a[0]) === 180 && Math.abs(b[0]) === 180) || (a[1] <= -89.5 && b[1] <= -89.5) || Math.abs(a[0] - b[0]) > 180);
+            if (seam) pen = false;
             if (z > 0) {
               if (pen) g.lineTo(x, y);
               else g.moveTo(x, y);
