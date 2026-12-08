@@ -9,7 +9,7 @@ import type { Crumb } from "@/components/sections-editor/schema-form-breadcrumb"
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { useEditor } from "./store";
 import { OneToaster } from "./toaster";
@@ -18,6 +18,17 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+
+/** What Studio's form pieces read around them here (a query client, the asset host), for one used outside BlockForm. */
+export function FormProviders({ assetBase, children }: { assetBase: string | null; children: ReactNode }) {
+  const ed = useEditor();
+  const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <FormHostProvider value={host}>{children}</FormHostProvider>
+    </QueryClientProvider>
+  );
+}
 
 /** A whole block (a section, or a page's own fields) against the schema of its `__resolveType`. */
 /** The form's drill-down trail, owned by the panel header when it provides this (the Editor's one breadcrumb). Without

@@ -379,3 +379,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - **Decision:** The Monitoring tabs are Overview, Pages, Errors, Traffic & vitals (the approved mock), plus the existing Logs tab kept last. The Upstream calls card and the visitors sparkline are dropped (not in the mock). Release meta is matched by id or SHA prefix; vitals deltas show only when analytics/data returns a `previous`.
 - **Why:** The mock lists only six blocks; removing Logs would lose a working feature.
 - **Status:** pending
+
+### 2026-12-08 · feat/variant-selector · Variant control details in the Editor panel
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved one variant selector in the panel header (page variants at the root, the open section's inside it). These details were the agent's.
+- Decision:
+  - The "N variants" mark in the section list is part of the row's label (`Shelf · 3 variants`), not a separate badge, because the vendored `section-list.tsx` must stay unchanged (web/studio/README.md).
+  - The pill is a new component (`web/editor/variant-pill.tsx`), not Studio's `VariantSelect`, which has no rule summary, live dot, count or "+ variant". The manage screen is Studio's `MultivariateFieldWrapper` (list, rename, duplicate, delete, reorder, rule editor).
+  - The preview forces (`__variant`) the page variant, the open section's variant and every section variant picked in the panel; a section variant that was never picked is not forced.
+  - "Remove all" keeps the default (always) variant, as Studio does, and shows a toast with Undo instead of a confirm dialog.
+  - "+ variant" on a section copies the variant on screen.
+- Other options: edit the vendored section list for a badge; a confirm dialog for "Remove all"; force every section's first variant.
+- Risk: low.
+- Undo: revert the commit of this branch.
+- Status: open

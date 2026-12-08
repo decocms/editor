@@ -15,6 +15,32 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LayoutLeft, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
+import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
+import type { ParsedSection } from "@/components/sections-editor/parse-sections";
+import { appendPageVariantSections } from "@/components/sections-editor/page-variants";
+import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepIndex, updateMultivariateSectionVariantValue } from "@/components/sections-editor/section-variants";
+import { isLazyResolveType } from "@/components/sections-editor/section-lazy";
+import { readVariantValue } from "@/components/sections-editor/variant-shape";
+import { AddVariantPill, VariantManager, VariantPill } from "./variant-pill";
+import {
+  forcedVariantsOf,
+  pageMultivariate,
+  pageSectionsAt,
+  pageVariantKey,
+  sectionListLabel,
+  sectionMultivariate,
+  sectionVariantKey,
+  selectedPageVariant,
+  selectedSectionVariant,
+  variantEntries,
+  withForcedVariants,
+  withPageSectionsAt,
+  withSectionMultivariate,
+  type ForcedVariant,
+  type VariantSel,
+} from "./variants";
+
+const NO_VARIANTS: readonly ForcedVariant[] = [];
 
 /** Monaco is served by the standalone app; the MCP app's sandboxed frame (no http origin) gets a text area. */
 export const MONACO_PATH = typeof location !== "undefined" && location.origin.startsWith("http") ? "/monaco/vs" : null;
@@ -32,7 +58,7 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
@@ -62,6 +88,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [json, setJson] = useState(false);
   const [creating, setCreating] = useState(false);
   const [dock, setDock] = useState(true);
+  // The variant the panel edits and the preview shows, per page (`variantKey`); missing is the first.
+  const [variantSel, setVariantSel] = useState<VariantSel>({});
+  const setVariant = (key: string, index: number) => setVariantSel((s) => (s[key] === index ? s : { ...s, [key]: index }));
   // The open form's drill-down (array items, objects), shown in the pane header as the one breadcrumb.
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   useEffect(() => setCrumbs([]), [selected, screen]);
@@ -69,18 +98,20 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // The open page's sections for the preview's wireframe (Studio's channel): each one's label (a global section's name),
   // kind (its outline color) and the manifest keys it may render, aligned with the page's DOM.
   const pageBody = selected ? ed.blocks[selected]?.body : undefined;
-  const wire = useMemo<WireSections | null>(() => {
-    if (!isObj(pageBody) || !Array.isArray(pageBody.sections) || !ed.index) return null;
+  const pageVariant = selected && isObj(pageBody) ? selectedPageVariant(variantSel, selected, pageBody.sections) : 0;
+  const active = useMemo<{ wire: WireSections; raw: RawSection[]; parsed: ParsedSection[] } | null>(() => {
+    const raw = isObj(pageBody) ? pageSectionsAt(pageBody.sections, pageVariant) : null;
+    if (!raw || !ed.index) return null;
     const decofile: Obj = {};
     for (const n of Object.keys(ed.index.entries)) decofile[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index.entries[n]?.meta?.type };
-    const raw = pageBody.sections as RawSection[];
     const parsed = parseSections(raw, decofile, true);
-    return {
+    const wire: WireSections = {
       labels: parsed.map((p) => (p.isSavedBlock ? p.label : "")),
       kinds: parsed.map((p): WireframeSectionKind => (p.isSavedBlock ? "global" : p.isMultivariate ? "variant" : "normal")),
       keys: raw.map((r) => resolveSectionCandidates(r as Obj, decofile, true)),
     };
-  }, [pageBody, ed.index, ed.blocks]);
+    return { wire, raw, parsed };
+  }, [pageBody, pageVariant, ed.index, ed.blocks]);
   const open = (n: string) => {
     setSelected(n);
     setScreen({ kind: "list" });
@@ -143,10 +174,18 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // path in its tooltip).
   const path = [title, trail.label, ...crumbs.map(crumbLabel)].filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
-  const back = crumbs.length ? () => setCrumbs(crumbs.slice(0, -1)) : screen.kind !== "list" ? () => setScreen({ kind: "list" }) : null;
+  const back = crumbs.length
+    ? () => setCrumbs(crumbs.slice(0, -1))
+    : screen.kind === "section" && screen.manage
+      ? () => setScreen({ kind: "section", index: screen.index })
+      : screen.kind !== "list"
+        ? () => setScreen({ kind: "list" })
+        : null;
+  // The variants the preview shows: the page's, the open section's and every section's picked in the panel.
+  const forced = selected && isObj(pageBody) && active ? forcedVariantsOf(selected, pageBody.sections, pageVariant, active.raw, active.parsed, variantSel, screen.kind === "section" ? screen.index : null) : [];
   const paneHeader = (
     <header className={TOPBAR}>
-      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
+      <nav aria-label="Breadcrumb" className="flex min-w-20 flex-1 items-center gap-1 text-sm">
         {back && (
           <button
             type="button"
@@ -161,6 +200,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && trail.global && trail.label && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
+      {!json && <HeaderSlotTarget />}
       {selected && <PaneToggle json={json} onChange={setJson} />}
     </header>
   );
@@ -184,7 +224,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             <RefreshCw01 size={14} />
           </Button>
           <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label="Open in a new tab" asChild disabled={!src}>
-            <a href={src ?? undefined} target="_blank" rel="noreferrer">
+            <a href={withForcedVariants(src, forced) ?? undefined} target="_blank" rel="noreferrer">
               <LinkExternal01 size={14} />
             </a>
           </Button>
@@ -221,6 +261,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // JSON shows the open level's own block: a global section's saved block (its own file), else the page.
   const jsonKey = (screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : selected) ?? "";
   const pane = (
+    <HeaderSlotProvider>
     <section className={withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
       {paneHeader}
       <FormCrumbs.Provider value={formCrumbs}>
@@ -238,11 +279,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             />
           </>
         ) : (
-          <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+          <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} variants={variantSel} setVariant={setVariant} />
         )}
       </div>
       </FormCrumbs.Provider>
     </section>
+    </HeaderSlotProvider>
   );
   if (withPreview)
     return (
@@ -254,7 +296,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             path={previewPath}
             nonce={nonce}
             viewport={viewport}
-            sections={wire}
+            variants={forced}
+            sections={active?.wire ?? null}
             editing={dock}
             focus={screen.kind === "section" ? screen.index : null}
             onPick={(index) => {
@@ -322,6 +365,19 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
+/** A saved block not loaded yet: loads it, a skeleton meanwhile. */
+function SavedBlockLoader({ name }: { name: string }) {
+  const ed = useEditor();
+  useEffect(() => {
+    void ed.load([name]).catch(() => {});
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="p-4">
+      <Skeleton className="h-32" />
+    </div>
+  );
+}
+
 /** The strip over a global section's form or JSON. */
 export function GlobalNote() {
   return (
@@ -332,7 +388,8 @@ export function GlobalNote() {
   );
 }
 
-export type Screen = { kind: "list" } | { kind: "section"; index: number } | { kind: "settings" } | { kind: "seo" };
+/** `manage`: the open section's variants screen; `variants`: the page's. */
+export type Screen = { kind: "list" } | { kind: "section"; index: number; manage?: boolean } | { kind: "settings" } | { kind: "seo" } | { kind: "variants" };
 /** The open level of the panel, for the top bar's breadcrumb. `fields`: the block has sections, so its own fields are a
  * separate screen (SEO). */
 export type Trail = {
@@ -475,12 +532,17 @@ export function BlockEditor({
   setScreen,
   onTrail,
   onJson: _onJson,
+  variants = {},
+  setVariant = () => {},
 }: {
   name: string;
   isPage: boolean;
   screen: Screen;
   setScreen(s: Screen): void;
   onTrail(t: Trail): void;
+  /** The variant picked for each page and section (variants.ts), and how to pick one. */
+  variants?: VariantSel;
+  setVariant?(key: string, index: number): void;
   /** Opens (or closes) the JSON panel of this block. */
   onJson?(): void;
 }) {
@@ -498,26 +560,112 @@ export function BlockEditor({
     return out;
   }, [savedBlocks, ed.blocks, ed.index]);
   const body = loaded && isObj(loaded.body) ? loaded.body : {};
-  const raw = (Array.isArray(body.sections) ? body.sections : null) as RawSection[] | null;
+  // A page with variants edits the list of the picked one.
+  const pageMv = pageMultivariate(body.sections);
+  const pv = selectedPageVariant(variants, name, body.sections);
+  const raw = pageSectionsAt(body.sections, pv);
   const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true) : []), [raw, decofile]);
+  const listed = useMemo(() => (raw ? parsed.map((p, i) => ({ ...p, label: sectionListLabel(p, raw[i]!) })) : []), [raw, parsed]);
+  // A drilled-in field owns the header slot (Studio's multivariate fields put their own select there).
+  const drilled = (useContext(FormCrumbs)?.crumbs.length ?? 0) > 0;
   const current = screen.kind === "section" ? parsed[screen.index] : undefined;
   const sharedKey = current?.isSavedBlock && raw ? savedBlockKey(raw[(screen as { index: number }).index]!, current) : null;
   useEffect(() => {
     if (sharedKey && !ed.blocks[sharedKey]) void ed.load([sharedKey]).catch(() => {});
   }, [sharedKey]);
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
-  const label = screen.kind === "section" ? (current?.label ?? null) : screen.kind === "seo" ? "SEO" : screen.kind === "settings" && raw ? (isPage ? "Page settings" : "Settings") : null;
+  const label =
+    screen.kind === "section"
+      ? (current ? (screen.manage ? `${current.variantOf ?? current.label} · Variants` : (current.variantOf ?? current.label)) : null)
+      : screen.kind === "seo"
+        ? "SEO"
+        : screen.kind === "variants"
+          ? "Page variants"
+          : screen.kind === "settings" && raw
+            ? isPage
+              ? "Page settings"
+              : "Settings"
+            : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
+  // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;
   if (!loaded) return <SectionListSkeleton />;
   const meta = ed.meta;
   const assetBase = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const save = (next: Obj) => ed.edit(name, next);
-  const saveSections = (next: RawSection[]) => save({ ...body, sections: next });
+  const saveSections = (next: RawSection[]) => save({ ...body, sections: withPageSectionsAt(body.sections, pv, next) });
   const at = (i: number) => (raw && parsed[i] ? { r: raw[i]!, p: parsed[i]! } : null);
   const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
   const title = blockLabel(name, body);
+  // Undo for "Remove all": the body as it was.
+  const undoable = (message: string, before: Obj) => toast.success(message, { action: { label: "Undo", onClick: () => save(before) } });
+
+  // The header's one variant control: the page's at the panel's root, the open section's inside it.
+  const pageVariants = () => {
+    if (!raw || !isPage) return null;
+    const add = () => {
+      const res = appendPageVariantSections(body.sections, raw, meta, true);
+      if (!res) return void toast.error("This page's sections can't have variants.");
+      save({ ...body, sections: res.sections });
+      setVariant(pageVariantKey(name), res.newVariantIndex);
+    };
+    if (!pageMv) return <AddVariantPill onAdd={add} />;
+    return (
+      <VariantPill
+        entries={variantEntries(pageMv, decofile, meta)}
+        active={pv}
+        onSelect={(i) => setVariant(pageVariantKey(name), i)}
+        onAdd={add}
+        onManage={() => setScreen({ kind: "variants" })}
+        onRemoveAll={() => {
+          const keep = readVariantValue(pageMv.variants[Math.max(0, pickVariantToKeepIndex(pageMv))]);
+          save({ ...body, sections: Array.isArray(keep) ? keep : [] });
+          setVariant(pageVariantKey(name), 0);
+          undoable("Page variants removed", body);
+        }}
+      />
+    );
+  };
+  const sectionVariants = (i: number) => {
+    const x = at(i);
+    if (!x || x.p.isSavedBlock) return null;
+    const mv = sectionMultivariate(x.r, x.p);
+    const key = sectionVariantKey(name, pv, i);
+    const sv = mv ? selectedSectionVariant(variants, name, pv, i, mv) : 0;
+    const add = () => {
+      const seed = mv ? readVariantValue(mv.variants[sv]) : undefined;
+      const res = appendSectionVariant(x.r, x.p, isObj(seed) ? seed : undefined, meta, true);
+      if (!res) return void toast.error("This section can't have variants.");
+      replace(i, res.section);
+      setVariant(key, res.newVariantIndex);
+    };
+    if (!mv) return canAddSectionVariant(x.p) ? <AddVariantPill onAdd={add} /> : null;
+    return (
+      <VariantPill
+        entries={variantEntries(mv, decofile, meta)}
+        active={sv}
+        onSelect={(n) => setVariant(key, n)}
+        onAdd={add}
+        onManage={() => setScreen({ kind: "section", index: i, manage: true })}
+        onRemoveAll={() => {
+          const flat = flattenMultivariateSection(x.r, x.p, mv);
+          if (!flat) return void toast.error("This section's variants can't be removed.");
+          replace(i, flat);
+          setVariant(key, 0);
+          undoable("Section variants removed", body);
+        }}
+      />
+    );
+  };
+  const control = drilled
+    ? null
+    : screen.kind === "list"
+      ? pageVariants()
+      : screen.kind === "section" && !screen.manage && !sharedKey
+        ? sectionVariants(screen.index)
+        : null;
+  const slot = control && <HeaderSlotPortal>{control}</HeaderSlotPortal>;
 
   const panel = (children: ReactNode) => (
     <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
@@ -546,11 +694,49 @@ export function BlockEditor({
       );
     }
     const r = raw[i]!;
+    const mv = sectionMultivariate(r, current);
+    if (mv) {
+      const key = sectionVariantKey(name, pv, i);
+      const sv = selectedSectionVariant(variants, name, pv, i, mv);
+      const writeMv = (next: unknown) => {
+        const out = withSectionMultivariate(r, current, next);
+        if (!out) return void toast.error("This change can't be saved.");
+        replace(i, out);
+      };
+      if (screen.manage)
+        return (
+          <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+            <VariantManager listKey={`${name}#${pv}#${i}`} value={mv} index={sv} onIndex={(n) => setVariant(key, n)} onChange={writeMv} meta={meta} decofile={decofile} assetBase={assetBase} onSaveBlock={(k, b) => ed.edit(k, b)} />
+          </ScrollArea>
+        );
+      // The picked variant's section; a Lazy render wrapper inside it is written back by Studio's helper.
+      const value = readVariantValue(mv.variants[sv]);
+      const v = isObj(value) ? value : {};
+      const lazyRender = typeof v.__resolveType === "string" && isLazyResolveType(v.__resolveType) && isObj(v.section);
+      const inner = (lazyRender ? v.section : v) as Obj;
+      const savedKey = typeof inner.__resolveType === "string" && !inner.__resolveType.includes("/") && inner.__resolveType in decofile ? inner.__resolveType : null;
+      return (
+        <>
+          {slot}
+          {savedKey && <GlobalNote />}
+          {savedKey ? (
+            isObj(ed.blocks[savedKey]?.body) ? (
+              panel(<BlockForm key={`${name}#${pv}#${i}#${sv}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={ed.blocks[savedKey]!.body as Obj} omit={["name"]} onChange={(b) => ed.edit(savedKey, b)} />)
+            ) : (
+              <SavedBlockLoader name={savedKey} />
+            )
+          ) : (
+            panel(<BlockForm key={`${name}#${pv}#${i}#${sv}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
+          )}
+        </>
+      );
+    }
     const lazy = isLazyWrapper(r);
     const inner = (lazy ? unwrapLazy(r) : r) as Obj;
     return (
       <>
-        {panel(<BlockForm key={`${name}#${i}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
+        {slot}
+        {panel(<BlockForm key={`${name}#${pv}#${i}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
       </>
     );
   }
@@ -571,6 +757,29 @@ export function BlockEditor({
           ),
         )}
       </>
+    );
+  }
+
+  // The page's variants: Studio's list and rule editor around the page's variants block.
+  if (screen.kind === "variants" && pageMv) {
+    return (
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+        <VariantManager
+          listKey={name}
+          value={pageMv}
+          index={pv}
+          onIndex={(n) => setVariant(pageVariantKey(name), n)}
+          onChange={(next) => {
+            if (!isObj(next) && !Array.isArray(next)) return void toast.error("This change can't be saved.");
+            save({ ...body, sections: next });
+            if (Array.isArray(next)) setScreen({ kind: "list" });
+          }}
+          meta={meta}
+          decofile={decofile}
+          assetBase={assetBase}
+          onSaveBlock={(k, b) => ed.edit(k, b)}
+        />
+      </ScrollArea>
     );
   }
 
@@ -604,6 +813,7 @@ export function BlockEditor({
 
   return (
     <>
+      {slot}
       <div className="flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div className="py-2">
@@ -624,7 +834,7 @@ export function BlockEditor({
               <SectionList
                 listKey={name}
                 rawSections={raw}
-                sections={parsed}
+                sections={listed}
                 meta={meta}
                 decofile={decofile}
                 selectedIndex={null}
@@ -647,6 +857,7 @@ export function BlockEditor({
                   const res = x && appendSectionVariant(x.r, x.p, undefined, meta, true);
                   if (!res) return void toast.error("This section can't have variants.");
                   replace(index, res.section);
+                  setVariant(sectionVariantKey(name, pv, index), res.newVariantIndex);
                   setScreen({ kind: "section", index });
                 }}
                 onDetach={(index) => {
@@ -835,9 +1046,12 @@ export function DraftPreview({
   sections = null,
   editing = false,
   focus = null,
+  variants = NO_VARIANTS,
   onPick,
 }: {
   path: string;
+  /** Variants the preview shows whatever their rules (the ones the panel edits). */
+  variants?: readonly ForcedVariant[];
   nonce?: number;
   viewport?: Viewport;
   sections?: WireSections | null;
@@ -846,7 +1060,7 @@ export function DraftPreview({
   onPick?(index: number): void;
 }) {
   const ed = useEditor();
-  const src = ed.previewOf(path);
+  const src = withForcedVariants(ed.previewOf(path), variants);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const incomingRef = useRef<HTMLIFrameElement | null>(null);
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
