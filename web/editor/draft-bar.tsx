@@ -1,6 +1,6 @@
-// The top-right of the editor: the draft pill with the save state, the draft selector and the Publish button.
+// The top-right of the editor: a split "Publish · N | ▾" button (V4) with the save state. The main segment opens the publish
+// dialog; the ▾ segment opens the draft selector.
 import { PublishDialog } from "./publish-dialog";
-import { Button } from "@decocms/ui/components/button.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,9 +33,11 @@ import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-/** The draft pill (32px, the height of the top bar's other controls): a status slot (the draft's dot, or a spinner while saving), the display name and a change count; details in its tooltip. A failed save
- * or a conflict shows as a toast with Retry / Reload (one per error, dismissed once it is resolved). Its menu has the save state on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
- * and Review & publish (the brand lime). */
+/** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Publish · N": brand lime when the
+ * draft has changes and opens the publish dialog; neutral and disabled when not; a spinner while loading or saving; the draft's
+ * name and details in its tooltip. The ▾ segment opens the drafts menu: search, Production, the current draft, the other drafts
+ * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
+ * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -55,6 +57,8 @@ export function DraftBar() {
   const newest = (a: DraftRow, b: DraftRow) => b.createdAt.localeCompare(a.createdAt);
   const mineAll = list.filter(isMine);
   const matching = list.filter(match).sort(newest);
+  const others = matching.filter((d) => d.name !== ed.draft?.name);
+  const currentRow = ed.draft && match(ed.draft) ? ed.draft : null;
   const live = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   const pick = (d: DraftRow) => d.name !== ed.draft?.name && ed.selectDraft(d.name);
   const current = ed.draft ? show(ed.draft.name) : null;
@@ -91,7 +95,7 @@ export function DraftBar() {
     if (!d) return;
     ed.deleteDraft(d.name).catch((err) => toast.error("Could not delete the draft", { description: errText(err) }));
   };
-  const row = (d: DraftRow, sub: string) => {
+  const row = (d: DraftRow, sub: string, chip: number | null = null) => {
     const me = isMine(d);
     const { label, dot } = show(d.name);
     const selected = d.name === ed.draft?.name;
@@ -143,7 +147,10 @@ export function DraftBar() {
             <span className="min-w-0 truncate">{label}</span>
             {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
           </span>
-                  </DropdownMenuItem>
+          {chip !== null && (
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">{chip}</span>
+          )}
+        </DropdownMenuItem>
         {/* Radix opens a sub menu when the pointer rests on its trigger; this one opens only on click, Enter or Space. */}
         <DropdownMenuSub open={actionsFor === d.name} onOpenChange={(v) => !v && setActionsFor((n) => (n === d.name ? null : n))}>
           <DropdownMenuSubTrigger
@@ -185,38 +192,41 @@ export function DraftBar() {
           }
         }}
       >
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                disabled={!ed.draft}
-                aria-label={[view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
-                data-slot-state={view.slot}
-                className={PILL}
-              >
-                <PillSlotIcon slot={view.slot} dot={current?.dot} />
-                {view.slot === "loading" || view.slot === "creating" ? (
-                  <span className="hidden h-2 w-12 animate-pulse rounded bg-muted sm:block" />
-                ) : (
-                  <span className="hidden max-w-24 min-w-0 truncate font-medium sm:block">{current?.label}</span>
-                )}
-                {count > 0 && view.slot !== "loading" && view.slot !== "creating" && (
-                  <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">
-                    {count}
-                  </span>
-                )}
-                <ChevronDown size={12} className="hidden shrink-0 text-muted-foreground sm:block" />
-              </button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="max-w-60">
-            <span className="block font-semibold">{view.tipTitle}</span>
-            {view.tipDetail && <span className="block opacity-70">{view.tipDetail}</span>}
-          </TooltipContent>
-        </Tooltip>
+        <div className={cn(SPLIT, view.lime ? LIME : NEUTRAL)} data-slot-state={view.slot}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* A disabled button gets no pointer events; the span keeps the tooltip working. */}
+              <span className="flex h-full">
+                <button
+                  type="button"
+                  disabled={!view.canPublish}
+                  onClick={() => setOpen(true)}
+                  aria-label={[view.text, view.tipTitle, view.tipDetail].filter(Boolean).join(" · ")}
+                  className={cn(SEGMENT, "rounded-l-full pr-2.5 pl-3", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
+                >
+                  <PillSlotIcon slot={view.slot} lime={view.lime} />
+                  {view.text}
+                </button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-60">
+              <span className="block font-semibold">{view.tipTitle}</span>
+              {view.tipDetail && <span className="block opacity-70">{view.tipDetail}</span>}
+            </TooltipContent>
+          </Tooltip>
+          <span aria-hidden className={cn("h-4 w-px shrink-0", view.lime ? "bg-brand-foreground/25" : "bg-border")} />
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={!ed.draft}
+              aria-label={current ? `Drafts (current: ${current.label})` : "Drafts"}
+              className={cn(SEGMENT, "rounded-r-full pr-2.5 pl-2", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
+            >
+              <ChevronDown size={14} className={cn("shrink-0", view.lime ? "opacity-80" : "text-muted-foreground")} />
+            </button>
+          </DropdownMenuTrigger>
+        </div>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
-          {view.head && <div className="mb-1 border-b border-border px-2 py-1.5 text-xs text-muted-foreground">{view.head.text}</div>}
           {list.length > 8 && (
             <div className="relative p-1">
               <SearchMd size={14} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -243,20 +253,21 @@ export function DraftBar() {
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Drafts</DropdownMenuLabel>
-          {matching.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
-          {matching.map((d) =>
-            row(d, [draftNote(d), d.name === ed.draft?.name && count > 0 ? `${count} ${count === 1 ? "change" : "changes"}` : null].filter(Boolean).join(" · ")),
+          {currentRow && (
+            <>
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Current draft</DropdownMenuLabel>
+              {row(currentRow, [draftNote(currentRow), view.slot === "saving" ? "Saving…" : null].filter(Boolean).join(" · "), view.chip)}
+            </>
           )}
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? "Other drafts" : "Drafts"}</DropdownMenuLabel>
+          {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
+          {others.map((d) => row(d, draftNote(d)))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> New draft
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button size="sm" className={PUBLISH} disabled={!ed.draft || count === 0 || editCycleRunning(save, ed.previewCycle)} onClick={() => setOpen(true)}>
-        Review &amp; publish
-      </Button>
       <PublishDialog open={open} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
         <AlertDialogContent>
@@ -292,36 +303,38 @@ function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
 }
 
-/** The pill's status slot. */
-function PillSlotIcon({ slot, dot }: { slot: PillSlot; dot: string | undefined }) {
+/** The button's status slot: a spinner while loading or saving, a pulse while creating, nothing when idle. */
+function PillSlotIcon({ slot, lime }: { slot: PillSlot; lime: boolean }) {
   switch (slot) {
     case "loading":
     case "saving":
-      return <span aria-hidden className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-border border-t-muted-foreground" />;
+      return <span aria-hidden className={cn("size-2.5 shrink-0 animate-spin rounded-full border-[1.5px]", lime ? "border-brand-foreground/25 border-t-brand-foreground" : "border-border border-t-muted-foreground")} />;
     case "creating":
       return <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-muted-foreground/50" />;
     default:
-      return <span aria-hidden className={cn("size-[7px] shrink-0 rounded-full", dot ?? "bg-muted-foreground")} />;
+      return null;
   }
 }
 
 const BAR = "flex h-8 min-w-0 items-center gap-1.5";
-const PILL = "flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-card pr-2 pl-2.5 text-xs transition-colors hover:bg-accent disabled:cursor-default disabled:hover:bg-card";
-const PUBLISH = "h-8 shrink-0 rounded-full px-3 bg-brand text-brand-foreground hover:bg-brand/85";
+const SPLIT = "flex h-8 shrink-0 items-center overflow-hidden rounded-full text-xs font-semibold whitespace-nowrap";
+const SEGMENT = "flex h-full items-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-default";
+const LIME = "bg-brand text-brand-foreground";
+const NEUTRAL = "border border-border bg-card";
+const LIME_HOVER = "hover:bg-black/10 data-[state=open]:bg-black/10";
+const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:hover:bg-transparent data-[state=open]:bg-accent";
 
-/** The draft pill and Publish while the editor loads, in the same boxes as DraftBar. */
+/** The split "Publish | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known). */
 export function DraftBarSkeleton() {
   return (
     <div className={BAR} aria-hidden>
-      <span className={cn(PILL, "pointer-events-none")}>
-        <span className="size-[7px] shrink-0 rounded-full bg-muted-foreground/40" />
-        <span className="hidden h-2 w-9 animate-pulse rounded bg-muted sm:block" />
-        <span className="h-4 w-[19px] shrink-0 rounded-full bg-muted" />
-        <ChevronDown size={12} className="hidden shrink-0 text-muted-foreground sm:block" />
+      <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>
+        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>Publish</span>
+        <span className="h-4 w-px shrink-0 bg-border" />
+        <span className={cn(SEGMENT, "pr-2.5 pl-2")}>
+          <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+        </span>
       </span>
-      <Button size="sm" className={cn(PUBLISH, "pointer-events-none")} tabIndex={-1}>
-        Review &amp; publish
-      </Button>
     </div>
   );
 }
