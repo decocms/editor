@@ -31,5 +31,9 @@ jobs:
         run: bun run lint
       - name: Typecheck
         run: bun run check
+      # src/mcp.ts and src/app-page.ts import the built dist-mcp/index.html; tests mock it, but
+      # bun's module mocks can lose the race on a cold runner, so give them a stub file to import.
+      - name: Stub build output for tests
+        run: test -f dist-mcp/index.html || (mkdir -p dist-mcp && echo '<html><head></head><body>app</body></html>' > dist-mcp/index.html)
       - name: Unit tests
         run: bun test
