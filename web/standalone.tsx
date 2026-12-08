@@ -36,6 +36,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/
 import { Calendar, Check, Edit03, Globe01, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { pageTitle } from "./title";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
@@ -257,6 +258,11 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const sites = useSites(route.org);
+  const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
+  const siteName = sites.items?.find((s) => s.site === route.site)?.title;
+  useEffect(() => {
+    document.title = pageTitle(route, { org: orgName, site: siteName });
+  }, [route.org, route.site, route.section, orgName, siteName]);
   const nav = (path: string) => {
     setMenuOpen(false);
     go(path);
