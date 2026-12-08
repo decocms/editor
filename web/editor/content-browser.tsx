@@ -3,17 +3,21 @@
 // entries of the chosen type, with search and their draft status; 3) the entry's editor (the same panel as the Editor's
 // left column: a page's SEO row and sections, or a block's form), with View JSON beside it. No preview here.
 import { Empty } from "./empty";
-import { buildContentTypes, entryMatches, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
+import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
 import { useEditor } from "./store";
+
+/** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
+const LIST_LIMIT = 50;
 
 const STATUS_DOT: Record<ContentEntry["status"], string | null> = {
   published: null,
@@ -58,14 +62,29 @@ export function ContentBrowser() {
     if (tree && view.kind === "type" && !tree.all.some((t) => t.id === view.id) && tree.collections[0]) setView({ kind: "type", id: tree.collections[0].id });
   }, [tree]);
 
+  // Hooks stay above the early returns. The entries of the chosen view, indexed once: changed first, lowercase text.
+  const type: ContentType | null = !tree ? null : view.kind === "type" ? (tree.all.find((t) => t.id === view.id) ?? null) : view.kind === "seo" ? tree.pages : null;
+  const rows = useMemo<Array<{ type: ContentType; entry: ContentEntry }>>(
+    () => (!tree ? [] : view.kind === "changes" ? tree.changed : type ? type.entries.map((entry) => ({ type, entry })) : []),
+    [tree, view.kind, type],
+  );
+  const index = useMemo(() => {
+    const fields = new Map<ContentType, string[]>();
+    const fieldsOf = (t: ContentType) => fields.get(t) ?? (fields.set(t, summaryFieldsOf(t)), fields.get(t)!);
+    return indexRows(
+      rows,
+      (r) => `${blockLabel(r.entry.key, ed.blocks[r.entry.key]?.body)}\n${entryHaystack(r.entry, fieldsOf(r.type))}`,
+      (r) => r.entry.status !== "published",
+    );
+  }, [rows, ed.blocks]);
+  const deferredQuery = useDeferredValue(query);
+  const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
+
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!tree) return <ContentSkeleton />;
 
-  const type: ContentType | null = view.kind === "type" ? (tree.all.find((t) => t.id === view.id) ?? null) : view.kind === "seo" ? tree.pages : null;
-  const rows: Array<{ type: ContentType; entry: ContentEntry }> =
-    view.kind === "changes" ? tree.changed : type ? type.entries.map((entry) => ({ type, entry })) : [];
-  const q = query.trim().toLowerCase();
-  const shown = rows.filter((r) => entryMatches(r.entry, q, summaryFieldsOf(r.type)));
+  const q = deferredQuery.trim();
+  const { shown, total } = picked;
   const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
   const isPage = !!openRow && openRow.type.id === tree.pages?.id;
   const open = (key: string, seo = false) => {
@@ -137,7 +156,7 @@ export function ContentBrowser() {
               aria-label="Search entries"
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
           </div>
           <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {shown.map(({ type: t, entry }) => {
@@ -164,6 +183,11 @@ export function ContentBrowser() {
                 </li>
               );
             })}
+            {total > shown.length && (
+              <li className="px-2.5 py-2 text-xs text-muted-foreground">
+                +{total - shown.length} more — search to find
+              </li>
+            )}
             {shown.length === 0 && (
               <li>
                 <Empty size="inline" kind={q ? "results" : "none"} title={q ? "Nothing matches your search." : "Nothing here yet."} />
