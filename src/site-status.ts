@@ -15,12 +15,19 @@ export interface StatusReads {
   monitor(path: "site/data", query: Record<string, string>): Promise<Answer>;
 }
 
+/** A person as the cards show them: the Studio user's name and email (never the raw id). */
+export interface Person {
+  name: string | null;
+  email: string | null;
+  image: string | null;
+}
+
 export interface SiteStatus {
   site: string;
   /** Unpublished changes in the site's newest drafts, and who made those drafts. */
-  draft: { changes: number; by: string[] } | null;
+  draft: { changes: number; by: Person[] } | null;
   /** The live release: when and by whom. */
-  published: { at: string | null; by: string | null } | null;
+  published: { at: string | null; by: Person | null } | null;
   /** The last 24 h: 1 − the 5xx rate, p95 and a level (null with no traffic or no Monitoring). */
   health: { level: "ok" | "warn" | "bad"; availability: number; p95Ms: number | null; requests: number } | null;
   /** The next campaign that starts (Calendar), read through the newest draft (its copy, else the live one). */
@@ -69,8 +76,30 @@ const settle = async <T>(p: Promise<T>): Promise<T | null> => {
   }
 };
 
-/** The state of one site. Never throws: a part that fails is null. */
-export async function siteStatus(site: string, reads: StatusReads, now = Date.now()): Promise<SiteStatus> {
+/** Studio's `ORGANIZATION_MEMBER_LIST` answer as user id → person. */
+export function peopleOf(members: unknown): Map<string, Person> {
+  const out = new Map<string, Person>();
+  const list = obj(members)?.members;
+  if (!Array.isArray(list)) return out;
+  for (const m of list.map(obj)) {
+    const u = obj(m?.user);
+    const id = str(u?.id) ?? str(m?.userId);
+    if (id) out.set(id, { name: str(u?.name), email: str(u?.email), image: str(u?.image) });
+  }
+  return out;
+}
+
+/** An author (a Studio user id, or an email in older records) as a person; null when it can't be named. */
+export function personOf(author: string | null, people: Map<string, Person>): Person | null {
+  if (!author) return null;
+  const known = people.get(author);
+  if (known && (known.name || known.email)) return known;
+  if (author.includes("@")) return [...people.values()].find((p) => p.email === author) ?? { name: null, email: author, image: null };
+  return null;
+}
+
+/** The state of one site. Never throws: a part that fails is null. `people` names the authors (user id → person). */
+export async function siteStatus(site: string, reads: StatusReads, now = Date.now(), people: () => Promise<Map<string, Person>> = async () => new Map()): Promise<SiteStatus> {
   const [drafts, releases, monitor] = await Promise.all([
     settle(reads.tool("list_drafts", {})),
     settle(reads.tool("list_releases", {})),
@@ -78,13 +107,17 @@ export async function siteStatus(site: string, reads: StatusReads, now = Date.no
   ]);
 
   let published: SiteStatus["published"] = null;
+  let publishedBy: string | null = null;
   if (releases && releases.status < 400) {
     const b = obj(releases.body);
     const live = str(b?.live);
     const rows = Array.isArray(b?.revisions) ? (b.revisions as unknown[]).map(obj) : [];
     const row = rows.find((r) => r && live && r.id === live) ?? rows.find((r) => r?.status === "current") ?? null;
     const meta = obj(row?.meta);
-    if (row) published = { at: str(row.date) ?? str(meta?.publishedAt), by: str(row.author) ?? str(meta?.author) };
+    if (row) {
+      published = { at: str(row.date) ?? str(meta?.publishedAt), by: null };
+      publishedBy = str(row.author) ?? str(meta?.author);
+    }
   }
 
   let health: SiteStatus["health"] = null;
@@ -101,6 +134,7 @@ export async function siteStatus(site: string, reads: StatusReads, now = Date.no
   let draft: SiteStatus["draft"] = null;
   let next: SiteStatus["next"] = null;
   let newestDraft: string | null = null;
+  const authors: string[] = [];
   const rows = drafts && drafts.status < 400 ? obj(drafts.body)?.drafts : null;
   if (Array.isArray(rows)) {
     const list = rows
@@ -137,7 +171,15 @@ export async function siteStatus(site: string, reads: StatusReads, now = Date.no
       }
       if (i === 0) next = nextCampaign(obj(obj(obj(results[1])?.result)?.blocks)?.campaigns, now);
     });
-    if (read) draft = { changes, by: [...by] };
+    if (read) draft = { changes, by: [] };
+    authors.push(...by);
+  }
+
+  // Name the authors (one member list per request, shared by every site).
+  if (publishedBy || authors.length) {
+    const map = (await settle(people())) ?? new Map<string, Person>();
+    if (published) published.by = personOf(publishedBy, map);
+    if (draft) draft.by = authors.map((a) => personOf(a, map)).filter((p): p is Person => !!p);
   }
 
   return { site, draft, published, health, next, activityAt: later(published?.at ?? null, newestDraft) };

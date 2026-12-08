@@ -4,9 +4,9 @@ import { AppTokenError, appAccess, looksLikeAppToken, ORG_SLUG, PERMS, requirePe
 import { currentSession } from "./auth";
 import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { mapCapped, MAX_SITES, siteStatus, SITES_AT_ONCE } from "./site-status";
+import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
-import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -113,6 +113,9 @@ api.get("/:org/sites/status", async (c) => {
   const s = await sessionCredentials(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
   const started = performance.now();
+  // The org's members, read once for every site (authors are Studio user ids).
+  let members: Promise<Map<string, Person>> | null = null;
+  const people = () => (members ??= selfTool(c.env, org, s.studio, "ORGANIZATION_MEMBER_LIST", { limit: 1000 }).then(peopleOf));
   const statuses = await mapCapped(sites, SITES_AT_ONCE, (site) =>
     siteStatus(site, {
       tool: async (name, args) => {
@@ -124,7 +127,7 @@ api.get("/:org/sites/status", async (c) => {
         const r = await monitorCall(c.env, org, site, s.studio, path, `?${new URLSearchParams(query)}`);
         return { status: r.status, body: await r.json().catch(() => null) };
       },
-    }),
+    }, Date.now(), people),
   );
   c.header("server-timing", `total;dur=${Math.round(performance.now() - started)}`);
   c.header("cache-control", "private, max-age=30");
