@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@decocms/ui/components/select.tsx";
+import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
@@ -59,6 +59,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [viewport, setViewport] = useState<Viewport>("desktop");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [dock, setDock] = useState(true);
   // The open form's drill-down (array items, objects), shown in the pane header as the one breadcrumb.
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
@@ -104,23 +105,34 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const page = pages.find((p) => p.name === selected);
   const previewPath = page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/");
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
+  const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
+  const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
+    const pathError = newPagePathError(path, pages);
+    if (pathError) throw new Error(pathError);
+    const draftName = ed.draft?.name;
+    if (!draftName) throw new Error("No draft open");
+    let body: Record<string, unknown>;
+    if (templateKey) {
+      // A page not opened yet is listed without its body: read it.
+      const template = ed.blocks[templateKey]?.body ?? (await ed.client.blocks(draftName, [templateKey])).blocks[templateKey];
+      if (!isObj(template)) throw new Error("Selected template no longer exists.");
+      body = { ...template, name, path };
+    } else body = emptyPageBody(name, path, ed.meta, ed.schemaStatus);
+    const key = newPageKey(name);
+    await ed.create(key, body);
+    setCreating(false);
+    toast.success(`Page "${name}" created`);
+    open(key);
+  };
   const pagePicker = (
-    <Select value={page ? page.name : ""} onValueChange={open}>
-      <SelectTrigger size="xs" variant="filled" className="h-7 min-w-0 flex-1 justify-start gap-1.5 pr-2.5 pl-2 text-sm" aria-label="Page">
-        <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
-        <SelectValue placeholder="Pick a page">{page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}</SelectValue>
-        <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground">{previewPath}</span>
-      </SelectTrigger>
-      <SelectContent>
-        {pages.map((p) => (
-          <SelectItem key={p.name} value={p.name}>
-            <span className="font-medium">{blockLabel(p.name, ed.blocks[p.name]?.body)}</span>
-            <span className="text-muted-foreground">{p.path}</span>
-            {changed(p.name) && <span className="size-1.5 rounded-full bg-warning" title="Changed in this draft" />}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <PagePicker
+      pages={pickerPages}
+      current={page?.name ?? null}
+      label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}
+      path={previewPath}
+      onPick={open}
+      onAdd={() => setCreating(true)}
+    />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
   // The pane's own header: where you are (page › section, back inside a section) and the Form | JSON switch.
@@ -164,6 +176,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {withPreview && (
         <div className="mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5">
           {pagePicker}
+          <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
           </Button>
