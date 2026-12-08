@@ -373,3 +373,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A person who wants to see the site's tablet layout in the panel cannot.
 - Undo: put `full` back in `VIEWPORTS` (`web/editor/content.tsx`).
 - Status: open
+
+### 2026-12-08 · feat/monitor-content-infra · Monitor keeps Logs, drops upstreams
+
+- **Decision:** The Monitoring tabs are Overview, Pages, Errors, Traffic & vitals (the approved mock), plus the existing Logs tab kept last. The Upstream calls card and the visitors sparkline are dropped (not in the mock). Release meta is matched by id or SHA prefix; vitals deltas show only when analytics/data returns a `previous`.
+- **Why:** The mock lists only six blocks; removing Logs would lose a working feature.
+- **Status:** pending

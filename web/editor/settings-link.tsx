@@ -38,3 +38,24 @@ export function NoPreviewUrl() {
     />
   );
 }
+
+// The page to open once the Editor section mounts (set by a page link, read by ContentView's first render).
+let pendingPage: string | null = null;
+/** The page a link asked the Editor to open, without taking it (a first render may run twice). */
+export const peekPageFocus = () => pendingPage;
+export const clearPageFocus = () => {
+  pendingPage = null;
+};
+
+type OpenPage = (name: string | null) => void;
+const PageCtx = createContext<OpenPage | null>(null);
+/** How a section opens one page (or just the Editor, with null) in the Editor section. Set by SectionView. */
+export function PageLinkProvider({ onSection, children }: { onSection(s: "editor"): void; children: ReactNode }) {
+  const open: OpenPage = (name) => {
+    pendingPage = name;
+    onSection("editor");
+  };
+  return <PageCtx.Provider value={open}>{children}</PageCtx.Provider>;
+}
+/** Opens a page in the Editor, or null outside a PageLinkProvider. */
+export const useOpenPage = () => useContext(PageCtx);
