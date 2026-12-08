@@ -7,7 +7,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
-import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentView } from "./editor/content";
 import { ContentBrowser } from "./editor/content-browser";
@@ -21,6 +21,7 @@ import { AssetsProvider, AssetsView, type AssetsApi } from "./editor/assets";
 import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
+import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingView, type HostingTransport } from "./editor/hosting";
 
@@ -89,7 +90,7 @@ export function SectionView({
   access,
   host,
   section,
-  onSection: _onSection,
+  onSection,
   onAccess,
 }: {
   access: SiteAccess;
@@ -103,7 +104,9 @@ export function SectionView({
   if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema />;
   if (section === "editor")
     return (
-<ContentView mode="editor" />
+      <SettingsLinkProvider onSection={onSection}>
+        <ContentView mode="editor" />
+      </SettingsLinkProvider>
     );
   if (section === "content")
     return (
@@ -162,6 +165,14 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const canEdit = access.perms?.includes("editor:settings.write") ?? true;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
+  // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
+  useEffect(() => {
+    const field = takeSettingsFocus();
+    if (!field) return;
+    const el = document.getElementById(field);
+    el?.scrollIntoView({ block: "center" });
+    el?.focus();
+  }, []);
   if (!initial)
     return (
       <>
@@ -208,9 +219,9 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
           >
             <StudioCard>
               <div className="flex flex-col gap-2 p-4">
-                <Label htmlFor="preview-server">Preview server</Label>
+                <Label htmlFor={PREVIEW_URL_FIELD}>Preview server</Label>
                 <Input
-                  id="preview-server"
+                  id={PREVIEW_URL_FIELD}
                   inputMode="url"
                   autoComplete="url"
                   placeholder="https://example.com"

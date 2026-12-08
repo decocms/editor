@@ -38,6 +38,7 @@ import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
+import { NoPreviewUrl } from "./settings-link";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -102,7 +103,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
   const previewPath = page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/");
-  const src = ed.previewOf(previewPath);
+  const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
   const pagePicker = (
     <Select value={page ? page.name : ""} onValueChange={open}>
       <SelectTrigger size="xs" variant="filled" className="h-7 min-w-0 flex-1 justify-start gap-1.5 pr-2.5 pl-2 text-sm" aria-label="Page">
@@ -907,6 +908,7 @@ export function DraftPreview({
     ro.observe(el);
     return () => ro.disconnect();
   }, [box]);
+  if (!ed.previewFromSettings) return <NoPreviewUrl />;
   if (!src && ed.draft)
     return <EmptyWithPrompt title="No preview server" body="Set one in Settings to see drafts as you edit." docs={[DOCS.drafts]} task="Set up draft previews (a preview server) for {site}" />;
   const size = VIEWPORTS[viewport].size;
