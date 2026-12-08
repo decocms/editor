@@ -23,6 +23,8 @@ await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { 
 const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
 await Bun.write(`${root}dist/index.html`, Bun.file(`${root}web/index.html`));
+// Static files served as-is at the root: the favicon and the og:image (both from deco Studio's apps/web/public).
+await cp(`${root}web/public`, `${root}dist`, { recursive: true });
 
 // Studio's modules for a v8 site's framed page (the section wireframe, the HTML swap after a save), vendored from Studio
 // (web/studio/studio-modules): one self-contained ES module each, at /studio-modules/v1/<name>.js on our own origin,
