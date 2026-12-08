@@ -24,16 +24,17 @@ import {
 } from "@decocms/ui/components/alert-dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { AlertCircle, ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, SwitchHorizontal01, Trash01 } from "@untitledui/icons";
+import { ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-/** The draft pill (24px): a status slot (the draft's dot, a spinner while saving, ! on a failed save, ⇄ on a conflict), the display name and a change count; details in its tooltip. Its menu
- * has the error or conflict with Retry / Reload on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
+/** The draft pill (24px): a status slot (the draft's dot, or a spinner while saving), the display name and a change count; details in its tooltip. A failed save
+ * or a conflict shows as a toast with Retry / Reload (one per error, dismissed once it is resolved). Its menu has the save state on top, then search, Production, the drafts (newest first), new; ⋮ on each row to rename or delete),
  * and Publish. */
 export function DraftBar() {
   const ed = useEditor();
@@ -44,7 +45,6 @@ export function DraftBar() {
   // The draft whose ⋮ menu is open.
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
   const save = ed.save;
   const list = ed.drafts ?? [];
   const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
@@ -63,26 +63,33 @@ export function DraftBar() {
     label: current?.label ?? null,
     count,
     saving: editCycleRunning(save, ed.previewCycle),
-    error: save.kind === "error" ? { message: save.message, conflict: !!save.conflict } : null,
   });
-  const [busy, setBusy] = useState(false);
-  const headAction = (run: () => Promise<void>) => {
-    setBusy(true);
-    run()
-      .catch((err) => setFailure(err instanceof Error ? err.message : String(err)))
-      .finally(() => setBusy(false));
-  };
+  // A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
+  const saveError = save.kind === "error" ? save : null;
+  const retrySave = ed.retrySave;
+  const reloadDraft = ed.reloadDraft;
+  useEffect(() => {
+    if (!saveError) return void toast.dismiss(SAVE_TOAST);
+    const conflict = !!saveError.conflict;
+    const run = conflict ? reloadDraft : retrySave;
+    (conflict ? toast.warning : toast.error)(conflict ? "Conflict" : "Not saved", {
+      id: SAVE_TOAST,
+      description: saveError.message,
+      duration: Number.POSITIVE_INFINITY,
+      action: { label: conflict ? "Reload" : "Retry", onClick: () => void run().catch((err) => toast.error(conflict ? "Could not reload the draft" : "Could not save", { description: errText(err) })) },
+    });
+  }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
   const saveRename = () => {
     const e = editing;
     setEditing(null);
     if (!e || !e.value.trim() || e.value.trim() === show(e.name).label) return;
-    ed.renameDraft(e.name, e.value).catch((err) => setFailure(`Could not rename the draft: ${err instanceof Error ? err.message : String(err)}`));
+    ed.renameDraft(e.name, e.value).catch((err) => toast.error("Could not rename the draft", { description: errText(err) }));
   };
   const confirmDelete = () => {
     const d = pendingDelete;
     setPendingDelete(null);
     if (!d) return;
-    ed.deleteDraft(d.name).catch((err) => setFailure(`Could not delete the draft: ${err instanceof Error ? err.message : String(err)}`));
+    ed.deleteDraft(d.name).catch((err) => toast.error("Could not delete the draft", { description: errText(err) }));
   };
   const row = (d: DraftRow, sub: string) => {
     const me = isMine(d);
@@ -209,29 +216,7 @@ export function DraftBar() {
           </TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
-          {view.head && (
-            <div
-              className={cn(
-                "mb-1 flex items-start gap-1.5 border-b border-border px-2 py-1.5 text-xs",
-                view.head.tone === "error" ? "text-destructive" : view.head.tone === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
-              )}
-            >
-              {view.head.tone === "error" && <AlertCircle size={14} className="mt-px shrink-0" />}
-              {view.head.tone === "warn" && <SwitchHorizontal01 size={14} className="mt-px shrink-0" />}
-              <span className="min-w-0 flex-1">{view.head.text}</span>
-              {view.head.action && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="shrink-0 font-medium underline underline-offset-2 disabled:opacity-50"
-                  onClick={() => headAction(view.head!.action === "retry" ? ed.retrySave : ed.reloadDraft)}
-                >
-                  {view.head.action === "retry" ? "Retry" : "Reload"}
-                </button>
-              )}
-            </div>
-          )}
-          {failure && <p className="px-2 py-1.5 text-xs text-destructive">{failure}</p>}
+          {view.head && <div className="mb-1 border-b border-border px-2 py-1.5 text-xs text-muted-foreground">{view.head.text}</div>}
           {list.length > 8 && (
             <div className="relative p-1">
               <SearchMd size={14} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -291,6 +276,9 @@ export function DraftBar() {
   );
 }
 
+const SAVE_TOAST = "draft-save-error";
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 const VIA: Record<string, string> = { studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 
 /** When a draft was made: "today", "yesterday", "2 days ago". */
@@ -312,18 +300,6 @@ function PillSlotIcon({ slot, dot }: { slot: PillSlot; dot: string | undefined }
       return <span aria-hidden className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-border border-t-muted-foreground" />;
     case "creating":
       return <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-muted-foreground/50" />;
-    case "error":
-      return (
-        <span aria-hidden className="flex size-3 shrink-0 items-center justify-center rounded-full bg-destructive text-[9px] leading-none font-bold text-white">
-          !
-        </span>
-      );
-    case "conflict":
-      return (
-        <span aria-hidden className="flex size-3 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white">
-          <SwitchHorizontal01 size={8} strokeWidth={3} />
-        </span>
-      );
     default:
       return <span aria-hidden className={cn("size-[7px] shrink-0 rounded-full", dot ?? "bg-muted-foreground")} />;
   }

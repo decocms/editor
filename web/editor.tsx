@@ -14,6 +14,7 @@ import { ContentBrowser } from "./editor/content-browser";
 import { Releases } from "./editor/releases";
 import { SectionHeader } from "./editor/ui/section";
 import { EditorProvider, useEditor } from "./editor/store";
+import { OneToaster } from "./editor/toaster";
 import { RulesView } from "./editor/rules";
 import { BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorView, type MonitorTransport } from "./editor/monitor";
@@ -56,6 +57,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
       <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>{children}</MonitorProvider>
+          <OneToaster />
         </AssetsProvider>
       </EditorProvider>
     </PromptSiteProvider>
