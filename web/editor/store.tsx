@@ -78,6 +78,10 @@ export interface EditorState {
   publish(message: string): Promise<{ revision: string | null; purgeFailed: boolean }>;
   discardChanges(names: string[]): Promise<void>;
   refresh(): Promise<void>;
+  /** Send the edits of a failed save again. */
+  retrySave(): Promise<void>;
+  /** After a conflict: drop local edits and reread the draft as it is now. */
+  reloadDraft(): Promise<void>;
   /** Moves after every publish or rollback, so the releases list refetches. */
   releasesTick: number;
   /** A release was made or rolled back to: lists of releases reload. */
@@ -174,6 +178,8 @@ export function EditorProvider({
 
   const draftName = draft?.name ?? null;
   const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
+  /** The edits of the last save when it failed (not a conflict), for Retry. */
+  const failed = useRef<{ name: string; set: Record<string, unknown> } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The save in flight: the next one waits for it, so its ifMatch carries the versions this one wrote. */
   const inflight = useRef<Promise<void> | null>(null);
@@ -313,6 +319,7 @@ export function EditorProvider({
     const idx = indexRef.current;
     const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, written.current.get(k) ?? idx?.draft[k]?.version ?? null]));
     setSave({ kind: "saving" });
+    failed.current = null;
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch });
@@ -347,6 +354,8 @@ export function EditorProvider({
       } else client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
     } catch (e) {
       const conflict = e instanceof CmsError && e.code === -32002;
+      // Retry sends a failed save's edits again (in the same draft only).
+      failed.current = conflict ? null : { name, set };
       setSave({
         kind: "error",
         conflict,
@@ -523,6 +532,21 @@ export function EditorProvider({
         client.getDraft(d).then(setDraft, () => {});
       },
       refresh,
+      async retrySave() {
+        const f = failed.current;
+        if (f && f.name === draftRef.current) for (const [k, v] of Object.entries(f.set)) if (!pending.current.has(k)) pending.current.set(k, v);
+        failed.current = null;
+        if (pending.current.size === 0) setSave({ kind: "idle" });
+        else await flush();
+      },
+      async reloadDraft() {
+        pending.current.clear();
+        failed.current = null;
+        written.current.clear();
+        setBlocks({});
+        setSave({ kind: "idle" });
+        await refresh();
+      },
       releasesTick,
       releasesChanged,
       previewOf(path) {
