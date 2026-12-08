@@ -33,7 +33,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Calendar, Check, Edit03, Globe01, Pin02, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Check, Edit03, Globe01, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { sectionOf, SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
@@ -318,7 +318,6 @@ const ago = (iso: string): string | null => {
 function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void }) {
   const [query, setQuery] = useState("");
   const statuses = useStatuses(org, sites.items);
-  const [pins, togglePin] = usePins(me.email, org);
   const o = me.organizations.find((x) => x.slug === org);
   const name = o?.name ?? org;
   if (sites.items?.length === 0)
@@ -337,7 +336,6 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
   const list = (sites.items ?? [])
     .filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q))
     .sort((a, b) => activity(b) - activity(a));
-  const pinnedCount = list.filter((x) => pins.has(x.site)).length;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10 md:py-16">
@@ -373,21 +371,11 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
             ))}
           </div>
         ) : (
-          [
-            { title: "Pinned", items: list.filter((x) => pins.has(x.site)) },
-            { title: pinnedCount ? "Recent activity" : null, items: list.filter((x) => !pins.has(x.site)) },
-          ]
-            .filter((g) => g.items.length)
-            .map((g) => (
-              <section key={g.title ?? "all"} className="flex flex-col gap-3">
-                {g.title && <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.title}</h2>}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {g.items.map((x) => (
-                    <SiteCard key={x.id} org={org!} site={x} status={statuses?.get(x.site)} loading={!statuses} pinned={pins.has(x.site)} onPin={() => togglePin(x.site)} go={go} />
-                  ))}
-                </div>
-              </section>
-            ))
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((x) => (
+              <SiteCard key={x.id} org={org!} site={x} status={statuses?.get(x.site)} loading={!statuses} go={go} />
+            ))}
+          </div>
         )}
       </div>
     </div>
@@ -395,10 +383,17 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
 }
 
 /** A site's state on the org home (src/site-status.ts). */
+/** An author, named from the org's members (never a raw user id). */
+interface Person {
+  name: string | null;
+  email: string | null;
+  image: string | null;
+}
+
 interface SiteStatus {
   site: string;
-  draft: { changes: number; by: string[] } | null;
-  published: { at: string | null; by: string | null } | null;
+  draft: { changes: number; by: Person[] } | null;
+  published: { at: string | null; by: Person | null } | null;
   health: { level: "ok" | "warn" | "bad"; availability: number; p95Ms: number | null; requests: number } | null;
   next: { name: string; at: string } | null;
   activityAt: string | null;
@@ -434,29 +429,8 @@ function useStatuses(org: string | null, items: SiteItem[] | undefined): Map<str
   return state?.key === key ? state.map : null;
 }
 
-/** The person's pinned sites in an org, kept in this browser. */
-function usePins(person: string, org: string | null): [Set<string>, (site: string) => void] {
-  const k = `editor.pins:${person}:${org}`;
-  const read = () => {
-    try {
-      return new Set<string>(JSON.parse(localStorage.getItem(k) ?? "[]"));
-    } catch {
-      return new Set<string>();
-    }
-  };
-  const [pins, setPins] = useState(read);
-  useEffect(() => setPins(read()), [k]);
-  const toggle = (site: string) =>
-    setPins((p) => {
-      const n = new Set(p);
-      if (!n.delete(site)) n.add(site);
-      localStorage.setItem(k, JSON.stringify([...n]));
-      return n;
-    });
-  return [pins, toggle];
-}
-
-const who = (email: string) => email.split("@")[0] ?? email;
+/** A person's name, else their email. */
+const who = (p: Person) => p.name ?? p.email ?? "";
 const when = (iso: string) => {
   const d = new Date(iso);
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
@@ -469,9 +443,9 @@ const HEALTH_DOT = { ok: "bg-success", warn: "bg-warning", bad: "bg-destructive 
 
 function Chip({ icon, children, className }: { icon: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex min-w-0 items-center gap-2 text-xs text-muted-foreground", className)}>
-      <span className="flex w-4 shrink-0 justify-center">{icon}</span>
-      <span className="min-w-0 truncate">{children}</span>
+    <div className={cn("flex h-5 min-w-0 items-center gap-2 text-xs leading-none text-muted-foreground", className)}>
+      <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap">{children}</span>
     </div>
   );
 }
@@ -482,16 +456,12 @@ function SiteCard({
   site: s,
   status,
   loading,
-  pinned,
-  onPin,
   go,
 }: {
   org: string;
   site: SiteItem;
   status: SiteStatus | undefined;
   loading: boolean;
-  pinned: boolean;
-  onPin(): void;
   go(path: string): void;
 }) {
   const h = status?.health;
@@ -506,7 +476,7 @@ function SiteCard({
         }}
         className="flex flex-col gap-3.5 rounded-xl p-4 focus-ring"
       >
-        <div className="flex items-center gap-3 pr-7">
+        <div className="flex min-w-0 items-center gap-3">
           <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="flex items-center gap-2">
@@ -531,19 +501,20 @@ function SiteCard({
             <>
               {status?.draft && status.draft.changes > 0 && (
                 <Chip icon={<Edit03 size={13} />} className="text-foreground">
-                  <span className="rounded bg-warning/15 px-1.5 py-px font-medium text-warning-foreground dark:text-warning">
+                  <span className="shrink-0 rounded bg-warning/15 px-1.5 py-1 font-medium text-warning-foreground dark:text-warning">
                     {status.draft.changes} unpublished {status.draft.changes === 1 ? "change" : "changes"}
                   </span>
-                  {status.draft.by.length > 0 && <span className="text-muted-foreground"> · {status.draft.by.map(who).join(", ")}</span>}
+                  {status.draft.by.length > 0 && <span className="min-w-0 truncate text-muted-foreground">· {status.draft.by.map(who).join(", ")}</span>}
                 </Chip>
               )}
               {status?.published?.at ? (
                 <Chip icon={<UploadCloud01 size={13} />}>
-                  Published {ago(status.published.at)}
+                  <span className="shrink-0">Published {ago(status.published.at)}</span>
                   {status.published.by && (
                     <>
-                      {" "}
-                      by <Avatar shape="circle" fallback={status.published.by} size="3xs" className="mx-0.5 inline-flex align-[-2px]" /> {who(status.published.by)}
+                      <span className="shrink-0">by</span>
+                      <Avatar shape="circle" url={status.published.by.image ?? undefined} fallback={who(status.published.by)} size="2xs" className="shrink-0" />
+                      <span className="min-w-0 truncate">{who(status.published.by)}</span>
                     </>
                   )}
                 </Chip>
@@ -552,35 +523,22 @@ function SiteCard({
               )}
               {h && (
                 <Chip icon={<span className={cn("size-2 rounded-full", HEALTH_DOT[h.level])} />}>
-                  {(h.availability * 100).toFixed(h.availability >= 0.9995 ? 2 : 1)}% ok{h.p95Ms != null && ` · p95 ${Math.round(h.p95Ms)} ms`} · 24 h
+                  <span className="truncate">
+                    {(h.availability * 100).toFixed(h.availability >= 0.9995 ? 2 : 1)}% ok{h.p95Ms != null && ` · p95 ${Math.round(h.p95Ms)} ms`} · 24 h
+                  </span>
                 </Chip>
               )}
               {status?.next && (
                 <Chip icon={<Calendar size={13} />}>
-                  Next: {when(status.next.at)} · {status.next.name}
+                  <span className="truncate">
+                    Next: {when(status.next.at)} · {status.next.name}
+                  </span>
                 </Chip>
               )}
             </>
           )}
         </div>
       </a>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-pressed={pinned}
-            aria-label={pinned ? `Unpin ${s.title}` : `Pin ${s.title}`}
-            onClick={onPin}
-            className={cn(
-              "absolute top-3 right-3 flex size-7 items-center justify-center rounded-md transition-[opacity,color] hover:bg-accent focus-ring",
-              pinned ? "text-foreground" : "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-            )}
-          >
-            <Pin02 size={14} className={pinned ? "fill-current" : undefined} />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>{pinned ? "Unpin" : "Pin to the top"}</TooltipContent>
-      </Tooltip>
     </div>
   );
 }
