@@ -20,7 +20,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { DotsHorizontal, Plus, Trash01 } from "@untitledui/icons";
 import { useEffect, useState } from "react";
-import { DraftBar } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
 import { List, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
@@ -130,9 +130,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
         actions={
           <>
             <DraftBar />
-            <Button size="sm" variant="outline" disabled={!canAdd || queued !== null} onClick={() => setAdding(true)}>
-              <Plus size={14} /> {copy.newLabel}
-            </Button>
+            <NewButton kind={kind} disabled={!canAdd || queued !== null} onClick={() => setAdding(true)} />
           </>
         }
       />
@@ -314,5 +312,32 @@ function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChang
         <Input type="datetime-local" className="h-8 w-56" value={toLocalInput(w.end)} onChange={(e) => set("end", e.target.value)} />
       </label>
     </div>
+  );
+}
+
+function NewButton({ kind, disabled, onClick }: { kind: NamedRuleKind; disabled?: boolean; onClick?(): void }) {
+  return (
+    <Button size="sm" variant="outline" disabled={disabled} onClick={onClick}>
+      <Plus size={14} /> {COPY[kind].newLabel}
+    </Button>
+  );
+}
+
+/** Experiments or Calendar before the site opens: the same header (draft pill, New) over the loading list. */
+export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
+  return (
+    <>
+      <SectionHeader
+        title={COPY[kind].title}
+        description={COPY[kind].description}
+        actions={
+          <>
+            <DraftBarSkeleton />
+            <NewButton kind={kind} disabled />
+          </>
+        }
+      />
+      <SectionBody loading />
+    </>
   );
 }

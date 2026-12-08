@@ -99,7 +99,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
       <UploadCloud02 size={14} /> {uploading.length ? `Uploading ${uploading.length}…` : "Upload"}
     </Button>
   );
-  const header = !compact && <SectionHeader title="Assets" description="Images, videos and files of the site" actions={list.page?.storage !== null && uploadButton} />;
+  const header = !compact && <SectionHeader title={TITLE} description={DESCRIPTION} actions={list.page?.storage !== null && uploadButton} />;
 
   if (list.page && !list.page.storage)
     return (
@@ -139,13 +139,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
         errorTitle="Couldn't load files"
         onRetry={() => void list.load(null)}
         loading={!list.page && list.loading}
-        skeleton={
-          <div className={cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5")}>
-            {Array.from({ length: 10 }, (_, i) => (
-              <Skeleton key={i} className="aspect-square rounded-lg" />
-            ))}
-          </div>
-        }
+        skeleton={<GridSkeleton compact={compact} />}
         empty={
           list.page?.items.length === 0 &&
           (search ? (
@@ -155,9 +149,9 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
           ))
         }
       >
-          <ul className={cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5")}>
+          <ul className={gridClass(compact)}>
             {list.page?.items.map((a) => (
-              <li key={a.key} className="group overflow-hidden rounded-lg border border-border bg-card">
+              <li key={a.key} className={cn("group", CARD)}>
                 <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? "Use this file" : "Open"}>
                   {isImage(a.key) ? (
                     <img src={a.publicUrl} alt="" loading="lazy" className="size-full object-contain" />
@@ -167,7 +161,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
                     <File06 size={28} className="mx-auto text-muted-foreground" />
                   )}
                 </button>
-                <div className="flex items-center gap-1 px-2 py-1.5">
+                <div className={CARD_FOOT}>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-medium" title={fileName(a.key)}>
                       {fileName(a.key)}
@@ -240,7 +234,7 @@ export function AssetsView() {
   if (!api)
     return (
       <>
-        <SectionHeader title="Assets" description="Images, videos and files of the site" />
+        <SectionHeader title={TITLE} description={DESCRIPTION} />
         <Empty kind="setup" title="No assets here" body="Assets are not available in this view." />
       </>
     );
@@ -269,5 +263,55 @@ export function AssetPicker({ open, onOpenChange, onPick }: { open: boolean; onO
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+const TITLE = "Assets";
+const DESCRIPTION = "Images, videos and files of the site";
+
+const gridClass = (compact?: boolean) => cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5");
+const CARD = "overflow-hidden rounded-lg border border-border bg-card";
+const CARD_FOOT = "flex items-center gap-1 px-2 py-1.5";
+
+/** The loading grid: the gallery's cards, a square preview over the name and size. */
+function GridSkeleton({ compact }: { compact?: boolean }) {
+  return (
+    <ul className={gridClass(compact)}>
+      {Array.from({ length: 10 }, (_, i) => (
+        <li key={i} className={CARD}>
+          <Skeleton className="aspect-square w-full rounded-none" />
+          <div className={CARD_FOOT}>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-0.5">
+              <Skeleton className="h-3 w-3/5" />
+              <Skeleton className="h-2.5 w-8" />
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Assets before the site opens: the gallery's header, search bar and loading grid. */
+export function AssetsSkeleton() {
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <SectionHeader
+        title={TITLE}
+        description={DESCRIPTION}
+        actions={
+          <Button size="sm" disabled>
+            <UploadCloud02 size={14} /> Upload
+          </Button>
+        }
+      />
+      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+        <div className="relative flex-1">
+          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+          <Input className="h-8 pl-8" placeholder="Search files" disabled />
+        </div>
+      </div>
+      <SectionBody className="p-4" loading skeleton={<GridSkeleton />} />
+    </div>
   );
 }

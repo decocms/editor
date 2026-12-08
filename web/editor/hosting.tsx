@@ -186,8 +186,8 @@ export function HostingView({ call }: { call: HostingTransport }) {
   return (
     <>
       <SectionHeader
-        title="Hosting"
-        description="Domains, deployments and environment of the site"
+        title={TITLE}
+        description={DESCRIPTION}
         actions={
           <>
             {note && <span className="max-w-xs truncate text-xs text-muted-foreground">{note}</span>}
@@ -717,5 +717,18 @@ function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Recor
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+const TITLE = "Hosting";
+const DESCRIPTION = "Domains, deployments and environment of the site";
+
+/** Hosting before the site opens: its header over the loading list. */
+export function HostingSkeleton() {
+  return (
+    <>
+      <SectionHeader title={TITLE} description={DESCRIPTION} />
+      <SectionBody loading />
+    </>
   );
 }
