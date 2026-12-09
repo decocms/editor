@@ -229,6 +229,14 @@ describe("settings", () => {
     expect((await t.call("GET", "drafts/d", undefined, bare)).body.previewUrl).toStartWith("https://preview.acme.com/?__draft=");
   });
 
+  test("an editor setting cleared falls back to Studio's seed, and a set one wins over it", async () => {
+    const t = site();
+    await t.call("PATCH", "settings", { previewServerUrl: null }); // imported seed, then cleared in the editor
+    expect((await t.call("POST", "drafts", { name: "d" })).body.previewUrl).toStartWith("https://preview.acme.com/?__draft=");
+    await t.call("PATCH", "settings", { previewServerUrl: "https://editor.acme.com" });
+    expect((await t.call("GET", "drafts/d")).body.previewUrl).toStartWith("https://editor.acme.com/?__draft=");
+  });
+
   test("without a seed there are defaults, and nothing is stored until one comes", async () => {
     const t = site();
     expect((await t.call("GET", "settings", undefined, ctx({ seed: null }))).body).toMatchObject({ previewServerUrl: null, source: "default" });

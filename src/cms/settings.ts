@@ -2,7 +2,7 @@
 // (./site-object.ts, ./drafts-table.ts), imported once from the Studio project through the app token, and change only
 // here (Settings in the editor, `PATCH /api/:org/:site/settings`, the `update_site_settings` tool), with the permission
 // `editor:settings.write`.
-import { resolvePreviewServerUrl } from "./studio/shared";
+import { resolvePreviewServerUrl, sanitizeSiteUrl } from "./studio/shared";
 
 /** The site settings the editor shows and changes. */
 export interface SiteSettings {
@@ -67,4 +67,22 @@ export function previewOriginOf(s: Pick<SiteSettings, "previewServerUrl" | "prod
   } catch {
     return null;
   }
+}
+
+type PreviewAddresses = Pick<SiteSettings, "previewServerUrl" | "productionUrl">;
+
+/**
+ * THE precedence of the preview addresses (previewServerUrl, productionUrl), used by draft previews and by a release's
+ * `previewHosts`, key by key:
+ *   1. the editor's own settings (this site's Durable Object), when they hold a usable http(s) address;
+ *   2. else the Studio project's (the token's seed / `project.metadata`), read only as a fallback;
+ *   3. else null.
+ * An empty, whitespace-only or unusable editor value counts as unset. Nothing here writes to Studio.
+ */
+export function effectivePreviewAddresses(
+  editor: Partial<PreviewAddresses> | null | undefined,
+  studio: Partial<PreviewAddresses> | null | undefined,
+): PreviewAddresses {
+  const pick = (key: keyof PreviewAddresses) => sanitizeSiteUrl(editor?.[key]) ?? sanitizeSiteUrl(studio?.[key]);
+  return { previewServerUrl: pick("previewServerUrl"), productionUrl: pick("productionUrl") };
 }
