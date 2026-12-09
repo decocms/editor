@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { bucketRange, filterEvents, levelBars, LogsHistogram, tickLabel, timeTicks } from "../web/editor/monitor-viz";
+import { bucketRange, filterEvents, levelBars, LOGS_VISIBLE_STEP, LogsHistogram, revealMore, tickLabel, timeTicks } from "../web/editor/monitor-viz";
 
 const ev = (id: string, level: string, kind = "log") => ({ id, level, kind });
 
@@ -55,5 +55,22 @@ describe("logs histogram", () => {
     expect(html).toContain("bg-destructive");
     expect(html).not.toContain("bg-warning");
     expect(html).toContain("Events over time: 2 total");
+  });
+});
+
+describe("logs client-side paging", () => {
+  test("reveals loaded rows first, without a request", () => {
+    expect(revealMore(25, 100, true)).toEqual({ shown: 50, fetch: false });
+    expect(revealMore(75, 100, true)).toEqual({ shown: 100, fetch: false });
+  });
+  test("fetches the next Studio page only once the loaded rows are used up", () => {
+    expect(revealMore(100, 100, true)).toEqual({ shown: 125, fetch: true });
+    expect(revealMore(25, 40, true)).toEqual({ shown: 50, fetch: true });
+  });
+  test("never fetches without a cursor", () => {
+    expect(revealMore(25, 40, false)).toEqual({ shown: 50, fetch: false });
+  });
+  test("pages are 25 rows", () => {
+    expect(LOGS_VISIBLE_STEP).toBe(25);
   });
 });

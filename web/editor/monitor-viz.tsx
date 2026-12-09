@@ -524,6 +524,18 @@ export function filterEvents<E extends { level: string; kind: string }>(events: 
   return events.filter((e) => (!levels.length || levels.includes(e.level)) && (!kinds.length || kinds.includes(e.kind)));
 }
 
+/** Rows the Logs list shows at a time; Studio's page (100) is larger, so most "Load more" clicks need no request. */
+export const LOGS_VISIBLE_STEP = 25;
+
+/**
+ * What "Load more" does: reveal the next {@link LOGS_VISIBLE_STEP} rows, and fetch Studio's next page only when the
+ * rows already loaded are used up (fewer than the new count) and there is a cursor to fetch with.
+ */
+export function revealMore(shown: number, loaded: number, hasCursor: boolean): { shown: number; fetch: boolean } {
+  const next = shown + LOGS_VISIBLE_STEP;
+  return { shown: next, fetch: hasCursor && loaded < next };
+}
+
 /** Each bucket's counts for the selected levels only (in {@link LOG_LEVELS} order), and their total. */
 export function levelBars(hist: readonly LevelBucket[], levels: readonly string[]): Array<{ t: number; counts: Array<{ level: LogLevel; n: number }>; total: number }> {
   const sel = LOG_LEVELS.filter((l) => !levels.length || levels.includes(l));
@@ -586,7 +598,7 @@ export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly L
   const peak = bars.reduce((m, b) => (b.total > m.total ? b : m), bars[0]!);
   return (
     <div className="relative">
-      <div className="flex h-12 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
+      <div className="flex h-24 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
         {bars.map((b, i) => (
           <div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%" }} onPointerEnter={() => setHover(i)}>
             {b.counts.map((c) => c.n > 0 && <div key={c.level} className={LEVEL_BG[c.level]} style={{ height: `${(c.n / max) * 100}%` }} />)}
