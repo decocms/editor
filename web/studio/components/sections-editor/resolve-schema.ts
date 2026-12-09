@@ -596,10 +596,27 @@ function buildSchema(
    * Converts a raw schema entry into a typed SchemaProperty, resolving
    * nested properties for object types (up to depth 3).
    */
+  // Memo of `buildProperty`, scoped to this resolution (so it can't outlive a schema change). The result is a pure
+  // function of the raw node, `depth` and the `seen` guard, so all three form the key: cycles and depth caps still
+  // produce exactly the output they would uncached. Sibling fields that reach the same node under the same guard are
+  // built once, so a fanout the cycle guard misses costs (nodes x distinct contexts), not (fanout ^ depth).
+  const built = new WeakMap<RawSchema, Map<string, SchemaProperty>>();
   const buildProperty = (
     v: RawSchema,
     depth = 0,
     seen: Set<string> = new Set(),
+  ): SchemaProperty => {
+    let byContext = built.get(v);
+    if (!byContext) built.set(v, (byContext = new Map()));
+    const key = `${depth}\0${[...seen].sort().join("\0")}`;
+    let out = byContext.get(key);
+    if (!out) byContext.set(key, (out = buildPropertyUncached(v, depth, seen)));
+    return out;
+  };
+  const buildPropertyUncached = (
+    v: RawSchema,
+    depth: number,
+    seen: Set<string>,
   ): SchemaProperty => {
     let resolved = v;
     let vRefKey: string | undefined;
@@ -1374,7 +1391,8 @@ function buildSchema(
           typeof itemsDef.title === "string" &&
           itemsDef.title.includes("{{")
         ) {
-          itemsSchema.titleBy = itemsDef.title;
+          // Copy: memoized results are shared, never mutated.
+          itemsSchema = { ...itemsSchema, titleBy: itemsDef.title };
         }
       }
     }
