@@ -709,7 +709,124 @@ function Overview({ range, nonce, onViewErrors }: { range: Range; nonce: number;
         <ErrorsBlock state={errors} limit={5} onViewAll={onViewErrors} />
       </div>
       <RoutesBlock state={routes} />
+      <PathsBlocks range={range} nonce={nonce} />
       <AudienceBlock range={audienceRange(range)} nonce={nonce} />
+    </>
+  );
+}
+
+type PageRow = { page: string; requests: number; p95Ms: number | null; errors5xx: number; errorRate: number | null };
+type PathRow = { path: string; template: string; page: string; count: number; p95Ms: number | null; errors5xx: number };
+type TailRow = { timeMs: number; reason: string; path: string; route: string; page: string; method: string; status: number | null; durationMs: number | null };
+type PathsData = { pages: PageRow[]; top: PathRow[]; tails: TailRow[] };
+
+/** `deco.page` as people read it: the CMS page's name, or the route template the request matched. */
+const pageLabel = (p: string) => (p.startsWith("route:") ? <code className="font-mono text-xs">{p.slice(6)}</code> : <span className="font-medium">{p}</span>);
+const PATHS_EMPTY = "No page data yet. Sites send it from @decocms/blocks 8.24 or newer.";
+
+/** A card that keeps its place: skeleton while loading, an empty state when there is no data, hidden when the read
+ * failed (a toast says so). `children` must not call hooks. */
+function PathsCard<T>({ title, state, rows, skeleton, children }: { title: string; state: Load<PathsData>; rows(d: PathsData): T[]; skeleton: ReactNode; children(rows: T[]): ReactNode }) {
+  if (state.kind === "loading")
+    return (
+      <Card title={title}>
+        <div aria-busy="true" className="contents">
+          {skeleton}
+        </div>
+      </Card>
+    );
+  if (state.kind !== "ok") return null;
+  const r = state.data ? list(rows(state.data)) : [];
+  return <Card title={title}>{r.length === 0 ? <Empty size="inline" kind="results" title={PATHS_EMPTY} /> : children(r)}</Card>;
+}
+
+const PathsSkeleton = ({ cols }: { cols: number }) => (
+  <div className="flex flex-col gap-2.5 pt-1">
+    {Array.from({ length: 5 }, (_, i) => (
+      <div key={i} className="flex items-center gap-3">
+        <Skeleton className="h-3.5" style={{ width: `${55 - i * 6}%` }} />
+        {Array.from({ length: cols }, (_, j) => (
+          <Skeleton key={j} className="ml-auto h-3.5 w-10" />
+        ))}
+      </div>
+    ))}
+  </div>
+);
+
+function TopPagesBlock({ state }: { state: Load<PathsData> }) {
+  return (
+    <PathsCard title="Top pages" state={state} rows={(d) => d.pages} skeleton={<PathsSkeleton cols={3} />}>
+      {(rows: PageRow[]) => (
+        <Table
+          rows={rows.slice(0, 10)}
+          empty=""
+          cols={[
+            { label: "Page", grow: true, cell: (r) => pageLabel(r.page) },
+            { label: "Requests", right: true, cell: (r) => <span className="font-medium">{fmt.n(r.requests)}</span> },
+            { label: "p95", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span> },
+            { label: "5xx", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.errorRate != null && heat(r.errorRate, 0.005, 0.015))}>{fmt.n(r.errors5xx)}</span> },
+          ]}
+        />
+      )}
+    </PathsCard>
+  );
+}
+
+function TopPathsBlock({ state }: { state: Load<PathsData> }) {
+  return (
+    <PathsCard title="Top paths (last 15 min)" state={state} rows={(d) => d.top} skeleton={<PathsSkeleton cols={2} />}>
+      {(rows: PathRow[]) => (
+        <Table
+          rows={rows.slice(0, 10)}
+          empty=""
+          cols={[
+            { label: "Path", grow: true, cell: (r) => <code className="font-mono text-xs" title={r.page ? `${r.path} · ${r.page}` : r.path}>{r.path}</code> },
+            { label: "Requests", right: true, cell: (r) => <span className="font-medium">{fmt.n(r.count)}</span> },
+            { label: "p95", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span> },
+          ]}
+        />
+      )}
+    </PathsCard>
+  );
+}
+
+function TailsBlock({ state }: { state: Load<PathsData> }) {
+  return (
+    <PathsCard title="Slow / errors" state={state} rows={(d) => d.tails} skeleton={<ErrorsSkeleton rows={5} />}>
+      {(rows: TailRow[]) => (
+        <ul className={ERROR_ROW.list}>
+          {rows.slice(0, 20).map((r, i) => (
+            <li key={`${r.timeMs}-${i}`} className={ERROR_ROW.item}>
+              <span className="min-w-16 text-sm font-semibold text-foreground tabular-nums">{fmt.ms(r.durationMs)}</span>
+              <div className="min-w-0 flex-1">
+                <div className={ERROR_ROW.head}>
+                  <Badge size="sm" variant={r.status != null && r.status >= 500 ? "destructive" : "secondary"}>
+                    {r.status ?? r.reason}
+                  </Badge>
+                  <code className="truncate font-mono text-xs" title={r.path}>
+                    {r.method} {r.path}
+                  </code>
+                </div>
+                <p className="truncate text-xs text-muted-foreground">{r.page ? pageLabel(r.page) : r.route}</p>
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmt.ago(r.timeMs)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </PathsCard>
+  );
+}
+
+function PathsBlocks({ range, nonce }: { range: Range; nonce: number }) {
+  const paths = useMonitor<PathsData>("site/paths", { range }, nonce);
+  return (
+    <>
+      <div className={PAIR}>
+        <TopPagesBlock state={paths} />
+        <TopPathsBlock state={paths} />
+      </div>
+      <TailsBlock state={paths} />
     </>
   );
 }
@@ -719,6 +836,7 @@ function PagesTab({ range, nonce }: { range: Range; nonce: number }) {
   return (
     <>
       <RoutesBlock state={routes} />
+      <PathsBlocks range={range} nonce={nonce} />
       <AudienceBlock range={audienceRange(range)} nonce={nonce} />
     </>
   );
