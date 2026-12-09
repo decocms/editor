@@ -338,7 +338,7 @@ function usePages(): Map<string, string> {
 /** Whether an error's source is a section or a loader, from its path. */
 export const sourceKind = (source: string | null): "section" | "loader" | null => (!source ? null : /(^|\/)sections\//.test(source) ? "section" : /(^|\/)loaders\//.test(source) || source.includes(" · ") ? "loader" : null);
 
-function ErrorsBlock({ state, limit, className }: { state: Load<ErrorRow[]>; limit?: number; className?: string }) {
+function ErrorsBlock({ state, limit, className, onViewAll }: { state: Load<ErrorRow[]>; limit?: number; className?: string; onViewAll?: () => void }) {
   return (
     <Block
       title={ERRORS_TITLE}
@@ -347,7 +347,16 @@ function ErrorsBlock({ state, limit, className }: { state: Load<ErrorRow[]>; lim
       skeleton={<ErrorsSkeleton rows={limit ?? 5} />}
       skeletonAction={<Skeleton className="h-4 w-10 rounded-full" />}
       empty={(d) => list(d).length === 0}
-      action={(d) => <Badge size="sm" variant="destructive">{fmt.n(list(d).reduce((n, e) => n + e.count, 0))}</Badge>}
+      action={(d) => (
+        <span className="flex items-center gap-2">
+          <Badge size="sm" variant="destructive">{fmt.n(list(d).reduce((n, e) => n + e.count, 0))}</Badge>
+          {onViewAll && (
+            <Button variant="ghost" size="xs" onClick={onViewAll}>
+              View all
+            </Button>
+          )}
+        </span>
+      )}
     >
       {(d) => (
         <ul className={ERRORS_LIST}>
@@ -686,7 +695,7 @@ function TimelineBlock({ timeline, range, nonce }: { timeline: Load<Point[]>; ra
 /** Two blocks side by side on wide screens; one alone (the other hidden) takes the whole row. */
 const PAIR = "grid gap-4 lg:grid-cols-2 [&>*:only-child]:col-span-full empty:hidden";
 
-function Overview({ range, nonce }: { range: Range; nonce: number }) {
+function Overview({ range, nonce, onViewErrors }: { range: Range; nonce: number; onViewErrors: () => void }) {
   const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
   const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
   const routes = useMonitor<RouteRow[]>("site/data", { view: "routes", range }, nonce);
@@ -697,7 +706,7 @@ function Overview({ range, nonce }: { range: Range; nonce: number }) {
       <TimelineBlock timeline={timeline} range={range} nonce={nonce} />
       <div className={PAIR}>
         <VitalsBlock range={range} nonce={nonce} />
-        <ErrorsBlock state={errors} limit={5} />
+        <ErrorsBlock state={errors} limit={5} onViewAll={onViewErrors} />
       </div>
       <RoutesBlock state={routes} />
       <AudienceBlock range={audienceRange(range)} nonce={nonce} />
@@ -782,7 +791,7 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
           {pending && <OverviewSkeleton />}
-          {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
+          {!pending && tab === "overview" && <Overview range={range} nonce={nonce} onViewErrors={() => setTab("errors")} />}
           {!pending && tab === "pages" && <PagesTab range={range} nonce={nonce} />}
           {!pending && tab === "errors" && <ErrorsTab range={range} nonce={nonce} />}
           {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} />}
