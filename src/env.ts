@@ -24,6 +24,12 @@ export interface Env {
   CMS_EDITOR_SITES?: string;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
+  /** The telemetry warehouse (stats-lake ClickHouse, HTTP URL) the Monitor's top paths read directly (src/monitor-paths.ts). */
+  CLICKHOUSE_ANALYTICS_ADDRESS?: string;
+  /** Its read-only user (default "admin_monitor"). */
+  CLICKHOUSE_ANALYTICS_USERNAME?: string;
+  /** Its password. Secret: `wrangler secret put CLICKHOUSE_ANALYTICS_PASSWORD`. */
+  CLICKHOUSE_ANALYTICS_PASSWORD?: string;
 }
 
 /** deco Studio's origin (the identity provider): `STUDIO_ORIGIN`, without a trailing slash. */
