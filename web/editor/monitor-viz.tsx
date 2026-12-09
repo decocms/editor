@@ -586,7 +586,7 @@ export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly L
   const peak = bars.reduce((m, b) => (b.total > m.total ? b : m), bars[0]!);
   return (
     <div className="relative">
-      <div className="flex h-12 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
+      <div className="flex h-24 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
         {bars.map((b, i) => (
           <div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%" }} onPointerEnter={() => setHover(i)}>
             {b.counts.map((c) => c.n > 0 && <div key={c.level} className={LEVEL_BG[c.level]} style={{ height: `${(c.n / max) * 100}%` }} />)}
