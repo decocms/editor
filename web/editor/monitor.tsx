@@ -10,10 +10,10 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { CountUp, DeltaChip, Gauge, GaugeSkeleton, GrowBar, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
+import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
 import { useEditorOptional } from "./store";
 import { toast } from "sonner";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** GET one monitoring path with its query; resolves to Studio's status and JSON body. */
 export type MonitorTransport = (path: string, query: Record<string, string>) => Promise<{ status: number; body: unknown }>;
@@ -838,15 +838,17 @@ interface SiteEvent {
   message: string;
   durationMs: number | null;
   traceId: string | null;
+  spanId?: string | null;
   attributes?: Record<string, unknown>;
 }
 interface EventsPage {
   total: number;
-  histogram: Array<{ t: number; error: number; warn: number; info: number; ok: number; debug: number }>;
+  histogram: Array<{ t: number | string; error: number; warn: number; info: number; ok: number; debug: number }>;
   events: SiteEvent[];
   nextCursor: string | null;
+  facets?: { levels?: Partial<Record<string, number>> };
 }
-const LEVELS = ["error", "warn", "info", "ok", "debug"] as const;
+const LEVELS = LOG_LEVELS;
 const LEVEL_TONE: Record<string, string> = { error: "text-destructive", warn: "text-warning", info: "text-foreground", ok: "text-success", debug: "text-muted-foreground" };
 
 function Logs({ range, nonce }: { range: Range; nonce: number }) {
@@ -861,20 +863,37 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
     const t = setTimeout(() => setQuery(q.trim()), 400);
     return () => clearTimeout(t);
   }, [q]);
+  // Every request gets a number; only the latest one may write the list. Without this, a slower response for an
+  // earlier filter (or a "Load more" page of it) landed after the new one and put e.g. warn rows under "error" only.
+  const seq = useRef(0);
   const load = useCallback(
     async (cursor: string | null) => {
-      setState((s) => ({ ...s, loading: true, error: null }));
+      const id = ++seq.current;
+      // A new query drops the old rows (the skeleton shows) so they are never read as results of the new filters.
+      setState((s) => ({ page: cursor ? s.page : null, loading: true, error: null }));
+      if (!cursor) setOpen(null);
       const params: Record<string, string> = { range, levels: levels.join(","), kinds: kinds.join(",") };
       if (query) params.q = query;
       if (cursor) params.cursor = cursor;
       try {
         const { status, body } = await call("site/events", params);
+        if (id !== seq.current) return;
         const off = why(status, body);
+        if (off && cursor) {
+          toast.error(`Could not load more events: ${off.why}`);
+          return setState((s) => ({ ...s, loading: false }));
+        }
         if (off) return setState({ page: null, loading: false, error: off.why });
         const p = body as EventsPage;
-        setState((s) => ({ loading: false, error: null, page: cursor && s.page ? { ...p, events: [...s.page.events, ...p.events] } : p }));
+        setState((s) => ({ loading: false, error: null, page: cursor && s.page ? { ...s.page, events: [...s.page.events, ...p.events], nextCursor: p.nextCursor } : p }));
       } catch (e) {
-        setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }));
+        if (id !== seq.current) return;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (cursor) {
+          toast.error(`Could not load more events: ${msg}`);
+          return setState((s) => ({ ...s, loading: false }));
+        }
+        setState((s) => ({ ...s, loading: false, error: msg }));
       }
     },
     [call, range, levels.join(), kinds.join(), query],
@@ -882,18 +901,25 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   useEffect(() => {
     void load(null);
   }, [load, nonce]);
+  // Spans are only "error" or "ok": turning Spans on also selects "ok", or only failed spans would ever show.
+  const toggleKind = (k: string) => {
+    if (k === "span" && !kinds.includes("span") && !levels.includes("ok")) setLevels([...levels, "ok"]);
+    toggle(kinds, k, setKinds);
+  };
+  const stamp = (ts: number | string) => (range === "1h" ? new Date(ts).toLocaleTimeString() : new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  const received = Object.values(state.page?.facets?.levels ?? { x: 1 }).reduce<number>((n, v) => n + (v ?? 0), 0);
   const toggle = (list: string[], v: string, set: (l: string[]) => void) => set(list.includes(v) ? (list.length > 1 ? list.filter((x) => x !== v) : list) : [...list, v]);
   const hist = state.page?.histogram ?? [];
-  const hmax = Math.max(1, ...hist.map((h) => LEVELS.reduce((n, l) => n + (h[l] ?? 0), 0)));
+  const events = filterEvents(state.page?.events ?? [], levels, kinds);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder="Search messages" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="h-8 pl-8" placeholder="Search messages" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         {(["log", "span"] as const).map((k) => (
-          <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggle(kinds, k, setKinds)}>
+          <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggleKind(k)}>
             {k === "log" ? "Logs" : "Spans"}
           </Button>
         ))}
@@ -904,20 +930,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
           </Button>
         ))}
       </div>
-      {hist.length > 0 && (
-        <div className="flex h-12 items-end gap-px" aria-label="Events over time">
-          {hist.map((h) => {
-            const total = LEVELS.reduce((n, l) => n + (h[l] ?? 0), 0);
-            return (
-              <div key={h.t} className="flex flex-1 flex-col justify-end" style={{ height: "100%" }} title={`${new Date(h.t).toLocaleString()} · ${total}`}>
-                {h.error > 0 && <div className="bg-destructive" style={{ height: `${(h.error / hmax) * 100}%` }} />}
-                {h.warn > 0 && <div className="bg-warning" style={{ height: `${(h.warn / hmax) * 100}%` }} />}
-                {total - h.error - h.warn > 0 && <div className="bg-muted-foreground/40" style={{ height: `${((total - h.error - h.warn) / hmax) * 100}%` }} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {hist.length > 0 && <LogsHistogram hist={hist} levels={levels} fmtN={fmt.n} />}
       <div className="rounded-xl border border-border bg-card">
         <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
           <span>{state.page ? `${fmt.n(state.page.total)} events` : ""}</span>
@@ -930,23 +943,40 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
               <Skeleton key={i} className="h-5" />
             ))}
           </div>
-        ) : state.page?.events.length === 0 ? (
-          <Empty size="inline" kind="results" title="No events match." />
+        ) : state.page && events.length === 0 ? (
+          <Empty size="inline" kind="results" title={!query && received === 0 ? "No logs received in this range." : "No events match."} />
         ) : (
           <ul className="divide-y divide-border font-mono text-xs">
-            {state.page?.events.map((e) => (
-              <li key={e.id}>
-                <button className="flex w-full items-start gap-3 px-4 py-1.5 text-left hover:bg-accent/50" onClick={() => setOpen(open === e.id ? null : e.id)}>
-                  <span className="shrink-0 text-muted-foreground tabular-nums">{new Date(e.timestamp).toLocaleTimeString()}</span>
-                  <span className={cn("w-10 shrink-0 uppercase", LEVEL_TONE[e.level])}>{e.level}</span>
-                  <span className={cn("min-w-0 flex-1", open === e.id ? "break-all whitespace-pre-wrap" : "truncate")}>{e.message}</span>
-                  {e.durationMs != null && <span className="shrink-0 text-muted-foreground">{fmt.ms(e.durationMs)}</span>}
-                </button>
-                {open === e.id && e.attributes && Object.keys(e.attributes).length > 0 && (
-                  <pre className="overflow-x-auto bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">{JSON.stringify({ service: e.service, traceId: e.traceId, ...e.attributes }, null, 2)}</pre>
-                )}
-              </li>
-            ))}
+            {events.map((e, i) => {
+              const key = `${e.id}:${i}`;
+              const isOpen = open === key;
+              return (
+                <li key={key}>
+                  <button
+                    className="flex w-full items-start gap-3 px-4 py-1.5 text-left hover:bg-accent/50"
+                    aria-expanded={isOpen}
+                    aria-controls={isOpen ? `log-${key}` : undefined}
+                    onClick={() => {
+                      // Selecting text to copy must not collapse the row.
+                      if (window.getSelection()?.toString()) return;
+                      setOpen(isOpen ? null : key);
+                    }}
+                  >
+                    <span className="shrink-0 text-muted-foreground tabular-nums" title={new Date(e.timestamp).toISOString()}>
+                      {stamp(e.timestamp)}
+                    </span>
+                    <span className={cn("w-10 shrink-0 uppercase", LEVEL_TONE[e.level])}>{e.level}</span>
+                    <span className={cn("min-w-0 flex-1", isOpen ? "break-all whitespace-pre-wrap select-text" : "truncate")}>{e.message}</span>
+                    {e.durationMs != null && <span className="shrink-0 text-muted-foreground">{fmt.ms(e.durationMs)}</span>}
+                  </button>
+                  {isOpen && (
+                    <pre id={`log-${key}`} className="overflow-x-auto bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">
+                      {JSON.stringify({ timestamp: new Date(e.timestamp).toISOString(), kind: e.kind, service: e.service, traceId: e.traceId, spanId: e.spanId ?? null, ...(e.attributes ?? {}) }, null, 2)}
+                    </pre>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
         {state.page?.nextCursor && (

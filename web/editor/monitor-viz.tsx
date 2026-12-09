@@ -512,3 +512,114 @@ const Legend = ({ swatch, children }: { swatch: string; children: ReactNode }) =
     {children}
   </span>
 );
+
+// --- Logs tab: severity filter, stacked histogram, time axis ---------------------------------------------------------
+
+export const LOG_LEVELS = ["error", "warn", "info", "ok", "debug"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+export type LevelBucket = { t: number | string } & Partial<Record<LogLevel, number>>;
+
+/** Only the events whose level and kind are selected (an empty selection means every one, as on the server). */
+export function filterEvents<E extends { level: string; kind: string }>(events: readonly E[], levels: readonly string[], kinds: readonly string[]): E[] {
+  return events.filter((e) => (!levels.length || levels.includes(e.level)) && (!kinds.length || kinds.includes(e.kind)));
+}
+
+/** Each bucket's counts for the selected levels only (in {@link LOG_LEVELS} order), and their total. */
+export function levelBars(hist: readonly LevelBucket[], levels: readonly string[]): Array<{ t: number; counts: Array<{ level: LogLevel; n: number }>; total: number }> {
+  const sel = LOG_LEVELS.filter((l) => !levels.length || levels.includes(l));
+  return hist.map((h) => {
+    const counts = sel.map((level) => ({ level, n: Number(h[level] ?? 0) || 0 }));
+    return { t: new Date(h.t).getTime(), counts, total: counts.reduce((s, c) => s + c.n, 0) };
+  });
+}
+
+const MIN = 60_000;
+const TICK_STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map((m) => m * MIN);
+
+/** Tick marks on local clock boundaries (whole hours when the window is long enough) in [t0, t1], at most `max` of them. */
+export function timeTicks(t0: number, t1: number, max = 8): number[] {
+  if (!(t1 > t0)) return [];
+  const step = TICK_STEPS.find((s) => (t1 - t0) / s <= max) ?? TICK_STEPS.at(-1)!;
+  const g = Math.min(step, 60 * MIN) / MIN; // walk granularity, in local wall-clock minutes (DST-safe)
+  const d = new Date(t0);
+  d.setSeconds(0, 0);
+  d.setMinutes(Math.floor(d.getMinutes() / g) * g);
+  const out: number[] = [];
+  for (; d.getTime() <= t1; d.setMinutes(d.getMinutes() + g)) {
+    const m = d.getHours() * 60 + d.getMinutes();
+    if (d.getTime() >= t0 && m % Math.min(step / MIN, 1440) === 0) out.push(d.getTime());
+  }
+  return out;
+}
+
+const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const day = (t: number) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+
+/** A tick's label: the local time, with the date at midnight (and on every tick of a multi-day window). */
+export function tickLabel(t: number, spanMs: number): string {
+  const d = new Date(t);
+  if (spanMs > 2 * 1440 * MIN) return d.getHours() === 0 && d.getMinutes() === 0 ? day(t) : `${day(t)} ${hm(t)}`;
+  return d.getHours() === 0 && d.getMinutes() === 0 ? day(t) : hm(t);
+}
+
+/** The bucket's range, local time: "Dec 9, 14:00 – 14:15". */
+export function bucketRange(t: number, stepMs: number): string {
+  const end = t + stepMs;
+  return `${day(t)}, ${hm(t)} – ${day(end) === day(t) ? "" : `${day(end)}, `}${hm(end)}`;
+}
+
+const LEVEL_BG: Record<LogLevel, string> = { error: "bg-destructive", warn: "bg-warning", info: "bg-muted-foreground/40", ok: "bg-muted-foreground/40", debug: "bg-muted-foreground/40" };
+
+/** The Logs tab's events-over-time bars: stacked by the selected levels, hour ticks below, the bucket on hover. */
+export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly LevelBucket[]; levels: readonly string[]; stepMs?: number; fmtN(v: number): string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const bars = levelBars(hist, levels);
+  if (!bars.length) return null;
+  const step = stepMs ?? (bars.length > 1 ? bars[1]!.t - bars[0]!.t : 60_000);
+  const t0 = bars[0]!.t;
+  const t1 = bars.at(-1)!.t + step;
+  const max = Math.max(1, ...bars.map((b) => b.total));
+  const ticks = timeTicks(t0, t1);
+  const x = (t: number) => ((t - t0) / (t1 - t0)) * 100;
+  const hb = hover == null ? null : bars[hover];
+  const sum = bars.reduce((n, b) => n + b.total, 0);
+  const peak = bars.reduce((m, b) => (b.total > m.total ? b : m), bars[0]!);
+  return (
+    <div className="relative">
+      <div className="flex h-12 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
+        {bars.map((b, i) => (
+          <div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%" }} onPointerEnter={() => setHover(i)}>
+            {b.counts.map((c) => c.n > 0 && <div key={c.level} className={LEVEL_BG[c.level]} style={{ height: `${(c.n / max) * 100}%` }} />)}
+          </div>
+        ))}
+      </div>
+      <div className="relative h-4 border-t border-border" aria-hidden>
+        {ticks.map((t) => (
+          <span key={t} className="absolute top-0 flex -translate-x-1/2 flex-col items-center text-[10px] text-muted-foreground tabular-nums whitespace-nowrap" style={{ left: `${x(t)}%` }}>
+            <span className="h-1 w-px bg-border" />
+            {tickLabel(t, t1 - t0)}
+          </span>
+        ))}
+      </div>
+      {hb && (
+        <div className="pointer-events-none absolute bottom-full z-10 mb-1 min-w-36 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" style={x(hb.t) > 60 ? { right: `${100 - x(hb.t + step)}%` } : { left: `${x(hb.t)}%` }}>
+          <p className="font-medium">{bucketRange(hb.t, step)}</p>
+          {hb.counts.map((c) => (
+            <p key={c.level} className="flex items-center justify-between gap-3 capitalize">
+              <span className="flex items-center gap-1.5">
+                <span className={cn("size-2 rounded-xs", LEVEL_BG[c.level])} />
+                {c.level}
+              </span>
+              <b className="font-medium tabular-nums">{fmtN(c.n)}</b>
+            </p>
+          ))}
+          {hb.counts.length > 1 && (
+            <p className="mt-1 flex justify-between gap-3 border-t border-border pt-1">
+              Total <b className="font-medium tabular-nums">{fmtN(hb.total)}</b>
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
