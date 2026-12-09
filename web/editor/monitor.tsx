@@ -10,7 +10,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
+import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
 import { useEditorOptional } from "./store";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -859,6 +859,8 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<{ page: EventsPage | null; loading: boolean; error: string | null }>({ page: null, loading: true, error: null });
   const [open, setOpen] = useState<string | null>(null);
+  // Studio sends 100 events a page; the list shows them 25 at a time (see revealMore).
+  const [shown, setShown] = useState(LOGS_VISIBLE_STEP);
   useEffect(() => {
     const t = setTimeout(() => setQuery(q.trim()), 400);
     return () => clearTimeout(t);
@@ -871,7 +873,10 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
       const id = ++seq.current;
       // A new query drops the old rows (the skeleton shows) so they are never read as results of the new filters.
       setState((s) => ({ page: cursor ? s.page : null, loading: true, error: null }));
-      if (!cursor) setOpen(null);
+      if (!cursor) {
+        setOpen(null);
+        setShown(LOGS_VISIBLE_STEP);
+      }
       const params: Record<string, string> = { range, levels: levels.join(","), kinds: kinds.join(",") };
       if (query) params.q = query;
       if (cursor) params.cursor = cursor;
@@ -911,6 +916,12 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   const toggle = (list: string[], v: string, set: (l: string[]) => void) => set(list.includes(v) ? (list.length > 1 ? list.filter((x) => x !== v) : list) : [...list, v]);
   const hist = state.page?.histogram ?? [];
   const events = filterEvents(state.page?.events ?? [], levels, kinds);
+  const visible = events.slice(0, shown);
+  const more = () => {
+    const r = revealMore(shown, events.length, !!state.page?.nextCursor);
+    setShown(r.shown);
+    if (r.fetch) void load(state.page!.nextCursor);
+  };
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -947,7 +958,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
           <Empty size="inline" kind="results" title={!query && received === 0 ? "No logs received in this range." : "No events match."} />
         ) : (
           <ul className="divide-y divide-border font-mono text-xs">
-            {events.map((e, i) => {
+            {visible.map((e, i) => {
               const key = `${e.id}:${i}`;
               const isOpen = open === key;
               return (
@@ -979,9 +990,9 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
             })}
           </ul>
         )}
-        {state.page?.nextCursor && (
+        {state.page && (events.length > shown || state.page.nextCursor) && (
           <div className="p-3">
-            <Button variant="outline" size="sm" disabled={state.loading} onClick={() => void load(state.page!.nextCursor)}>
+            <Button variant="outline" size="sm" disabled={state.loading} onClick={more}>
               {state.loading ? "Loading…" : "Load more"}
             </Button>
           </div>
