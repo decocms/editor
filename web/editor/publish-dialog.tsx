@@ -23,6 +23,8 @@ import { CheckCircle, Eye, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { blockLabel, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
+import { useMonitorTransport } from "./monitor";
+import { authorLabel, usePeople } from "./people";
 import { PURGE_WARNING, useEditor } from "./store";
 
 /** Studio's MAX_TITLE_LENGTH for the release note. */
@@ -156,7 +158,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [lastPublished, setLastPublished] = useState<{ when: string; name: string } | null>(null);
+  const [lastPublished, setLastPublished] = useState<{ when: string; author: string } | null>(null);
+  const people = usePeople(useMonitorTransport());
   const note = editedNote ?? autoNote(summary);
   const selected = changes.find((c) => c.name === activeId) ?? changes[0] ?? null;
   const namesKey = changes.map((c) => `${c.name}@${ed.changes?.[c.name]?.version}`).join("|");
@@ -183,7 +186,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     ed.client.releases(null).then(
       (r) => {
         const m = r.revisions.find((x) => x.id === r.live)?.meta ?? r.revisions[0]?.meta;
-        if (live && m) setLastPublished({ when: relativeTime(m.publishedAt), name: m.author.split("@")[0] ?? "" });
+        if (live && m) setLastPublished({ when: relativeTime(m.publishedAt), author: m.author });
       },
       () => {},
     );
@@ -218,7 +221,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   };
 
   const title = count === 0 ? "Publish" : count === 1 ? "Publish 1 change" : `Publish ${count} changes`;
-  const subLine = lastPublished ? `Last published ${lastPublished.when}${lastPublished.name ? ` by ${lastPublished.name}` : ""}` : null;
+  const lastBy = lastPublished ? authorLabel(lastPublished.author, people) : null;
+  const subLine = lastPublished ? `Last published ${lastPublished.when}${lastBy ? ` by ${lastBy}` : ""}` : null;
   const busy = publishing || discarding;
 
   const group = (label: string, list: PublishChange[]) =>

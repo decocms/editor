@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { authorOf, flagOf, initialsOf, sourceKind } from "../web/editor/monitor";
+import { flagOf, sourceKind } from "../web/editor/monitor";
+import { authorOf, initialsOf } from "../web/editor/people";
 import { bandOf, CountUp, deltaOf, flagRows, Gauge, needleDeg, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
 
 const SHA = "8f2c41aa77e0c1d2e3f4";

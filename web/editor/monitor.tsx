@@ -14,6 +14,7 @@ import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
 import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { useEditorOptional } from "./store";
+import { authorOf, initialsOf, usePeople, type Person } from "./people";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -256,28 +257,11 @@ function useReleaseMeta(): Map<string, ReleaseMeta> {
   return meta;
 }
 
-/** The org's members by user id (`monitor/people`), to name release authors; empty until read or when unreadable. */
-function usePeople(): Map<string, Person> {
-  const call = useContext(Ctx)!;
-  const [people, setPeople] = useState<Map<string, Person>>(() => new Map());
-  useEffect(() => {
-    let live = true;
-    call("people", {}).then(
-      ({ status, body }) => {
-        if (!live) return;
-        const p = (body as { people?: Record<string, Person> } | null)?.people;
-        if (status === 200 && p && typeof p === "object") return setPeople(new Map(Object.entries(p)));
-        // 403/404: the person can't list members, or an older server; the flags fall back to the commit hash.
-        if (status >= 500) toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: `HTTP ${status}` });
-      },
-      (e: unknown) => live && toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: e instanceof Error ? e.message : String(e) }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [call]);
-  return people;
-}
+const peopleError = (e: unknown) =>
+  toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: e instanceof Error ? e.message : String(e) });
+
+/** The monitoring transport of the site, when inside a `MonitorProvider`. */
+export const useMonitorTransport = (): MonitorTransport | null => useContext(Ctx);
 
 /** The meta of a release seen in traffic (`deco.release`, the release's commit SHA): same id, or one id a prefix of the other. */
 export function releaseMetaOf(meta: Map<string, ReleaseMeta>, id: string): ReleaseMeta | null {
@@ -302,26 +286,6 @@ export function aroundRelease(points: Point[], atMs: number, spanMs: number) {
 
 const SPAN: Record<Range, number> = { "1h": 15 * 60_000, "24h": 2 * 3600_000, "7d": 12 * 3600_000 };
 const spanLabel = (r: Range) => (r === "1h" ? "15 min" : r === "24h" ? "2 h" : "12 h");
-
-/** A release author as Studio's members name them (`GET monitor/people`: user id → person). */
-export type Person = { name: string | null; email: string | null; image: string | null };
-
-/** Up to two initials of a name ("Ana Souza" → "AS", "ana@x.com" → "A"). */
-export function initialsOf(name: string): string {
-  const words = name.replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
-  return (words.length > 1 ? words[0]![0]! + words.at(-1)![0]! : (words[0] ?? name).slice(0, 1)).toUpperCase() || "·";
-}
-
-/** Who made a release: the member behind its author (a Studio user id, or an email in older records); null when
- * it can't be named (a raw user id is never shown). */
-export function authorOf(author: string | null | undefined, people: Map<string, Person>): Person | null {
-  const a = author?.trim();
-  if (!a) return null;
-  const known = people.get(a);
-  if (known && (known.name || known.email)) return known;
-  if (a.includes("@")) return [...people.values()].find((p) => p.email === a) ?? { name: null, email: a, image: null };
-  return null;
-}
 
 /** The flag of a release seen in traffic: its message and who launched it (name, avatar or initials). The commit
  * hash is kept as `hash` for the card's secondary text; a release without meta is "Release" at its time. */
@@ -381,7 +345,7 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
 
 function Timeline({ points, releases, range }: { points: Point[]; releases: SiteRelease[]; range: Range }) {
   const meta = useReleaseMeta();
-  const people = usePeople();
+  const people = usePeople(useContext(Ctx), peopleError);
   const time = (ms: number) => fmt.time(ms, range);
   const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time, people));
   return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
