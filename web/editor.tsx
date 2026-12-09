@@ -67,15 +67,15 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
-// The sections of a site: CMS (editor, content, releases, experiments, calendar, blog, assets), Monitoring, Hosting, Settings.
+// The sections of a site: CMS (editor, content, assets, releases, experiments, calendar, blog), Monitoring, Hosting, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
   { id: "editor", label: "Preview", icon: LayoutAlt01, ready: true },
   { id: "content", label: "Content", icon: File06, ready: true },
+  { id: "assets", label: "Assets", icon: Image01, ready: true },
   { id: "releases", label: "Releases", icon: Rocket01, ready: true },
   { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
   { id: "calendar", label: "Calendar", icon: Calendar, ready: true },
   { id: "blog", label: "Blog", icon: Edit05, ready: true },
-  { id: "assets", label: "Assets", icon: Image01, ready: true },
   { id: "monitoring", label: "Monitoring", icon: Activity, ready: true },
   { id: "hosting", label: "Hosting", icon: Server01, ready: true },
   { id: "settings", label: "Settings", icon: Settings01, ready: true },
