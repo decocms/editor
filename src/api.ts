@@ -402,6 +402,23 @@ api.delete("/:org/:site/assets", async (c) => {
   }
 });
 
+/** The org's members as user id → person, for naming release authors (CMS revisions record Studio user ids):
+ * GET /api/:org/:site/monitor/people. Read with the person's own Studio session; needs read access to the site. */
+api.get("/:org/:site/monitor/people", async (c) => {
+  const { org, site } = c.req.param();
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  try {
+    await appAccess(c.env, s.cred, org, site);
+    const people = peopleOf(await selfTool(c.env, org, s.studio, "ORGANIZATION_MEMBER_LIST", { limit: 1000 }));
+    c.header("cache-control", "private, max-age=300");
+    return c.json({ people: Object.fromEntries(people) });
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
 /** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|site/paths|site/runtime|audience|analytics/...>. */
 api.get("/:org/:site/monitor/*", async (c) => {
   const { org, site } = c.req.param();

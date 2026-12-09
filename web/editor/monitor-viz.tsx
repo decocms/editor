@@ -1,6 +1,7 @@
 // The Monitoring section's charts (Monitor v2, "hero numbers"): count-up numbers, delta chips, sparklines, Core Web
 // Vitals gauges and the timeline with release flags. Plain SVG and CSS. Every animation is skipped when the person
 // asks for reduced motion (and on the server, so a static render shows the final values).
+import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -326,8 +327,9 @@ export function GrowBar({ pct, delay = 0, className }: { pct: number; delay?: nu
 // ---- Timeline ----
 
 export type TimelinePoint = { t: number; requests: number; "2xx": number; "5xx": number; p95Ms: number | null };
-/** One release flag: where (ms), what it says (the release message, never a commit hash), who (an initial). */
-export type Flag = { id: string; atMs: number; label: string; initial: string; author: string | null };
+/** One release flag: where (ms), what it says (the release message, never a commit hash), who launched it (name,
+ * avatar, initials; null when unknown) and the short commit hash, shown only in the card. */
+export type Flag = { id: string; atMs: number; label: string; initial: string; author: string | null; image: string | null; hash: string };
 
 /** The flag rows: a flag goes one row down when it starts within `gap` (0..1 of the width) of the last in its row. */
 export function flagRows(xs: number[], gap = 0.2): number[] {
@@ -408,7 +410,11 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
                 onBlur={() => setActive(null)}
                 aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}`}
               >
-                <span className={cn("grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-semibold bg-brand text-brand-foreground")}>{f.initial}</span>
+                {f.author ? (
+                  <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className="size-5 shrink-0" />
+                ) : (
+                  <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">{f.initial}</span>
+                )}
                 <span className="truncate">{f.label}</span>
               </button>
             );

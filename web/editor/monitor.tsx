@@ -3,6 +3,7 @@
 // Vitals when the site has Deco Analytics. Read only.
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
+import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -255,6 +256,29 @@ function useReleaseMeta(): Map<string, ReleaseMeta> {
   return meta;
 }
 
+/** The org's members by user id (`monitor/people`), to name release authors; empty until read or when unreadable. */
+function usePeople(): Map<string, Person> {
+  const call = useContext(Ctx)!;
+  const [people, setPeople] = useState<Map<string, Person>>(() => new Map());
+  useEffect(() => {
+    let live = true;
+    call("people", {}).then(
+      ({ status, body }) => {
+        if (!live) return;
+        const p = (body as { people?: Record<string, Person> } | null)?.people;
+        if (status === 200 && p && typeof p === "object") return setPeople(new Map(Object.entries(p)));
+        // 403/404: the person can't list members, or an older server; the flags fall back to the commit hash.
+        if (status >= 500) toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: `HTTP ${status}` });
+      },
+      (e: unknown) => live && toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [call]);
+  return people;
+}
+
 /** The meta of a release seen in traffic (`deco.release`, the release's commit SHA): same id, or one id a prefix of the other. */
 export function releaseMetaOf(meta: Map<string, ReleaseMeta>, id: string): ReleaseMeta | null {
   const exact = meta.get(id);
@@ -279,11 +303,40 @@ export function aroundRelease(points: Point[], atMs: number, spanMs: number) {
 const SPAN: Record<Range, number> = { "1h": 15 * 60_000, "24h": 2 * 3600_000, "7d": 12 * 3600_000 };
 const spanLabel = (r: Range) => (r === "1h" ? "15 min" : r === "24h" ? "2 h" : "12 h");
 
-/** The flag of a release seen in traffic: its message and its author's initial. Never its id (a commit hash): a
- * release without meta is "Release" at its time. */
-export function flagOf(r: SiteRelease, meta: ReleaseMeta | null, time: (ms: number) => string): Flag {
-  const author = meta?.author?.trim() || null;
-  return { id: r.release, atMs: r.firstSeenMs, label: meta?.message?.trim() || `Release · ${time(r.firstSeenMs)}`, initial: author ? author[0]!.toUpperCase() : "·", author };
+/** A release author as Studio's members name them (`GET monitor/people`: user id → person). */
+export type Person = { name: string | null; email: string | null; image: string | null };
+
+/** Up to two initials of a name ("Ana Souza" → "AS", "ana@x.com" → "A"). */
+export function initialsOf(name: string): string {
+  const words = name.replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+  return (words.length > 1 ? words[0]![0]! + words.at(-1)![0]! : (words[0] ?? name).slice(0, 1)).toUpperCase() || "·";
+}
+
+/** Who made a release: the member behind its author (a Studio user id, or an email in older records); null when
+ * it can't be named (a raw user id is never shown). */
+export function authorOf(author: string | null | undefined, people: Map<string, Person>): Person | null {
+  const a = author?.trim();
+  if (!a) return null;
+  const known = people.get(a);
+  if (known && (known.name || known.email)) return known;
+  if (a.includes("@")) return [...people.values()].find((p) => p.email === a) ?? { name: null, email: a, image: null };
+  return null;
+}
+
+/** The flag of a release seen in traffic: its message and who launched it (name, avatar or initials). The commit
+ * hash is kept as `hash` for the card's secondary text; a release without meta is "Release" at its time. */
+export function flagOf(r: SiteRelease, meta: ReleaseMeta | null, time: (ms: number) => string, people: Map<string, Person> = new Map()): Flag {
+  const who = authorOf(meta?.author, people);
+  const author = who ? who.name || who.email : null;
+  return {
+    id: r.release,
+    atMs: r.firstSeenMs,
+    label: meta?.message?.trim() || `Release · ${time(r.firstSeenMs)}`,
+    initial: author ? initialsOf(author) : "·",
+    author,
+    image: who?.image ?? null,
+    hash: r.release.slice(0, 7),
+  };
 }
 
 function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; range: Range }) {
@@ -296,8 +349,13 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand text-[11px] font-semibold text-brand-foreground">{flag.initial}</span>
-        <span className="font-medium">{flag.author ?? "Unknown author"}</span>
+        {flag.author ? (
+          <Avatar shape="circle" url={flag.image ?? undefined} fallback={flag.author} size="xs" className="shrink-0" />
+        ) : (
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold text-muted-foreground">{flag.initial}</span>
+        )}
+        <span className="min-w-0 truncate font-medium">{flag.author ?? <span className="font-mono">{flag.hash}</span>}</span>
+        {flag.author && <span className="shrink-0 font-mono text-muted-foreground">{flag.hash}</span>}
         <span className="ml-auto text-muted-foreground">{new Date(flag.atMs).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</span>
       </div>
       <p className="text-sm font-medium">{flag.label}</p>
@@ -323,8 +381,9 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
 
 function Timeline({ points, releases, range }: { points: Point[]; releases: SiteRelease[]; range: Range }) {
   const meta = useReleaseMeta();
+  const people = usePeople();
   const time = (ms: number) => fmt.time(ms, range);
-  const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time));
+  const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time, people));
   return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
 }
 
