@@ -1,0 +1,139 @@
+// The home at `/`: the pure parts (search, recent sites, the first-run wizard's step), kept apart from React so tests
+// can read them.
+
+export interface LandingOrg {
+  slug: string;
+  name: string;
+}
+
+export interface LandingSite {
+  id: string;
+  title: string;
+  site: string | null;
+  url?: string | null;
+}
+
+export type SearchHit = { kind: "org"; org: LandingOrg } | { kind: "site"; org: LandingOrg; site: LandingSite };
+
+/** At most this many hits are listed. */
+export const SEARCH_MAX = 50;
+
+/**
+ * The orgs and sites that match `query` (case-insensitive substring of a name, slug or address). An org's name
+ * matching also lists its sites. Orgs come first, then sites in the order of `orgs`. An empty query lists everything.
+ * Orgs whose sites are not loaded yet only match by themselves.
+ */
+export function searchHits(query: string, orgs: LandingOrg[], sitesByOrg: ReadonlyMap<string, LandingSite[]>): SearchHit[] {
+  const q = query.trim().toLowerCase();
+  const has = (s: string | null | undefined) => !q || !!s?.toLowerCase().includes(q);
+  const orgHit = (o: LandingOrg) => has(o.name) || has(o.slug);
+  const out: SearchHit[] = orgs.filter(orgHit).map((org) => ({ kind: "org", org }));
+  for (const org of orgs) {
+    const all = orgHit(org);
+    for (const site of sitesByOrg.get(org.slug) ?? []) if (all || has(site.title) || has(site.site) || has(site.url)) out.push({ kind: "site", org, site });
+  }
+  return out.slice(0, SEARCH_MAX);
+}
+
+/** Runs `fn` on every item with at most `limit` running at once; each result goes to `onEach` as it settles. */
+export async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<unknown>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++]!;
+      await fn(item).catch(() => {});
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/** Org site lists the search reads at once. */
+export const SEARCH_PARALLEL = 4;
+
+// ---- Recent sites (this browser only) ----
+
+export interface RecentSite {
+  org: string;
+  site: string;
+  title: string;
+  /** Epoch ms of the last open. */
+  at: number;
+}
+
+export const RECENT_KEY = "editor.recent";
+export const RECENT_MAX = 8;
+
+/** `list` with `entry` moved (or added) to the front, without repeats, at most RECENT_MAX long. */
+export function withRecent(list: RecentSite[], entry: RecentSite): RecentSite[] {
+  return [entry, ...list.filter((r) => r.org !== entry.org || r.site !== entry.site)].slice(0, RECENT_MAX);
+}
+
+/** The recent sites stored in `storage`; [] when missing or not readable. */
+export function readRecent(storage: Pick<Storage, "getItem"> = localStorage): RecentSite[] {
+  try {
+    const v = JSON.parse(storage.getItem(RECENT_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(v)) return [];
+    return v.filter((r): r is RecentSite => !!r && typeof r.org === "string" && typeof r.site === "string" && typeof r.at === "number").map((r) => ({ ...r, title: typeof r.title === "string" ? r.title : r.site }));
+  } catch {
+    return [];
+  }
+}
+
+export function rememberRecent(entry: RecentSite, storage: Pick<Storage, "getItem" | "setItem"> = localStorage) {
+  try {
+    storage.setItem(RECENT_KEY, JSON.stringify(withRecent(readRecent(storage), entry)));
+  } catch {
+    // Storage full or blocked: recents are a convenience.
+  }
+}
+
+// ---- First run ----
+
+/** 1 create the org · 2 create the site · 3 connect the repo (push the schema) · 4 open the editor. */
+export type WizardStep = 1 | 2 | 3 | 4;
+export const WIZARD_STEPS = ["Organization", "Site", "Connect repo", "Open editor"] as const;
+
+/**
+ * The step to show, from what exists: no org → 1; the org has no site → 2; the site has no schema (or it is not known
+ * yet) → 3; otherwise 4. `sites` is the number of sites in the wizard's org, null while loading (stays on 2 only when
+ * known to be 0; while loading, the step of the stored site wins).
+ */
+export function wizardStep(s: { orgs: number; sites: number | null; site: string | null; schema: "present" | "missing" | "unknown" }): WizardStep {
+  if (s.orgs === 0) return 1;
+  if (!s.site && (s.sites ?? 0) === 0) return 2;
+  if (s.schema !== "present") return 3;
+  return 4;
+}
+
+/** The first run in progress: the org (and site) it created, so it resumes after a reload. */
+export interface Onboarding {
+  org: string | null;
+  site: string | null;
+}
+export const ONBOARDING_KEY = "editor.onboarding";
+
+export function readOnboarding(storage: Pick<Storage, "getItem"> = localStorage): Onboarding | null {
+  try {
+    const v = JSON.parse(storage.getItem(ONBOARDING_KEY) ?? "null") as Partial<Onboarding> | null;
+    if (!v || typeof v !== "object") return null;
+    return { org: typeof v.org === "string" ? v.org : null, site: typeof v.site === "string" ? v.site : null };
+  } catch {
+    return null;
+  }
+}
+
+export function writeOnboarding(v: Onboarding | null, storage: Pick<Storage, "setItem" | "removeItem"> = localStorage) {
+  try {
+    if (v) storage.setItem(ONBOARDING_KEY, JSON.stringify(v));
+    else storage.removeItem(ONBOARDING_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** "Good morning" etc. by the local hour, then the first name when known. */
+export function greeting(name: string | null, hour = new Date().getHours()): string {
+  const part = hour < 5 ? "Hi" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const first = name?.trim().split(/\s+/)[0];
+  return first ? `${part}, ${first}` : part;
+}
