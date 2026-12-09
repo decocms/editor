@@ -2,6 +2,7 @@
 // Vitals gauges and the timeline with release flags. Plain SVG and CSS. Every animation is skipped when the person
 // asks for reduced motion (and on the server, so a static render shows the final values).
 import { Badge } from "@decocms/ui/components/badge.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -221,13 +222,41 @@ const BAND_ICON: Record<Band, string> = { good: "✓", "needs work": "!", poor: 
 /** The needle's angle in degrees for `v` on a 0..max semicircle: -90 at 0, +90 at max. */
 export const needleDeg = (v: number, max: number) => (Math.min(Math.max(v, 0), max) / max) * 180 - 90;
 
+/** The gauge's frame, shared with its skeleton so loading and loaded take the same space. */
+export const GAUGE = {
+  S: 200,
+  th: 16,
+  viewBox: "0 -16 200 162",
+  svg: "w-full max-w-48",
+  label: "mt-1 flex flex-wrap items-center justify-center gap-1.5 text-sm font-medium text-foreground",
+} as const;
+
+/** A gauge while it loads: the empty semicircle track at the gauge's size, and its label row. */
+export function GaugeSkeleton() {
+  const { S, th } = GAUGE,
+    r = S / 2 - th,
+    cx = S / 2,
+    cy = S / 2 + 4;
+  return (
+    <div className="flex flex-col items-center" data-skeleton="gauge">
+      <svg viewBox={GAUGE.viewBox} className={cn(GAUGE.svg, "animate-pulse")} aria-hidden>
+        <path d={`M${cx - r},${cy}A${r},${r} 0 0 1 ${cx + r},${cy}`} stroke="var(--secondary-hover)" strokeWidth={th} strokeLinecap="round" fill="none" />
+        <rect x={cx - 40} y={cy + 10} width={80} height={28} rx={6} fill="var(--secondary-hover)" />
+      </svg>
+      <div className={GAUGE.label}>
+        <Skeleton className="h-5 w-24" />
+      </div>
+    </div>
+  );
+}
+
 /** A semicircle gauge with the good / needs work / poor bands, its needle running to `value`. */
 export function Gauge({ label, value, good, poor, format, tick, children }: { label: string; value: number; good: number; poor: number; format(v: number): string; tick(v: number): string; children?: ReactNode }) {
   const entered = useEntered();
   const shown = useTween(value, 1300);
   const max = poor * 1.5;
-  const S = 200,
-    th = 16,
+  const S = GAUGE.S,
+    th = GAUGE.th,
     r = S / 2 - th,
     cx = S / 2,
     cy = S / 2 + 4;
@@ -246,7 +275,7 @@ export function Gauge({ label, value, good, poor, format, tick, children }: { la
   ];
   return (
     <div className="flex flex-col items-center">
-      <svg viewBox={`0 -16 ${S} ${S / 2 + th + 46}`} className="w-full max-w-48" role="img" aria-label={`${label} ${format(value)}, ${band}`}>
+      <svg viewBox={GAUGE.viewBox} className={GAUGE.svg} role="img" aria-label={`${label} ${format(value)}, ${band}`}>
         {bands.map(([a, b, k]) => (
           <path key={k} d={arc(a, b)} stroke={BAND_COLOR[k]} strokeOpacity={0.22} strokeWidth={th} strokeLinecap="round" fill="none" />
         ))}
@@ -272,7 +301,7 @@ export function Gauge({ label, value, good, poor, format, tick, children }: { la
           {format(shown)}
         </text>
       </svg>
-      <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-sm font-medium text-foreground">
+      <div className={GAUGE.label}>
         {label}
         <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", BAND_CHIP[band])}>
           <span aria-hidden>{BAND_ICON[band]}</span>
@@ -346,7 +375,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
   const hasErr = points.some((p) => p["5xx"] > 0);
   const seen = flags.filter((f) => f.atMs >= t0 && f.atMs <= t1).sort((a, b) => a.atMs - b.atMs);
   const rows = flagRows(seen.map((f) => xr(f.atMs)));
-  const flagBand = seen.length ? (Math.max(...rows) + 1) * 30 + 6 : 0;
+  const flagBand = seen.length ? (Math.max(...rows) + 1) * TIMELINE.flagRow + TIMELINE.flagPad : 0;
   const act = seen.find((f) => f.id === active) ?? null;
   const hp = hover == null ? null : points[hover];
   const grid = [0.25, 0.5, 0.75, 1].map((k) => (max / 1.1) * k);
@@ -372,7 +401,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
                   active === f.id ? "border-brand-soft bg-brand/20 text-foreground" : "border-border bg-card text-foreground",
                   entered ? "opacity-100" : "opacity-0",
                 )}
-                style={{ top: rows[i]! * 30, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }), transitionDelay: `${900 + i * 150}ms` }}
+                style={{ top: rows[i]! * TIMELINE.flagRow, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }), transitionDelay: `${900 + i * 150}ms` }}
                 onPointerEnter={() => setActive(f.id)}
                 onPointerLeave={() => setActive(null)}
                 onFocus={() => setActive(f.id)}
@@ -387,7 +416,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
         </div>
       )}
       <div ref={plot} className="relative" onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-56 w-full overflow-visible" role="img" aria-label="Requests over time">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label="Requests over time">
           <defs>
             <Fade id={"area" + uid} color="var(--brand-soft)" top={0.35} />
             <Fade id={"err" + uid} color="var(--destructive)" top={0.3} />
@@ -415,7 +444,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
             {fmtN(v)}
           </span>
         ))}
-        <svg viewBox={`0 0 ${W} ${EH}`} preserveAspectRatio="none" className="mt-2 h-10 w-full" role="img" aria-label="5xx errors over time">
+        <svg viewBox={`0 0 ${W} ${EH}`} preserveAspectRatio="none" className={TIMELINE.strip} role="img" aria-label="5xx errors over time">
           <line x1={0} x2={W} y1={EH} y2={EH} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
           {hasErr && (
             <g style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 500ms" }}>
@@ -440,15 +469,39 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
           </div>
         )}
       </div>
-      <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums">
-        <span>{points[0] && time(points[0].t)}</span>
-        <span className="flex items-center gap-3">
-          <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
-          <Legend swatch="h-0 w-3 border-t-2 border-dotted border-success">2xx</Legend>
-          <Legend swatch="h-0.5 w-3 rounded-full bg-destructive">5xx (own scale)</Legend>
-        </span>
-        <span>{points.at(-1) && time(points.at(-1)!.t)}</span>
+      <TimelineLegend start={points[0] && time(points[0].t)} end={points.at(-1) && time(points.at(-1)!.t)} />
+    </div>
+  );
+}
+
+/** The frame of the timeline, shared with its skeleton: flag row (per row), chart, 5xx strip. */
+export const TIMELINE = { flagRow: 30, flagPad: 6, chart: "h-56 w-full", strip: "mt-2 h-10 w-full" } as const;
+
+function TimelineLegend({ start, end }: { start: ReactNode; end: ReactNode }) {
+  return (
+    <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums">
+      <span>{start}</span>
+      <span className="flex items-center gap-3">
+        <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
+        <Legend swatch="h-0 w-3 border-t-2 border-dotted border-success">2xx</Legend>
+        <Legend swatch="h-0.5 w-3 rounded-full bg-destructive">5xx (own scale)</Legend>
+      </span>
+      <span>{end}</span>
+    </div>
+  );
+}
+
+/** The timeline while it loads: one row of release flags, the chart, the 5xx strip and the legend, at their sizes. */
+export function TimelineSkeleton() {
+  const time = <Skeleton className="inline-block h-3 w-10 align-middle" />;
+  return (
+    <div className="relative" data-skeleton="timeline">
+      <div className="relative" style={{ height: TIMELINE.flagRow + TIMELINE.flagPad }}>
+        <Skeleton className="absolute top-0 left-[38%] h-[26px] w-48 rounded-lg" />
       </div>
+      <Skeleton className={TIMELINE.chart} />
+      <Skeleton className={TIMELINE.strip} />
+      <TimelineLegend start={time} end={time} />
     </div>
   );
 }
