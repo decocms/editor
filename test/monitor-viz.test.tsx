@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { flagOf, sourceKind } from "../web/editor/monitor";
+import { authorOf, flagOf, initialsOf, sourceKind } from "../web/editor/monitor";
 import { bandOf, CountUp, deltaOf, flagRows, Gauge, needleDeg, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
 
 const SHA = "8f2c41aa77e0c1d2e3f4";
@@ -10,10 +10,10 @@ const time = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 describe("release flags", () => {
   test("a flag shows the message and the author's initial, never the commit hash", () => {
     const f = flagOf({ release: SHA, firstSeenMs: 0 }, meta, time);
-    expect(f).toMatchObject({ label: "PDP loader to v2 API", initial: "M", author: "marina" });
+    expect(f).toMatchObject({ label: "PDP loader to v2 API", author: null, initial: "·", hash: SHA.slice(0, 7) });
     const unknown = flagOf({ release: SHA, firstSeenMs: 0 }, null, time);
     expect(unknown.label).toBe("Release · 00:00");
-    expect(JSON.stringify({ ...unknown, id: "" })).not.toContain(SHA.slice(0, 7));
+    expect(JSON.stringify({ ...unknown, id: "", hash: "" })).not.toContain(SHA.slice(0, 7));
   });
   test("the rendered timeline has no commit hash", () => {
     const pts = Array.from({ length: 10 }, (_, i) => ({ t: i * 1000, requests: 100 + i, "2xx": 95, "5xx": i % 3, p95Ms: 300 }));
@@ -21,6 +21,17 @@ describe("release flags", () => {
     const html = renderToStaticMarkup(<TimelineChart points={pts} flags={[flag]} spanMs={2000} time={time} fmtN={String} fmtMs={String} card={() => null} />);
     expect(html).toContain("PDP loader to v2 API");
     expect(html).not.toContain(SHA.slice(0, 7));
+  });
+  test("the author is the member behind the Studio user id, with avatar; unknown ids never show", () => {
+    const people = new Map([["u_1", { name: "Marina Souza", email: "marina@deco.cx", image: "https://img/m.png" }]]);
+    const f = flagOf({ release: SHA, firstSeenMs: 0 }, { ...meta, author: "u_1" }, time, people);
+    expect(f).toMatchObject({ author: "Marina Souza", initial: "MS", image: "https://img/m.png", hash: "8f2c41a" });
+    expect(flagOf({ release: SHA, firstSeenMs: 0 }, { ...meta, author: "u_unknown" }, time, people).author).toBeNull();
+    expect(authorOf("marina@deco.cx", people)?.name).toBe("Marina Souza");
+    expect(authorOf("other@x.com", people)).toEqual({ name: null, email: "other@x.com", image: null });
+    expect(initialsOf("ana@x.com")).toBe("A");
+    const html = renderToStaticMarkup(<TimelineChart points={[]} flags={[f]} spanMs={2000} time={time} fmtN={String} fmtMs={String} card={() => null} />);
+    expect(html).not.toContain("u_1");
   });
   test("close flags go to a second row", () => {
     expect(flagRows([0.1, 0.15, 0.5, 0.55])).toEqual([0, 1, 0, 1]);
