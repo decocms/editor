@@ -39,6 +39,9 @@ import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
+import { Home } from "./landing/home";
+import { Wizard } from "./landing/wizard";
+import { readOnboarding, rememberRecent } from "./landing/logic";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
@@ -253,10 +256,6 @@ function App() {
       () => setMe(null),
     );
   }, []);
-  // "/" opens the first organization.
-  useEffect(() => {
-    if (me && !route.org && me.organizations[0]) go(`/${me.organizations[0].slug}`);
-  }, [me, route.org]);
   if (me === undefined) return <div className="h-dvh bg-sidebar" />;
   if (me === null) return <SignIn />;
   return (
@@ -298,19 +297,27 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     setSwitcherOpen(false);
     setCreating({ kind, org: org ?? null });
   };
+  const createOrg = async (name: string) => {
+    const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, "create an organization");
+    onOrg(organization);
+    toast.success(`Created ${organization.name}`);
+    return organization;
+  };
+  const createSite = async (org: string, name: string) => {
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, "create a site");
+    addSite(org, site);
+    toast.success(`Created ${site.title}`);
+    return site;
+  };
   const createIt = async (name: string) => {
     if (creating?.kind === "org") {
-      const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, "create an organization");
-      onOrg(organization);
-      toast.success(`Created ${organization.name}`);
+      const organization = await createOrg(name);
       go(`/${organization.slug}`);
       return;
     }
     const org = creating?.org;
     if (!org) throw new Error("Pick an organization first.");
-    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, "create a site");
-    addSite(org, site);
-    toast.success(`Created ${site.title}`);
+    const site = await createSite(org, name);
     go(`/${org}/${site.site}/editor`);
   };
   const sites = useSites(route.org);
@@ -319,13 +326,18 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   useEffect(() => {
     document.title = pageTitle(route, { org: orgName, site: siteName });
   }, [route.org, route.site, route.section, orgName, siteName]);
+  // The home's "Recent": the sites opened in this browser.
+  useEffect(() => {
+    if (route.org && route.site) rememberRecent({ org: route.org, site: route.site, title: siteName ?? route.site, at: Date.now() });
+  }, [route.org, route.site, siteName]);
   const nav = (path: string) => {
     setMenuOpen(false);
     go(path);
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      // At "/" the home's own search takes ⌘K.
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && location.pathname !== "/") {
         e.preventDefault();
         setSwitcherOpen((o) => !o);
       }
@@ -333,6 +345,33 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, []);
+  const dialog = (
+    <CreateDialog
+      kind={creating?.kind ?? "site"}
+      open={creating !== null}
+      onOpenChange={(o) => !o && setCreating(null)}
+      where={me.organizations.find((o) => o.slug === creating?.org)?.name ?? creating?.org ?? undefined}
+      create={createIt}
+    />
+  );
+  // "/": the first-run wizard (no organization yet, or one in progress), else the home.
+  if (!route.org) {
+    const onboarding = readOnboarding();
+    const account = <AccountMenu me={me} side="bottom" />;
+    if (me.organizations.length === 0 || (onboarding && me.organizations.some((o) => o.slug === onboarding.org)))
+      return <Wizard orgs={me.organizations} account={account} loadSites={loadSites} createOrg={createOrg} createSite={createSite} go={go} />;
+    return (
+      <>
+        <Home
+          me={me}
+          account={account}
+          onCreate={(kind, org) => onCreate(kind, org ?? null)}
+          api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
+        />
+        {dialog}
+      </>
+    );
+  }
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
@@ -366,13 +405,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
           )}
         </div>
       </main>
-      <CreateDialog
-        kind={creating?.kind ?? "site"}
-        open={creating !== null}
-        onOpenChange={(o) => !o && setCreating(null)}
-        where={me.organizations.find((o) => o.slug === creating?.org)?.name ?? creating?.org ?? undefined}
-        create={createIt}
-      />
+      {dialog}
     </div>
   );
 }
@@ -439,6 +472,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
             </label>
           )}
         </div>
+        <NewProjectBar orgName={name ?? ""} onClick={() => onCreate("site", org)} />
         {sites.items && list.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
         ) : !sites.items ? (
@@ -456,6 +490,30 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
         )}
       </div>
     </div>
+  );
+}
+
+/** The org page's "New project": the existing create-site dialog, in this org. */
+function NewProjectBar({ orgName, onClick }: { orgName: string; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-xl border border-dashed border-border bg-background px-4 py-3 text-left transition-colors hover:border-foreground/25 hover:bg-accent/40 focus-ring"
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+        <Plus size={18} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium text-foreground">New project</span>
+        <span className="truncate text-xs text-muted-foreground">A new site in {orgName}: name it, then connect its repository.</span>
+      </span>
+      <span className="hidden shrink-0 sm:block">
+        <Button size="sm" asChild>
+          <span>Create</span>
+        </Button>
+      </span>
+    </button>
   );
 }
 
@@ -699,12 +757,6 @@ function Rail({
   onSwitcherOpen(open: boolean): void;
   onCreate: OnCreate;
 }) {
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
-  const flipTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setThemeChoice(next);
-    setTheme(next);
-  };
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
       <div className="flex shrink-0 justify-center pt-3 pb-2">
@@ -730,38 +782,51 @@ function Rail({
         ) : null}
       </nav>
       <div className="flex shrink-0 justify-center pt-2 pb-3">
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
-                  <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
-                </button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="right">{me.name || me.email}</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent side="right" align="end" className="w-56">
-            <DropdownMenuLabel className="flex flex-col">
-              <span className="truncate text-sm font-medium">{me.name || me.email}</span>
-              <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault();
-                flipTheme();
-              }}
-            >
-              {theme === "dark" ? <Sun size={16} /> : <Moon01 size={16} />} {theme === "dark" ? "Light theme" : "Dark theme"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={logout}>
-              <LogOut01 size={16} /> Sign out
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <AccountMenu me={me} side="right" />
       </div>
     </aside>
+  );
+}
+
+/** The account menu: who is signed in, the theme, sign out. */
+function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
+  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
+  const flipTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setThemeChoice(next);
+    setTheme(next);
+  };
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
+              <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side={side}>{me.name || me.email}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent side={side} align="end" className="w-56">
+        <DropdownMenuLabel className="flex flex-col">
+          <span className="truncate text-sm font-medium">{me.name || me.email}</span>
+          <span className="truncate text-xs font-normal text-muted-foreground">{me.email}</span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onSelect={(e) => {
+            e.preventDefault();
+            flipTheme();
+          }}
+        >
+          {theme === "dark" ? <Sun size={16} /> : <Moon01 size={16} />} {theme === "dark" ? "Light theme" : "Dark theme"}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={logout}>
+          <LogOut01 size={16} /> Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -962,6 +1027,21 @@ function addSite(org: string, site: SiteItem) {
   };
   sitesCache.set(org, next);
   for (const f of sitesListeners) f(org, next);
+}
+
+/** The org's sites, from the cache or Studio (then cached); throws with a readable message. For the home's search and the wizard. */
+async function loadSites(org: string): Promise<SiteItem[]> {
+  const cached = sitesCache.get(org)?.items;
+  if (cached) return cached;
+  const r = await fetch(`/api/${encodeURIComponent(org)}/sites`);
+  if (r.status === 401) {
+    login();
+    throw new Error("Your session expired.");
+  }
+  if (!r.ok) throw new Error(r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`);
+  const { sites } = (await r.json()) as { sites: SiteItem[] };
+  if (!sitesCache.get(org)?.items) sitesCache.set(org, { org, items: sites });
+  return sitesCache.get(org)!.items!;
 }
 
 function useSites(org: string | null): Sites {
