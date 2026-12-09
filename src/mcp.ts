@@ -19,7 +19,7 @@ import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
-import { cleanName, createOrganization, createSite, withSiteSlugs } from "./create";
+import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -53,7 +53,11 @@ const TOOLS = [
     name: "open_site_editor",
     description:
       "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker.",
-    inputSchema: { ...siteArgs, required: [] },
+    inputSchema: {
+      ...siteArgs,
+      properties: { ...siteArgs.properties, project: { type: "string", description: "A project id from list_sites, for a project with no site slug yet: it gets one from its title when opened." } },
+      required: [],
+    },
     _meta: { ui: { resourceUri: EDITOR_URI } },
   },
   {
@@ -63,7 +67,7 @@ const TOOLS = [
   },
   {
     name: "list_sites",
-    description: "The sites of an organization (projects with a site slug).",
+    description: "The sites of an organization: every project; one with no site slug yet has site null (open it with open_site_editor project).",
     inputSchema: { type: "object", properties: { org: siteArgs.properties.org } },
   },
   {
@@ -191,8 +195,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const auth = needStudio();
     const org = String(args.org ?? defaultOrg ?? "");
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
-    const all = await withSiteSlugs(env, org, auth, await projects(env, org, auth));
-    return { org, sites: all.filter((p) => p.site) };
+    // Every project; one with no site slug yet has `site: null` (it gets one when opened with open_site_editor `project`).
+    return { org, sites: await projects(env, org, auth) };
   }
   if (name === "create_org") {
     const orgName = cleanName(args.name);
@@ -211,11 +215,13 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   const org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The token names the org (not the project), so open
-    // the org's only site, or hand the app the list to pick from.
+    // the org's only project, or hand the app the list to pick from (the picker then calls it with `project`). Opening
+    // a project with no site slug gives it one now (src/create.ts siteForProject); listing writes nothing.
     const auth = needStudio();
-    const sites = (await withSiteSlugs(env, org, auth, await projects(env, org, auth))).filter((p) => p.site);
-    if (sites.length !== 1) return { org, site: null, sites };
-    args = { ...args, site: sites[0]!.site };
+    const all = await projects(env, org, auth);
+    const id = typeof args.project === "string" && args.project ? args.project : all.length === 1 ? all[0]!.id : null;
+    if (!id) return { org, site: null, sites: all };
+    args = { ...args, site: (await siteForProject(env, org, auth, id, all)).site };
   }
   const site = String(args.site ?? "");
   if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");

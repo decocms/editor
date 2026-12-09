@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
-import { cleanName, createOrganization, createSite, withSiteSlugs } from "./create";
+import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -88,7 +88,11 @@ async function sessionCredentials(c: C): Promise<{ cred: AppCredential; studio: 
   return s ? { cred: { studioBearer: s.accessToken }, studio: { bearer: s.accessToken } } : null;
 }
 
-/** The org's sites (projects with a site slug; Studio's "Blocks v8 site" switch is not read), for the site picker. */
+/**
+ * The org's sites, for the site picker: every project (Studio's "Blocks v8 site" switch is not read). A project with no
+ * site slug yet has `site: null` and is known by its id; it gets a slug when opened (`POST /api/:org/projects/:id/site`).
+ * Listing writes nothing.
+ */
 api.get("/:org/sites", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
@@ -96,9 +100,8 @@ api.get("/:org/sites", async (c) => {
   if (!validSlugs(org)) return c.json({ error: "bad_request" }, 400);
   try {
     const auth = { bearer: s.accessToken };
-    // Projects with no site slug get one here, a few per listing (src/create.ts `withSiteSlugs`).
-    const all = await withSiteSlugs(c.env, org, auth, await projects(c.env, org, auth));
-    return c.json({ sites: all.filter((p) => p.site).map(({ settings, ...p }) => ({ ...p, url: settings.productionUrl })) });
+    const all = await projects(c.env, org, auth);
+    return c.json({ sites: all.map(({ settings, ...p }) => ({ ...p, url: settings.productionUrl })) });
   } catch (e) {
     return studioFail(c, e);
   }
@@ -142,6 +145,25 @@ api.post("/:org/sites", async (c) => {
     const auth = { bearer: s.accessToken };
     const { settings, ...site } = await createSite(c.env, org, auth, { name }, await projects(c.env, org, auth));
     return c.json({ site: { ...site, url: settings.productionUrl } }, 201);
+  } catch (e) {
+    return createFail(c, e);
+  }
+});
+
+/**
+ * `POST /api/:org/projects/:id/site`: opening project `id` in the editor. A project with no site slug gets one from its
+ * title, saved in Studio (src/create.ts `siteForProject`); one that has one is answered as is. A refusal (e.g. no
+ * permission to update the project) keeps Studio's message, and nothing is opened.
+ */
+api.post("/:org/projects/:id/site", async (c) => {
+  const s = await currentSession(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  const { org, id } = c.req.param();
+  if (!validSlugs(org) || !id || id.length > 200) return c.json({ error: "bad_request" }, 400);
+  try {
+    const auth = { bearer: s.accessToken };
+    const { settings, ...site } = await siteForProject(c.env, org, auth, id, await projects(c.env, org, auth));
+    return c.json({ site: { ...site, url: settings.productionUrl } });
   } catch (e) {
     return createFail(c, e);
   }

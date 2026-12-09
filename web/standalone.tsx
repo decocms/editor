@@ -58,11 +58,27 @@ interface SiteItem {
   id: string;
   title: string;
   icon: string | null;
-  site: string;
+  /** The site slug; null for a project that has none yet (known by `id`: it gets one when opened, `openSite`). */
+  site: string | null;
   /** The production address, when the project's settings name one. */
   url?: string | null;
   /** When Studio last changed the project. */
   updatedAt?: string | null;
+}
+
+/**
+ * Opens `s` in the editor at `section`. A project with no site slug gets one first (saved in Studio, then the URL uses
+ * it); when Studio refuses (e.g. no permission to update the project), a toast says so and nothing opens.
+ */
+async function openSite(org: string, s: SiteItem, go: (path: string) => void, section: string = "editor") {
+  if (s.site) return go(`/${org}/${s.site}/${section}`);
+  try {
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/projects/${encodeURIComponent(s.id)}/site`, {}, "open this site");
+    addSite(org, site);
+    go(`/${org}/${site.site}/${section}`);
+  } catch (e) {
+    toast.error(`Couldn't open ${s.title}`, { description: e instanceof Error ? e.message : String(e) });
+  }
 }
 
 /** POST JSON to this app's API; the answer, or an Error with Studio's message. */
@@ -393,9 +409,9 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
   if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   const q = query.trim().toLowerCase();
   // Most recent activity first (the publish or the newest draft; Studio's update time until the status answers).
-  const activity = (x: SiteItem) => Date.parse(statuses?.get(x.site)?.activityAt ?? x.updatedAt ?? "") || 0;
+  const activity = (x: SiteItem) => Date.parse((x.site && statuses?.get(x.site)?.activityAt) ?? x.updatedAt ?? "") || 0;
   const list = (sites.items ?? [])
-    .filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q))
+    .filter((s) => !q || s.title.toLowerCase().includes(q) || !!s.site?.includes(q) || !!s.url?.toLowerCase().includes(q))
     .sort((a, b) => activity(b) - activity(a));
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -434,7 +450,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {list.map((x) => (
-              <SiteCard key={x.id} org={org!} site={x} status={statuses?.get(x.site)} loading={!statuses} go={go} />
+              <SiteCard key={x.id} org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />
             ))}
           </div>
         )}
@@ -463,15 +479,17 @@ interface SiteStatus {
 const statusCache = new Map<string, Map<string, SiteStatus>>();
 /** The sites' state, read after the cards show (null until it answers; empty when it fails: the cards stay plain). */
 function useStatuses(org: string | null, items: SiteItem[] | undefined): Map<string, SiteStatus> | null {
-  const key = org && items ? `${org}:${items.map((s) => s.site).join(",")}` : null;
+  // Only projects with a site slug have a state; the rest stay plain until opened.
+  const slugs = items?.flatMap((s) => (s.site ? [s.site] : []));
+  const key = org && slugs?.length ? `${org}:${slugs.join(",")}` : null;
   const [state, setState] = useState<{ key: string; map: Map<string, SiteStatus> } | null>(null);
   useEffect(() => {
-    if (!key || !org || !items) return;
+    if (!key || !org || !slugs) return;
     const cached = statusCache.get(key);
     if (cached) return setState({ key, map: cached });
     let live = true;
     const chunks: string[][] = [];
-    for (let i = 0; i < items.length; i += 60) chunks.push(items.slice(i, i + 60).map((s) => s.site));
+    for (let i = 0; i < slugs.length; i += 60) chunks.push(slugs.slice(i, i + 60));
     Promise.all(
       chunks.map((c) =>
         fetch(`/api/${encodeURIComponent(org)}/sites/status?sites=${c.join(",")}`)
@@ -556,11 +574,11 @@ function SiteCard({
   return (
     <div className={cn(SITE_CARD, "group relative transition-all focus-within:border-foreground/20 hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm motion-reduce:transition-none motion-reduce:hover:translate-y-0")}>
       <a
-        href={`/${org}/${s.site}/editor`}
+        href={s.site ? `/${org}/${s.site}/editor` : `/${org}`}
         onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          if (s.site && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
           e.preventDefault();
-          go(`/${org}/${s.site}/editor`);
+          void openSite(org, s, go);
         }}
         className={cn(SITE_CARD_BODY, "rounded-xl focus-ring")}
       >
@@ -576,7 +594,7 @@ function SiteCard({
                 />
               )}
             </span>
-            <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : s.site}</span>
+            <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : (s.site ?? "")}</span>
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -796,13 +814,14 @@ function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Rout
   const activeOrg = orgs.some((o) => o.slug === hoverOrg) ? hoverOrg : (orgs[0]?.slug ?? null);
   const orgSites = useSites(activeOrg);
   const orgMatches = !!q && !!me.organizations.find((o) => o.slug === activeOrg)?.name.toLowerCase().includes(q);
-  const list = (orgSites.items ?? []).filter((s) => !q || orgMatches || s.title.toLowerCase().includes(q) || s.site.includes(q));
+  const list = (orgSites.items ?? []).filter((s) => !q || orgMatches || s.title.toLowerCase().includes(q) || !!s.site?.includes(q));
   // The current site starts highlighted.
   const si = siteIdx >= 0 ? Math.min(siteIdx, list.length - 1) : Math.max(0, list.findIndex((s) => activeOrg === route.org && s.site === route.site));
   const oi = Math.max(0, orgs.findIndex((o) => o.slug === activeOrg));
-  const pick = (orgSlug: string, site: string | null) => {
+  const pick = (orgSlug: string, site: SiteItem | null) => {
     close();
-    go(site ? `/${orgSlug}/${site}/${route.site ? route.section : "editor"}` : `/${orgSlug}`);
+    if (site) void openSite(orgSlug, site, go, route.site ? route.section : "editor");
+    else go(`/${orgSlug}`);
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -827,7 +846,7 @@ function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Rout
       if (col === "org") {
         if (list.length) setCol("site");
         else pick(activeOrg, null);
-      } else if (list[si]) pick(activeOrg, list[si]!.site);
+      } else if (list[si]) pick(activeOrg, list[si]!);
     }
   };
   const opt = (hl: boolean, cur: boolean) =>
@@ -903,7 +922,7 @@ function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Rout
                   setCol("site");
                   setSiteIdx(i);
                 }}
-                onClick={() => pick(activeOrg!, s.site)}
+                onClick={() => pick(activeOrg!, s)}
               >
                 <SiteIcon site={s} />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
@@ -933,12 +952,13 @@ type Sites = { org: string | null; items?: SiteItem[]; error?: string };
 const sitesCache = new Map<string, Sites>();
 const sitesListeners = new Set<(org: string, s: Sites) => void>();
 
-/** A site just created: into the org's cached list, for every reader. */
+/** A site just created, or a project that just got its site slug: into the org's cached list, for every reader. */
 function addSite(org: string, site: SiteItem) {
   const was = sitesCache.get(org);
   const next: Sites = {
     org,
-    items: [...(was?.items ?? []).filter((s) => s.id !== site.id), site],
+    // In place when it is listed (a project that just got its site slug), else at the end.
+    items: was?.items?.some((s) => s.id === site.id) ? was.items.map((s) => (s.id === site.id ? site : s)) : [...(was?.items ?? []), site],
   };
   sitesCache.set(org, next);
   for (const f of sitesListeners) f(org, next);

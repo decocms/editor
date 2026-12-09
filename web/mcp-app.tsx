@@ -23,7 +23,7 @@ const followHostTheme = hostThemeFollower();
 /** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
 /** open_site_editor without a site (Studio's project app view): the org's sites to pick from. */
-type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
+type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string | null }> };
 type State = Opened | Picking | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
@@ -128,22 +128,21 @@ function Root() {
 
 function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const open = async (site: string) => {
-    setBusy(site);
-    setError(null);
+  // A project with no site slug yet is opened by id: open_site_editor gives it a slug first (and fails when it can't).
+  const open = async (id: string, site: string | null) => {
+    setBusy(id);
     try {
-      onOpen(await call<Opened>("open_site_editor", { org: picking.org, site }));
+      onOpen(await call<Opened>("open_site_editor", site ? { org: picking.org, site } : { org: picking.org, project: id }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      toast.error(`Couldn't open this site: ${e instanceof Error ? e.message : String(e)}`);
       setBusy(null);
     }
   };
   const create = async (name: string) => {
-    const { site } = await call<{ site: { site: string; title: string } }>("create_site", { org: picking.org, name });
+    const { site } = await call<{ site: { id: string; site: string; title: string } }>("create_site", { org: picking.org, name });
     toast.success(`Created ${site.title}`);
-    await open(site.site);
+    await open(site.id, site.site);
   };
   return (
     <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
@@ -159,18 +158,17 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
           {picking.sites.map((p) => (
             <li key={p.id}>
               <button
-                onClick={() => open(p.site)}
+                onClick={() => open(p.id, p.site)}
                 disabled={busy !== null}
                 className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-60"
               >
                 <span>{p.title}</span>
-                <span className="text-muted-foreground">{busy === p.site ? "Opening…" : p.site}</span>
+                <span className="text-muted-foreground">{busy === p.id ? "Opening…" : p.site}</span>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
       <CreateDialog kind="site" open={creating} onOpenChange={setCreating} where={picking.org} create={create} />
       <OneToaster />
     </div>

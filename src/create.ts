@@ -1,5 +1,5 @@
-// Create an organization or a site (a Studio project with `metadata.siteSlug`), and give the org's projects that have
-// no site slug one, as the person, through the same Studio management tools Studio's own app calls
+// Create an organization or a site (a Studio project with `metadata.siteSlug`), and give a project that has no site
+// slug one when the person opens it in the editor, as the person, through the same Studio management tools Studio's own app calls
 // (`/api/:org/mcp/self`). Studio applies its own permission checks; nothing here widens them.
 //
 // Slugs are never asked of the person: they come from the name. Site and org slugs are global (across orgs and
@@ -19,8 +19,6 @@ import { ORG_SLUG_MAX, randomSuffix, SITE_SLUG_MAX, slugify, suffixedSlug } from
 export const NAME_MAX = 255;
 /** Suffixed slugs tried after the plain one is taken. */
 export const SUFFIX_TRIES = 3;
-/** Projects with no site slug given one per listing (the rest on later listings): bounds the listing's extra calls. */
-export const AUTO_SLUGS_PER_LIST = 3;
 
 /** A name as the person typed it, trimmed; null when empty or over NAME_MAX. */
 export const cleanName = (v: unknown): string | null => {
@@ -110,24 +108,13 @@ export async function assignSiteSlug(env: Env, org: string, auth: StudioAuth, pr
 }
 
 /**
- * The org's projects, AUTO_SLUGS_PER_LIST of those with no site slug given one (assignSiteSlug), so every project is
- * a site with no action from the person. A project that fails keeps no slug (logged) and is tried again on a later
- * listing; the listing itself never fails over it.
+ * The project `id` of the org as a site, opened in the editor: a project with no site slug gets one now
+ * (assignSiteSlug), saved in Studio. Listing the org's sites never writes; only opening one does. Throws Studio's
+ * refusal (e.g. no permission to update the project), so the caller does not open it.
  */
-export async function withSiteSlugs(env: Env, org: string, auth: StudioAuth, all: Project[], f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Project[]> {
-  const missing = all.filter((p) => !p.site).slice(0, AUTO_SLUGS_PER_LIST);
-  if (!missing.length) return all;
-  const taken = new Set(all.flatMap((p) => (p.site ? [p.site] : [])));
-  const done = new Map<string, Project>();
-  // One at a time: two projects with the same title then don't race for the same slug.
-  for (const project of missing) {
-    try {
-      const site = await assignSiteSlug(env, org, auth, project, taken, f, rand);
-      taken.add(site.site);
-      done.set(project.id, site);
-    } catch (e) {
-      console.warn(JSON.stringify({ event: "site.slug_auto_failed", org, project: project.id, error: e instanceof Error ? e.message : String(e) }));
-    }
-  }
-  return all.map((p) => done.get(p.id) ?? p);
+export async function siteForProject(env: Env, org: string, auth: StudioAuth, id: string, all: Project[], f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Project & { site: string }> {
+  const project = all.find((p) => p.id === id);
+  if (!project) throw new StudioError(404, "This project is not in the organization.");
+  if (project.site) return { ...project, site: project.site };
+  return assignSiteSlug(env, org, auth, project, new Set(all.flatMap((p) => (p.site ? [p.site] : []))), f, rand);
 }

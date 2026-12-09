@@ -1,4 +1,4 @@
-// Create an organization or a site, and the automatic site slug of projects that have none: the slug derivation, the
+// Create an organization or a site, and the site slug a project with none gets when opened: the slug derivation, the
 // API routes and the MCP tools, against a fake Studio (no real Studio is called).
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Hono } from "hono";
@@ -203,57 +203,54 @@ describe("POST /api/:org/sites", () => {
   });
 });
 
-describe("projects with no site slug get one when listed", () => {
-  test("the listing saves each one's slug from its title and lists them as sites", async () => {
+describe("projects with no site slug: listed as they are, a slug when opened", () => {
+  const open = (id: string) => post(`/acme/projects/${id}/site`, {});
+  test("the listing returns every project, those with no slug as site null, and writes nothing", async () => {
     const r = await list();
     expect(r.status).toBe(200);
-    expect(r.body.sites.map((s: any) => s.site)).toEqual(["store", "my-agent", "blog"]);
-    expect(r.body.unlinked).toBeUndefined();
-    const updates = calls.filter((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE").map((c) => c.args);
-    expect(updates).toEqual([
-      { id: "vir_2", data: { metadata: { siteSlug: "my-agent" } } },
-      { id: "vir_3", data: { metadata: { siteSlug: "blog" } } },
-    ]);
-  });
-  test("idempotent: a second listing writes nothing", async () => {
-    await list();
-    calls = [];
-    await list();
+    expect(r.body.sites.map((s: any) => [s.id, s.site])).toEqual([["vir_1", "store"], ["vir_2", null], ["vir_3", null]]);
     expect(calls.map((c) => c.name)).toEqual(["COLLECTION_VIRTUAL_MCP_LIST"]);
+  });
+  test("opening one saves its slug from the title (checked first); opening it again writes nothing", async () => {
+    const r = await open("vir_2");
+    expect(r.status).toBe(200);
+    expect(r.body.site).toMatchObject({ id: "vir_2", site: "my-agent" });
+    expect(calls.map((c) => c.name)).toEqual(["COLLECTION_VIRTUAL_MCP_LIST", "SITE_SLUG_CHECK", "COLLECTION_VIRTUAL_MCP_UPDATE"]);
+    expect(calls.at(-1)!.args).toEqual({ id: "vir_2", data: { metadata: { siteSlug: "my-agent" } } });
+    calls = [];
+    expect((await open("vir_2")).body.site.site).toBe("my-agent");
+    expect((await open("vir_1")).body.site.site).toBe("store");
+    expect(calls.map((c) => c.name)).toEqual(["COLLECTION_VIRTUAL_MCP_LIST", "COLLECTION_VIRTUAL_MCP_LIST"]);
   });
   test("a slug that is taken gets a suffix; Studio refusing it at write gets another, 3 times at most", async () => {
     takenSites.add("blog");
-    let n = 0;
-    const r1 = await list();
-    expect(r1.body.sites.find((s: any) => s.id === "vir_3").site).toMatch(SUFFIXED("blog"));
+    expect((await open("vir_3")).body.site.site).toMatch(SUFFIXED("blog"));
     // Taken between the check and the write: the next suffix.
     projectsOf.push({ id: "vir_4", title: "Race", metadata: {} });
+    let n = 0;
     refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" && n++ === 0 ? { text: 'The site slug "race" is taken (other-org): pick another.' } : null);
-    const r2 = await list();
-    expect(r2.body.sites.find((s: any) => s.id === "vir_4").site).toMatch(SUFFIXED("race"));
+    expect((await open("vir_4")).body.site.site).toMatch(SUFFIXED("race"));
+    // Always refused: gives up after the plain slug and 3 suffixed ones.
+    projectsOf.push({ id: "vir_5", title: "Never", metadata: {} });
+    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" ? { text: "The site slug is taken: pick another." } : null);
+    calls = [];
+    expect((await open("vir_5")).status).toBeGreaterThanOrEqual(400);
+    expect(calls.filter((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE")).toHaveLength(4);
   });
-  test("a few per listing; the rest on later listings", async () => {
-    projectsOf = Array.from({ length: 5 }, (_, i) => ({ id: `vir_${i}`, title: `P${i}`, metadata: {} }));
-    expect((await list()).body.sites).toHaveLength(3);
-    expect((await list()).body.sites).toHaveLength(5);
+  test("a refusal (no permission to update) keeps Studio's message; the project stays listed", async () => {
+    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" ? { text: "Access denied to: COLLECTION_VIRTUAL_MCP_UPDATE" } : null);
+    const r = await open("vir_2");
+    expect(r.status).toBe(403);
+    expect(r.body.message).toContain("Access denied");
+    expect((await list()).body.sites.map((s: any) => s.id)).toEqual(["vir_1", "vir_2", "vir_3"]);
   });
-  test("a failure is logged, never fails the listing", async () => {
-    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" && c.args.id === "vir_2" ? { text: "Access denied to: COLLECTION_VIRTUAL_MCP_UPDATE" } : null);
-    const warn = console.warn;
-    const logged: string[] = [];
-    console.warn = (m: string) => logged.push(m);
-    try {
-      const r = await list();
-      expect(r.status).toBe(200);
-      expect(r.body.sites.map((s: any) => s.site)).toEqual(["store", "blog"]);
-    } finally {
-      console.warn = warn;
-    }
-    expect(logged.some((m) => m.includes("site.slug_auto_failed") && m.includes("vir_2"))).toBe(true);
+  test("an unknown project is not found; no session is 401", async () => {
+    expect((await open("vir_x")).status).toBe(404);
+    expect((await post("/acme/projects/vir_2/site", {}, { session: false })).status).toBe(401);
   });
   test("a title with no a-z or 0-9 gets a random slug", async () => {
     projectsOf = [{ id: "vir_9", title: "日本", metadata: {} }];
-    expect((await list()).body.sites[0].site).toMatch(SUFFIXED("site"));
+    expect((await open("vir_9")).body.site.site).toMatch(SUFFIXED("site"));
   });
 });
 
@@ -281,10 +278,18 @@ describe("MCP tools", () => {
     expect(s.structuredContent.site.site).toMatch(SUFFIXED("store"));
     expect(calls.every((c) => c.auth === "Bearer oauth-agent")).toBe(true);
   });
-  test("list_sites gives projects with no slug one", async () => {
+  test("list_sites lists projects with no slug as site null and writes nothing", async () => {
     const out = (await tool("list_sites", { org: "acme" })).structuredContent;
-    expect(out.sites.map((p: any) => p.site)).toEqual(["store", "my-agent", "blog"]);
-    expect(out.unlinked).toBeUndefined();
+    expect(out.sites.map((p: any) => p.site)).toEqual(["store", null, null]);
+    expect(calls.some((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE")).toBe(false);
+  });
+  test("open_site_editor with project gives it a slug first; a refusal is a tool error", async () => {
+    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" ? { text: "Access denied to: COLLECTION_VIRTUAL_MCP_UPDATE" } : null);
+    expect((await tool("open_site_editor", { org: "acme", project: "vir_2" })).isError).toBe(true);
+    refuse = () => null;
+    // The slug is saved before the editor access is read (which this fake Studio does not serve).
+    await tool("open_site_editor", { org: "acme", project: "vir_2" });
+    expect(projectsOf.find((p) => p.id === "vir_2").metadata.siteSlug).toBe("my-agent");
   });
   test("bad input and Studio refusals are tool errors with the reason", async () => {
     expect((await tool("create_site", { name: "X" })).isError).toBe(true);
