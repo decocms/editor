@@ -32,7 +32,10 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Calendar, Check, Edit03, Globe01, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Check, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { toast } from "sonner";
+import { CreateDialog, type CreateKind } from "./create-dialog";
+import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
@@ -55,11 +58,41 @@ interface SiteItem {
   id: string;
   title: string;
   icon: string | null;
-  site: string;
+  /** The site slug; null for a project that has none yet (known by `id`: it gets one when opened, `openSite`). */
+  site: string | null;
   /** The production address, when the project's settings name one. */
   url?: string | null;
   /** When Studio last changed the project. */
   updatedAt?: string | null;
+}
+
+/**
+ * Opens `s` in the editor at `section`. A project with no site slug gets one first (saved in Studio, then the URL uses
+ * it); when Studio refuses (e.g. no permission to update the project), a toast says so and nothing opens.
+ */
+async function openSite(org: string, s: SiteItem, go: (path: string) => void, section: string = "editor") {
+  if (s.site) return go(`/${org}/${s.site}/${section}`);
+  try {
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/projects/${encodeURIComponent(s.id)}/site`, {}, "open this site");
+    addSite(org, site);
+    go(`/${org}/${site.site}/${section}`);
+  } catch (e) {
+    toast.error(`Couldn't open ${s.title}`, { description: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** POST JSON to this app's API; the answer, or an Error with Studio's message. */
+async function postJson<T>(path: string, body: unknown, what: string): Promise<T> {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) {
+    login();
+    throw new Error("Your session expired.");
+  }
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(b?.message || (r.status === 403 ? `You do not have permission to ${what}.` : `Could not ${what} (HTTP ${r.status}).`));
+  }
+  return (await r.json()) as T;
 }
 
 /** A fetch answer as an Error with a person-readable message. */
@@ -228,7 +261,8 @@ function App() {
   if (me === null) return <SignIn />;
   return (
     <TooltipProvider delayDuration={300}>
-      <Shell me={me} route={route} go={go} />
+      <Shell me={me} route={route} go={go} onOrg={(org) => setMe({ ...me, organizations: [...me.organizations.filter((o) => o.id !== org.id), org] })} />
+      <OneToaster />
     </TooltipProvider>
   );
 }
@@ -253,9 +287,32 @@ function SignIn() {
   );
 }
 
-function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
+/** Opens the "New organization" dialog, or "New site" in an org. */
+type OnCreate = (kind: CreateKind, org?: string | null) => void;
+
+function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
+  const onCreate: OnCreate = (kind, org = route.org) => {
+    setSwitcherOpen(false);
+    setCreating({ kind, org: org ?? null });
+  };
+  const createIt = async (name: string) => {
+    if (creating?.kind === "org") {
+      const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, "create an organization");
+      onOrg(organization);
+      toast.success(`Created ${organization.name}`);
+      go(`/${organization.slug}`);
+      return;
+    }
+    const org = creating?.org;
+    if (!org) throw new Error("Pick an organization first.");
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, "create a site");
+    addSite(org, site);
+    toast.success(`Created ${site.title}`);
+    go(`/${org}/${site.site}/editor`);
+  };
   const sites = useSites(route.org);
   const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
   const siteName = sites.items?.find((s) => s.site === route.site)?.title;
@@ -285,7 +342,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           menuOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
+        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} onCreate={onCreate} />
       </div>
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
@@ -298,12 +355,24 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           {route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
-            <Empty kind="none" title="No organizations" body="You are not in any organization in deco Studio yet." />
+            <Empty
+              kind="none"
+              title="No organizations"
+              body="You are not in any organization in deco Studio yet. Create one to start a site."
+              actions={[{ label: "New organization", primary: true, onClick: () => onCreate("org") }]}
+            />
           ) : (
-            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} />
+            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} onCreate={onCreate} />
           )}
         </div>
       </main>
+      <CreateDialog
+        kind={creating?.kind ?? "site"}
+        open={creating !== null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        where={me.organizations.find((o) => o.slug === creating?.org)?.name ?? creating?.org ?? undefined}
+        create={createIt}
+      />
     </div>
   );
 }
@@ -320,7 +389,7 @@ const ago = (iso: string): string | null => {
 };
 
 /** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
-function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void }) {
+function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
   const statuses = useStatuses(org, sites.items);
   const o = me.organizations.find((x) => x.slug === org);
@@ -330,16 +399,19 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
       <Empty
         kind="none"
         title={`No sites in ${name}`}
-        body="This organization has no site yet. Create one in deco Studio, or pick another organization."
-        actions={[{ label: "Switch organization", primary: true, onClick: onSwitch }]}
+        body="This organization has no site yet. Create one, or pick another organization."
+        actions={[
+          { label: "New site", primary: true, onClick: () => onCreate("site", org) },
+          { label: "Switch organization", onClick: onSwitch },
+        ]}
       />
     );
   if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   const q = query.trim().toLowerCase();
   // Most recent activity first (the publish or the newest draft; Studio's update time until the status answers).
-  const activity = (x: SiteItem) => Date.parse(statuses?.get(x.site)?.activityAt ?? x.updatedAt ?? "") || 0;
+  const activity = (x: SiteItem) => Date.parse((x.site && statuses?.get(x.site)?.activityAt) ?? x.updatedAt ?? "") || 0;
   const list = (sites.items ?? [])
-    .filter((s) => !q || s.title.toLowerCase().includes(q) || s.site.includes(q) || !!s.url?.toLowerCase().includes(q))
+    .filter((s) => !q || s.title.toLowerCase().includes(q) || !!s.site?.includes(q) || !!s.url?.toLowerCase().includes(q))
     .sort((a, b) => activity(b) - activity(a));
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -378,7 +450,7 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {list.map((x) => (
-              <SiteCard key={x.id} org={org!} site={x} status={statuses?.get(x.site)} loading={!statuses} go={go} />
+              <SiteCard key={x.id} org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />
             ))}
           </div>
         )}
@@ -407,15 +479,17 @@ interface SiteStatus {
 const statusCache = new Map<string, Map<string, SiteStatus>>();
 /** The sites' state, read after the cards show (null until it answers; empty when it fails: the cards stay plain). */
 function useStatuses(org: string | null, items: SiteItem[] | undefined): Map<string, SiteStatus> | null {
-  const key = org && items ? `${org}:${items.map((s) => s.site).join(",")}` : null;
+  // Only projects with a site slug have a state; the rest stay plain until opened.
+  const slugs = items?.flatMap((s) => (s.site ? [s.site] : []));
+  const key = org && slugs?.length ? `${org}:${slugs.join(",")}` : null;
   const [state, setState] = useState<{ key: string; map: Map<string, SiteStatus> } | null>(null);
   useEffect(() => {
-    if (!key || !org || !items) return;
+    if (!key || !org || !slugs) return;
     const cached = statusCache.get(key);
     if (cached) return setState({ key, map: cached });
     let live = true;
     const chunks: string[][] = [];
-    for (let i = 0; i < items.length; i += 60) chunks.push(items.slice(i, i + 60).map((s) => s.site));
+    for (let i = 0; i < slugs.length; i += 60) chunks.push(slugs.slice(i, i + 60));
     Promise.all(
       chunks.map((c) =>
         fetch(`/api/${encodeURIComponent(org)}/sites/status?sites=${c.join(",")}`)
@@ -500,11 +574,11 @@ function SiteCard({
   return (
     <div className={cn(SITE_CARD, "group relative transition-all focus-within:border-foreground/20 hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm motion-reduce:transition-none motion-reduce:hover:translate-y-0")}>
       <a
-        href={`/${org}/${s.site}/editor`}
+        href={s.site ? `/${org}/${s.site}/editor` : `/${org}`}
         onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          if (s.site && (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)) return;
           e.preventDefault();
-          go(`/${org}/${s.site}/editor`);
+          void openSite(org, s, go);
         }}
         className={cn(SITE_CARD_BODY, "rounded-xl focus-ring")}
       >
@@ -520,7 +594,7 @@ function SiteCard({
                 />
               )}
             </span>
-            <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : s.site}</span>
+            <span className="truncate text-xs text-muted-foreground">{s.url ? host_(s.url) : (s.site ?? "")}</span>
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -615,6 +689,7 @@ function Rail({
   go,
   switcherOpen,
   onSwitcherOpen,
+  onCreate,
 }: {
   me: Me;
   route: Route;
@@ -622,6 +697,7 @@ function Rail({
   go(path: string): void;
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
+  onCreate: OnCreate;
 }) {
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
   const flipTheme = () => {
@@ -632,7 +708,7 @@ function Rail({
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
       <div className="flex shrink-0 justify-center pt-3 pb-2">
-        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} />
+        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} onCreate={onCreate} />
       </div>
       <nav
         aria-label={route.site ? "Site" : "Sites"}
@@ -694,7 +770,7 @@ function Rail({
  * popover with a search, the organizations on the left and the sites of the highlighted one on the right. Keys: ↑/↓
  * move, ←/→/Tab switch columns, Enter picks, Esc closes; ⌘K opens it from anywhere.
  */
-function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void }) {
+function Switcher({ me, route, sites, go, open, onOpen, onCreate }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void; onCreate: OnCreate }) {
   const org = me.organizations.find((o) => o.slug === route.org);
   const current = sites.items?.find((s) => s.site === route.site);
   const orgName = org?.name ?? route.org ?? "Organization";
@@ -722,13 +798,13 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
         </TooltipContent>
       </Tooltip>
       <PopoverContent align="start" side="right" className="w-[min(560px,calc(100vw-1rem))] p-0">
-        {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} />}
+        {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} onCreate={onCreate} />}
       </PopoverContent>
     </Popover>
   );
 }
 
-function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path: string): void; close(): void }) {
+function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Route; go(path: string): void; close(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
   const [col, setCol] = useState<"org" | "site">(route.site ? "site" : "org");
   const [hoverOrg, setHoverOrg] = useState(route.org ?? me.organizations[0]?.slug ?? null);
@@ -738,13 +814,14 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
   const activeOrg = orgs.some((o) => o.slug === hoverOrg) ? hoverOrg : (orgs[0]?.slug ?? null);
   const orgSites = useSites(activeOrg);
   const orgMatches = !!q && !!me.organizations.find((o) => o.slug === activeOrg)?.name.toLowerCase().includes(q);
-  const list = (orgSites.items ?? []).filter((s) => !q || orgMatches || s.title.toLowerCase().includes(q) || s.site.includes(q));
+  const list = (orgSites.items ?? []).filter((s) => !q || orgMatches || s.title.toLowerCase().includes(q) || !!s.site?.includes(q));
   // The current site starts highlighted.
   const si = siteIdx >= 0 ? Math.min(siteIdx, list.length - 1) : Math.max(0, list.findIndex((s) => activeOrg === route.org && s.site === route.site));
   const oi = Math.max(0, orgs.findIndex((o) => o.slug === activeOrg));
-  const pick = (orgSlug: string, site: string | null) => {
+  const pick = (orgSlug: string, site: SiteItem | null) => {
     close();
-    go(site ? `/${orgSlug}/${site}/${route.site ? route.section : "editor"}` : `/${orgSlug}`);
+    if (site) void openSite(orgSlug, site, go, route.site ? route.section : "editor");
+    else go(`/${orgSlug}`);
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -769,7 +846,7 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
       if (col === "org") {
         if (list.length) setCol("site");
         else pick(activeOrg, null);
-      } else if (list[si]) pick(activeOrg, list[si]!.site);
+      } else if (list[si]) pick(activeOrg, list[si]!);
     }
   };
   const opt = (hl: boolean, cur: boolean) =>
@@ -819,6 +896,10 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
               </button>
             ))
           )}
+          <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("org")}>
+            <Plus size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">New organization</span>
+          </button>
         </div>
         <div role="listbox" aria-label="Sites" className={cn("flex flex-col gap-0.5 overflow-y-auto p-1.5", col === "site" && "bg-muted/30")}>
           <p className="truncate px-2 pt-1 pb-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -841,13 +922,19 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
                   setCol("site");
                   setSiteIdx(i);
                 }}
-                onClick={() => pick(activeOrg!, s.site)}
+                onClick={() => pick(activeOrg!, s)}
               >
                 <SiteIcon site={s} />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                 {activeOrg === route.org && s.site === route.site && <Check size={14} className="shrink-0" />}
               </button>
             ))
+          )}
+          {activeOrg && (
+            <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("site", activeOrg)}>
+              <Plus size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">New site</span>
+            </button>
           )}
         </div>
       </div>
@@ -863,13 +950,31 @@ type Sites = { org: string | null; items?: SiteItem[]; error?: string };
 
 // Sites of each organization, kept for the page's life (the switcher reads several organizations).
 const sitesCache = new Map<string, Sites>();
+const sitesListeners = new Set<(org: string, s: Sites) => void>();
+
+/** A site just created, or a project that just got its site slug: into the org's cached list, for every reader. */
+function addSite(org: string, site: SiteItem) {
+  const was = sitesCache.get(org);
+  const next: Sites = {
+    org,
+    // In place when it is listed (a project that just got its site slug), else at the end.
+    items: was?.items?.some((s) => s.id === site.id) ? was.items.map((s) => (s.id === site.id ? site : s)) : [...(was?.items ?? []), site],
+  };
+  sitesCache.set(org, next);
+  for (const f of sitesListeners) f(org, next);
+}
 
 function useSites(org: string | null): Sites {
   const [state, setState] = useState<Sites>(() => (org && sitesCache.get(org)) || { org: null });
   useEffect(() => {
     if (!org) return;
+    const on = (o: string, s: Sites) => o === org && setState(s);
+    sitesListeners.add(on);
     const cached = sitesCache.get(org);
-    if (cached) return setState(cached);
+    if (cached) {
+      setState(cached);
+      return () => void sitesListeners.delete(on);
+    }
     let live = true;
     setState({ org });
     const done = (s: Sites) => {
@@ -884,12 +989,14 @@ function useSites(org: string | null): Sites {
             org,
             error: r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`,
           });
-        done({ org, items: ((await r.json()) as { sites: SiteItem[] }).sites });
+        const out = (await r.json()) as { sites: SiteItem[] };
+        done({ org, items: out.sites });
       },
       () => done({ org, error: "Could not load the sites." }),
     );
     return () => {
       live = false;
+      sitesListeners.delete(on);
     };
   }, [org]);
   return state.org === org ? state : (org && sitesCache.get(org)) || { org };
