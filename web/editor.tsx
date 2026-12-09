@@ -23,7 +23,7 @@ import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./ed
 import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
-import { PageLinkProvider, PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
+import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
 
@@ -120,11 +120,7 @@ export function SectionView({
       <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
     );
   if (section === "monitoring")
-    return (
-      <PageLinkProvider onSection={onSection}>
-        <MonitorView />
-      </PageLinkProvider>
-    );
+    return <MonitorView />;
   if (section === "blog")
     return (
       <BlogView />
