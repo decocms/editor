@@ -1,19 +1,26 @@
-// Create an organization or a site (a Studio project with `metadata.siteSlug`), and link an existing project as a
-// site, as the person, through the same Studio management tools Studio's own app calls (`/api/:org/mcp/self`). Studio
-// applies its own permission checks; nothing here widens them.
+// Create an organization or a site (a Studio project with `metadata.siteSlug`), and give the org's projects that have
+// no site slug one, as the person, through the same Studio management tools Studio's own app calls
+// (`/api/:org/mcp/self`). Studio applies its own permission checks; nothing here widens them.
 //
-// - ORGANIZATION_CREATE (Studio apps/api/src/tools/organization/create.ts): the caller becomes the owner. Studio's access
-//   check needs the caller's role in the org of the path, so it is called through an org the person is in (an owner or
-//   admin passes). A person in no org has no such path: the org-less `/mcp/self` is tried, which Studio refuses today.
-// - COLLECTION_VIRTUAL_MCP_CREATE (apps/api/src/tools/virtual/create.ts) with `metadata.siteSlug`: the slug is set once,
-//   here, and Studio links it to the project (org_sites).
-// - COLLECTION_VIRTUAL_MCP_UPDATE (apps/api/src/tools/virtual/update.ts): Studio refuses to set a slug on an existing
-//   project unless it is the project's title as a slug (site-slug-guard.ts), so "Link site" works for those only.
+// Slugs are never asked of the person: they come from the name. Site and org slugs are global (across orgs and
+// deco.cx), so a slug that is taken gets `-` and 6 random a-z0-9 (src/slug.ts), up to SUFFIX_TRIES times.
+//
+// - ORGANIZATION_CREATE (Studio apps/api/src/tools/organization/create.ts): any signed-in person; the caller becomes the
+//   owner. Called through an org the person is in, or the org-less `/mcp/self` for a person in none.
+// - SITE_SLUG_CHECK (apps/api/src/tools/organization/site-slug-check.ts): whether a site slug is free, read-only.
+// - COLLECTION_VIRTUAL_MCP_CREATE (apps/api/src/tools/virtual/create.ts) with `metadata.siteSlug`: Studio links the slug
+//   to the new project (org_sites).
+// - COLLECTION_VIRTUAL_MCP_UPDATE (apps/api/src/tools/virtual/update.ts) with `metadata.siteSlug`, on a project that has
+//   none: Studio claims and links it, or refuses a slug that is taken (and writes nothing).
 import type { Env } from "./env";
-import { organizations, projects, selfTool, selfToolAt, StudioError, toProject, type Organization, type Project, type StudioAuth } from "./studio";
-import { ORG_SLUG_MAX, SITE_SLUG_MAX, slugify, uniqueSlug, validSlug } from "./slug";
+import { organizations, selfTool, selfToolAt, StudioError, toProject, type Organization, type Project, type StudioAuth } from "./studio";
+import { ORG_SLUG_MAX, randomSuffix, SITE_SLUG_MAX, slugify, suffixedSlug } from "./slug";
 
 export const NAME_MAX = 255;
+/** Suffixed slugs tried after the plain one is taken. */
+export const SUFFIX_TRIES = 3;
+/** Projects with no site slug given one per listing (the rest on later listings): bounds the listing's extra calls. */
+export const AUTO_SLUGS_PER_LIST = 3;
 
 /** A name as the person typed it, trimmed; null when empty or over NAME_MAX. */
 export const cleanName = (v: unknown): string | null => {
@@ -21,71 +28,106 @@ export const cleanName = (v: unknown): string | null => {
   return name && name.length <= NAME_MAX ? name : null;
 };
 
-/** The slug for `name` (or the one asked for), unique among `taken`. Throws a 400 when nothing usable is left. */
-function baseSlug(name: string, asked: unknown, max: number): string {
-  const base = asked === undefined || asked === null || asked === "" ? slugify(name, max) : String(asked);
-  if (!validSlug(base, max)) throw new StudioError(400, `The name must have letters or digits (a slug of at most ${max} characters: a-z, 0-9 and dashes).`);
-  return base;
+/** The slugs to try for `name`: its slug (or, with no letter or digit in it, a suffixed `fallback`), then suffixed ones. */
+function* slugsFor(name: string, max: number, fallback: string, rand: () => string): Generator<string> {
+  const base = slugify(name, max);
+  yield base || suffixedSlug(fallback, max, rand());
+  for (let i = 0; i < SUFFIX_TRIES; i++) yield suffixedSlug(base || fallback, max, rand());
 }
 
-/** Studio refused the slug because another org already has it (the slug is global). */
-const slugTaken = (e: unknown) => e instanceof StudioError && e.status === 400 && /slug|already exists|taken/i.test(e.message);
+/** Studio refused the slug because it is taken (or reserved): another one may pass. */
+const slugRefused = (e: unknown) => e instanceof StudioError && e.status !== 401 && e.status !== 403 && /slug|already exists|taken|reserved/i.test(e.message);
 
-/** A new organization named `name`; the person becomes its owner. On a slug another org has, the next free suffix is tried. */
-export async function createOrganization(env: Env, auth: StudioAuth, input: { name: string; slug?: unknown }, f: typeof fetch = fetch): Promise<Organization> {
+/** A new organization named `name`; the person becomes its owner. A slug that is taken gets a random suffix. */
+export async function createOrganization(env: Env, auth: StudioAuth, input: { name: string }, f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Organization> {
   const mine = await organizations(env, auth);
-  const taken = new Set(mine.map((o) => o.slug));
-  const base = baseSlug(input.name, input.slug, ORG_SLUG_MAX);
-  // Studio checks ORGANIZATION_CREATE against the role in the path's org: try the person's orgs (an owner or admin passes).
-  const paths = mine.length ? mine.slice(0, 3).map((o) => `/api/${encodeURIComponent(o.slug)}/mcp/self`) : ["/mcp/self"];
-  let slug = uniqueSlug(base, taken, ORG_SLUG_MAX);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    for (const [i, path] of paths.entries()) {
-      try {
-        const out = (await selfToolAt(env, path, auth, "ORGANIZATION_CREATE", { name: input.name, slug }, f)) as Partial<Organization>;
-        if (typeof out?.id !== "string" || typeof out.slug !== "string") throw new StudioError(502, "Studio answered no organization.");
-        return { id: out.id, slug: out.slug, name: out.name ?? input.name, logo: out.logo ?? null };
-      } catch (e) {
-        // Refused through this org: try the next one (the last refusal is the answer).
-        if (e instanceof StudioError && e.status === 403 && i < paths.length - 1) continue;
-        if (!slugTaken(e)) throw e;
-        break;
-      }
+  const path = mine[0] ? `/api/${encodeURIComponent(mine[0].slug)}/mcp/self` : "/mcp/self";
+  let last: unknown = null;
+  for (const slug of slugsFor(input.name, ORG_SLUG_MAX, "org", rand)) {
+    if (mine.some((o) => o.slug === slug)) continue;
+    try {
+      const out = (await selfToolAt(env, path, auth, "ORGANIZATION_CREATE", { name: input.name, slug }, f)) as Partial<Organization>;
+      if (typeof out?.id !== "string" || typeof out.slug !== "string") throw new StudioError(502, "Studio answered no organization.");
+      return { id: out.id, slug: out.slug, name: out.name ?? input.name, logo: out.logo ?? null };
+    } catch (e) {
+      if (!slugRefused(e)) throw e;
+      last = e;
     }
-    taken.add(slug);
-    slug = uniqueSlug(base, taken, ORG_SLUG_MAX);
   }
-  throw new StudioError(400, "Could not find a free slug for this organization: pick another name.");
+  throw last instanceof StudioError ? last : new StudioError(409, "Could not find a free slug for this organization.");
 }
 
-/** The slugs a new site of the org must not take: its sites', and its older projects' titles (Studio reads those as slugs). */
-const takenSites = (all: Project[]) => all.flatMap((p) => (p.site ? [p.site] : [slugify(p.title, SITE_SLUG_MAX)]).filter(Boolean));
+/** Whether `slug` is free for a new site of `org` (Studio's SITE_SLUG_CHECK); null when Studio can't say (an older Studio). */
+export async function siteSlugFree(env: Env, org: string, auth: StudioAuth, slug: string, f: typeof fetch = fetch): Promise<boolean | null> {
+  try {
+    const out = (await selfTool(env, org, auth, "SITE_SLUG_CHECK", { slug }, f)) as { available?: unknown };
+    return typeof out?.available === "boolean" ? out.available : null;
+  } catch (e) {
+    if (e instanceof StudioError && e.status === 401) throw e;
+    return null;
+  }
+}
 
-/** A new site of `org`: a Studio project named `name` whose `metadata.siteSlug` is derived from it (`-2`, `-3`… on collision). */
-export async function createSite(env: Env, org: string, auth: StudioAuth, input: { name: string; slug?: unknown }, f: typeof fetch = fetch): Promise<Project & { site: string }> {
-  const slug = uniqueSlug(baseSlug(input.name, input.slug, SITE_SLUG_MAX), takenSites(await projects(env, org, auth, f)), SITE_SLUG_MAX);
+/** The first free slug for a site named `name` (not in `taken`, free in Studio when it can say). */
+async function freeSiteSlug(env: Env, org: string, auth: StudioAuth, name: string, taken: Set<string>, f: typeof fetch, rand: () => string, skip = new Set<string>()): Promise<string> {
+  for (const slug of slugsFor(name, SITE_SLUG_MAX, "site", rand)) {
+    if (taken.has(slug) || skip.has(slug)) continue;
+    if ((await siteSlugFree(env, org, auth, slug, f)) !== false) return slug;
+  }
+  throw new StudioError(409, "Could not find a free site slug for this name.");
+}
+
+/** A new site of `org`: a Studio project named `name` whose `metadata.siteSlug` comes from the name. */
+export async function createSite(env: Env, org: string, auth: StudioAuth, input: { name: string }, all: Project[], f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Project & { site: string }> {
+  const taken = new Set(all.flatMap((p) => (p.site ? [p.site] : [])));
+  const slug = await freeSiteSlug(env, org, auth, input.name, taken, f, rand);
   const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_CREATE", { data: { title: input.name, connections: [], metadata: { siteSlug: slug } } }, f)) as { item?: unknown };
   const project = toProject(out?.item);
   if (!project) throw new StudioError(502, "Studio answered no project.");
   return { ...project, site: project.site ?? slug };
 }
 
-/** The slug "Link site" would give a project: its title as a slug, unique among the org's other sites. */
-export const linkSlugFor = (project: Project, all: Project[]) =>
-  uniqueSlug(slugify(project.title, SITE_SLUG_MAX), all.filter((p) => p.id !== project.id && p.site).map((p) => p.site!), SITE_SLUG_MAX);
-
-/** Links an existing project of `org` as a site: saves `metadata.siteSlug` derived from its title. */
-export async function linkSite(env: Env, org: string, auth: StudioAuth, projectId: string, f: typeof fetch = fetch): Promise<Project & { site: string }> {
-  const all = await projects(env, org, auth, f);
-  const project = all.find((p) => p.id === projectId);
-  if (!project) throw new StudioError(404, "Project not found in this organization.");
-  if (project.site) return { ...project, site: project.site };
-  const slug = linkSlugFor(project, all);
-  if (!validSlug(slug, SITE_SLUG_MAX) || !slug) throw new StudioError(400, "The project's name has no letters or digits to make a site slug from: rename it in deco Studio.");
-  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: projectId, data: { metadata: { siteSlug: slug } } }, f)) as { item?: unknown };
-  const saved = toProject(out?.item);
-  return { ...(saved ?? project), site: saved?.site ?? slug };
+/**
+ * Gives `project` (which has no site slug) one from its title, saved in Studio. A slug Studio says is taken (another
+ * org got it since the check) gets the next suffix, SUFFIX_TRIES times at most.
+ */
+export async function assignSiteSlug(env: Env, org: string, auth: StudioAuth, project: Project, taken: Set<string>, f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Project & { site: string }> {
+  const refused = new Set<string>();
+  let last: unknown = null;
+  for (let attempt = 0; attempt <= SUFFIX_TRIES; attempt++) {
+    const slug = await freeSiteSlug(env, org, auth, project.title, taken, f, rand, refused);
+    try {
+      const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_UPDATE", { id: project.id, data: { metadata: { siteSlug: slug } } }, f)) as { item?: unknown };
+      const saved = toProject(out?.item);
+      return { ...(saved ?? project), site: saved?.site ?? slug };
+    } catch (e) {
+      if (!(e instanceof StudioError && /taken/i.test(e.message))) throw e;
+      refused.add(slug);
+      last = e;
+    }
+  }
+  throw last;
 }
 
-/** Projects of the org with no site slug, for the pickers' "Link site" (nothing is written by listing them). */
-export const unlinked = (all: Project[]) => all.filter((p) => !p.site).map((p) => ({ id: p.id, title: p.title, icon: p.icon, suggested: linkSlugFor(p, all) }));
+/**
+ * The org's projects, AUTO_SLUGS_PER_LIST of those with no site slug given one (assignSiteSlug), so every project is
+ * a site with no action from the person. A project that fails keeps no slug (logged) and is tried again on a later
+ * listing; the listing itself never fails over it.
+ */
+export async function withSiteSlugs(env: Env, org: string, auth: StudioAuth, all: Project[], f: typeof fetch = fetch, rand: () => string = randomSuffix): Promise<Project[]> {
+  const missing = all.filter((p) => !p.site).slice(0, AUTO_SLUGS_PER_LIST);
+  if (!missing.length) return all;
+  const taken = new Set(all.flatMap((p) => (p.site ? [p.site] : [])));
+  const done = new Map<string, Project>();
+  // One at a time: two projects with the same title then don't race for the same slug.
+  for (const project of missing) {
+    try {
+      const site = await assignSiteSlug(env, org, auth, project, taken, f, rand);
+      taken.add(site.site);
+      done.set(project.id, site);
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "site.slug_auto_failed", org, project: project.id, error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+  return all.map((p) => done.get(p.id) ?? p);
+}

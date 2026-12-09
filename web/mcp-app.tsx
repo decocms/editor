@@ -11,7 +11,7 @@ import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAc
 import { ContentSkeleton } from "./editor/content";
 import { toolAnswer } from "./editor/cms";
 import { Button } from "@decocms/ui/components/button.tsx";
-import { Link01, Plus } from "@untitledui/icons";
+import { Plus } from "@untitledui/icons";
 import { toast } from "sonner";
 import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
@@ -23,13 +23,7 @@ const followHostTheme = hostThemeFollower();
 /** `view` optionally deep-links a section (e.g. "content"), for Studio sidebar entries. */
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
 /** open_site_editor without a site (Studio's project app view): the org's sites to pick from. */
-type Picking = {
-  org: string;
-  site: null;
-  sites: Array<{ id: string; title: string; site: string }>;
-  /** Projects with no site slug: "Link site" saves the derived one (`suggested`). */
-  unlinked?: Array<{ id: string; title: string; suggested: string }>;
-};
+type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string }> };
 type State = Opened | Picking | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
@@ -151,18 +145,6 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
     toast.success(`Created ${site.title}`);
     await open(site.site);
   };
-  // "Link site": writes the project's site slug only on this click.
-  const link = async (project: string) => {
-    setBusy(project);
-    try {
-      const { site } = await call<{ site: { site: string } }>("link_site", { org: picking.org, project });
-      await open(site.site);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-      setBusy(null);
-    }
-  };
-  const unlinked = picking.unlinked ?? [];
   return (
     <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
       <div className="flex items-center justify-between gap-2">
@@ -187,24 +169,6 @@ function SitePicker({ picking, onOpen }: { picking: Picking; onOpen: (s: State) 
             </li>
           ))}
         </ul>
-      )}
-      {unlinked.length > 0 && (
-        <>
-          <h2 className="pt-2 text-xs font-medium text-muted-foreground">Projects without a site</h2>
-          <ul className="flex flex-col gap-1">
-            {unlinked.map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-1.5 text-sm">
-                <span className="min-w-0 truncate" title={`Site slug: ${p.suggested}`}>
-                  {p.title}
-                </span>
-                <Button size="xs" variant="ghost" onClick={() => link(p.id)} disabled={busy !== null}>
-                  <Link01 size={12} />
-                  {busy === p.id ? "Linking…" : "Link site"}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
       <CreateDialog kind="site" open={creating} onOpenChange={setCreating} where={picking.org} create={create} />

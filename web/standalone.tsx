@@ -32,7 +32,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Calendar, Check, Edit03, Globe01, Link01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Check, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { toast } from "sonner";
 import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
@@ -63,14 +63,6 @@ interface SiteItem {
   url?: string | null;
   /** When Studio last changed the project. */
   updatedAt?: string | null;
-}
-
-/** A project of the org with no site slug yet: the pickers offer "Link site" (`suggested` is the slug it would get). */
-interface Unlinked {
-  id: string;
-  title: string;
-  icon: string | null;
-  suggested: string;
 }
 
 /** POST JSON to this app's API; the answer, or an Error with Studio's message. */
@@ -391,14 +383,10 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
       <Empty
         kind="none"
         title={`No sites in ${name}`}
-        body={
-          sites.unlinked?.length
-            ? "This organization has no site yet. Create one, or link one of its projects from the switcher."
-            : "This organization has no site yet. Create one, or pick another organization."
-        }
+        body="This organization has no site yet. Create one, or pick another organization."
         actions={[
           { label: "New site", primary: true, onClick: () => onCreate("site", org) },
-          { label: sites.unlinked?.length ? "Link a project" : "Switch organization", onClick: onSwitch },
+          { label: "Switch organization", onClick: onSwitch },
         ]}
       />
     );
@@ -800,7 +788,6 @@ function Switcher({ me, route, sites, go, open, onOpen, onCreate }: { me: Me; ro
 
 function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Route; go(path: string): void; close(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
-  const [linking, setLinking] = useState<string | null>(null);
   const [col, setCol] = useState<"org" | "site">(route.site ? "site" : "org");
   const [hoverOrg, setHoverOrg] = useState(route.org ?? me.organizations[0]?.slug ?? null);
   const [siteIdx, setSiteIdx] = useState(-1);
@@ -816,21 +803,6 @@ function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Rout
   const pick = (orgSlug: string, site: string | null) => {
     close();
     go(site ? `/${orgSlug}/${site}/${route.site ? route.section : "editor"}` : `/${orgSlug}`);
-  };
-  const unlinkedList = (orgSites.unlinked ?? []).filter((p) => !q || orgMatches || p.title.toLowerCase().includes(q));
-  // "Link site": saves the project's derived site slug in Studio, then opens it. Only on this click, never on list.
-  const link = async (orgSlug: string, p: Unlinked) => {
-    setLinking(p.id);
-    try {
-      const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(orgSlug)}/sites/link`, { project: p.id }, "link this project");
-      addSite(orgSlug, site);
-      toast.success(`Linked ${site.title} as ${site.site}`);
-      pick(orgSlug, site.site);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not link this project.");
-    } finally {
-      setLinking(null);
-    }
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -939,23 +911,6 @@ function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Rout
               </button>
             ))
           )}
-          {activeOrg && unlinkedList.length > 0 && (
-            <>
-              <p className="px-2 pt-2 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">Projects without a site</p>
-              {unlinkedList.map((p) => (
-                <div key={p.id} className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground">
-                  <Avatar url={p.icon ?? undefined} fallback={p.title} size="xs" className="shrink-0 rounded-md" />
-                  <span className="min-w-0 flex-1 truncate" title={`Site slug: ${p.suggested}`}>
-                    {p.title}
-                  </span>
-                  <Button variant="ghost" size="xs" disabled={linking !== null} onClick={() => link(activeOrg, p)}>
-                    <Link01 size={12} />
-                    {linking === p.id ? "Linking…" : "Link site"}
-                  </Button>
-                </div>
-              ))}
-            </>
-          )}
           {activeOrg && (
             <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("site", activeOrg)}>
               <Plus size={14} className="shrink-0" />
@@ -972,19 +927,18 @@ function SiteIcon({ site }: { site: SiteItem }) {
   return <Avatar url={site.icon ?? undefined} fallback={site.title} size="xs" className="shrink-0 rounded-md" />;
 }
 
-type Sites = { org: string | null; items?: SiteItem[]; unlinked?: Unlinked[]; error?: string };
+type Sites = { org: string | null; items?: SiteItem[]; error?: string };
 
 // Sites of each organization, kept for the page's life (the switcher reads several organizations).
 const sitesCache = new Map<string, Sites>();
 const sitesListeners = new Set<(org: string, s: Sites) => void>();
 
-/** A site just created or linked: into the org's cached list (out of its unlinked projects), for every reader. */
+/** A site just created: into the org's cached list, for every reader. */
 function addSite(org: string, site: SiteItem) {
   const was = sitesCache.get(org);
   const next: Sites = {
     org,
     items: [...(was?.items ?? []).filter((s) => s.id !== site.id), site],
-    unlinked: (was?.unlinked ?? []).filter((p) => p.id !== site.id),
   };
   sitesCache.set(org, next);
   for (const f of sitesListeners) f(org, next);
@@ -1015,8 +969,8 @@ function useSites(org: string | null): Sites {
             org,
             error: r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`,
           });
-        const out = (await r.json()) as { sites: SiteItem[]; unlinked?: Unlinked[] };
-        done({ org, items: out.sites, unlinked: out.unlinked ?? [] });
+        const out = (await r.json()) as { sites: SiteItem[] };
+        done({ org, items: out.sites });
       },
       () => done({ org, error: "Could not load the sites." }),
     );

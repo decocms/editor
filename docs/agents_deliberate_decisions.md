@@ -410,17 +410,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: revert the commit of this branch.
 - Status: open
 
-### 2026-12-09 · feat/create-org-site · Create org and site: routes and slugs
+### 2026-12-09 · feat/create-org-site · Create org and site; automatic site slugs
 
 - Agent: claude-opus-5-5
-- Context: The request was "create org" and "create site" in the editor, without a Studio change. These details were the agent's.
+- Context: The request was "create org" and "create site" in the editor. Then (Gimenes): the site slug must be seamless, with no "Link site" button and no list of projects without a site. A project with no slug gets one from its name, saved in Studio on listing; a slug that is taken gets `-` and 6 random a-z0-9. This needs a Studio change (decocms/studio, branch feat/editor-site-slug). These details were the agent's.
 - Decision:
-  - `ORGANIZATION_CREATE` goes through the person's first three orgs in turn (Studio's check needs a role in the path's org); with no org, through the org-less `/mcp/self`.
-  - Slugs: NFKD, a-z0-9 and single dashes, at most 50 (org) or 60 (site, Studio's `SITE_SLUG_RE`). A site slug must not be one of the org's site slugs or one of its older projects' titles as a slug (Studio still reads those as slugs). An org slug that Studio says is taken gets the next suffix, at most 5 tries.
-  - "Link site" is in the switcher's site column ("Projects without a site") and in the MCP app's picker. It writes only on the click.
+  - Slugs: NFKD, a-z0-9 and single dashes, at most 50 (org) or 60 (site). Taken: the base cut to fit, `-` and 6 random characters; 3 suffixed tries, then Studio's refusal is the answer. A name with no a-z or 0-9 gets `org-xxxxxx` or `site-xxxxxx`. No slug is accepted from the caller (`slug` was dropped from the routes and tools).
+  - Free: the org's own site slugs, then Studio's `SITE_SLUG_CHECK`. Studio's UPDATE also refuses a slug that is taken (since the check); that is a retry. An older Studio without the check: the derived slug is used.
+  - Automatic slugs on listing (`GET /api/:org/sites`, `list_sites`, `open_site_editor` with no site): at most 3 projects per listing, one at a time (two projects with one title don't race). Idempotent: a project with a slug is never written. A failure (for example a member who may not update projects) is logged, and the project is left out of that listing: it has no slug, so the editor can't open it.
+  - Org creation goes through the person's first org (or the org-less `/mcp/self`): Studio's `ORGANIZATION_CREATE` no longer needs a role there.
   - The MCP app has "New site" only: it has no org picker, and Studio chooses its org.
   - The "No organizations" and "No sites" empty states keep their old form (no "Copy prompt"): they are not product areas to set up.
-- Other options: an org picker in the MCP app; listing every project as a possible site in the org home.
-- Risk: low.
-- Undo: revert the commit of this branch.
+- Other options: list projects without a slug as disabled sites (more UI for a state a later listing fixes); assign every project at once (unbounded calls on the listing).
+- Risk: medium. Listing writes to Studio: every Studio project (agents too) becomes a site, and its slug is claimed globally.
+- Undo: revert the commits of this branch.
 - Status: open

@@ -36,7 +36,7 @@ export function CreateDialog({
   const slug = slugify(name, copy.max);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !slug || pending) return;
+    if (!name.trim() || pending) return;
     setPending(true);
     try {
       await create(name.trim());
@@ -64,11 +64,11 @@ export function CreateDialog({
             <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder={copy.placeholder} maxLength={255} autoFocus disabled={pending} />
             <p className="text-xs text-muted-foreground" aria-live="polite">
               {name.trim() && !slug ? (
-                <span className="text-destructive">Use at least one letter or digit.</span>
+                <>Slug: a random one (the name has no a-z or 0-9)</>
               ) : (
                 <>
                   Slug: <span className="font-mono text-foreground">{slug || "…"}</span>
-                  {slug && <span> (a number is added if it is taken)</span>}
+                  {slug && <span> (a short random suffix is added if it is taken)</span>}
                 </>
               )}
             </p>
@@ -77,7 +77,7 @@ export function CreateDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!slug || pending}>
+            <Button type="submit" disabled={!name.trim() || pending}>
               {pending ? (
                 <>
                   <Spinner className="size-3.5" />

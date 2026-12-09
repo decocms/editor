@@ -1,9 +1,9 @@
-// Create an organization or a site, and link a project as a site: the slug derivation, the API routes and the MCP
-// tools, against a fake Studio (no real Studio is called).
+// Create an organization or a site, and the automatic site slug of projects that have none: the slug derivation, the
+// API routes and the MCP tools, against a fake Studio (no real Studio is called).
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Hono } from "hono";
 import { memoryKv, STUDIO } from "./app-token-helpers";
-import { slugify, uniqueSlug, validSlug, SITE_SLUG_MAX, ORG_SLUG_MAX } from "../src/slug";
+import { randomSuffix, slugify, suffixedSlug, validSlug, SITE_SLUG_MAX, ORG_SLUG_MAX } from "../src/slug";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { api } = await import("../src/api");
@@ -25,14 +25,15 @@ describe("slugify", () => {
     expect(slugify(`${"a".repeat(59)} bcd`, SITE_SLUG_MAX)).toBe("a".repeat(59));
     expect(slugify("x".repeat(80), ORG_SLUG_MAX).length).toBe(50);
   });
-  test("a collision gets -2, -3…, still within the max", () => {
-    expect(uniqueSlug("acme", [], 60)).toBe("acme");
-    expect(uniqueSlug("acme", ["acme"], 60)).toBe("acme-2");
-    expect(uniqueSlug("acme", ["acme", "acme-2"], 60)).toBe("acme-3");
-    const long = "a".repeat(60);
-    const next = uniqueSlug(long, [long], 60);
-    expect(next).toBe(`${"a".repeat(58)}-2`);
-    expect(validSlug(next, 60)).toBe(true);
+  test("a collision gets - and 6 random a-z0-9, still within the max", () => {
+    expect(randomSuffix()).toMatch(/^[a-z0-9]{6}$/);
+    expect(randomSuffix()).not.toBe(randomSuffix());
+    expect(suffixedSlug("acme", 60, "x1y2z3")).toBe("acme-x1y2z3");
+    expect(suffixedSlug("acme", 60)).toMatch(/^acme-[a-z0-9]{6}$/);
+    expect(suffixedSlug("a".repeat(60), 60, "abcdef")).toBe(`${"a".repeat(53)}-abcdef`);
+    expect(suffixedSlug(`${"a".repeat(52)}-bbb`, 60, "abcdef")).toBe(`${"a".repeat(52)}-abcdef`);
+    expect(suffixedSlug("o".repeat(50), 50, "abcdef").length).toBe(50);
+    for (const max of [50, 60]) expect(validSlug(suffixedSlug("z".repeat(80), max), max)).toBe(true);
   });
   test("validSlug is Studio's site slug", () => {
     expect(validSlug("acme-1", 60)).toBe(true);
@@ -48,6 +49,8 @@ let calls: Call[] = [];
 let orgs: Array<{ id: string; slug: string; name: string }> = [];
 let projectsOf: any[] = [];
 let refuse: (c: Call) => { text: string } | null = () => null;
+/** Site slugs other orgs (or deco.cx) have: SITE_SLUG_CHECK says taken, UPDATE refuses them. */
+let takenSites = new Set<string>();
 const realFetch = globalThis.fetch;
 const studioFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
@@ -64,9 +67,13 @@ const studioFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (call.name === "COLLECTION_VIRTUAL_MCP_LIST") return ok({ items: projectsOf });
     if (call.name === "ORGANIZATION_CREATE") return ok({ id: "org_new", slug: call.args.slug, name: call.args.name, createdAt: "2026-12-09T00:00:00.000Z" });
     if (call.name === "COLLECTION_VIRTUAL_MCP_CREATE") return ok({ item: { id: "vir_new", title: call.args.data.title, metadata: call.args.data.metadata } });
+    if (call.name === "SITE_SLUG_CHECK") return ok({ slug: call.args.slug, available: !takenSites.has(call.args.slug) && !projectsOf.some((p) => p.metadata?.siteSlug === call.args.slug) });
     if (call.name === "COLLECTION_VIRTUAL_MCP_UPDATE") {
       const p = projectsOf.find((x) => x.id === call.args.id);
-      return ok({ item: { ...p, metadata: { ...p.metadata, ...call.args.data.metadata } } });
+      const slug = call.args.data.metadata?.siteSlug;
+      if (takenSites.has(slug)) return Response.json({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: `The site slug "${slug}" is taken (other-org): pick another.` }] } });
+      p.metadata = { ...p.metadata, ...call.args.data.metadata };
+      return ok({ item: p });
     }
   }
   return new Response("unexpected", { status: 599 });
@@ -86,6 +93,7 @@ beforeEach(() => {
     { id: "vir_3", title: "Blog", metadata: null },
   ];
   refuse = () => null;
+  takenSites = new Set();
   kv.map.clear();
   globalThis.fetch = studioFetch;
 });
@@ -104,6 +112,14 @@ async function post(path: string, body: unknown, { session = true, origin = "htt
   return { status: res.status, body: (await res.json()) as any };
 }
 
+const SUFFIXED = (base: string) => new RegExp(`^${base}-[a-z0-9]{6}$`);
+
+async function list(path = "/acme/sites") {
+  await kv.put("session:sid", JSON.stringify({ email: "a", name: null, accessToken: "oauth-ui", refreshToken: null, expiresAt: Date.now() + 3_600_000 }));
+  const res = await app.request(`https://editor.test/api${path}`, { headers: { cookie: `sites_session=sid.${await hmac(SECRET, "sid")}` } }, env);
+  return { status: res.status, body: (await res.json()) as any };
+}
+
 describe("POST /api/orgs", () => {
   test("creates the org as the person, through an org they are in, with the derived slug", async () => {
     const r = await post("/orgs", { name: "  Nova Loja  " });
@@ -114,30 +130,40 @@ describe("POST /api/orgs", () => {
     expect(c.auth).toBe("Bearer oauth-ui");
     expect(c.args).toEqual({ name: "Nova Loja", slug: "nova-loja" });
   });
-  test("a slug one of the person's orgs has gets -2; one Studio says is taken, the next", async () => {
+  test("a slug that is taken gets a random suffix (the person's orgs skipped, Studio's refusal retried)", async () => {
     orgs.push({ id: "org_2", slug: "nova", name: "Nova" });
-    refuse = (c) => (c.name === "ORGANIZATION_CREATE" && c.args.slug === "nova-2" ? { text: "Organization slug already exists" } : null);
+    let refused = 0;
+    refuse = (c) => (c.name === "ORGANIZATION_CREATE" && refused++ === 0 ? { text: "Organization slug already exists" } : null);
     const r = await post("/orgs", { name: "Nova" });
-    expect(r.body.organization.slug).toBe("nova-3");
+    expect(r.body.organization.slug).toMatch(SUFFIXED("nova"));
+    const tried = calls.filter((x) => x.name === "ORGANIZATION_CREATE").map((x) => x.args.slug);
+    expect(tried).toHaveLength(2);
+    expect(tried).not.toContain("nova");
   });
-  test("refused through one org, tried through the next; Studio's refusal is the answer when all refuse", async () => {
-    orgs.push({ id: "org_2", slug: "beta", name: "Beta" });
-    refuse = (c) => (c.name === "ORGANIZATION_CREATE" && c.path === "/api/acme/mcp/self" ? { text: "Access denied to: ORGANIZATION_CREATE" } : null);
-    expect((await post("/orgs", { name: "Gamma" })).body.organization.slug).toBe("gamma");
+  test("gives up after 3 suffixed tries with Studio's refusal", async () => {
+    refuse = (c) => (c.name === "ORGANIZATION_CREATE" ? { text: "Organization slug already exists" } : null);
+    const r = await post("/orgs", { name: "Nova" });
+    expect(r.status).toBe(400);
+    expect(calls.filter((x) => x.name === "ORGANIZATION_CREATE")).toHaveLength(4);
+  });
+  test("a refusal that isn't about the slug is the answer", async () => {
     refuse = (c) => (c.name === "ORGANIZATION_CREATE" ? { text: "Access denied to: ORGANIZATION_CREATE" } : null);
     const r = await post("/orgs", { name: "Delta" });
     expect(r.status).toBe(403);
     expect(r.body.message).toContain("Access denied");
+    expect(calls.filter((x) => x.name === "ORGANIZATION_CREATE")).toHaveLength(1);
   });
   test("a person in no org goes through the org-less /mcp/self", async () => {
     orgs = [];
     await post("/orgs", { name: "First" });
     expect(calls.find((x) => x.name === "ORGANIZATION_CREATE")!.path).toBe("/mcp/self");
   });
+  test("a name with no a-z or 0-9 gets a random slug; a slug asked for is ignored", async () => {
+    expect((await post("/orgs", { name: "!!!" })).body.organization.slug).toMatch(SUFFIXED("org"));
+    expect((await post("/orgs", { name: "Ok", slug: "Bad Slug" })).body.organization.slug).toBe("ok");
+  });
   test("validation, session and Origin come first", async () => {
     for (const body of [{}, { name: "   " }, { name: "x".repeat(256) }, "nope", [1]]) expect((await post("/orgs", body)).status).toBe(400);
-    expect((await post("/orgs", { name: "!!!" })).status).toBe(400);
-    expect((await post("/orgs", { name: "Ok", slug: "Bad Slug" })).status).toBe(400);
     expect((await post("/orgs", { name: "Ok" }, { session: false })).status).toBe(401);
     expect((await post("/orgs", { name: "Ok" }, { origin: "https://evil.test" })).status).toBe(403);
     expect(calls.filter((c) => c.name === "ORGANIZATION_CREATE")).toEqual([]);
@@ -145,17 +171,23 @@ describe("POST /api/orgs", () => {
 });
 
 describe("POST /api/:org/sites", () => {
-  test("creates a project with metadata.siteSlug derived from the name", async () => {
+  test("creates a project with metadata.siteSlug derived from the name, checked free first", async () => {
     const r = await post("/acme/sites", { name: "Summer Sale" });
     expect(r.status).toBe(201);
     expect(r.body.site).toMatchObject({ id: "vir_new", title: "Summer Sale", site: "summer-sale" });
+    expect(calls.find((x) => x.name === "SITE_SLUG_CHECK")!.args).toEqual({ slug: "summer-sale" });
     const c = calls.find((x) => x.name === "COLLECTION_VIRTUAL_MCP_CREATE")!;
     expect(c.path).toBe("/api/acme/mcp/self");
     expect(c.args).toEqual({ data: { title: "Summer Sale", connections: [], metadata: { siteSlug: "summer-sale" } } });
   });
-  test("collides with a site and with an older project's title", async () => {
-    expect((await post("/acme/sites", { name: "Store" })).body.site.site).toBe("store-2");
-    expect((await post("/acme/sites", { name: "blog" })).body.site.site).toBe("blog-2");
+  test("a slug of the org's or another org's gets a random suffix", async () => {
+    expect((await post("/acme/sites", { name: "Store" })).body.site.site).toMatch(SUFFIXED("store"));
+    takenSites.add("shop");
+    expect((await post("/acme/sites", { name: "Shop" })).body.site.site).toMatch(SUFFIXED("shop"));
+  });
+  test("an older Studio with no SITE_SLUG_CHECK: the derived slug is used", async () => {
+    refuse = (c) => (c.name === "SITE_SLUG_CHECK" ? { text: "Unknown tool: SITE_SLUG_CHECK" } : null);
+    expect((await post("/acme/sites", { name: "Summer" })).body.site.site).toBe("summer");
   });
   test("Studio's refusal keeps its message", async () => {
     refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_CREATE" ? { text: "Access denied to: COLLECTION_VIRTUAL_MCP_CREATE" } : null);
@@ -171,35 +203,57 @@ describe("POST /api/:org/sites", () => {
   });
 });
 
-describe("linking a project as a site", () => {
-  test("listing shows unlinked projects with their suggested slug and writes nothing", async () => {
-    await kv.put("session:sid", JSON.stringify({ email: "a", name: null, accessToken: "oauth-ui", refreshToken: null, expiresAt: Date.now() + 3_600_000 }));
-    const res = await app.request("https://editor.test/api/acme/sites", { headers: { cookie: `sites_session=sid.${await hmac(SECRET, "sid")}` } }, env);
-    const body = (await res.json()) as any;
-    expect(body.sites.map((s: any) => s.site)).toEqual(["store"]);
-    expect(body.unlinked).toEqual([
-      { id: "vir_2", title: "My Agent", icon: null, suggested: "my-agent" },
-      { id: "vir_3", title: "Blog", icon: null, suggested: "blog" },
+describe("projects with no site slug get one when listed", () => {
+  test("the listing saves each one's slug from its title and lists them as sites", async () => {
+    const r = await list();
+    expect(r.status).toBe(200);
+    expect(r.body.sites.map((s: any) => s.site)).toEqual(["store", "my-agent", "blog"]);
+    expect(r.body.unlinked).toBeUndefined();
+    const updates = calls.filter((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE").map((c) => c.args);
+    expect(updates).toEqual([
+      { id: "vir_2", data: { metadata: { siteSlug: "my-agent" } } },
+      { id: "vir_3", data: { metadata: { siteSlug: "blog" } } },
     ]);
+  });
+  test("idempotent: a second listing writes nothing", async () => {
+    await list();
+    calls = [];
+    await list();
     expect(calls.map((c) => c.name)).toEqual(["COLLECTION_VIRTUAL_MCP_LIST"]);
   });
-  test("POST /api/:org/sites/link saves the derived slug", async () => {
-    const r = await post("/acme/sites/link", { project: "vir_3" });
-    expect(r.status).toBe(200);
-    expect(r.body.site).toMatchObject({ id: "vir_3", site: "blog" });
-    expect(calls.find((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE")!.args).toEqual({ id: "vir_3", data: { metadata: { siteSlug: "blog" } } });
+  test("a slug that is taken gets a suffix; Studio refusing it at write gets another, 3 times at most", async () => {
+    takenSites.add("blog");
+    let n = 0;
+    const r1 = await list();
+    expect(r1.body.sites.find((s: any) => s.id === "vir_3").site).toMatch(SUFFIXED("blog"));
+    // Taken between the check and the write: the next suffix.
+    projectsOf.push({ id: "vir_4", title: "Race", metadata: {} });
+    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" && n++ === 0 ? { text: 'The site slug "race" is taken (other-org): pick another.' } : null);
+    const r2 = await list();
+    expect(r2.body.sites.find((s: any) => s.id === "vir_4").site).toMatch(SUFFIXED("race"));
   });
-  test("an already linked project is not written; an unknown one is 404", async () => {
-    expect((await post("/acme/sites/link", { project: "vir_1" })).body.site.site).toBe("store");
-    expect((await post("/acme/sites/link", { project: "vir_9" })).status).toBe(404);
-    expect((await post("/acme/sites/link", { project: "../x" })).status).toBe(400);
-    expect(calls.some((c) => c.name === "COLLECTION_VIRTUAL_MCP_UPDATE")).toBe(false);
+  test("a few per listing; the rest on later listings", async () => {
+    projectsOf = Array.from({ length: 5 }, (_, i) => ({ id: `vir_${i}`, title: `P${i}`, metadata: {} }));
+    expect((await list()).body.sites).toHaveLength(3);
+    expect((await list()).body.sites).toHaveLength(5);
   });
-  test("Studio refusing the slug (it is immutable unless it is the title) is a 400 with its message", async () => {
-    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" ? { text: "The site id cannot be changed" } : null);
-    const r = await post("/acme/sites/link", { project: "vir_2" });
-    expect(r.status).toBe(400);
-    expect(r.body.message).toContain("cannot be changed");
+  test("a failure is logged, never fails the listing", async () => {
+    refuse = (c) => (c.name === "COLLECTION_VIRTUAL_MCP_UPDATE" && c.args.id === "vir_2" ? { text: "Access denied to: COLLECTION_VIRTUAL_MCP_UPDATE" } : null);
+    const warn = console.warn;
+    const logged: string[] = [];
+    console.warn = (m: string) => logged.push(m);
+    try {
+      const r = await list();
+      expect(r.status).toBe(200);
+      expect(r.body.sites.map((s: any) => s.site)).toEqual(["store", "blog"]);
+    } finally {
+      console.warn = warn;
+    }
+    expect(logged.some((m) => m.includes("site.slug_auto_failed") && m.includes("vir_2"))).toBe(true);
+  });
+  test("a title with no a-z or 0-9 gets a random slug", async () => {
+    projectsOf = [{ id: "vir_9", title: "日本", metadata: {} }];
+    expect((await list()).body.sites[0].site).toMatch(SUFFIXED("site"));
   });
 });
 
@@ -213,22 +267,24 @@ describe("MCP tools", () => {
     const out = (await res.json()) as any;
     return out.result ?? { isError: true, error: out.error };
   };
-  test("are listed", async () => {
+  test("are listed, with no link_site", async () => {
     const res = await handleMcp(new Request("https://editor.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), env, null);
     const names = ((await res.json()) as any).result.tools.map((t: any) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["create_org", "create_site", "link_site"]));
+    expect(names).toEqual(expect.arrayContaining(["create_org", "create_site"]));
+    expect(names).not.toContain("link_site");
   });
   test("create_org and create_site act as the connected person", async () => {
     const o = await tool("create_org", { name: "Nova" });
     expect(o.isError).toBe(false);
     expect(o.structuredContent.organization.slug).toBe("nova");
     const s = await tool("create_site", { org: "acme", name: "Store" });
-    expect(s.structuredContent.site.site).toBe("store-2");
+    expect(s.structuredContent.site.site).toMatch(SUFFIXED("store"));
     expect(calls.every((c) => c.auth === "Bearer oauth-agent")).toBe(true);
   });
-  test("link_site, and list_sites names the unlinked projects", async () => {
-    expect((await tool("list_sites", { org: "acme" })).structuredContent.unlinked.map((p: any) => p.id)).toEqual(["vir_2", "vir_3"]);
-    expect((await tool("link_site", { org: "acme", project: "vir_3" })).structuredContent.site.site).toBe("blog");
+  test("list_sites gives projects with no slug one", async () => {
+    const out = (await tool("list_sites", { org: "acme" })).structuredContent;
+    expect(out.sites.map((p: any) => p.site)).toEqual(["store", "my-agent", "blog"]);
+    expect(out.unlinked).toBeUndefined();
   });
   test("bad input and Studio refusals are tool errors with the reason", async () => {
     expect((await tool("create_site", { name: "X" })).isError).toBe(true);

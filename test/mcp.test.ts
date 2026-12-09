@@ -111,7 +111,8 @@ describe("mcp", () => {
   // Studio's management MCP answers in SSE when the client accepts it: one `data:` event with the JSON-RPC answer.
   test("list_sites keeps every project with a site slug and never reads the Blocks v8 switch (SSE answer from Studio's management MCP)", async () => {
     const out = (await (await rpc("tools/call", { name: "list_sites", arguments: { org: "acme" } })).json()) as any;
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch"]);
+    // "Agent" had no site slug: the listing gave it one (src/create.ts withSiteSlugs).
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch", "agent"]);
     for (const s of out.result.structuredContent.sites) expect(s).not.toHaveProperty("blocksV8");
     expect(studioCalls[0]!.url).toBe("https://studio.test/api/acme/mcp/self");
   });
@@ -195,7 +196,7 @@ describe("mcp", () => {
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent.org).toBe("acme");
     expect(out.result.structuredContent.site).toBeNull();
-    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch"]);
+    expect(out.result.structuredContent.sites.map((s: any) => s.site)).toEqual(["docs", "docs2", "switch-off", "no-switch", "agent"]);
     expect(studioCalls[0]!.auth).toBe(`Bearer ${studioToken}`);
   });
 

@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import { ASSET_MAX_BYTES, assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
-import { cleanName, createOrganization, createSite, linkSite, unlinked } from "./create";
+import { cleanName, createOrganization, createSite, withSiteSlugs } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -95,9 +95,10 @@ api.get("/:org/sites", async (c) => {
   const { org } = c.req.param();
   if (!validSlugs(org)) return c.json({ error: "bad_request" }, 400);
   try {
-    const all = await projects(c.env, org, { bearer: s.accessToken });
-    // `unlinked`: the org's projects with no site slug, for the pickers' "Link site". Listing them writes nothing.
-    return c.json({ sites: all.filter((p) => p.site).map(({ settings, ...p }) => ({ ...p, url: settings.productionUrl })), unlinked: unlinked(all) });
+    const auth = { bearer: s.accessToken };
+    // Projects with no site slug get one here, a few per listing (src/create.ts `withSiteSlugs`).
+    const all = await withSiteSlugs(c.env, org, auth, await projects(c.env, org, auth));
+    return c.json({ sites: all.filter((p) => p.site).map(({ settings, ...p }) => ({ ...p, url: settings.productionUrl })) });
   } catch (e) {
     return studioFail(c, e);
   }
@@ -115,7 +116,7 @@ const jsonBody = async (c: C): Promise<Record<string, unknown> | null> => {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 };
 
-/** `POST /api/orgs {name, slug?}`: a new organization, owned by the person (src/create.ts). */
+/** `POST /api/orgs {name}`: a new organization, owned by the person (src/create.ts). */
 api.post("/orgs", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
@@ -123,13 +124,13 @@ api.post("/orgs", async (c) => {
   const name = cleanName(body?.name);
   if (!body || !name) return c.json({ error: "bad_request", message: "A name is required (at most 255 characters)." }, 400);
   try {
-    return c.json({ organization: await createOrganization(c.env, { bearer: s.accessToken }, { name, slug: body.slug }) }, 201);
+    return c.json({ organization: await createOrganization(c.env, { bearer: s.accessToken }, { name }) }, 201);
   } catch (e) {
     return createFail(c, e);
   }
 });
 
-/** `POST /api/:org/sites {name, slug?}`: a new site, a Studio project whose `metadata.siteSlug` is derived from the name. */
+/** `POST /api/:org/sites {name}`: a new site, a Studio project whose `metadata.siteSlug` comes from the name. */
 api.post("/:org/sites", async (c) => {
   const s = await currentSession(c);
   if (!s) return c.json({ error: "unauthenticated" }, 401);
@@ -138,24 +139,9 @@ api.post("/:org/sites", async (c) => {
   const name = cleanName(body?.name);
   if (!validSlugs(org) || !body || !name) return c.json({ error: "bad_request", message: "A name is required (at most 255 characters)." }, 400);
   try {
-    const { settings, ...site } = await createSite(c.env, org, { bearer: s.accessToken }, { name, slug: body.slug });
+    const auth = { bearer: s.accessToken };
+    const { settings, ...site } = await createSite(c.env, org, auth, { name }, await projects(c.env, org, auth));
     return c.json({ site: { ...site, url: settings.productionUrl } }, 201);
-  } catch (e) {
-    return createFail(c, e);
-  }
-});
-
-/** `POST /api/:org/sites/link {project}`: makes an existing project a site (saves its derived `metadata.siteSlug`). */
-api.post("/:org/sites/link", async (c) => {
-  const s = await currentSession(c);
-  if (!s) return c.json({ error: "unauthenticated" }, 401);
-  const { org } = c.req.param();
-  const body = await jsonBody(c);
-  const project = typeof body?.project === "string" ? body.project : "";
-  if (!validSlugs(org) || !/^[\w-]{1,128}$/.test(project)) return c.json({ error: "bad_request" }, 400);
-  try {
-    const { settings, ...site } = await linkSite(c.env, org, { bearer: s.accessToken }, project);
-    return c.json({ site: { ...site, url: settings.productionUrl } });
   } catch (e) {
     return createFail(c, e);
   }

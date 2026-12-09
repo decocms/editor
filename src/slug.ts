@@ -17,15 +17,17 @@ export function slugify(name: string, max: number): string {
     .replace(/-+$/, "");
 }
 
-/** `base`, or `base-2`, `base-3`… (cut to fit `max`) when `taken` has it. */
-export function uniqueSlug(base: string, taken: Iterable<string>, max: number): string {
-  const used = new Set(taken);
-  if (!used.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const suffix = `-${n}`;
-    const slug = `${base.slice(0, max - suffix.length).replace(/-+$/, "")}${suffix}`;
-    if (!used.has(slug)) return slug;
-  }
+/** 6 random characters of a-z and 0-9, for a slug that is taken. */
+export function randomSuffix(): string {
+  const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, (b) => abc[b % abc.length]).join("");
+}
+
+/** `base-xxxxxx` (6 random a-z0-9), `base` cut so the whole fits in `max`. Site and org slugs are global: a name clash gets this. */
+export function suffixedSlug(base: string, max: number, suffix: string = randomSuffix()): string {
+  const head = base.slice(0, max - suffix.length - 1).replace(/-+$/, "");
+  return head ? `${head}-${suffix}` : suffix;
 }
 
 /** A slug Studio accepts, of at most `max` characters. */
