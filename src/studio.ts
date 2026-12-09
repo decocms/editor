@@ -5,7 +5,7 @@ import * as z from "zod/mini";
 import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
 import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
-import { previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
+import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
 
 export { studioOrigin };
@@ -351,7 +351,7 @@ export async function siteAccess(env: Env, org: string, site: string, cred: AppC
     canWrite: access.grant.perms.has(PERMS.draft),
     perms: [...access.grant.perms],
     // As Studio: the preview server, then the production address (`resolvePreviewServerUrl`), then a host of the live release.
-    previewUrl: (settings ? previewOriginOf(settings) : null) ?? (await live),
+    previewUrl: previewOriginOf(effectivePreviewAddresses(settings, access.grant.settings)) ?? (await live),
     studioSettingsUrl: projectId ? `${studioOrigin(env)}/${encodeURIComponent(org)}/projects/${encodeURIComponent(projectId)}/settings` : null,
   };
 }

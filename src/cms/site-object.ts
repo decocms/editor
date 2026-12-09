@@ -23,7 +23,7 @@ import type { Env } from "../env";
 import { draftsTable, migrate, parseLabelPatch, type DraftsTable, type SiteSettingsRecord } from "./drafts-table";
 import { runRpcJob, type RpcJob } from "./legacy";
 import { createR2DeliveryStore } from "./r2-store";
-import { parseSettingsPatch, settingsHosts } from "./settings";
+import { effectivePreviewAddresses, parseSettingsPatch, settingsHosts } from "./settings";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge, type DeliveryPurge } from "./studio/delivery-purge";
 import { deliveryKeys } from "./studio/delivery-store";
@@ -155,6 +155,7 @@ export class CmsSite {
     const release = isRelease(request.method, path);
     const purge = recordingPurge(createDeliveryPurge({ zoneId: this.env.CF_DELIVERY_ZONE_ID, apiToken: this.env.CF_PURGE_API_TOKEN }));
     const table = this.table;
+    const preview = effectivePreviewAddresses(settings, ctx.seed);
     const app = new Hono<CmsEnv>();
     // The site's settings (the Worker checked editor:settings.write before a PATCH). Who changed them last is shown only
     // to someone who may change them (`settingsWriter`, from the token).
@@ -193,12 +194,20 @@ export class CmsSite {
         // a preview server or production address that was changed is not carried over.
         siteDomains: async (site) => {
           const live = await readLatest(store, site);
-          return trustedHosts(settings, live?.latest.previewHosts ?? [], table.retiredHosts());
+          const retired = table.retiredHosts();
+          // The editor's addresses win; Studio's (the seed) fill what they lack, except a host this editor retired
+          // (changed or removed here), which a fallback must not bring back.
+          const own = new Set(settingsHosts(settings));
+          const fallback = settingsHosts(effectivePreviewAddresses(settings, ctx.seed)).filter((h) => own.has(h) || !retired.includes(h));
+          return trustedHosts(settings, [...fallback.filter((h) => !own.has(h)), ...(live?.latest.previewHosts ?? [])], retired);
         },
         gate: async (c): Promise<CmsSiteContext> => ({
           organizationId: ctx.owner.id,
           site: c.req.param("site") ?? "",
-          project: ctx.projectId ? { id: ctx.projectId, metadata: { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl } } : null,
+          project: ctx.projectId ? { id: ctx.projectId, metadata: preview } : null,
+          // The editor's settings win, Studio's (the seed) only fills what they lack; both hold without a linked Studio
+          // project (a site whose token names none). See `effectivePreviewAddresses`.
+          settings: preview,
           userId: ctx.userId,
           via: ctx.via,
         }),
