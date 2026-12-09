@@ -11,6 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
 import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
+import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { useEditorOptional } from "./store";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -709,9 +710,92 @@ function Overview({ range, nonce, onViewErrors }: { range: Range; nonce: number;
         <ErrorsBlock state={errors} limit={5} onViewAll={onViewErrors} />
       </div>
       <RoutesBlock state={routes} />
+      <RuntimeBlock range={range} nonce={nonce} />
       <PathsBlocks range={range} nonce={nonce} />
       <AudienceBlock range={audienceRange(range)} nonce={nonce} />
     </>
+  );
+}
+
+/** One sparkline tile of the runtime card, shared by the loaded tile and its skeleton. */
+export const RUNTIME = {
+  grid: "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4",
+  tile: "flex flex-col",
+  label: "text-xs text-muted-foreground",
+  value: "mt-1 h-7 text-2xl leading-7 font-semibold tabular-nums text-foreground",
+  spark: "mt-2 h-9",
+  hints: "mt-4 flex flex-col gap-1.5 text-sm",
+} as const;
+
+function RuntimeTile({ label, value, spark, color }: { label: string; value: string; spark: Array<number | null>; color?: string }) {
+  return (
+    <div className={RUNTIME.tile}>
+      <p className={RUNTIME.label}>{label}</p>
+      <p className={RUNTIME.value}>{value}</p>
+      <div className={RUNTIME.spark}>
+        <Sparkline values={spark} color={color} />
+      </div>
+    </div>
+  );
+}
+
+export function RuntimeSkeleton() {
+  return (
+    <div data-skeleton="runtime">
+      <div className={RUNTIME.grid}>
+        {["Loop delay p99", "Loop delay max", "Loop utilization"].map((l) => (
+          <div key={l} className={RUNTIME.tile}>
+            <p className={RUNTIME.label}>{l}</p>
+            <span className={cn(RUNTIME.value, "flex items-center")}>
+              <Skeleton className="h-6 w-20" />
+            </span>
+            <Skeleton className={cn(RUNTIME.spark, "w-full")} />
+          </div>
+        ))}
+        <GaugeSkeleton />
+      </div>
+      <div className={RUNTIME.hints}>
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    </div>
+  );
+}
+
+const HINT_TONE = { warn: "text-warning", info: "text-foreground", ok: "text-muted-foreground" } as const;
+
+/** Event loop and heap of a Node.js site (blocks 8.28+ on Next.js). Hidden when the site sends none (Workers, older blocks). */
+function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
+  const state = useMonitor<RuntimeData>("site/runtime", { range }, nonce);
+  return (
+    <Block title="Runtime health" state={state} empty={(d) => !hasRuntimeData(d)} skeleton={<RuntimeSkeleton />}>
+      {(d) => {
+        const s = d.summary;
+        const peak = s.heapPeak;
+        return (
+          <>
+            <div className={RUNTIME.grid}>
+              <RuntimeTile label="Loop delay p99" value={fmt.ms(s.p99Ms)} spark={list(d.loop).map((p) => p.p99Ms)} />
+              <RuntimeTile label="Loop delay max" value={fmt.ms(s.maxDelayMs)} spark={list(d.loop).map((p) => p.maxMs)} color={s.maxDelayMs != null && s.maxDelayMs >= 1000 ? "var(--warning)" : undefined} />
+              <RuntimeTile label="Loop utilization" value={fmt.pct(s.utilization, 0)} spark={list(d.loop).map((p) => p.utilization)} />
+              {peak ? (
+                <Gauge label="Heap used (peak)" value={peak.ratio} good={0.7} poor={HEAP_WARN} format={(v) => fmt.pct(v, 0)} tick={(v) => `${Math.round(v * 100)}%`}>
+                  <span className="text-xs text-muted-foreground">
+                    {fmtBytes(peak.usedBytes)} of {fmtBytes(peak.limitBytes)}
+                  </span>
+                </Gauge>
+              ) : null}
+            </div>
+            <ul className={RUNTIME.hints}>
+              {runtimeHints(s).map((h) => (
+                <li key={h.text} className={HINT_TONE[h.tone]}>
+                  {h.text}
+                </li>
+              ))}
+            </ul>
+          </>
+        );
+      }}
+    </Block>
   );
 }
 

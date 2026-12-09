@@ -402,7 +402,7 @@ api.delete("/:org/:site/assets", async (c) => {
   }
 });
 
-/** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|site/paths|audience|analytics/...>. */
+/** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|site/paths|site/runtime|audience|analytics/...>. */
 api.get("/:org/:site/monitor/*", async (c) => {
   const { org, site } = c.req.param();
   if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
