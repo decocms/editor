@@ -394,3 +394,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: revert the commit of this branch.
 - Status: open
+
+### 2026-12-08 · feat/monitor-v2-hero · Monitor v2 "hero numbers" details
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved direction A of the Monitor v2 mock, in the editor's design system. These details were the agent's.
+- Decision:
+  - Charts are plain SVG and CSS in `web/editor/monitor-viz.tsx`, not recharts (in `package.json`, but heavier and harder to animate). Every animation is off with `prefers-reduced-motion`.
+  - The Overview shows all blocks of the mock (KPIs, timeline, vitals, errors, routes, top pages and sources). The other tabs stay.
+  - 5xx is a bar strip below the requests area with its own scale, not on the requests axis (one axis per chart).
+  - A release flag shows the release message and the author's initial. It never shows the commit hash; a release without meta is "Release · <time>". The release drawer (click) is replaced by a hover or focus card.
+  - The "Open in editor" buttons and the page-link plumbing (`PageLinkProvider`, `peekPageFocus`) are removed: the routes they opened do not exist.
+- Other options: recharts; 5xx on a second y-axis as in the mock.
+- Risk: low.
+- Undo: revert the commit of this branch.
+- Status: open
