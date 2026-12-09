@@ -409,3 +409,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: revert the commit of this branch.
 - Status: open
+
+### 2026-12-09 · feat/create-org-site · Create org and site: routes and slugs
+
+- Agent: claude-opus-5-5
+- Context: The request was "create org" and "create site" in the editor, without a Studio change. These details were the agent's.
+- Decision:
+  - `ORGANIZATION_CREATE` goes through the person's first three orgs in turn (Studio's check needs a role in the path's org); with no org, through the org-less `/mcp/self`.
+  - Slugs: NFKD, a-z0-9 and single dashes, at most 50 (org) or 60 (site, Studio's `SITE_SLUG_RE`). A site slug must not be one of the org's site slugs or one of its older projects' titles as a slug (Studio still reads those as slugs). An org slug that Studio says is taken gets the next suffix, at most 5 tries.
+  - "Link site" is in the switcher's site column ("Projects without a site") and in the MCP app's picker. It writes only on the click.
+  - The MCP app has "New site" only: it has no org picker, and Studio chooses its org.
+  - The "No organizations" and "No sites" empty states keep their old form (no "Copy prompt"): they are not product areas to set up.
+- Other options: an org picker in the MCP app; listing every project as a possible site in the org home.
+- Risk: low.
+- Undo: revert the commit of this branch.
+- Status: open

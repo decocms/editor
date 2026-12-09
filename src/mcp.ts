@@ -19,6 +19,7 @@ import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { cleanName, createOrganization, createSite, linkSite, unlinked } from "./create";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -121,6 +122,21 @@ const TOOLS = [
     description: "Delete one file from the site's asset storage, by key (pages that use its URL break).",
     inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, key: { type: "string" } }, required: ["site", "key"] },
   },
+  {
+    name: "create_org",
+    description: "Create a deco organization; the signed-in person becomes its owner. The slug is derived from the name (a-z, 0-9, dashes; -2, -3… when taken) unless given.",
+    inputSchema: { type: "object", properties: { name: { type: "string" }, slug: { type: "string", description: "Optional slug (a-z, 0-9 and dashes, at most 50)." } }, required: ["name"] },
+  },
+  {
+    name: "create_site",
+    description: "Create a site in an organization: a deco Studio project whose site slug is derived from the name (-2, -3… on collision) unless given. Open it with open_site_editor.",
+    inputSchema: { type: "object", properties: { name: { type: "string" }, slug: { type: "string", description: "Optional site slug (a-z, 0-9 and dashes, at most 60)." }, org: siteArgs.properties.org }, required: ["name"] },
+  },
+  {
+    name: "link_site",
+    description: "Make an existing Studio project of the organization a site: saves the site slug derived from its title (list_sites lists such projects as `unlinked`).",
+    inputSchema: { type: "object", properties: { project: { type: "string", description: "The project id." }, org: siteArgs.properties.org }, required: ["project"] },
+  },
   ...cmsToolList(siteArgs),
 ];
 
@@ -180,15 +196,35 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const auth = needStudio();
     const org = String(args.org ?? defaultOrg ?? "");
     if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
-    return { org, sites: (await projects(env, org, auth)).filter((p) => p.site) };
+    const all = await projects(env, org, auth);
+    return { org, sites: all.filter((p) => p.site), unlinked: unlinked(all) };
+  }
+  if (name === "create_org") {
+    const orgName = cleanName(args.name);
+    if (!orgName) throw new Error("name is required (at most 255 characters).");
+    return { organization: await createOrganization(env, needStudio(), { name: orgName, slug: args.slug }) };
+  }
+  if (name === "create_site" || name === "link_site") {
+    const auth = needStudio();
+    const org = String(args.org ?? defaultOrg ?? "");
+    if (!SLUG.test(org)) throw new Error("org must be a slug (org is required outside deco Studio)");
+    if (name === "link_site") {
+      const project = typeof args.project === "string" ? args.project : "";
+      if (!/^[\w-]{1,128}$/.test(project)) throw new Error("project must be a project id.");
+      return { org, site: await linkSite(env, org, auth, project) };
+    }
+    const siteName = cleanName(args.name);
+    if (!siteName) throw new Error("name is required (at most 255 characters).");
+    return { org, site: await createSite(env, org, auth, { name: siteName, slug: args.slug }) };
   }
   if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   const org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The token names the org (not the project), so open
     // the org's only site, or hand the app the list to pick from.
-    const sites = (await projects(env, org, needStudio())).filter((p) => p.site);
-    if (sites.length !== 1) return { org, site: null, sites };
+    const all = await projects(env, org, needStudio());
+    const sites = all.filter((p) => p.site);
+    if (sites.length !== 1) return { org, site: null, sites, unlinked: unlinked(all) };
     args = { ...args, site: sites[0]!.site };
   }
   const site = String(args.site ?? "");
@@ -337,7 +373,9 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
     }
     if (e instanceof StudioError && body.method === "tools/call") {
-      const text = e.status === 401 || e.status === 400 ? e.message : e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
+      // The create tools name no site: Studio's own refusal says what went wrong.
+      const creating = ["create_org", "create_site", "link_site"].includes(String(p.name));
+      const text = creating && e.status === 403 ? `deco Studio refused: ${e.message}` : e.status === 401 || e.status === 400 || creating ? e.message : e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
     }
     return rpcError(body.id, -32603, e instanceof Error ? e.message : String(e));

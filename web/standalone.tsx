@@ -32,7 +32,10 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Calendar, Check, Edit03, Globe01, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Check, Edit03, Globe01, Link01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { toast } from "sonner";
+import { CreateDialog, type CreateKind } from "./create-dialog";
+import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
@@ -60,6 +63,28 @@ interface SiteItem {
   url?: string | null;
   /** When Studio last changed the project. */
   updatedAt?: string | null;
+}
+
+/** A project of the org with no site slug yet: the pickers offer "Link site" (`suggested` is the slug it would get). */
+interface Unlinked {
+  id: string;
+  title: string;
+  icon: string | null;
+  suggested: string;
+}
+
+/** POST JSON to this app's API; the answer, or an Error with Studio's message. */
+async function postJson<T>(path: string, body: unknown, what: string): Promise<T> {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) {
+    login();
+    throw new Error("Your session expired.");
+  }
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(b?.message || (r.status === 403 ? `You do not have permission to ${what}.` : `Could not ${what} (HTTP ${r.status}).`));
+  }
+  return (await r.json()) as T;
 }
 
 /** A fetch answer as an Error with a person-readable message. */
@@ -228,7 +253,8 @@ function App() {
   if (me === null) return <SignIn />;
   return (
     <TooltipProvider delayDuration={300}>
-      <Shell me={me} route={route} go={go} />
+      <Shell me={me} route={route} go={go} onOrg={(org) => setMe({ ...me, organizations: [...me.organizations.filter((o) => o.id !== org.id), org] })} />
+      <OneToaster />
     </TooltipProvider>
   );
 }
@@ -253,9 +279,32 @@ function SignIn() {
   );
 }
 
-function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
+/** Opens the "New organization" dialog, or "New site" in an org. */
+type OnCreate = (kind: CreateKind, org?: string | null) => void;
+
+function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
+  const onCreate: OnCreate = (kind, org = route.org) => {
+    setSwitcherOpen(false);
+    setCreating({ kind, org: org ?? null });
+  };
+  const createIt = async (name: string) => {
+    if (creating?.kind === "org") {
+      const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, "create an organization");
+      onOrg(organization);
+      toast.success(`Created ${organization.name}`);
+      go(`/${organization.slug}`);
+      return;
+    }
+    const org = creating?.org;
+    if (!org) throw new Error("Pick an organization first.");
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, "create a site");
+    addSite(org, site);
+    toast.success(`Created ${site.title}`);
+    go(`/${org}/${site.site}/editor`);
+  };
   const sites = useSites(route.org);
   const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
   const siteName = sites.items?.find((s) => s.site === route.site)?.title;
@@ -285,7 +334,7 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           menuOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
+        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} onCreate={onCreate} />
       </div>
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
@@ -298,12 +347,24 @@ function Shell({ me, route, go }: { me: Me; route: Route; go(path: string): void
           {route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
-            <Empty kind="none" title="No organizations" body="You are not in any organization in deco Studio yet." />
+            <Empty
+              kind="none"
+              title="No organizations"
+              body="You are not in any organization in deco Studio yet. Create one to start a site."
+              actions={[{ label: "New organization", primary: true, onClick: () => onCreate("org") }]}
+            />
           ) : (
-            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} />
+            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} onCreate={onCreate} />
           )}
         </div>
       </main>
+      <CreateDialog
+        kind={creating?.kind ?? "site"}
+        open={creating !== null}
+        onOpenChange={(o) => !o && setCreating(null)}
+        where={me.organizations.find((o) => o.slug === creating?.org)?.name ?? creating?.org ?? undefined}
+        create={createIt}
+      />
     </div>
   );
 }
@@ -320,7 +381,7 @@ const ago = (iso: string): string | null => {
 };
 
 /** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
-function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void }) {
+function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
   const statuses = useStatuses(org, sites.items);
   const o = me.organizations.find((x) => x.slug === org);
@@ -330,8 +391,15 @@ function OrgHome({ me, org, sites, go, onSwitch }: { me: Me; org: string | null;
       <Empty
         kind="none"
         title={`No sites in ${name}`}
-        body="This organization has no site yet. Create one in deco Studio, or pick another organization."
-        actions={[{ label: "Switch organization", primary: true, onClick: onSwitch }]}
+        body={
+          sites.unlinked?.length
+            ? "This organization has no site yet. Create one, or link one of its projects from the switcher."
+            : "This organization has no site yet. Create one, or pick another organization."
+        }
+        actions={[
+          { label: "New site", primary: true, onClick: () => onCreate("site", org) },
+          { label: sites.unlinked?.length ? "Link a project" : "Switch organization", onClick: onSwitch },
+        ]}
       />
     );
   if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
@@ -615,6 +683,7 @@ function Rail({
   go,
   switcherOpen,
   onSwitcherOpen,
+  onCreate,
 }: {
   me: Me;
   route: Route;
@@ -622,6 +691,7 @@ function Rail({
   go(path: string): void;
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
+  onCreate: OnCreate;
 }) {
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
   const flipTheme = () => {
@@ -632,7 +702,7 @@ function Rail({
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
       <div className="flex shrink-0 justify-center pt-3 pb-2">
-        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} />
+        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} onCreate={onCreate} />
       </div>
       <nav
         aria-label={route.site ? "Site" : "Sites"}
@@ -694,7 +764,7 @@ function Rail({
  * popover with a search, the organizations on the left and the sites of the highlighted one on the right. Keys: ↑/↓
  * move, ←/→/Tab switch columns, Enter picks, Esc closes; ⌘K opens it from anywhere.
  */
-function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void }) {
+function Switcher({ me, route, sites, go, open, onOpen, onCreate }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void; onCreate: OnCreate }) {
   const org = me.organizations.find((o) => o.slug === route.org);
   const current = sites.items?.find((s) => s.site === route.site);
   const orgName = org?.name ?? route.org ?? "Organization";
@@ -722,14 +792,15 @@ function Switcher({ me, route, sites, go, open, onOpen }: { me: Me; route: Route
         </TooltipContent>
       </Tooltip>
       <PopoverContent align="start" side="right" className="w-[min(560px,calc(100vw-1rem))] p-0">
-        {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} />}
+        {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} onCreate={onCreate} />}
       </PopoverContent>
     </Popover>
   );
 }
 
-function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path: string): void; close(): void }) {
+function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Route; go(path: string): void; close(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
+  const [linking, setLinking] = useState<string | null>(null);
   const [col, setCol] = useState<"org" | "site">(route.site ? "site" : "org");
   const [hoverOrg, setHoverOrg] = useState(route.org ?? me.organizations[0]?.slug ?? null);
   const [siteIdx, setSiteIdx] = useState(-1);
@@ -745,6 +816,21 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
   const pick = (orgSlug: string, site: string | null) => {
     close();
     go(site ? `/${orgSlug}/${site}/${route.site ? route.section : "editor"}` : `/${orgSlug}`);
+  };
+  const unlinkedList = (orgSites.unlinked ?? []).filter((p) => !q || orgMatches || p.title.toLowerCase().includes(q));
+  // "Link site": saves the project's derived site slug in Studio, then opens it. Only on this click, never on list.
+  const link = async (orgSlug: string, p: Unlinked) => {
+    setLinking(p.id);
+    try {
+      const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(orgSlug)}/sites/link`, { project: p.id }, "link this project");
+      addSite(orgSlug, site);
+      toast.success(`Linked ${site.title} as ${site.site}`);
+      pick(orgSlug, site.site);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not link this project.");
+    } finally {
+      setLinking(null);
+    }
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -819,6 +905,10 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
               </button>
             ))
           )}
+          <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("org")}>
+            <Plus size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">New organization</span>
+          </button>
         </div>
         <div role="listbox" aria-label="Sites" className={cn("flex flex-col gap-0.5 overflow-y-auto p-1.5", col === "site" && "bg-muted/30")}>
           <p className="truncate px-2 pt-1 pb-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -849,6 +939,29 @@ function SwitcherPanel({ me, route, go, close }: { me: Me; route: Route; go(path
               </button>
             ))
           )}
+          {activeOrg && unlinkedList.length > 0 && (
+            <>
+              <p className="px-2 pt-2 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">Projects without a site</p>
+              {unlinkedList.map((p) => (
+                <div key={p.id} className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground">
+                  <Avatar url={p.icon ?? undefined} fallback={p.title} size="xs" className="shrink-0 rounded-md" />
+                  <span className="min-w-0 flex-1 truncate" title={`Site slug: ${p.suggested}`}>
+                    {p.title}
+                  </span>
+                  <Button variant="ghost" size="xs" disabled={linking !== null} onClick={() => link(activeOrg, p)}>
+                    <Link01 size={12} />
+                    {linking === p.id ? "Linking…" : "Link site"}
+                  </Button>
+                </div>
+              ))}
+            </>
+          )}
+          {activeOrg && (
+            <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("site", activeOrg)}>
+              <Plus size={14} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">New site</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -859,17 +972,35 @@ function SiteIcon({ site }: { site: SiteItem }) {
   return <Avatar url={site.icon ?? undefined} fallback={site.title} size="xs" className="shrink-0 rounded-md" />;
 }
 
-type Sites = { org: string | null; items?: SiteItem[]; error?: string };
+type Sites = { org: string | null; items?: SiteItem[]; unlinked?: Unlinked[]; error?: string };
 
 // Sites of each organization, kept for the page's life (the switcher reads several organizations).
 const sitesCache = new Map<string, Sites>();
+const sitesListeners = new Set<(org: string, s: Sites) => void>();
+
+/** A site just created or linked: into the org's cached list (out of its unlinked projects), for every reader. */
+function addSite(org: string, site: SiteItem) {
+  const was = sitesCache.get(org);
+  const next: Sites = {
+    org,
+    items: [...(was?.items ?? []).filter((s) => s.id !== site.id), site],
+    unlinked: (was?.unlinked ?? []).filter((p) => p.id !== site.id),
+  };
+  sitesCache.set(org, next);
+  for (const f of sitesListeners) f(org, next);
+}
 
 function useSites(org: string | null): Sites {
   const [state, setState] = useState<Sites>(() => (org && sitesCache.get(org)) || { org: null });
   useEffect(() => {
     if (!org) return;
+    const on = (o: string, s: Sites) => o === org && setState(s);
+    sitesListeners.add(on);
     const cached = sitesCache.get(org);
-    if (cached) return setState(cached);
+    if (cached) {
+      setState(cached);
+      return () => void sitesListeners.delete(on);
+    }
     let live = true;
     setState({ org });
     const done = (s: Sites) => {
@@ -884,12 +1015,14 @@ function useSites(org: string | null): Sites {
             org,
             error: r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`,
           });
-        done({ org, items: ((await r.json()) as { sites: SiteItem[] }).sites });
+        const out = (await r.json()) as { sites: SiteItem[]; unlinked?: Unlinked[] };
+        done({ org, items: out.sites, unlinked: out.unlinked ?? [] });
       },
       () => done({ org, error: "Could not load the sites." }),
     );
     return () => {
       live = false;
+      sitesListeners.delete(on);
     };
   }, [org]);
   return state.org === org ? state : (org && sitesCache.get(org)) || { org };

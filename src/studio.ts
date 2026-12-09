@@ -163,8 +163,13 @@ export function toProject(raw: unknown): Project | null {
  * Call one tool of Studio's management MCP (`POST /api/:org/mcp/self`, stateless JSON-RPC) as the person. These are the
  * tools the Studio app itself uses, so Studio applies the same permission checks. No Studio change.
  */
-export async function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>, f: typeof fetch = fetch): Promise<unknown> {
-  const res = await f(`${studioOrigin(env)}/api/${encodeURIComponent(org)}/mcp/self`, {
+export function selfTool(env: Env, org: string, auth: StudioAuth, name: string, args: Record<string, unknown>, f: typeof fetch = fetch): Promise<unknown> {
+  return selfToolAt(env, `/api/${encodeURIComponent(org)}/mcp/self`, auth, name, args, f);
+}
+
+/** `selfTool` at a given path: `/api/:org/mcp/self`, or Studio's org-less `/mcp/self` (ORGANIZATION_CREATE for a person in no org). */
+export async function selfToolAt(env: Env, path: string, auth: StudioAuth, name: string, args: Record<string, unknown>, f: typeof fetch = fetch): Promise<unknown> {
+  const res = await f(`${studioOrigin(env)}${path}`, {
     method: "POST",
     headers: { ...authHeaders(auth), "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
