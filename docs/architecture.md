@@ -126,6 +126,7 @@ Read only, from Studio's monitoring REST routes as the person (no MCP tool wraps
 
 - `site/data` (`view` summary, timeline, routes, errors, upstreams, releases; `range` 1h, 24h, 7d): the site's own OpenTelemetry (requests, status codes, p50/p95, cache hit rate, deploy markers). Health tab.
 - `site/events` (logs and spans, levels, search, cursor). Logs tab.
+- `site/runtime` (`range` 1h, 24h, 7d): the runtime health of a Node.js site (blocks 8.28 or later on Next.js): event-loop delay p99 and max, event-loop utilization, and V8 heap used against its limit. The editor reads it from the telemetry warehouse itself (`src/monitor-runtime.ts`, table `otel_metrics_gauge`, the same connection and scope as `site/paths`). Workers sites and older blocks send no data, so the Overview hides the card.
 - `audience` (visitors, pages, sources) and `analytics/status` / `analytics/data` (Core Web Vitals) when the site has Deco Analytics. Traffic & vitals tab.
 
 Studio checks that the org owns the site and that monitoring is in the plan (403 `feature_not_in_plan`); `available:false` and `reason` (`no_telemetry`, `server_metric_missing`) are empty states. Alerts, experiment results and v7 CDN data are not here.

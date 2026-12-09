@@ -66,7 +66,7 @@ type PathsEnv = Pick<Env, "CLICKHOUSE_ANALYTICS_ADDRESS" | "CLICKHOUSE_ANALYTICS
 
 export const collectorConfigured = (env: PathsEnv) => !!(env.CLICKHOUSE_ANALYTICS_ADDRESS && env.CLICKHOUSE_ANALYTICS_PASSWORD);
 
-async function query<T>(env: PathsEnv, sql: string, params: Record<string, string | number>, f: typeof fetch): Promise<T[]> {
+export async function query<T>(env: PathsEnv, sql: string, params: Record<string, string | number>, f: typeof fetch): Promise<T[]> {
   const url = new URL(env.CLICKHOUSE_ANALYTICS_ADDRESS!);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(`param_${k}`, String(v));
   const res = await f(url, {

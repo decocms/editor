@@ -426,3 +426,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low-medium. Every Studio project (agents too) is listed as a site; opening one claims its slug globally. A member without update permission sees projects they can't open until someone else opens them.
 - Undo: revert the commits of this branch.
 - Status: open
+
+### 2026-12-09 · feat/monitor-runtime-health · Runtime health card
+
+- Agent: claude-opus-5-5
+- Context: The request was a "Runtime health" card in the Monitor's Overview for Node.js sites (event loop and heap), read from ClickHouse like `site/paths`. The blocks side is decocms/blocks branch `feat/node-runtime-health`. These details were the agent's.
+- Decision:
+  - One new read, `site/runtime`, with two queries on `default.otel_metrics_gauge` (the standard ClickHouse exporter table for gauges). Buckets: 60 s (1h), 15 min (24h), 2 h (7d); LIMIT 500.
+  - Loop delay per bucket is the worst process (max of p99, max of max). Utilization is the mean. Heap is summed over V8 heap spaces per process and minute, divided by that process's `v8js.memory.heap.limit`; the worst process-minute wins.
+  - The heap gauge shows the peak of the period (the OOM risk), not the latest value. Bands: good to 70%, warning above 85%.
+  - The card is not in the pre-availability Overview skeleton: most sites (Workers) never show it.
+- Other options: read the latest heap value; average p99 over processes; a sparkline for heap.
+- Risk: low. If the warehouse has no `otel_metrics_gauge` table yet, the read fails (a toast) and the card hides.
+- Undo: revert the commit of this branch.
+- Status: open

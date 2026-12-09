@@ -8,6 +8,7 @@ import { legacyCmsCall } from "./cms/legacy";
 import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
+import { RUNTIME_ROUTE, siteRuntime } from "./monitor-runtime";
 
 export { studioOrigin };
 export const callbackUrl = (origin: string) => `${origin}/auth/studio/callback`;
@@ -380,6 +381,8 @@ const MONITOR_PARAMS = new Set(["view", "range", "kinds", "levels", "services", 
 export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string): Promise<Response> {
   // Top pages / paths and tail requests: read from the telemetry warehouse by the editor itself (src/monitor-paths.ts).
   if (path === PATHS_ROUTE) return sitePaths(env, site, search);
+  // Node.js runtime health (event loop, heap): the same warehouse, by the editor itself (src/monitor-runtime.ts).
+  if (path === RUNTIME_ROUTE) return siteRuntime(env, site, search);
   const route = monitorRouteAllowed(path) ? MONITOR_ROUTES[path] : undefined;
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
