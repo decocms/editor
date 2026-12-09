@@ -1,5 +1,6 @@
 // Assets: the site's files in Studio's storage (https://assets.decocms.com/<site>/… for v8 sites). A gallery with
-// upload (button or drop), search, copy URL and delete; and the picker that image fields open.
+// upload (button or drop), search, copy URL and delete is the Assets section (assets-gallery.tsx); here are the API,
+// its provider and the picker that image fields open.
 import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -9,6 +10,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
 import { SectionBody, SectionHeader } from "./ui/section";
+import { AssetsGallery, MasonrySkeleton } from "./assets-gallery";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface AssetStorage {
@@ -45,7 +47,7 @@ const isVideo = (key: string) => /\.(mp4|webm|mov)$/i.test(key);
 const fileName = (key: string) => key.split("/").pop()!.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, "");
 const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-function useAssetList(api: AssetsApi, search: string) {
+export function useAssetList(api: AssetsApi, search: string) {
   const [state, setState] = useState<{ page: AssetPage | null; loading: boolean; error: string | null }>({ page: null, loading: true, error: null });
   const load = useCallback(
     async (cursor: string | null) => {
@@ -238,7 +240,7 @@ export function AssetsView() {
         <Empty kind="setup" title="No assets here" body="Assets are not available in this view." />
       </>
     );
-  return <Gallery api={api} />;
+  return <AssetsGallery api={api} />;
 }
 
 /** The picker of image fields: choose a file of the site, or upload one. */
@@ -292,26 +294,12 @@ function GridSkeleton({ compact }: { compact?: boolean }) {
   );
 }
 
-/** Assets before the site opens: the gallery's header, search bar and loading grid. */
+/** Assets before the site opens: the gallery's header and its loading masonry. */
 export function AssetsSkeleton() {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <SectionHeader
-        title={TITLE}
-        description={DESCRIPTION}
-        actions={
-          <Button size="sm" disabled>
-            <UploadCloud02 size={14} /> Upload
-          </Button>
-        }
-      />
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
-        <div className="relative flex-1">
-          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder="Search files" disabled />
-        </div>
-      </div>
-      <SectionBody className="p-4" loading skeleton={<GridSkeleton />} />
+      <SectionHeader title={TITLE} description={DESCRIPTION} />
+      <SectionBody className="px-4 pt-4" loading skeleton={<MasonrySkeleton />} />
     </div>
   );
 }
