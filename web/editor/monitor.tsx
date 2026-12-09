@@ -10,7 +10,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { CountUp, DeltaChip, Gauge, GrowBar, Sparkline, TimelineChart, type Flag } from "./monitor-viz";
+import { CountUp, DeltaChip, Gauge, GaugeSkeleton, GrowBar, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
 import { useEditorOptional } from "./store";
 import { toast } from "sonner";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -157,22 +157,6 @@ function Card({ title, children, className, action }: { title: string; children:
   );
 }
 
-function Body<T>({ state, children, rows = 3 }: { state: Load<T>; children(data: T): ReactNode; rows?: number }) {
-  if (state.kind === "loading")
-    return (
-      <div className="flex flex-col gap-2 py-1">
-        {Array.from({ length: rows }, (_, i) => (
-          <Skeleton key={i} className="h-5" />
-        ))}
-      </div>
-    );
-  if (state.kind === "off") return state.setup ? <MonitorSetup size="inline" title={state.why} /> : <Empty size="inline" kind="setup" title={state.why} />;
-  if (state.kind === "error") return <Empty size="inline" kind="error" title={state.message} />;
-  if (state.reason && SETUP_REASONS.has(state.reason)) return <MonitorSetup size="inline" title={REASONS[state.reason]!} />;
-  if (state.reason) return <Empty size="inline" kind={state.reason === "no_requests" ? "results" : "setup"} title={REASONS[state.reason] ?? state.reason} />;
-  return <>{children(state.data)}</>;
-}
-
 interface Period {
   requests: number;
   errors5xx: number;
@@ -182,7 +166,9 @@ interface Period {
   cacheHitRate: number | null;
 }
 
-function Table<T>({ rows, cols, empty }: { rows: T[]; cols: Array<{ label: string; cell(r: T): ReactNode; right?: boolean; grow?: boolean }>; empty: string }) {
+type Col<T> = { label: string; cell(r: T): ReactNode; right?: boolean; grow?: boolean };
+
+function Table<T>({ rows, cols, empty }: { rows: T[]; cols: Array<Col<T>>; empty: string }) {
   if (rows.length === 0) return <Empty size="inline" kind="results" title={empty} />;
   return (
     <div className="overflow-x-auto">
@@ -221,15 +207,16 @@ type Aud = { visitors: number; pageviews: number; sessions: number | null; bounc
 type Ranks = { rows: Array<{ key: string; count: number }> };
 type AudienceRange = "24h" | "7d" | "30d";
 
-/** A block of the view: skeleton while loading, hidden when its read failed (a toast says so) or has no data.
- * `children` is a render function called after early returns: it must not call hooks (put them in a component). */
-function Block<T>({ title, state, empty, rows = 3, action, className, children }: { title: string; state: Load<T>; empty(d: T): boolean; rows?: number; action?(d: T): ReactNode; className?: string; children(d: T): ReactNode }) {
+/** A block of the view: `skeleton` (the block's own layout, at its loaded size) while loading, hidden when its read
+ * failed (a toast says so) or has no data. `children` is a render function called after early returns: it must not
+ * call hooks (put them in a component). */
+function Block<T>({ title, state, empty, skeleton, skeletonAction, action, className, children }: { title: string; state: Load<T>; empty(d: T): boolean; skeleton: ReactNode; skeletonAction?: ReactNode; action?(d: T): ReactNode; className?: string; children(d: T): ReactNode }) {
   if (state.kind === "loading")
     return (
-      <Card title={title} className={className}>
-        <Body state={state} rows={rows}>
-          {() => null}
-        </Body>
+      <Card title={title} className={className} action={skeletonAction}>
+        <div aria-busy="true" className="contents">
+          {skeleton}
+        </div>
       </Card>
     );
   if (state.kind !== "ok" || state.reason || state.data == null || empty(state.data)) return null;
@@ -354,14 +341,16 @@ export const sourceKind = (source: string | null): "section" | "loader" | null =
 function ErrorsBlock({ state, limit, className }: { state: Load<ErrorRow[]>; limit?: number; className?: string }) {
   return (
     <Block
-      title="Errors by section / loader"
+      title={ERRORS_TITLE}
       state={state}
       className={className}
+      skeleton={<ErrorsSkeleton rows={limit ?? 5} />}
+      skeletonAction={<Skeleton className="h-4 w-10 rounded-full" />}
       empty={(d) => list(d).length === 0}
       action={(d) => <Badge size="sm" variant="destructive">{fmt.n(list(d).reduce((n, e) => n + e.count, 0))}</Badge>}
     >
       {(d) => (
-        <ul className="divide-y divide-border">
+        <ul className={ERRORS_LIST}>
           {[...list(d)]
             .sort((a, b) => b.count - a.count)
             .slice(0, limit)
@@ -374,13 +363,42 @@ function ErrorsBlock({ state, limit, className }: { state: Load<ErrorRow[]>; lim
   );
 }
 
+const ERRORS_TITLE = "Errors by section / loader";
+/** The errors list's layout, shared by its skeleton. */
+export const ERROR_ROW = { list: "divide-y divide-border", item: "flex items-center gap-3 py-2", count: "min-w-16 text-2xl font-semibold text-foreground", head: "flex min-w-0 items-center gap-1.5" } as const;
+const ERRORS_LIST = ERROR_ROW.list;
+
+export function ErrorsSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <ul className={ERROR_ROW.list} data-skeleton="errors">
+      {Array.from({ length: rows }, (_, i) => (
+        <li key={i} className={ERROR_ROW.item}>
+          <span className={cn(ERROR_ROW.count, "flex h-8 items-center")}>
+            <Skeleton className="h-7 w-14" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className={cn(ERROR_ROW.head, "h-4")}>
+              <Skeleton className="h-4 w-14 rounded-full" />
+              <Skeleton className="h-3 w-40" />
+            </div>
+            <div className="flex h-4 items-center">
+              <Skeleton className="h-3 w-3/4" />
+            </div>
+          </div>
+          <Skeleton className="h-3 w-12 shrink-0" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ErrorItem({ r }: { r: ErrorRow }) {
   const kind = sourceKind(r.source);
   return (
-    <li className="flex items-center gap-3 py-2">
-      <CountUp value={r.count} format={fmt.n} className="min-w-16 text-2xl font-semibold text-foreground" />
+    <li className={ERROR_ROW.item}>
+      <CountUp value={r.count} format={fmt.n} className={ERROR_ROW.count} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className={ERROR_ROW.head}>
           {kind && (
             <Badge size="sm" variant="secondary">
               {kind}
@@ -411,7 +429,7 @@ const heat = (v: number, ok: number, bad: number) => (v <= ok ? "bg-success/10 t
 function RoutesBlock({ state, className }: { state: Load<RouteRow[]>; className?: string }) {
   const pages = usePages();
   return (
-    <Block title="Routes × CMS pages" state={state} className={className} empty={(d) => list(d).length === 0} rows={5}>
+    <Block title="Routes × CMS pages" state={state} className={className} empty={(d) => list(d).length === 0} skeleton={<RoutesSkeleton />}>
       {(d) => {
         const rows = list(d);
         return (
@@ -434,11 +452,30 @@ function RoutesBlock({ state, className }: { state: Load<RouteRow[]>; className?
                 { label: "Errors", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", heat(r.errorRate, 0.005, 0.015))}>{fmt.pct(r.errorRate)}</span> },
               ]}
             />
-            <p className="mt-2 text-xs text-muted-foreground">A route matches a page when the route is exactly the page's path.</p>
+            <p className={ROUTES_NOTE.className}>{ROUTES_NOTE.text}</p>
           </>
         );
       }}
     </Block>
+  );
+}
+
+const ROUTES_NOTE = { className: "mt-2 text-xs text-muted-foreground", text: "A route matches a page when the route is exactly the page's path." };
+const ROUTE_SKELETON_COLS: Array<Col<number>> = [
+  { label: "Route", cell: (i) => <Skeleton className="h-3.5 w-16" style={{ width: `${3 + ((i * 3) % 5)}rem` }} /> },
+  { label: "CMS page", grow: true, cell: () => <Skeleton className="h-3.5 w-28" /> },
+  { label: "Requests", right: true, cell: () => <Skeleton className="ml-auto h-3.5 w-10" /> },
+  { label: "p95", right: true, cell: () => <Skeleton className="ml-auto h-5 w-14 rounded" /> },
+  { label: "Errors", right: true, cell: () => <Skeleton className="ml-auto h-5 w-12 rounded" /> },
+];
+
+/** The routes table while it loads: its header, five rows at the row height, and its note. */
+export function RoutesSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div data-skeleton="routes">
+      <Table rows={Array.from({ length: rows }, (_, i) => i)} cols={ROUTE_SKELETON_COLS.map((c) => ({ ...c, cell: (i: number) => <span className="flex h-[18px] items-center">{c.cell(i)}</span> }))} empty="" />
+      <p className={ROUTES_NOTE.className}>{ROUTES_NOTE.text}</p>
+    </div>
   );
 }
 
@@ -448,27 +485,53 @@ function AudienceBlock({ range, nonce }: { range: AudienceRange; nonce: number }
   const pageRows = pages.kind === "ok" && !pages.reason ? list(pages.data?.rows) : [];
   const sourceRows = sources.kind === "ok" && !sources.reason ? list(sources.data?.rows) : [];
   const loading = pages.kind === "loading" || sources.kind === "loading";
-  const state: Load<null> = loading ? LOADING : { kind: "ok", data: null };
+  // Not null: Block hides a block whose data is null.
+  const state: Load<true> = loading ? LOADING : { kind: "ok", data: true };
   if (!loading && pageRows.length === 0 && sourceRows.length === 0) return null;
   return (
-    <Block title="Top pages & sources" state={state} empty={() => false} rows={5}>
+    <Block title="Top pages & sources" state={state} empty={() => false} skeleton={<AudienceSkeleton />}>
       {() => (
-        <div className={cn("grid gap-6", pageRows.length > 0 && sourceRows.length > 0 && "lg:grid-cols-2")}>
+        <div className={cn(RANKS.grid, pageRows.length > 0 && sourceRows.length > 0 && RANKS.two)}>
           {pageRows.length > 0 && (
             <div>
-              <p className="mb-1 text-xs text-muted-foreground">Pages · pageviews</p>
+              <p className={RANKS.caption}>Pages · pageviews</p>
               <Ranked rows={pageRows} mono />
             </div>
           )}
           {sourceRows.length > 0 && (
             <div>
-              <p className="mb-1 text-xs text-muted-foreground">Sources · visitors</p>
+              <p className={RANKS.caption}>Sources · visitors</p>
               <Ranked rows={sourceRows} />
             </div>
           )}
         </div>
       )}
     </Block>
+  );
+}
+
+/** The ranked bars' layout, shared by their skeleton. */
+export const RANKS = { grid: "grid gap-6", two: "lg:grid-cols-2", caption: "mb-1 text-xs text-muted-foreground", list: "flex flex-col gap-2", row: "grid grid-cols-[minmax(0,10rem)_1fr_4rem] items-center gap-3 text-sm" } as const;
+
+/** Top pages and sources while they load: both columns, captions and five bars each. */
+export function AudienceSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div className={cn(RANKS.grid, RANKS.two)} data-skeleton="audience">
+      {["Pages · pageviews", "Sources · visitors"].map((caption) => (
+        <div key={caption}>
+          <p className={RANKS.caption}>{caption}</p>
+          <ul className={RANKS.list}>
+            {Array.from({ length: rows }, (_, i) => (
+              <li key={i} className={cn(RANKS.row, "h-[18px]")}>
+                <Skeleton className="h-3.5" style={{ width: `${90 - i * 12}%` }} />
+                <Skeleton className="h-3.5 rounded" style={{ width: `${100 - i * 18}%` }} />
+                <Skeleton className="ml-auto h-3.5 w-10" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -490,22 +553,39 @@ function VitalsBlock({ range, nonce, className }: { range: Range; nonce: number;
   if (status.kind !== "loading" && !registered) return null;
   const state: Load<VitalsData> = status.kind === "loading" ? LOADING : vitals;
   return (
-    <Block title="Core Web Vitals (p75)" state={state} className={className} empty={(d) => !VITALS.some((m) => d.vitals?.[0]?.[m.key] != null)}>
+    <Block title="Core Web Vitals (p75)" state={state} className={className} empty={(d) => !VITALS.some((m) => d.vitals?.[0]?.[m.key] != null)} skeleton={<VitalsSkeleton />}>
       {(d) => {
         const v = d.vitals![0]!;
         const prev = Array.isArray(d.previous) ? d.previous[0] : d.previous;
         return (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3">
+          <div className={VITALS_GRID}>
             {VITALS.filter((m) => v[m.key] != null).map((m) => (
               <Gauge key={m.key} label={m.label} value={v[m.key]!} good={m.good} poor={m.poor} format={vitalFmt(m.unit)} tick={vitalTick(m.unit)}>
                 {prev && <DeltaChip now={v[m.key]!} before={prev[m.key] ?? null} kind="rel" invert />}
               </Gauge>
             ))}
-            {typeof v.samples === "number" && <p className="col-span-full text-xs text-muted-foreground">{fmt.n(v.samples)} samples</p>}
+            {typeof v.samples === "number" && <p className={VITALS_SAMPLES}>{fmt.n(v.samples)} samples</p>}
           </div>
         );
       }}
     </Block>
+  );
+}
+
+export const VITALS_GRID = "grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3";
+const VITALS_SAMPLES = "col-span-full text-xs text-muted-foreground";
+
+/** The vitals while they load: a gauge placeholder of the gauge's size for each vital, and the samples line. */
+export function VitalsSkeleton() {
+  return (
+    <div className={VITALS_GRID} data-skeleton="vitals">
+      {VITALS.map((m) => (
+        <GaugeSkeleton key={m.key} />
+      ))}
+      <p className={cn(VITALS_SAMPLES, "flex h-4 items-center")}>
+        <Skeleton className="h-3 w-24" />
+      </p>
+    </div>
   );
 }
 
@@ -535,28 +615,56 @@ function SummaryBlock({ range, nonce, timeline }: { range: Range; nonce: number;
   return <Kpis tiles={tiles} loading={loading} />;
 }
 
-const KPI_SKELETON = ["Requests", "5xx error rate", "Latency p95", "Visitors", "Pageviews", "Bounce rate"];
+/** The tiles while loading: the site's three (with a sparkline) and the audience's three (without), as loaded. */
+const KPI_SKELETON: Array<[string, boolean]> = [
+  ["Requests", true],
+  ["5xx error rate", true],
+  ["Latency p95", true],
+  ["Visitors", false],
+  ["Pageviews", false],
+  ["Bounce rate", false],
+];
+
+/** A KPI tile's layout, shared by the loaded tile and its skeleton. `value` is text-4xl leading-none with its smaller unit: 2.5rem tall. */
+export const KPI = {
+  grid: "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3",
+  tile: "flex flex-col rounded-xl border border-border bg-card p-4",
+  label: "text-sm text-muted-foreground",
+  value: "mt-1 text-4xl leading-none font-semibold tracking-tight text-foreground",
+  delta: "mt-2 flex h-5 items-center gap-1.5",
+  spark: "mt-2",
+} as const;
+
+export function KpiSkeleton({ label, spark }: { label: string; spark: boolean }) {
+  return (
+    <div className={KPI.tile} data-skeleton="kpi">
+      <p className={KPI.label}>{label}</p>
+      <span className={cn(KPI.value, "flex h-10 items-center")}>
+        <Skeleton className="h-8 w-32" />
+      </span>
+      <div className={KPI.delta}>
+        <Skeleton className="h-4 w-14 rounded-full" />
+        <Skeleton className="h-3 w-16" />
+      </div>
+      {spark && <Skeleton className={cn(KPI.spark, "h-9 w-full")} />}
+    </div>
+  );
+}
 
 function Kpis({ tiles, loading }: { tiles: Tile[]; loading: boolean }) {
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className={KPI.grid} aria-busy={loading || undefined}>
       {loading
-        ? KPI_SKELETON.map((l) => (
-            <div key={l} className="rounded-xl border border-border bg-card p-4">
-              <p className="text-sm text-muted-foreground">{l}</p>
-              <Skeleton className="mt-2 h-10 w-32" />
-              <Skeleton className="mt-3 h-9 w-full" />
-            </div>
-          ))
+        ? KPI_SKELETON.map(([l, spark]) => <KpiSkeleton key={l} label={l} spark={spark} />)
         : tiles.map((t) => (
-            <div key={t.label} className="flex flex-col rounded-xl border border-border bg-card p-4">
-              <p className="text-sm text-muted-foreground">{t.label}</p>
-              <CountUp value={t.value} format={t.format} className="mt-1 text-4xl leading-none font-semibold tracking-tight text-foreground" />
-              <div className="mt-2 flex h-5 items-center gap-1.5">
+            <div key={t.label} className={KPI.tile}>
+              <p className={KPI.label}>{t.label}</p>
+              <CountUp value={t.value} format={t.format} className={KPI.value} />
+              <div className={KPI.delta}>
                 {t.delta}
                 {t.delta && <span className="text-xs text-muted-foreground">vs previous</span>}
               </div>
-              {t.spark && <Sparkline values={t.spark} className="mt-2" />}
+              {t.spark && <Sparkline values={t.spark} className={KPI.spark} />}
             </div>
           ))}
     </div>
@@ -569,7 +677,7 @@ function TimelineBlock({ timeline, range, nonce }: { timeline: Load<Point[]>; ra
   const releases = useMonitor<SiteRelease[]>("site/data", { view: "releases", range }, nonce);
   const rels = releases.kind === "ok" ? list(releases.data) : [];
   return (
-    <Block title="Traffic & releases" state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} rows={6}>
+    <Block title="Traffic & releases" state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />}>
       {(pts) => <Timeline points={list(pts)} releases={rels} range={range} />}
     </Block>
   );
@@ -704,10 +812,17 @@ function OverviewSkeleton() {
   return (
     <>
       <Kpis tiles={[]} loading />
-      <Block title="Traffic & releases" state={LOADING} empty={() => true} rows={6}>
+      <Block title="Traffic & releases" state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />}>
         {() => null}
       </Block>
-      <Block title="Errors by section / loader" state={LOADING} empty={() => true}>
+      <div className={PAIR}>
+        <Block title="Core Web Vitals (p75)" state={LOADING} empty={() => true} skeleton={<VitalsSkeleton />}>
+          {() => null}
+        </Block>
+        <ErrorsBlock state={LOADING} limit={5} />
+      </div>
+      <RoutesBlock state={LOADING} />
+      <Block title="Top pages & sources" state={LOADING} empty={() => true} skeleton={<AudienceSkeleton />}>
         {() => null}
       </Block>
     </>
