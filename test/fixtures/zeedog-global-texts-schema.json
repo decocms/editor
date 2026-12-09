@@ -1,0 +1,577 @@
+{
+ "manifest": {
+  "blocks": {
+   "sections": {
+    "zeedog-ui/sections/Checkout.tsx": {
+     "$ref": "#/definitions/emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==",
+     "namespace": "zeedog-ui"
+    }
+   },
+   "loaders": {
+    "zeedog-ui/loaders/globalTexts.ts": {
+     "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM=",
+     "namespace": "zeedog-ui"
+    }
+   }
+  }
+ },
+ "schema": {
+  "definitions": {
+   "emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==": {
+    "title": "zeedog-ui/sections/Checkout.tsx",
+    "type": "object",
+    "allOf": [
+     {
+      "$ref": "#/definitions/emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==@Props"
+     }
+    ],
+    "required": [
+     "__resolveType"
+    ],
+    "properties": {
+     "__resolveType": {
+      "type": "string",
+      "enum": [
+       "zeedog-ui/sections/Checkout.tsx"
+      ],
+      "default": "zeedog-ui/sections/Checkout.tsx"
+     }
+    }
+   },
+   "emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==@Props": {
+    "type": "object",
+    "properties": {
+     "globalTexts": {
+      "anyOf": [
+       {
+        "$ref": "#/definitions/Resolvable"
+       },
+       {
+        "type": "object",
+        "properties": {
+         "header": {
+          "anyOf": [
+           {
+            "$ref": "#/definitions/Resolvable"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "languageSelector": {
+              "type": "object",
+              "properties": {
+               "countryLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Country Label"
+               },
+               "languageLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Language Label"
+               },
+               "saveLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Save Label"
+               }
+              },
+              "nullable": true,
+              "description": "Language selector (only with more than one language in `store.locales`).",
+              "title": "Language Selector"
+             },
+             "search": {
+              "type": "object",
+              "properties": {
+               "openText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Open Text"
+               },
+               "closeText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Close Text"
+               },
+               "placeholder": {
+                "type": "string",
+                "nullable": true,
+                "title": "Placeholder"
+               }
+              },
+              "nullable": true,
+              "title": "Search"
+             },
+             "account": {
+              "type": "object",
+              "properties": {
+               "loginText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Login Text"
+               },
+               "myProfileText": {
+                "type": "string",
+                "nullable": true,
+                "title": "My Profile Text"
+               },
+               "myProfileExitText": {
+                "type": "string",
+                "nullable": true,
+                "title": "My Profile Exit Text"
+               }
+              },
+              "nullable": true,
+              "title": "Account"
+             }
+            },
+            "title": "Inline data"
+           },
+           {
+            "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+           }
+          ],
+          "nullable": true,
+          "title": "Header"
+         },
+         "product": {
+          "type": "object",
+          "properties": {
+           "shelf": {
+            "type": "object",
+            "properties": {
+             "filtersText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Filters Text"
+             },
+             "orderText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Order Text"
+             },
+             "notFoundProductText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Not Found Product Text"
+             }
+            },
+            "nullable": true,
+            "title": "Shelf"
+           },
+           "search": {
+            "type": "object",
+            "properties": {
+             "pageText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Page Text"
+             },
+             "prepositionText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Preposition Text"
+             },
+             "orderText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Order Text"
+             }
+            },
+            "nullable": true,
+            "title": "Search"
+           },
+           "card": {
+            "type": "object",
+            "properties": {
+             "soldOutText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Sold Out Text"
+             },
+             "addToCartText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Add To Cart Text"
+             },
+             "startingAtText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Starting At Text"
+             }
+            },
+            "nullable": true,
+            "title": "Card"
+           }
+          },
+          "nullable": true,
+          "title": "Product"
+         },
+         "footer": {
+          "type": "object",
+          "properties": {
+           "newsletter": {
+            "type": "object",
+            "properties": {
+             "title": {
+              "type": "string",
+              "nullable": true,
+              "title": "Title"
+             },
+             "placeholder": {
+              "type": "string",
+              "nullable": true,
+              "title": "Placeholder"
+             },
+             "buttonText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Button Text"
+             }
+            },
+            "nullable": true,
+            "title": "Newsletter"
+           },
+           "connectingDogsAndPeopleText": {
+            "type": "string",
+            "nullable": true,
+            "title": "Connecting Dogs And People Text"
+           }
+          },
+          "nullable": true,
+          "title": "Footer"
+         }
+        },
+        "title": "Inline data"
+       },
+       {
+        "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+       }
+      ],
+      "nullable": true,
+      "title": "Interface texts",
+      "description": "`globalTexts` block: store adjustments over the default texts of the UI language."
+     },
+     "giftOptions": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string",
+        "nullable": true,
+        "title": "Panel title",
+        "description": "e.g. \u30ae\u30d5\u30c8\u30aa\u30d7\u30b7\u30e7\u30f3"
+       },
+       "giftWrap": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string",
+          "title": "Title",
+          "description": "E.g.: \u30ae\u30d5\u30c8\u30e9\u30c3\u30d4\u30f3\u30b0 - \u00a50"
+         },
+         "description": {
+          "type": "string",
+          "nullable": true,
+          "title": "Description",
+          "format": "textarea"
+         },
+         "image": {
+          "type": "string",
+          "nullable": true,
+          "format": "image-uri",
+          "title": "Image"
+         }
+        },
+        "required": [
+         "title"
+        ],
+        "title": "Gift packaging",
+        "nullable": true,
+        "description": "Only shows with the packaging variant in the `store` block (Bag \u2192 Gift packaging variant)."
+       },
+       "note": {
+        "type": "object",
+        "properties": {
+         "label": {
+          "type": "string",
+          "title": "Label",
+          "description": "e.g. \u5099\u8003\u6b04"
+         },
+         "placeholder": {
+          "type": "string",
+          "nullable": true,
+          "title": "Example text in the field",
+          "format": "textarea"
+         },
+         "help": {
+          "type": "string",
+          "nullable": true,
+          "title": "Text below the field",
+          "description": "e.g. \u3054\u6ce8\u6587\u3068\u4e00\u7dd2\u306b\u4fdd\u5b58\u3055\u308c\u307e\u3059\u3002"
+         }
+        },
+        "required": [
+         "label"
+        ],
+        "title": "Order note",
+        "nullable": true,
+        "description": "Text field that goes along with the order in Shopify (the cart `note`). Empty: no field."
+       }
+      },
+      "title": "Gift options",
+      "nullable": true,
+      "description": "Gift wrapping (needs the variant in the `store` block, under Bag) and order note, as in the Japan bag. Empty: no box."
+     }
+    },
+    "description": "`$department`/`$device`/`$url` injected into every section by\n`src/setup/shared-state.ts` (`withSharedState()`). This file used to be called\n`_middleware.ts` \u2014 a deco v1/Fresh naming convention, where the framework\ninvoked it by file name. The new stack has no such hook: the function that\nlived here (`middleware`, injection via `ctx.bag`) has been dead since the\nmigration \u2014 zero importers, confirmed by grep \u2014 and was deleted; the real\nlogic was transcribed to `src/setup/shared-state.ts` (issue #20/#19). Only the\ntype survives, because 30+ files type their props with it."
+   },
+   "emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM=": {
+    "title": "zeedog-ui/loaders/globalTexts.ts",
+    "type": "object",
+    "required": [
+     "__resolveType"
+    ],
+    "properties": {
+     "__resolveType": {
+      "type": "string",
+      "enum": [
+       "zeedog-ui/loaders/globalTexts.ts"
+      ],
+      "default": "zeedog-ui/loaders/globalTexts.ts"
+     },
+     "texts": {
+      "anyOf": [
+       {
+        "$ref": "#/definitions/Resolvable"
+       },
+       {
+        "type": "object",
+        "properties": {
+         "header": {
+          "anyOf": [
+           {
+            "$ref": "#/definitions/Resolvable"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "languageSelector": {
+              "type": "object",
+              "properties": {
+               "countryLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Country Label"
+               },
+               "languageLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Language Label"
+               },
+               "saveLabel": {
+                "type": "string",
+                "nullable": true,
+                "title": "Save Label"
+               }
+              },
+              "nullable": true,
+              "description": "Language selector (only with more than one language in `store.locales`).",
+              "title": "Language Selector"
+             },
+             "search": {
+              "type": "object",
+              "properties": {
+               "openText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Open Text"
+               },
+               "closeText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Close Text"
+               },
+               "placeholder": {
+                "type": "string",
+                "nullable": true,
+                "title": "Placeholder"
+               }
+              },
+              "nullable": true,
+              "title": "Search"
+             },
+             "account": {
+              "type": "object",
+              "properties": {
+               "loginText": {
+                "type": "string",
+                "nullable": true,
+                "title": "Login Text"
+               },
+               "myProfileText": {
+                "type": "string",
+                "nullable": true,
+                "title": "My Profile Text"
+               },
+               "myProfileExitText": {
+                "type": "string",
+                "nullable": true,
+                "title": "My Profile Exit Text"
+               }
+              },
+              "nullable": true,
+              "title": "Account"
+             }
+            },
+            "title": "Inline data"
+           },
+           {
+            "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+           }
+          ],
+          "nullable": true,
+          "title": "Header"
+         },
+         "product": {
+          "type": "object",
+          "properties": {
+           "shelf": {
+            "type": "object",
+            "properties": {
+             "filtersText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Filters Text"
+             },
+             "orderText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Order Text"
+             },
+             "notFoundProductText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Not Found Product Text"
+             }
+            },
+            "nullable": true,
+            "title": "Shelf"
+           },
+           "search": {
+            "type": "object",
+            "properties": {
+             "pageText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Page Text"
+             },
+             "prepositionText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Preposition Text"
+             },
+             "orderText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Order Text"
+             }
+            },
+            "nullable": true,
+            "title": "Search"
+           },
+           "card": {
+            "type": "object",
+            "properties": {
+             "soldOutText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Sold Out Text"
+             },
+             "addToCartText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Add To Cart Text"
+             },
+             "startingAtText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Starting At Text"
+             }
+            },
+            "nullable": true,
+            "title": "Card"
+           }
+          },
+          "nullable": true,
+          "title": "Product"
+         },
+         "footer": {
+          "type": "object",
+          "properties": {
+           "newsletter": {
+            "type": "object",
+            "properties": {
+             "title": {
+              "type": "string",
+              "nullable": true,
+              "title": "Title"
+             },
+             "placeholder": {
+              "type": "string",
+              "nullable": true,
+              "title": "Placeholder"
+             },
+             "buttonText": {
+              "type": "string",
+              "nullable": true,
+              "title": "Button Text"
+             }
+            },
+            "nullable": true,
+            "title": "Newsletter"
+           },
+           "connectingDogsAndPeopleText": {
+            "type": "string",
+            "nullable": true,
+            "title": "Connecting Dogs And People Text"
+           }
+          },
+          "nullable": true,
+          "title": "Footer"
+         }
+        },
+        "title": "Inline data"
+       },
+       {
+        "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+       }
+      ],
+      "nullable": true,
+      "title": "Texts",
+      "description": "Only what differs from the UI language defaults (Zee.Dog UI app)."
+     }
+    }
+   },
+   "Resolvable": {
+    "title": "Select from saved",
+    "type": "object",
+    "required": [
+     "__resolveType"
+    ],
+    "additionalProperties": true,
+    "properties": {
+     "__resolveType": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "root": {}
+ },
+ "major": 1,
+ "blocksMajor": 8,
+ "version": "8.26.0",
+ "namespace": "site",
+ "format": "deco-meta@1",
+ "framework": "deco-cli"
+}

@@ -542,16 +542,20 @@ function buildSchema(
     s: RawSchema,
     seenRefs: Set<string> = new Set(),
     depth = 0,
+    /** Collects the `$ref` keys merged in, so the caller can treat them as entered (see buildProperty). */
+    mergedRefs?: Set<string>,
   ): RawSchema => {
     if (depth > MAX_COLLECT_PROPS_DEPTH) return {};
 
     if (typeof s.$ref === "string") {
       const key = s.$ref.split("/").pop() ?? "";
       if (seenRefs.has(key)) return {};
+      mergedRefs?.add(key);
       return collectProps(
         resolveRef(s.$ref),
         new Set([...seenRefs, key]),
         depth + 1,
+        mergedRefs,
       );
     }
 
@@ -573,7 +577,7 @@ function buildSchema(
       if (!Array.isArray(arr)) continue;
       for (const part of arr as RawSchema[]) {
         const carriedRequired = asStringArray(props.__required);
-        const partProps = collectProps(part, seenRefs, depth + 1);
+        const partProps = collectProps(part, seenRefs, depth + 1, mergedRefs);
         props = { ...props, ...partProps };
         // required is an intersection: only allOf members contribute.
         const merged =
@@ -1275,7 +1279,7 @@ function buildSchema(
             }
             return {
               title: branchTitle(branch, `Option ${index + 1}`),
-              schema: buildProperty(branch, depth + 1),
+              schema: buildProperty(branch, depth + 1, unionSeen),
               discriminators: Object.keys(discriminators).length
                 ? discriminators
                 : undefined,
@@ -1325,7 +1329,14 @@ function buildSchema(
     let requiredKeys: string[] | undefined;
     let lazyBlock = false;
     if (depth < MAX_STRUCTURE_DEPTH && !cyclicRef) {
-      const nestedRaw = collectProps(resolved);
+      // A union's `$ref` branches are merged into these fields: they are entered as much as `v`'s own `$ref`. Without
+      // this, a def reached only through such a merge re-enters forever (zeedog's `globalTexts.ts` loader is a branch
+      // of every nested field of its own return type, `texts`): exponential, and the tab runs out of memory.
+      const mergedRefs = new Set<string>();
+      const nestedRaw = collectProps(resolved, unionSeen, 0, mergedRefs);
+      const nestedSeen = mergedRefs.size
+        ? new Set([...unionSeen, ...mergedRefs])
+        : unionSeen;
       const rtEnum = (nestedRaw.__resolveType as RawSchema | undefined)?.enum;
       lazyBlock =
         Array.isArray(rtEnum) && rtEnum.length === 1 && rtEnum[0] === "lazy";
@@ -1340,7 +1351,7 @@ function buildSchema(
           nestedProperties[k] = buildProperty(
             raw as RawSchema,
             depth + 1,
-            unionSeen,
+            nestedSeen,
           );
         }
       }
