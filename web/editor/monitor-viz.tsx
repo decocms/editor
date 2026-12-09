@@ -114,22 +114,99 @@ function Reveal({ id, entered, w, h, ms = 1400 }: { id: string; entered: boolean
   );
 }
 
+// ---- Smoothing (display only: tooltips always read the raw buckets) ----
+
+type Pt = readonly [number, number];
+
+/** Averages `values` into at most `n` equal buckets (order kept); fewer values than `n` come back as they are. */
+export function bucketAvg(values: number[], n: number): number[] {
+  if (values.length <= n || n < 1) return values.slice();
+  const out: number[] = [];
+  for (let b = 0; b < n; b++) {
+    const a = Math.floor((b * values.length) / n),
+      z = Math.floor(((b + 1) * values.length) / n);
+    let sum = 0;
+    for (let i = a; i < z; i++) sum += values[i]!;
+    out.push(sum / Math.max(1, z - a));
+  }
+  return out;
+}
+
+/** A centred 3-point moving average (the ends average with their one neighbour). */
+export function smooth3(values: number[]): number[] {
+  return values.map((v, i) => {
+    const a = values[i - 1],
+      b = values[i + 1];
+    const ns = [v, ...(a == null ? [] : [a]), ...(b == null ? [] : [b])];
+    return ns.reduce((x, y) => x + y, 0) / ns.length;
+  });
+}
+
+/** An SVG path through `pts` with monotone cubic interpolation in x (d3's monotoneX: never overshoots the data). */
+export function monotonePath(pts: readonly Pt[]): string {
+  const n = pts.length;
+  if (!n) return "";
+  const f = (v: number) => (Math.round(v * 10) / 10).toString();
+  if (n < 3) return "M" + pts.map(([x, y]) => `${f(x)},${f(y)}`).join("L");
+  const d: number[] = [],
+    m: number[] = [];
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1]![1] - pts[i]![1]) / (pts[i + 1]![0] - pts[i]![0] || 1));
+  m[0] = d[0]!;
+  m[n - 1] = d[n - 2]!;
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1]! * d[i]! <= 0 ? 0 : (d[i - 1]! + d[i]!) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) {
+      m[i] = m[i + 1] = 0;
+      continue;
+    }
+    const a = m[i]! / d[i]!,
+      b = m[i + 1]! / d[i]!,
+      h = a * a + b * b;
+    if (h > 9) {
+      const t = 3 / Math.sqrt(h);
+      m[i] = t * a * d[i]!;
+      m[i + 1] = t * b * d[i]!;
+    }
+  }
+  let s = `M${f(pts[0]![0])},${f(pts[0]![1])}`;
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i]!,
+      [x1, y1] = pts[i + 1]!,
+      dx = (x1 - x0) / 3;
+    s += `C${f(x0 + dx)},${f(y0 + m[i]! * dx)} ${f(x1 - dx)},${f(y1 - m[i + 1]! * dx)} ${f(x1)},${f(y1)}`;
+  }
+  return s;
+}
+
+/** A soft vertical gradient (color at `top` opacity → transparent) for the fill under an area. */
+const Fade = ({ id, color, top }: { id: string; color: string; top: number }) => (
+  <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stopColor={color} stopOpacity={top} />
+    <stop offset="100%" stopColor={color} stopOpacity={0} />
+  </linearGradient>
+);
+
 /** A small line of `values` (nulls skipped) that draws in, with a faint area under it. */
 export function Sparkline({ values, color = "var(--brand-soft)", className }: { values: Array<number | null>; color?: string; className?: string }) {
   const entered = useEntered();
-  const clip = "clip" + useId().replace(/[^\w-]/g, "");
+  const uid = useId().replace(/[^\w-]/g, "");
+  const clip = "clip" + uid;
   const nums = values.filter((v): v is number => v != null && Number.isFinite(v));
   if (nums.length < 2) return null;
   const W = 160,
     H = 36;
-  const lo = Math.min(...nums),
-    hi = Math.max(...nums);
-  const pts = values.map((v, i) => (v == null || !Number.isFinite(v) ? null : [(i / (values.length - 1)) * W, H - 2 - ((v - lo) / (hi - lo || 1)) * (H - 4)] as const)).filter((p) => p != null);
-  const line = "M" + pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L");
+  const shown = smooth3(bucketAvg(nums, 20));
+  const lo = Math.min(...shown),
+    hi = Math.max(...shown);
+  const pts = shown.map((v, i) => [(i / (shown.length - 1)) * W, H - 3 - ((v - lo) / (hi - lo || 1)) * (H - 6)] as const);
+  const line = monotonePath(pts);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn("h-9 w-full", className)} aria-hidden>
-      <path d={`${line}L${pts.at(-1)![0]},${H}L${pts[0]![0]},${H}Z`} fill={color} style={{ opacity: entered ? 0.08 : 0, transition: "opacity 800ms 300ms" }} />
-      <Reveal id={clip} entered={entered} w={W} h={H} />
+      <defs>
+        <Fade id={"fade" + uid} color={color} top={0.22} />
+        <Reveal id={clip} entered={entered} w={W} h={H} />
+      </defs>
+      <path d={`${line}L${W},${H}L0,${H}Z`} fill={`url(#fade${uid})`} style={{ opacity: entered ? 1 : 0, transition: "opacity 800ms 300ms" }} />
       <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
     </svg>
   );
@@ -171,7 +248,7 @@ export function Gauge({ label, value, good, poor, format, tick, children }: { la
     <div className="flex flex-col items-center">
       <svg viewBox={`0 -16 ${S} ${S / 2 + th + 46}`} className="w-full max-w-48" role="img" aria-label={`${label} ${format(value)}, ${band}`}>
         {bands.map(([a, b, k]) => (
-          <path key={k} d={arc(a, b)} stroke={BAND_COLOR[k]} strokeOpacity={0.22} strokeWidth={th} fill="none" />
+          <path key={k} d={arc(a, b)} stroke={BAND_COLOR[k]} strokeOpacity={0.22} strokeWidth={th} strokeLinecap="round" fill="none" />
         ))}
         {[good, poor].map((x) => {
           const [a, b] = pt(x, r + th / 2 + 2),
@@ -234,14 +311,15 @@ export function flagRows(xs: number[], gap = 0.2): number[] {
   });
 }
 
-/** The timeline: requests as an area (drawn in from the left), 5xx as bars in their own strip below (its own scale),
+/** The timeline: requests as a smoothed area (drawn in from the left), 5xx as a thin smoothed area in its own strip below (its own scale),
  * releases as labelled flags. Hovering the plot shows the bucket; hovering a flag shades `spanMs` before and after
  * it and shows `card(flag)`. */
 export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode }) {
   const entered = useEntered();
   const [hover, setHover] = useState<number | null>(null);
   const [active, setActive] = useState<string | null>(null);
-  const clip = "clip" + useId().replace(/[^\w-]/g, "");
+  const uid = useId().replace(/[^\w-]/g, "");
+  const clip = "clip" + uid;
   const plot = useRef<HTMLDivElement>(null);
   const step = points.length > 1 ? points[1]!.t - points[0]!.t : 1;
   const t0 = points[0]?.t ?? 0;
@@ -253,11 +331,19 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
   const max = Math.max(1, ...points.map((p) => p.requests)) * 1.1;
   const y = (v: number) => H - (v / max) * H;
   const mid = (p: TimelinePoint) => xr(p.t + step / 2) * W;
-  const line = "M" + points.map((p) => `${mid(p).toFixed(1)},${y(p.requests).toFixed(1)}`).join("L");
-  const area = `${line}L${mid(points.at(-1)!)},${H}L${mid(points[0]!)},${H}Z`;
-  const ok = "M" + points.map((p) => `${mid(p).toFixed(1)},${y(p["2xx"]).toFixed(1)}`).join("L");
-  const emax = Math.max(1, ...points.map((p) => p["5xx"]));
-  const bw = (step / Math.max(1, t1 - t0)) * W;
+  // Display series: at most 56 bucket averages, lightly smoothed, drawn as monotone curves.
+  const N = 56;
+  const xs = bucketAvg(points.map(mid), N);
+  const curve = (vals: number[], yf: (v: number) => number) => monotonePath(smooth3(bucketAvg(vals, N)).map((v, i) => [xs[i]!, yf(v)] as const));
+  const line = curve(points.map((p) => p.requests), y);
+  const x0 = xs[0] ?? 0,
+    xn = xs.at(-1) ?? 0;
+  const area = `${line}L${xn},${H}L${x0},${H}Z`;
+  const ok = curve(points.map((p) => p["2xx"]), y);
+  const e5 = smooth3(bucketAvg(points.map((p) => p["5xx"]), N));
+  const emax = Math.max(1e-9, ...e5);
+  const errLine = monotonePath(e5.map((v, i) => [xs[i]!, EH - 2 - (v / emax) * (EH - 6)] as const));
+  const hasErr = points.some((p) => p["5xx"] > 0);
   const seen = flags.filter((f) => f.atMs >= t0 && f.atMs <= t1).sort((a, b) => a.atMs - b.atMs);
   const rows = flagRows(seen.map((f) => xr(f.atMs)));
   const flagBand = seen.length ? (Math.max(...rows) + 1) * 30 + 6 : 0;
@@ -302,8 +388,12 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
       )}
       <div ref={plot} className="relative" onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-56 w-full overflow-visible" role="img" aria-label="Requests over time">
+          <defs>
+            <Fade id={"area" + uid} color="var(--brand-soft)" top={0.35} />
+            <Fade id={"err" + uid} color="var(--destructive)" top={0.3} />
+          </defs>
           {grid.map((v) => (
-            <line key={v} x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
+            <line key={v} x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
           ))}
           {act && (
             <>
@@ -311,10 +401,10 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
               <rect x={xr(act.atMs) * W} y={0} width={(spanMs / (t1 - t0)) * W} height={H} fill="var(--brand)" opacity={0.25} />
             </>
           )}
-          <path d={area} fill="var(--brand)" style={{ opacity: entered ? 0.25 : 0, transition: "opacity 900ms 400ms" }} />
-          <path d={ok} fill="none" stroke="var(--success)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 600ms" }} />
+          <path d={area} fill={`url(#area${uid})`} style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 400ms" }} />
+          <path d={ok} fill="none" stroke="var(--success)" strokeWidth={2} strokeDasharray="1 5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 600ms" }} />
           <Reveal id={clip} entered={entered} w={W} h={H} />
-          <path d={line} fill="none" stroke="var(--brand-soft)" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
+          <path d={line} fill="none" stroke="var(--brand-soft)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
           {seen.map((f) => (
             <line key={f.id} x1={xr(f.atMs) * W} x2={xr(f.atMs) * W} y1={-flagBand} y2={H} stroke="var(--foreground)" strokeOpacity={active === f.id ? 0.9 : 0.45} strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
           ))}
@@ -326,21 +416,14 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
           </span>
         ))}
         <svg viewBox={`0 0 ${W} ${EH}`} preserveAspectRatio="none" className="mt-2 h-10 w-full" role="img" aria-label="5xx errors over time">
-          <line x1={0} x2={W} y1={EH} y2={EH} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
-          {points.map((p, i) =>
-            p["5xx"] > 0 ? (
-              <rect
-                key={p.t}
-                x={mid(p) - bw / 2 + bw * 0.15}
-                width={bw * 0.7}
-                y={EH - (p["5xx"] / emax) * EH}
-                height={(p["5xx"] / emax) * EH}
-                rx={1}
-                fill="var(--destructive)"
-                style={{ opacity: hover === i ? 1 : 0.8, transformOrigin: `0 ${EH}px`, transform: `scaleY(${entered ? 1 : 0})`, transition: `transform 700ms cubic-bezier(.2,.8,.2,1) ${300 + (i / points.length) * 900}ms` }}
-              />
-            ) : null,
+          <line x1={0} x2={W} y1={EH} y2={EH} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
+          {hasErr && (
+            <g style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 500ms" }}>
+              <path d={`${errLine}L${xn},${EH}L${x0},${EH}Z`} fill={`url(#err${uid})`} />
+              <path d={errLine} fill="none" stroke="var(--destructive)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            </g>
           )}
+          {hp && <line x1={mid(hp)} x2={mid(hp)} y1={0} y2={EH} stroke="var(--foreground)" strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />}
         </svg>
         {hp && (
           <div className="pointer-events-none absolute top-2 z-10 min-w-40 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" style={xr(hp.t) > 0.6 ? { right: `${(1 - xr(hp.t)) * 100 + 1}%` } : { left: `${xr(hp.t + step) * 100 + 1}%` }}>
@@ -360,9 +443,9 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
       <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums">
         <span>{points[0] && time(points[0].t)}</span>
         <span className="flex items-center gap-3">
-          <Legend swatch="h-0.5 w-3 bg-brand-soft">Requests</Legend>
-          <Legend swatch="h-0 w-3 border-t border-dashed border-success">2xx</Legend>
-          <Legend swatch="h-2 w-1.5 rounded-sm bg-destructive">5xx (own scale)</Legend>
+          <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
+          <Legend swatch="h-0 w-3 border-t-2 border-dotted border-success">2xx</Legend>
+          <Legend swatch="h-0.5 w-3 rounded-full bg-destructive">5xx (own scale)</Legend>
         </span>
         <span>{points.at(-1) && time(points.at(-1)!.t)}</span>
       </div>

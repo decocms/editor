@@ -55,3 +55,26 @@ describe("hero numbers and gauges", () => {
     expect(sourceKind(null)).toBeNull();
   });
 });
+
+describe("chart smoothing", () => {
+  test("bucketAvg averages into at most n buckets and keeps short series", async () => {
+    const { bucketAvg } = await import("../web/editor/monitor-viz");
+    expect(bucketAvg([1, 2, 3], 5)).toEqual([1, 2, 3]);
+    expect(bucketAvg([1, 3, 5, 7], 2)).toEqual([2, 6]);
+    expect(bucketAvg(Array.from({ length: 300 }, (_, i) => i), 56)).toHaveLength(56);
+  });
+  test("smooth3 is a centred 3-point average", async () => {
+    const { smooth3 } = await import("../web/editor/monitor-viz");
+    expect(smooth3([0, 3, 0, 3])).toEqual([1.5, 1, 2, 1.5]);
+    expect(smooth3([5])).toEqual([5]);
+  });
+  test("monotonePath draws cubic curves that never overshoot the data", async () => {
+    const { monotonePath } = await import("../web/editor/monitor-viz");
+    const d = monotonePath([[0, 10], [10, 0], [20, 0], [30, 10]]);
+    expect(d.startsWith("M0,10C")).toBe(true);
+    const ys = [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[2]));
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(10);
+    expect(monotonePath([[0, 1], [1, 2]])).toBe("M0,1L1,2");
+  });
+});
