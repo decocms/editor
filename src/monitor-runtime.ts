@@ -81,6 +81,17 @@ GROUP BY t
 ORDER BY t
 LIMIT 500`;
 
+/** How far back "now" looks for reporting processes: a bit over two of their one-a-minute readings. */
+export const INSTANCES_NOW_MS = 150_000;
+
+/** Processes reporting now: distinct instance ids over the last `INSTANCES_NOW_MS` (bucket-independent, so a 2 h
+ * bucket of the 7d range doesn't count every process that came and went in it). */
+export const instancesNowSql = `SELECT uniqExact(Attributes['service.instance.id']) AS n
+FROM default.otel_metrics_gauge
+WHERE ${SCOPE}
+  AND MetricName = 'nodejs.eventloop.utilization'
+  AND Attributes['service.instance.id'] != ''`;
+
 type Num = number | string | null;
 type LoopSqlRow = { t: Num; p99: Num; max: Num; elu: Num };
 type HeapSqlRow = { t: Num; ratio: Num; used_bytes: Num; limit_bytes: Num };
@@ -104,7 +115,7 @@ export interface InstancePoint {
 export interface RuntimeSummary {
   /** The most processes reporting in one bucket; null when none carry an instance id. */
   instancesPeak?: number | null;
-  /** Processes reporting in the latest bucket. */
+  /** Processes reporting in the last few minutes (`instancesNowSql`); falls back to the latest bucket. */
   instancesNow?: number | null;
   /** The worst event-loop delay of any process in the window. */
   maxDelayMs: number | null;
@@ -153,7 +164,7 @@ export function toHeap(rows: HeapSqlRow[]): HeapPoint[] {
   return out;
 }
 
-export function summarize(loop: LoopPoint[], heap: HeapPoint[], instances: InstancePoint[] = []): RuntimeSummary {
+export function summarize(loop: LoopPoint[], heap: HeapPoint[], instances: InstancePoint[] = [], now?: number | null): RuntimeSummary {
   const max = (xs: Array<number | null>) => xs.reduce<number | null>((m, x) => (x === null ? m : m === null ? x : Math.max(m, x)), null);
   const elus = loop.map((p) => p.utilization).filter((x): x is number => x !== null);
   const heapPeak = heap.reduce<HeapPoint | null>((m, p) => (m === null || p.ratio > m.ratio ? p : m), null);
@@ -163,7 +174,7 @@ export function summarize(loop: LoopPoint[], heap: HeapPoint[], instances: Insta
     utilization: elus.length ? elus.reduce((s, x) => s + x, 0) / elus.length : null,
     heapPeak,
     instancesPeak: instances.length ? Math.max(...instances.map((p) => p.count)) : null,
-    instancesNow: instances.at(-1)?.count ?? null,
+    instancesNow: now ?? instances.at(-1)?.count ?? null,
   };
 }
 
@@ -180,11 +191,16 @@ export async function siteRuntime(env: Pick<Env, "CLICKHOUSE_ANALYTICS_ADDRESS" 
   const params = { slug: site.toLowerCase(), start: now - span, end: now + 1, step };
   try {
     const f = opts.fetch ?? fetch;
-    const [loopRows, heapRows, instRows] = await Promise.all([query<LoopSqlRow>(env, loopSql, params, f), query<HeapSqlRow>(env, heapSql, params, f), query<{ t: Num; n: Num }>(env, instancesSql, params, f)]);
+    const [loopRows, heapRows, instRows, nowRows] = await Promise.all([
+      query<LoopSqlRow>(env, loopSql, params, f),
+      query<HeapSqlRow>(env, heapSql, params, f),
+      query<{ t: Num; n: Num }>(env, instancesSql, params, f),
+      query<{ n: Num }>(env, instancesNowSql, { ...params, start: now - INSTANCES_NOW_MS }, f),
+    ]);
     const loop = toLoop(loopRows),
       heap = toHeap(heapRows),
       instances = toInstances(instRows);
-    const data: RuntimeData = { loop, heap, instances, summary: summarize(loop, heap, instances) };
+    const data: RuntimeData = { loop, heap, instances, summary: summarize(loop, heap, instances, n(nowRows[0]?.n ?? null)) };
     return Response.json({ data, window: { startMs: params.start, endMs: now, stepS: step } }, { headers });
   } catch (e) {
     console.warn(JSON.stringify({ event: "monitor.runtime_failed", site, error: e instanceof Error ? e.message : String(e) }));

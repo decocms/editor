@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { flagOf, sourceKind } from "../web/editor/monitor";
 import { authorOf, initialsOf } from "../web/editor/people";
-import { bandOf, CountUp, deltaOf, flagRows, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
+import { bandOf, CountUp, deltaOf, flagClusters, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
 
 const SHA = "8f2c41aa77e0c1d2e3f4";
 const meta = { previous: null, author: "marina", via: "editor", message: "PDP loader to v2 API", publishedAt: "2026-12-01T00:00:00Z" };
@@ -34,8 +34,19 @@ describe("release flags", () => {
     const html = renderToStaticMarkup(<TimelineChart points={[]} flags={[f]} spanMs={2000} time={time} fmtN={String} fmtMs={String} card={() => null} />);
     expect(html).not.toContain("u_1");
   });
-  test("close flags go to a second row", () => {
-    expect(flagRows([0.1, 0.15, 0.5, 0.55])).toEqual([0, 1, 0, 1]);
+  test("close flags cluster, far ones stay alone", () => {
+    expect(flagClusters([0.1, 0.12, 0.15, 0.5, 0.6])).toEqual([[0, 1, 2], [3], [4]]);
+  });
+  test("overlapping markers render as a +N cluster; each marker is avatar + changes", () => {
+    const pts = Array.from({ length: 10 }, (_, i) => ({ t: i * 1000, requests: 100, "2xx": 95, "5xx": 0, p95Ms: 300 }));
+    const a = { ...flagOf({ release: "a".repeat(20), firstSeenMs: 4000 }, meta, time), changes: 3 };
+    const b = flagOf({ release: "b".repeat(20), firstSeenMs: 4100 }, { ...meta, message: "Other" }, time);
+    const html = renderToStaticMarkup(<TimelineChart points={pts} flags={[a, b]} spanMs={2000} time={time} fmtN={String} fmtMs={String} card={() => null} />);
+    expect(html).toContain('data-cluster="2"');
+    expect(html).toContain("+1");
+    const one = renderToStaticMarkup(<TimelineChart points={pts} flags={[a]} spanMs={2000} time={time} fmtN={String} fmtMs={String} card={() => null} />);
+    expect(one).toContain("3 changes");
+    expect(one).toContain(">3<");
   });
 });
 

@@ -294,6 +294,7 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
         <span className="ml-auto text-muted-foreground">{new Date(flag.atMs).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</span>
       </div>
       <p className="text-sm font-medium">{flag.label}</p>
+      {flag.changes != null && <p className="text-muted-foreground">{flag.changes === 1 ? "1 change" : `${flag.changes} changes`}</p>}
       {a.empty ? (
         <p className="text-muted-foreground">Not enough traffic on both sides of this release to compare.</p>
       ) : (
@@ -407,22 +408,6 @@ const HEAT = "rounded px-1.5 py-0.5 font-medium";
 
 type ErrorKindsData = { kinds: Array<{ t: number; section: number; loader: number; other: number }>; groups: Array<{ message: string; route: string; series: number[] }> };
 
-/** The timeline's points with the loader / section error counts of the same bucket added. */
-export function withErrorKinds(points: Point[], kinds: ErrorKindsData["kinds"]): Point[] {
-  if (!points.length || !kinds.length) return points;
-  const step = points.length > 1 ? points[1]!.t - points[0]!.t : 60_000;
-  const t0 = points[0]!.t;
-  const out = points.map((p) => ({ ...p, loader: 0, section: 0 }));
-  for (const k of kinds) {
-    const i = Math.floor((k.t - t0) / step);
-    if (i >= 0 && i < out.length) {
-      out[i]!.loader += k.loader;
-      out[i]!.section += k.section;
-    }
-  }
-  return out;
-}
-
 const okData = <T,>(s: Load<T>): T | null => (s.kind === "ok" && !s.reason && s.data != null ? s.data : null);
 
 /** The chart's header: requests, 5xx rate, p95 and edge cache hit rate of the period, against the period before. */
@@ -470,14 +455,11 @@ function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) 
   const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
   const summary = useMonitor<{ current: Period; previous: Period }>("site/data", { view: "summary", range }, nonce);
   const releases = useMonitor<SiteRelease[]>("site/data", { view: "releases", range }, nonce);
-  const errorKinds = useMonitor<ErrorKindsData>("site/error-kinds", { range }, nonce);
   const rels = releases.kind === "ok" ? list(releases.data) : [];
-  const ek = okData(errorKinds);
-  // Loader and section errors only when the warehouse answered (else the bars would read as zero, not unknown).
-  const kinds: ErrorKind[] = ek ? ["5xx", "4xx", "loader", "section"] : ["5xx", "4xx"];
+  const kinds: ErrorKind[] = ["5xx", "4xx"];
   return (
     <Block title={CHART_TITLE} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />} action={() => <Totals summary={summary} />}>
-      {(pts) => <Timeline points={withErrorKinds(list(pts), list(ek?.kinds))} releases={rels} range={range} kinds={kinds} />}
+      {(pts) => <Timeline points={list(pts)} releases={rels} range={range} kinds={kinds} />}
     </Block>
   );
 }
@@ -647,7 +629,7 @@ export function RuntimeSkeleton() {
           </div>
         ))}
         <div className={RUNTIME.tile}>
-          <p className={RUNTIME.label}>Instances (peak)</p>
+          <p className={RUNTIME.label}>Instances (now)</p>
           <Skeleton className="mt-1 h-14 w-20" />
         </div>
       </div>
@@ -676,9 +658,11 @@ function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
               {loop.length > 0 && <RuntimeTile label="Event loop utilization" value={fmt.pct(s.utilization, 0)} spark={loop.map((p) => p.utilization)} color="var(--chart-4)" />}
               {s.instancesPeak != null && (
                 <div className={RUNTIME.tile}>
-                  <p className={RUNTIME.label}>Instances (peak in period)</p>
-                  <BigNumber value={s.instancesPeak} className={RUNTIME.big} />
-                  {s.instancesNow != null && <p className="mt-2 text-xs text-muted-foreground">{s.instancesNow} reporting now</p>}
+                  <p className={RUNTIME.label}>Instances (now)</p>
+                  <span className="flex items-baseline gap-2">
+                    <BigNumber value={s.instancesNow ?? 0} className={RUNTIME.big} />
+                    <span className="text-xs text-muted-foreground tabular-nums">max {s.instancesPeak}</span>
+                  </span>
                 </div>
               )}
             </div>

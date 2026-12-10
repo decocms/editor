@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { routeEventsSql, siteErrorKinds, sitePages, siteRouteEvents, toErrorGroups, toErrorKinds, toPageStats, windowOf } from "../src/monitor-pages";
-import { withErrorKinds } from "../web/editor/monitor";
 
 const CH = { CLICKHOUSE_ANALYTICS_ADDRESS: "https://ch.example", CLICKHOUSE_ANALYTICS_PASSWORD: "x" };
 
@@ -44,15 +43,6 @@ describe("monitor pages", () => {
     ]);
     const g = toErrorGroups([{ message: "boom", route: "/s", t: 120, n: 3 }], { startMs: 0, endMs: 180_000, stepS: 60 });
     expect(g).toEqual([{ message: "boom", route: "/s", series: [0, 0, 3] }]);
-  });
-
-  it("adds loader and section counts to the timeline's buckets", () => {
-    const pts = [0, 60_000].map((t) => ({ t, requests: 1, "2xx": 1, "3xx": 0, "4xx": 0, "5xx": 0, p95Ms: null }));
-    const out = withErrorKinds(pts, [{ t: 61_000, section: 2, loader: 1, other: 0 }]);
-    expect(out.map((p) => [p.loader, p.section])).toEqual([
-      [0, 0],
-      [1, 2],
-    ]);
   });
 
   it("scopes every read by site and range, and filters a route's logs on http.route", async () => {
