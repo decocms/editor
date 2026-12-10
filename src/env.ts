@@ -30,6 +30,24 @@ export interface Env {
   CLICKHOUSE_ANALYTICS_USERNAME?: string;
   /** Its password. Secret: `wrangler secret put CLICKHOUSE_ANALYTICS_PASSWORD`. */
   CLICKHOUSE_ANALYTICS_PASSWORD?: string;
+  /**
+   * The org customer lake (ClickHouse HTTPS URL) the Monitor's audience reads directly (src/monitor-audience.ts), as
+   * Studio's same-named vars. Without the URL, admin password and tenant secret (or the control plane below), Studio
+   * answers the audience.
+   */
+  CUSTOMER_LAKE_URL?: string;
+  /** The lake user that may only create the per-org users (default "customer_lake_user_admin"). */
+  CUSTOMER_LAKE_ADMIN_USERNAME?: string;
+  /** Its password. Secret. */
+  CUSTOMER_LAKE_ADMIN_PASSWORD?: string;
+  /** Derives each org lake user's password (HMAC). Secret. */
+  CUSTOMER_LAKE_TENANT_SECRET?: string;
+  /** The hosting control plane's REST base URL: a site's Deco Analytics registration (`/sites/:site/analytics/status`). */
+  CONTROLPLANE_REST_URL?: string;
+  /** Its service token. Secret. */
+  CONTROLPLANE_SERVICE_TOKEN?: string;
+  /** OneDollarStats' backend key, the audience fallback for sites without Deco Analytics. Secret. */
+  ONEDOLLAR_BACKEND_API_KEY?: string;
 }
 
 /** deco Studio's origin (the identity provider): `STUDIO_ORIGIN`, without a trailing slash. */

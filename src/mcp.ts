@@ -246,7 +246,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   const auth = needStudio();
   if (name === "monitor_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
-    const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`);
+    const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`, needCred());
     return { status: res.status, body: await res.json().catch(() => null) };
   }
   if (name === "hosting_call") {
