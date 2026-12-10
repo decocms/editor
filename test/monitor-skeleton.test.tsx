@@ -15,7 +15,8 @@ describe("monitor skeletons share the loaded layout", () => {
       expect(skel).toContain(c);
     }
     expect(loaded).toContain("top:40%");
-    for (const k of ["5xx", "4xx", "loader", "section", "errors stacked, own scale"]) expect(loaded).toContain(k);
+    for (const k of ["5xx", "4xx", "loader", "section"]) expect(loaded).toContain(k);
+    expect(loaded).not.toContain("errors stacked, own scale");
   });
 
   test("a chart without loader / section data leaves them out of the legend", () => {
