@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { heapSql, loopSql, siteRuntime, summarize, toHeap, toInstances, toLoop } from "../src/monitor-runtime";
+import { heapSql, INSTANCES_NOW_MS, loopSql, siteRuntime, summarize, toHeap, toInstances, toLoop } from "../src/monitor-runtime";
 import { RUNTIME, RuntimeSkeleton } from "../web/editor/monitor";
 import { fmtBytes, hasRuntimeData, runtimeHints } from "../web/editor/runtime-health";
 
@@ -29,6 +29,7 @@ describe("monitor runtime: queries", () => {
     const f = (async (u: URL, init: RequestInit) => {
       calls.push(Object.fromEntries(u.searchParams));
       const body = String(init.body);
+      if (body.includes("uniqExact") && !body.includes("GROUP BY")) return new Response(`${JSON.stringify({ n: "2" })}\n`);
       if (body.includes("uniqExact")) return new Response(`${JSON.stringify({ t: 1000, n: 2 })}\n${JSON.stringify({ t: 2000, n: "3" })}\n`);
       if (body.includes("nodejs.eventloop")) return new Response(`${JSON.stringify({ t: 1000, p99: 0.02, max: 1.2, elu: 0.5 })}\n${JSON.stringify({ t: 2000, p99: null, max: null, elu: null })}\n`);
       return new Response(`${JSON.stringify({ t: 1000, ratio: 0.9, used_bytes: 900, limit_bytes: 1000 })}\n`);
@@ -36,15 +37,15 @@ describe("monitor runtime: queries", () => {
     const now = 1e12;
     const res = await siteRuntime(CH, "Site", "?range=1h", { fetch: f, now });
     expect(res.status).toBe(200);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     for (const c of calls) {
       expect(c.param_slug).toBe("site");
-      expect(Number(c.param_start)).toBe(now - 3600_000);
+      expect([now - 3600_000, now - INSTANCES_NOW_MS]).toContain(Number(c.param_start));
       expect(c.param_step).toBe("60");
     }
     const { data } = (await res.json()) as { data: { loop: unknown[]; heap: unknown[]; summary: { maxDelayMs: number; heapPeak: { ratio: number }; instancesPeak: number; instancesNow: number } } };
     expect(data.summary.instancesPeak).toBe(3);
-    expect(data.summary.instancesNow).toBe(3);
+    expect(data.summary.instancesNow).toBe(2);
     expect(data.loop).toHaveLength(1);
     expect(data.summary.maxDelayMs).toBe(1200);
     expect(data.summary.heapPeak.ratio).toBe(0.9);
@@ -110,7 +111,7 @@ describe("monitor runtime: hints and card", () => {
   it("skeleton shares the loaded layout", () => {
     const html = renderToStaticMarkup(<RuntimeSkeleton />);
     expect(html).toContain(`class="${RUNTIME.grid}"`);
-    expect(html).toContain("Instances (peak)");
+    expect(html).toContain("Instances (now)");
     expect(html).not.toContain("gauge");
   });
 });

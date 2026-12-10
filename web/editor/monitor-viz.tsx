@@ -5,7 +5,7 @@ import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { animate, motion } from "motion/react";
+import { animate, AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 const reducedNow = () => typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -233,32 +233,65 @@ export type ErrorKind = (typeof ERROR_KINDS)[number]["key"];
 
 export type TimelinePoint = { t: number; requests: number; "2xx": number; "5xx": number; "4xx"?: number; loader?: number; section?: number; p95Ms: number | null };
 /** One release flag: where (ms), what it says (the release message, never a commit hash), who launched it (name,
- * avatar, initials; null when unknown) and the short commit hash, shown only in the card. */
-export type Flag = { id: string; atMs: number; label: string; initial: string; author: string | null; image: string | null; hash: string };
+ * avatar, initials; null when unknown), the short commit hash (card only) and how many changes it carried (null when
+ * the release data has no count). */
+export type Flag = { id: string; atMs: number; label: string; initial: string; author: string | null; image: string | null; hash: string; changes?: number | null };
 
-/** The flag rows: a flag goes one row down when it starts within `gap` (0..1 of the width) of the last in its row. */
-export function flagRows(xs: number[], gap = 0.2): number[] {
-  const lastInRow: number[] = [];
-  return xs.map((x) => {
-    let row = lastInRow.findIndex((l) => x - l >= gap);
-    if (row < 0) row = lastInRow.length < 2 ? lastInRow.length : lastInRow.indexOf(Math.min(...lastInRow));
-    lastInRow[row] = x;
-    return row;
+/** Flags whose markers would overlap: consecutive x (0..1, sorted) closer than `gap` join one cluster, placed at its
+ * first flag. Returns the indexes of each cluster. */
+export function flagClusters(xs: number[], gap = 0.04): number[][] {
+  const out: number[][] = [];
+  let last = -Infinity;
+  xs.forEach((x, i) => {
+    if (out.length && x - last < gap) out.at(-1)!.push(i);
+    else out.push([i]);
+    last = x;
   });
+  return out;
 }
 
-/** Where a pill of `row` sits, as a share of the chart's height (mid-chart, alternating rows). */
-export const PILL_TOP = [0.4, 0.58] as const;
+/** Where the markers sit, as a share of the chart's height. */
+export const MARKER_TOP = 0.4;
+
+/** The author's avatar, or initials on a muted circle when the release has no named author. */
+function FlagFace({ f, className }: { f: Flag; className?: string }) {
+  return f.author ? (
+    <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className={cn("size-5 shrink-0", className)} />
+  ) : (
+    <span className={cn("grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground", className)}>{f.initial}</span>
+  );
+}
+
+/** A compact release marker: avatar plus the number of changes, the full name and author in `aria-label`/the card. */
+function FlagMarker({ f, active, onActive, className, ...motionProps }: { f: Flag; active: boolean; onActive(id: string | null): void; className?: string } & React.ComponentProps<typeof motion.button>) {
+  return (
+    <motion.button
+      type="button"
+      className={cn("flex items-center gap-1 rounded-full border p-0.5 text-[11px] font-medium whitespace-nowrap tabular-nums shadow-xs", f.changes != null && "pr-1.5", active ? "border-brand-soft bg-brand/20 text-foreground" : "border-border bg-card text-foreground", className)}
+      onPointerEnter={() => onActive(f.id)}
+      onPointerLeave={() => onActive(null)}
+      onFocus={() => onActive(f.id)}
+      onBlur={() => onActive(null)}
+      aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}${f.changes != null ? `, ${f.changes} changes` : ""}`}
+      {...motionProps}
+    >
+      <FlagFace f={f} />
+      {f.changes != null && <span>{f.changes}</span>}
+    </motion.button>
+  );
+}
 
 /** The timeline: requests as a smoothed area (drawn in from the left) with 2xx dotted over it, the error kinds as
- * stacked bars at the bottom on their own scale (legend toggles them), releases as dashed lines with a pill mid-chart.
- * Hovering the plot shows the bucket; hovering a pill shades `spanMs` before and after it and shows `card(flag)`.
+ * stacked bars at the bottom on their own scale (legend toggles them), releases as dashed lines with a compact marker
+ * (avatar + changes) mid-chart; markers that would overlap cluster into a "+N" badge that stacks them on hover.
+ * Hovering the plot shows the bucket; hovering a marker shades `spanMs` before and after it and shows `card(flag)`.
  * `kinds` lists the error kinds that have data (others are left out of the bars and the legend). */
 export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, kinds = ["5xx"] }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode; kinds?: readonly ErrorKind[] }) {
   const entered = useEntered();
   const reduced = useReducedMotion();
   const [hover, setHover] = useState<number | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [off, setOff] = useState<ReadonlySet<ErrorKind>>(() => new Set());
   const uid = useId().replace(/[^\w-]/g, "");
   const clip = "clip" + uid;
@@ -288,7 +321,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
   const emax = Math.max(1, ...points.map((p) => on.reduce((s, k) => s + errOf(p, k.key), 0)));
   const bw = W / Math.max(1, points.length);
   const seen = flags.filter((f) => f.atMs >= t0 && f.atMs <= t1).sort((a, b) => a.atMs - b.atMs);
-  const rows = flagRows(seen.map((f) => xr(f.atMs)));
+  const clusters = flagClusters(seen.map((f) => xr(f.atMs))).map((ix) => ix.map((i) => seen[i]!));
   const act = seen.find((f) => f.id === active) ?? null;
   const hp = hover == null ? null : points[hover];
   const grid = [0.25, 0.5, 0.75, 1].map((k) => (max / 1.1) * k);
@@ -362,31 +395,47 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
             {fmtN(v)}
           </span>
         ))}
-        {seen.map((f, i) => {
-          const x = xr(f.atMs);
-          const right = x > 0.72;
+        {clusters.map((group, ci) => {
+          const first = group[0]!;
+          const x = xr(first.atMs);
+          const right = x > 0.85;
+          const pos = { top: `${MARKER_TOP * 100}%`, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }) };
+          const appear = { initial: false as const, animate: { opacity: entered ? 1 : 0, scale: entered ? 1 : 0.9 }, transition: reduced ? { duration: 0 } : { type: "spring" as const, stiffness: 320, damping: 20, delay: 0.8 + ci * 0.15 } };
+          if (group.length === 1) return <FlagMarker key={first.id} f={first} active={active === first.id} onActive={setActive} className={cn("absolute z-10 -translate-y-1/2", !right && "-translate-x-1/2")} style={pos} {...appear} />;
+          const key = group.map((f) => f.id).join();
+          const isOpen = open === key;
           return (
-            <motion.button
-              key={f.id}
-              type="button"
-              className={cn("absolute z-10 flex max-w-56 -translate-y-1/2 items-center gap-1.5 rounded-lg border py-0.5 pr-2 pl-0.5 text-xs font-medium whitespace-nowrap shadow-xs", active === f.id ? "border-brand-soft bg-brand/20 text-foreground" : "border-border bg-card text-foreground")}
-              style={{ top: `${PILL_TOP[rows[i]! % 2]! * 100}%`, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }) }}
-              initial={false}
-              animate={{ opacity: entered ? 1 : 0, scale: entered ? 1 : 0.9 }}
-              transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 320, damping: 20, delay: 0.8 + i * 0.15 }}
-              onPointerEnter={() => setActive(f.id)}
-              onPointerLeave={() => setActive(null)}
-              onFocus={() => setActive(f.id)}
-              onBlur={() => setActive(null)}
-              aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}`}
+            <motion.div
+              key={key}
+              data-cluster={group.length}
+              className={cn("absolute z-10 -translate-y-1/2", !right && "-translate-x-1/2", isOpen && "z-30")}
+              style={pos}
+              {...appear}
+              onPointerEnter={() => setOpen(key)}
+              onPointerLeave={() => {
+                setOpen(null);
+                setActive(null);
+              }}
+              onFocus={() => setOpen(key)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(null);
+              }}
             >
-              {f.author ? (
-                <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className="size-5 shrink-0" />
-              ) : (
-                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">{f.initial}</span>
-              )}
-              <span className="truncate">{f.label}</span>
-            </motion.button>
+              <button type="button" aria-expanded={isOpen} aria-label={`${group.length} releases: ${group.map((f) => f.label).join("; ")}`} className="flex items-center rounded-full border border-border bg-card p-0.5 pr-1.5 text-[11px] font-medium text-foreground tabular-nums shadow-xs">
+                <FlagFace f={first} />
+                <FlagFace f={group[1]!} className="-ml-2 ring-2 ring-card" />
+                <span className="ml-1">+{group.length - 1}</span>
+              </button>
+              <AnimatePresence>
+                {isOpen && (
+                  <motion.div className={cn("absolute top-full flex flex-col gap-1 pt-1", right ? "right-0 items-end" : "left-1/2 -translate-x-1/2 items-center")} initial={reduced ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: -4 }} transition={{ type: "spring", stiffness: 420, damping: 30 }}>
+                    {group.map((f, i) => (
+                      <FlagMarker key={f.id} f={f} active={active === f.id} onActive={setActive} initial={reduced ? false : { opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 28, delay: i * 0.03 }} />
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
           );
         })}
         {hp && !act && (
