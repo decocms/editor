@@ -11,6 +11,7 @@ import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
 import { RUNTIME_ROUTE, siteRuntime } from "./monitor-runtime";
 import { ERROR_KINDS_ROUTE, PAGES_ROUTE, ROUTE_EVENTS_ROUTE, siteErrorKinds, sitePages, siteRouteEvents } from "./monitor-pages";
 import { collectorConfigured } from "./monitor-paths";
+import { analyticsSiteOf, AUDIENCE_ROUTE, audienceDirect, audienceQuery, siteAudience } from "./monitor-audience";
 import { SITE_DATA_ROUTE, SITE_EVENTS_ROUTE, siteData, siteEvents } from "./monitor-site";
 
 export { studioOrigin };
@@ -144,6 +145,10 @@ export interface Project {
   organizationId: string | null;
   /** When Studio last changed the project (`updated_at`), if listed. */
   updatedAt: string | null;
+  /** `metadata.analyticsSiteSlug`: the site its analytics reads instead (Studio's `resolveAnalyticsSiteSlug`). */
+  analyticsSite: string | null;
+  /** `metadata.decoAnalytics.id`: the Deco Analytics registration Studio stored for a site it doesn't host. */
+  decoAnalyticsId: string | null;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -161,6 +166,11 @@ export function toProject(raw: unknown): Project | null {
     assetStorageConfigId: str(m.assetStorageConfigId),
     organizationId: str(vm.organization_id),
     updatedAt: str(vm.updated_at),
+    analyticsSite: str(m.analyticsSiteSlug),
+    decoAnalyticsId: (() => {
+      const r = m.decoAnalytics as { id?: unknown; key?: unknown } | null | undefined;
+      return r && typeof r === "object" && str(r.key) ? str(r.id) : null;
+    })(),
   };
 }
 
@@ -381,7 +391,7 @@ const MONITOR_ROUTES: Record<string, (org: string, site: string) => string> = {
 export const monitorRouteAllowed = (path: string) => cmsPathSafe(path) && Object.hasOwn(MONITOR_ROUTES, path);
 const MONITOR_PARAMS = new Set(["view", "range", "kinds", "levels", "services", "q", "cursor", "source"]);
 
-export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string): Promise<Response> {
+export async function monitorCall(env: Env, org: string, site: string, auth: StudioAuth, path: string, search: string, cred?: AppCredential): Promise<Response> {
   // Top pages / paths and tail requests: read from the telemetry warehouse by the editor itself (src/monitor-paths.ts).
   if (path === PATHS_ROUTE) return sitePaths(env, site, search);
   // Node.js runtime health (event loop, heap): the same warehouse, by the editor itself (src/monitor-runtime.ts).
@@ -392,7 +402,8 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   if (path === ROUTE_EVENTS_ROUTE) return siteRouteEvents(env, site, search);
   // Every site/data view and the Logs stream: the same warehouse and SQL as Studio's (src/monitor-site.ts). Studio
   // answers them still when the warehouse isn't configured here. audience and analytics/* stay on Studio: they read
-  // the org's customer lake (per-org registration via the control plane), OneDollarStats and Plausible.
+  // the org's customer lake (per-org registration via the control plane), OneDollarStats and Plausible. The audience is
+  // answered here too when those sources are configured (src/monitor-audience.ts).
   if (collectorConfigured(env)) {
     if (path === SITE_DATA_ROUTE) return siteData(env, site, search);
     if (path === SITE_EVENTS_ROUTE) return siteEvents(env, site, search);
@@ -401,7 +412,27 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
   for (const [k, v] of new URLSearchParams(search)) if (MONITOR_PARAMS.has(k)) q.set(k, v.slice(0, 500));
-  const res = await fetch(`${studioOrigin(env)}${route(encodeURIComponent(org), encodeURIComponent(site))}${q.size ? `?${q}` : ""}`, {
+  let target = site;
+  if (path === AUDIENCE_ROUTE || path.startsWith("analytics/")) {
+    // Audience and Deco Analytics read the project's analytics site (`analyticsSiteSlug`, else its site), as Studio's
+    // Monitor does: a migrated site (acme-tanstack) reports under the original one (acme).
+    const list = await projects(env, org, auth);
+    const own = list.find((p) => p.site?.toLowerCase() === site.toLowerCase()) ?? null;
+    const traffic = analyticsSiteOf(own, site);
+    if (path === AUDIENCE_ROUTE) {
+      const query = audienceQuery(search, Date.now());
+      if (query instanceof Response) return query;
+      // Another slug must be the org's too: the person's site access, else Studio checks it (`trafficSite`).
+      const owned = traffic === site.toLowerCase() || (!!cred && (await appAccess(env, cred, org, traffic).then(() => true, () => false)));
+      const trafficProject = traffic === site.toLowerCase() ? own : (list.find((p) => p.site?.toLowerCase() === traffic) ?? null);
+      const organizationId = own?.organizationId ?? trafficProject?.organizationId ?? null;
+      if (owned && organizationId && audienceDirect(env, query.source)) {
+        return siteAudience(env, { organizationId, traffic, storedRegistration: trafficProject?.decoAnalyticsId ?? null }, search);
+      }
+      if (traffic !== site.toLowerCase()) q.set("trafficSite", traffic);
+    } else target = traffic;
+  }
+  const res = await fetch(`${studioOrigin(env)}${route(encodeURIComponent(org), encodeURIComponent(target))}${q.size ? `?${q}` : ""}`, {
     headers: { ...authHeaders(auth), accept: "application/json" },
   });
   return withSource(res, "studio");

@@ -192,7 +192,7 @@ api.get("/:org/sites/status", async (c) => {
       },
       monitor: async (path, query) => {
         await appAccess(c.env, s.cred, org, site);
-        const r = await monitorCall(c.env, org, site, s.studio, path, `?${new URLSearchParams(query)}`);
+        const r = await monitorCall(c.env, org, site, s.studio, path, `?${new URLSearchParams(query)}`, s.cred);
         return { status: r.status, body: await r.json().catch(() => null) };
       },
     }, Date.now(), people),
@@ -429,7 +429,7 @@ api.get("/:org/:site/monitor/*", async (c) => {
   const path = url.pathname.slice(`/api/${org}/${site}/monitor/`.length);
   try {
     await appAccess(c.env, s.cred, org, site);
-    return await monitorCall(c.env, org, site, s.studio, path, url.search);
+    return await monitorCall(c.env, org, site, s.studio, path, url.search, s.cred);
   } catch (e) {
     return studioFail(c, e);
   }

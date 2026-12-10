@@ -30,14 +30,15 @@ type Range = "1h" | "24h" | "7d";
 type Load<T> = { kind: "loading" } | { kind: "ok"; data: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } } | { kind: "off"; why: string; setup: boolean } | { kind: "error"; message: string };
 
 /** Who answered a failed read: the editor's own warehouse reads tag `source`; anything untagged came through Studio. */
-export const answeredBy = (source: string | undefined) => (source === "clickhouse" ? "ClickHouse" : source === "editor" ? "The editor" : "Studio");
+const SOURCES: Record<string, string> = { clickhouse: "ClickHouse", editor: "The editor", "customer-lake": "The customer lake", "control-plane": "The control plane", onedollar: "OneDollarStats" };
+export const answeredBy = (source: string | undefined) => (source && Object.hasOwn(SOURCES, source) ? SOURCES[source]! : "Studio");
 
 /** Why monitoring is off; `setup` when it means monitoring isn't set up (the plan, a traffic source, the data). */
 function why(status: number, body: unknown): { why: string; setup: boolean } | null {
   const b = (body ?? {}) as { code?: string; available?: boolean; reason?: string; error?: string; source?: string };
   if (status === 403 && b.code === "feature_not_in_plan") return { why: "Monitoring is not in this organization's plan.", setup: true };
   if (status === 403) return { why: "You can't see this site's monitoring.", setup: false };
-  if (status === 404) return { why: "Studio doesn't list this site as owned by the organization.", setup: false };
+  if (status === 404) return { why: `${answeredBy(b.source)} doesn't list this site as owned by the organization.`, setup: false };
   if (status >= 400) return { why: `${answeredBy(b.source)} answered ${status}.`, setup: false };
   if (b.available === false) return { why: b.reason === "no-source" ? "No traffic source for this site yet." : "Monitoring data isn't available for this site.", setup: true };
   return null;
@@ -759,6 +760,13 @@ function Ranked({ rows, color }: { rows: Array<{ key: string; count: number }>; 
 
 const STRIP_CAPTION = "mb-1.5 text-xs text-muted-foreground";
 
+/** Why the audience card has nothing to show: the summary read's reason (failures were toasted), else no visits. */
+export function audienceOff(summary: Load<unknown>): { why: string; setup: boolean } {
+  if (summary.kind === "off") return { why: summary.why, setup: summary.setup };
+  if (summary.kind === "error") return { why: `Couldn't read the audience: ${summary.message}`, setup: false };
+  return { why: "No visits recorded in this range.", setup: false };
+}
+
 /** Visitors, pageviews and bounce, the site's Web Vitals, and where visitors come from, on one card. */
 function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
   const ar = audienceRange(range);
@@ -793,7 +801,14 @@ function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
     ["Countries", okData(countries), "bg-chart-1"],
   ];
   const shown = ranks.filter(([, r]) => list(r?.rows).length > 0);
-  if (!(aud && typeof aud.visitors === "number") && !hasVitals && shown.length === 0) return null;
+  if (!(aud && typeof aud.visitors === "number") && !hasVitals && shown.length === 0) {
+    const off = audienceOff(summary);
+    return (
+      <Card title="Audience">
+        {off.setup ? <MonitorSetup size="inline" title={off.why} /> : <p className="text-sm text-muted-foreground" data-audience-empty>{off.why}</p>}
+      </Card>
+    );
+  }
   return (
     <Card title="Audience" action={range === "1h" ? <span className="text-xs text-muted-foreground">Visitors and sources are read by day: showing today (UTC). Web Vitals use the last hour.</span> : undefined}>
       <div className="grid gap-6 md:grid-cols-[1.1fr_1.3fr_1fr_1fr_1fr]">
