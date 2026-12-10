@@ -60,7 +60,8 @@ export function DraftBar() {
   const matching = list.filter(match).sort(newest);
   const others = matching.filter((d) => d.name !== ed.draft?.name);
   const currentRow = ed.draft && match(ed.draft) ? ed.draft : null;
-  const live = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
+  // The live page as published: the preview origin with `__draft=off`, so the site skips any draft pointer (a cookie or a default draft).
+  const live = ed.draft?.previewUrl ? `${new URL(ed.draft.previewUrl).origin}/?__draft=off` : null;
   const pick = (d: DraftRow) => d.name !== ed.draft?.name && ed.selectDraft(d.name);
   const current = ed.draft ? show(ed.draft.name) : null;
   const view = pillView({
