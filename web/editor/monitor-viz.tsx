@@ -281,7 +281,7 @@ function FlagMarker({ f, active, onActive, className, ...motionProps }: { f: Fla
   );
 }
 
-/** The timeline: requests as a smoothed area (drawn in from the left) with 2xx dotted over it, the error kinds as
+/** The timeline: requests as a smoothed area (drawn in from the left), the error kinds as
  * stacked bars at the bottom on their own scale (legend toggles them), releases as dashed lines with a compact marker
  * (avatar + changes) mid-chart; markers that would overlap cluster into a "+N" badge that stacks them on hover.
  * Hovering the plot shows the bucket; hovering a marker shades `spanMs` before and after it and shows `card(flag)`.
@@ -314,7 +314,6 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
   const x0 = xs[0] ?? 0,
     xn = xs.at(-1) ?? 0;
   const area = `${line}L${xn},${H}L${x0},${H}Z`;
-  const ok = curve(points.map((p) => p["2xx"]), y);
   const shownKinds = ERROR_KINDS.filter((k) => kinds.includes(k.key));
   const on = shownKinds.filter((k) => !off.has(k.key));
   const errOf = (p: TimelinePoint, k: ErrorKind) => Number(p[k] ?? 0) || 0;
@@ -382,7 +381,6 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
               });
             })}
           </g>
-          <motion.path d={ok} fill="none" stroke="var(--success)" strokeWidth={2} strokeDasharray="1 5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" initial={false} animate={{ opacity: entered ? 1 : 0 }} transition={{ duration: 0.9, delay: 0.6 }} />
           <Reveal id={clip} entered={entered} w={W} h={H} />
           <path d={line} fill="none" stroke="var(--brand-soft)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
           {seen.map((f) => (
@@ -479,7 +477,6 @@ function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNod
       <span>{start}</span>
       <span className="flex flex-wrap items-center gap-3">
         <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
-        <Legend swatch="h-0 w-3 border-t-2 border-dotted border-success">2xx</Legend>
         {kinds.map((k) => (
           <button key={k.key} type="button" aria-pressed={k.on} onClick={k.toggle} className={cn("flex items-center gap-1 rounded px-1 hover:bg-accent", !k.on && "opacity-40")}>
             <span className="inline-block size-2.5 rounded-xs" style={{ background: k.color }} />
