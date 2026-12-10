@@ -54,7 +54,7 @@ function MonitorSetup({ title, size }: { title: string; size?: "page" | "inline"
 }
 
 /** Whether the site has monitoring at all, decided once for the whole section before any tab renders. */
-export type Availability = { kind: "loading" } | { kind: "on" } | { kind: "off"; title: string; setup: boolean };
+export type Availability = { kind: "loading" } | { kind: "on" } | { kind: "audience-only"; title: string } | { kind: "off"; title: string; setup: boolean };
 
 /** The range the availability check reads: the widest, so a site with any telemetry in it counts as set up. */
 export const AVAILABILITY_QUERY = { view: "summary", range: "7d" } as const;
@@ -69,18 +69,33 @@ export function availability(status: number, body: unknown): Availability {
   return { kind: "on" };
 }
 
+/** Probe the independent audience source only when the server metrics are missing. A refusal is not a reason to
+ * probe another source. */
+async function siteAvailability(call: MonitorTransport): Promise<Availability> {
+  const { status, body } = await call("site/data", { ...AVAILABILITY_QUERY });
+  const result = availability(status, body);
+  const b = body as { available?: boolean; reason?: string } | null;
+  if (result.kind !== "off" || !result.setup || status !== 200 || b?.available === false || !SETUP_REASONS.has(b?.reason ?? "")) return result;
+  try {
+    const audience = await call("audience", { ...AVAILABILITY_QUERY });
+    if (audience.status === 200 && (audience.body as { available?: boolean } | null)?.available === true) return { kind: "audience-only", title: result.title };
+    // The audience source can refuse the plan, access or ownership independently. Keep that refusal.
+    if ([401, 403, 404].includes(audience.status)) return availability(audience.status, audience.body);
+  } catch {
+    // Without evidence of an audience source, keep the telemetry setup state.
+  }
+  return result;
+}
+
 /** One availability check per transport (one per site), shared by every mount of the section and every tab. */
 const checks = new WeakMap<MonitorTransport, Promise<Availability>>();
 export function checkAvailability(call: MonitorTransport): Promise<Availability> {
   let p = checks.get(call);
   if (!p) {
-    p = call("site/data", { ...AVAILABILITY_QUERY }).then(
-      ({ status, body }) => availability(status, body),
-      () => ({ kind: "on" }) as const,
-    );
+    p = siteAvailability(call).catch(() => ({ kind: "on" }) as const);
     checks.set(call, p);
-    // Don't cache "off" forever: a refresh after setting telemetry up asks again.
-    void p.then((a) => a.kind === "off" && checks.get(call) === p && checks.delete(call));
+    // Do not cache a missing source forever. After telemetry setup, the next mount checks again.
+    void p.then((a) => a.kind !== "on" && checks.get(call) === p && checks.delete(call));
   }
   return p;
 }
@@ -990,6 +1005,7 @@ export function MonitorView() {
         {avail.setup ? <MonitorSetup title={avail.title} /> : <Empty kind="setup" title={avail.title} />}
       </div>
     );
+  if (avail.kind === "audience-only") return <MonitorTabs key="audience-only" telemetrySetup={avail.title} />;
   return <MonitorTabs />;
 }
 
@@ -998,8 +1014,8 @@ type LogsState = { mode: "grouped" | "stream"; route: string | null; group: { me
 
 /** While the availability check runs: the section's real frame with the Overview's skeletons, and every control
  * inert so nothing can be opened before the answer. */
-export function MonitorTabs({ pending = false }: { pending?: boolean }) {
-  const [tab, setTab] = useState<Tab>("overview");
+export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boolean; telemetrySetup?: string }) {
+  const [tab, setTab] = useState<Tab>(telemetrySetup ? "traffic" : "overview");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
   const [logs, setLogs] = useState<LogsState>({ mode: "grouped", route: null, group: null });
@@ -1037,6 +1053,7 @@ export function MonitorTabs({ pending = false }: { pending?: boolean }) {
             {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
             {!pending && tab === "logs" && <LogsTab range={range} nonce={nonce} state={logs} setState={setLogs} />}
             {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} onLogs={openLogs} />}
+            {!pending && telemetrySetup && <MonitorSetup title={telemetrySetup} size="inline" />}
           </div>
         </div>
       </div>
