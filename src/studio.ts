@@ -5,6 +5,7 @@ import * as z from "zod/mini";
 import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
 import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
+import { withStudioDrafts } from "./cms/studio-drafts";
 import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
@@ -270,7 +271,11 @@ export async function cmsCall(
   }
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
-  if (ownsSite(env, site)) return directCmsCall(env, site, editorContext(access), method, path, search, body);
+  if (ownsSite(env, site)) {
+    // With a Studio sign-in, the drafts that Studio's table still lists are this site's too (src/cms/studio-drafts.ts).
+    if (studio) return withStudioDrafts(env, org, site, access, editorContext(access), studio, method, path, search, body);
+    return directCmsCall(env, site, editorContext(access), method, path, search, body);
+  }
   // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
   // Postgres otherwise).
   if (!studio || path === "settings") return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: use Studio's API.");

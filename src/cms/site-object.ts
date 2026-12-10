@@ -46,6 +46,8 @@ export interface EditorContext {
 
 export const CTX_HEADER = "x-editor-ctx";
 /** Marks the Worker's internal save job of a site on hold (`/rpc`, ./legacy.ts); with it, `x-editor-ctx` is required too. */
+/** Set only by the Worker (src/cms/studio-drafts.ts): the internal routes of Studio's drafts (list with `dismissed`, `adopt`). */
+export const STUDIO_DRAFTS_HEADER = "x-editor-studio-drafts";
 export const RPC_JOB_HEADER = "x-editor-rpc-job";
 
 /** Is the edge purge configured? Without it, publish and rollback are refused before they write. */
@@ -175,6 +177,20 @@ export class CmsSite {
       }
       return c.json(shown(next));
     });
+    // Studio's drafts (src/cms/studio-drafts.ts), only for the Worker: the client's routes never set this header.
+    if (request.headers.get(STUDIO_DRAFTS_HEADER) === "1") {
+      app.get("/:site/drafts", async (c) => c.json({ drafts: await table.list(c.req.param("site")), dismissed: table.dismissed() }, 200, { "cache-control": "no-store" }));
+      app.post("/:site/drafts/:name/adopt", async (c) => {
+        const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+        const name = c.req.param("name");
+        const ok =
+          b && typeof b.slug === "string" && /^[A-Za-z0-9_-]{22}$/.test(b.slug) && typeof b.createdBy === "string" && typeof b.via === "string" && typeof b.createdAt === "string" && !Number.isNaN(Date.parse(b.createdAt));
+        if (!ok) return c.json({ error: "invalid adopt body", code: "invalid_body" }, 400);
+        const row = table.adopt({ site: c.req.param("site"), name, slug: b.slug as string, createdBy: b.createdBy as string, via: b.via as CmsVia, createdAt: b.createdAt as string });
+        if (row) console.log(JSON.stringify({ event: "cms.draft.adopted", site: row.site, name, user: ctx.userId, org: ctx.owner.id }));
+        return row ? c.json(row) : c.json({ error: "Not adopted", code: "not_adopted" }, 409);
+      });
+    }
     // A draft's display name and color.
     app.patch("/:site/drafts/:name", async (c) => {
       const patch = parseLabelPatch(await c.req.json().catch(() => null));

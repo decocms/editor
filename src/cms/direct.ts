@@ -62,8 +62,19 @@ const isReleaseRoute = (method: string, path: string) => method === "POST" && (/
  * One call to an owned site's object. `path` is below `cms/`, URL-encoded; the caller checked `permOf(method, path)`
  * in the token.
  */
-export async function directCmsCall(env: Env, site: string, ctx: EditorContext, method: string, path: string, search: string, body: string | null): Promise<Response> {
-  if (!permOf(method, path)) return fail(404, "route_not_allowed", "not allowed");
+export async function directCmsCall(
+  env: Env,
+  site: string,
+  ctx: EditorContext,
+  method: string,
+  path: string,
+  search: string,
+  body: string | null,
+  internal?: Record<string, string>,
+): Promise<Response> {
+  // `adopt` is the Worker's own route (src/cms/studio-drafts.ts): no client path reaches it (permOf has no entry).
+  const allowed = permOf(method, path) || (internal && method === "POST" && /^drafts\/[^/]+\/adopt$/.test(path));
+  if (!allowed) return fail(404, "route_not_allowed", "not allowed");
   if (!env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY, CMS_SITE).");
   const started = performance.now();
   const ns = env.CMS_SITE;
@@ -74,7 +85,7 @@ export async function directCmsCall(env: Env, site: string, ctx: EditorContext, 
   try {
     res = await ns.get(ns.idFromName(site), { locationHint: "enam" }).fetch(url, {
       method,
-      headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), ...(body !== null ? { "content-type": "application/json" } : {}) },
+      headers: { ...internal, [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx)), ...(body !== null ? { "content-type": "application/json" } : {}) },
       body,
     });
   } catch (e) {

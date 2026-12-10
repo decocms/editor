@@ -23,8 +23,9 @@
 import { createContentHandler } from "@decocms/blocks-npm/protocol/server";
 import { StorageUnavailableError } from "@decocms/blocks-npm/protocol";
 import type { Env } from "../env";
-import { authHeaders, projects, selfTool, studioOrigin, StudioError, toProject, type Project, type StudioAuth } from "../studio";
+import { authHeaders, projects, selfTool, studioOrigin, StudioError, type Project, type StudioAuth } from "../studio";
 import { parseLabelPatch } from "./drafts-table";
+import { labelsOf, rawProject, studioDraftsResponse, type DraftLabel } from "./studio-drafts";
 import { createR2DeliveryStore } from "./r2-store";
 import { CTX_HEADER, RPC_JOB_HEADER, type EditorContext } from "./site-object";
 import { draftResource, draftToken, isValidDraftName, readDraftState } from "./studio/cms-drafts";
@@ -158,7 +159,7 @@ export function studioChecks(env: Env, org: string, site: string, auth: StudioAu
   const cms = `${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}`;
   return {
     async drafts() {
-      const res = await f(`${cms}/drafts`, { headers: { ...authHeaders(auth), accept: "application/json" } });
+      const res = await studioDraftsResponse(env, site, auth, f);
       if (!res.ok) throw new Refused(await relay(res));
       const body = (await res.json()) as { drafts?: CmsDraftRow[] };
       const rows = Array.isArray(body.drafts) ? body.drafts : [];
@@ -476,24 +477,10 @@ function timedChecks(checks: Checks, timing: string[]): Checks {
 
 // ---- Studio's routes for the sites on hold (was `cmsCall` in src/studio.ts), and the labels in `metadata.releases`.
 
-interface DraftLabel {
-  branch: string;
-  name: string;
-  color: string;
-}
-
 /** Studio's cap on `metadata.releases` (RELEASES_MAX). */
 const DRAFT_LABELS_MAX = 300;
 
 type DraftLabelOp = { branch: string; name?: string; color?: string } | { branch: string; remove: true };
-
-export function labelsOf(releases: unknown): DraftLabel[] {
-  if (!Array.isArray(releases)) return [];
-  return releases.flatMap((r) => {
-    const e = r as Record<string, unknown> | null;
-    return e && typeof e.branch === "string" && typeof e.name === "string" ? [{ branch: e.branch, name: e.name, color: typeof e.color === "string" ? e.color : "" }] : [];
-  });
-}
 
 /** Apply a label change to the raw `metadata.releases`, keeping every other entry and field as Studio wrote it. */
 export function applyDraftLabel(releases: unknown, op: DraftLabelOp, who: string | null, now = new Date().toISOString()): unknown[] {
@@ -508,14 +495,6 @@ export function applyDraftLabel(releases: unknown, op: DraftLabelOp, who: string
   const entry: Record<string, unknown> = { branch: op.branch, name: op.name ?? op.branch, color: op.color ?? "orange", createdAt: now };
   if (who) entry.createdBy = who;
   return [...list, entry];
-}
-
-/** The site's project as Studio lists it, with its raw metadata. */
-async function rawProject(env: Env, org: string, site: string, auth: StudioAuth): Promise<{ id: string; metadata: Record<string, unknown> }> {
-  const out = (await selfTool(env, org, auth, "COLLECTION_VIRTUAL_MCP_LIST", { limit: 500 })) as { items?: unknown[] };
-  const raw = (out.items ?? []).find((r) => toProject(r)?.site === site) as { id: string; metadata?: Record<string, unknown> | null } | undefined;
-  if (!raw) throw new StudioError(404, "Site not found in this organization.");
-  return { id: raw.id, metadata: raw.metadata ?? {} };
 }
 
 /** Change one draft's label in `metadata.releases` (read fresh, written whole with Studio's update tool). */

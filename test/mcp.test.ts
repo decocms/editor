@@ -170,7 +170,8 @@ describe("mcp", () => {
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent).toEqual({ drafts: [] });
     expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "studio" });
-    expect(studio.calls).toEqual(["/api/auth/jwks"]);
+    // Studio's drafts list (src/cms/studio-drafts.ts), with the person's Studio sign-in; no other call to Studio.
+    expect(studio.calls).toEqual(["/api/auth/jwks", "/api/cms/docs/drafts"]);
   });
 
   test("inside Studio, a generic x-studio-token alone never reaches the CMS", async () => {
