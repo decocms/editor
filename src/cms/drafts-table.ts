@@ -48,6 +48,14 @@ export interface DraftsTable extends DraftStoragePort {
   checkOwner(owner: { id: string; slug: string; projectId: string | null }, write: boolean): OwnerCheck;
   /** Is `site` the site this object serves? The first call records it; another name is refused. */
   checkSite(site: string): boolean;
+  /**
+   * Take in a draft that Studio's `drafts` table lists and this index does not (its files are already in the bucket,
+   * under the same slug): the row as Studio has it. Null when the name or the slug is taken here, or the slug was
+   * deleted here before (the index's own draft wins).
+   */
+  adopt(row: CmsDraftRow): DraftIndexRow | null;
+  /** The slugs of drafts deleted here: a Studio draft with one of them is not listed again. */
+  dismissed(): string[];
   /** Hosts that a past preview server or production address added to releases (no longer trusted once changed). */
   retiredHosts(): string[];
   saveRetiredHosts(hosts: string[]): void;
@@ -86,6 +94,7 @@ export function migrate(sql: Sql) {
   sql.exec(
     `CREATE TABLE IF NOT EXISTS drafts (name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL, label TEXT, color TEXT)`,
   ).toArray();
+  sql.exec(`CREATE TABLE IF NOT EXISTS dismissed (slug TEXT PRIMARY KEY)`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).toArray();
 }
 
@@ -129,7 +138,27 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       return { row: existing, created: false };
     },
     async delete(_site, name) {
-      return sql.exec<{ name: string }>(`DELETE FROM drafts WHERE name = ? RETURNING name`, name).toArray().length > 0;
+      const gone = sql.exec<{ slug: string }>(`DELETE FROM drafts WHERE name = ? RETURNING slug`, name).toArray();
+      for (const r of gone) sql.exec(`INSERT INTO dismissed (slug) VALUES (?) ON CONFLICT DO NOTHING`, r.slug).toArray();
+      return gone.length > 0;
+    },
+    adopt(row) {
+      if (!VIAS.has(row.via)) return null;
+      if (sql.exec(`SELECT slug FROM dismissed WHERE slug = ?`, row.slug).toArray().length) return null;
+      const [r] = sql
+        .exec<Row>(
+          `INSERT INTO drafts (name, slug, created_by, via, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
+          row.name,
+          row.slug,
+          row.createdBy,
+          row.via,
+          row.createdAt,
+        )
+        .toArray();
+      return r ? toRow(row.site, r) : null;
+    },
+    dismissed() {
+      return sql.exec<{ slug: string }>(`SELECT slug FROM dismissed`).toArray().map((r) => r.slug);
     },
     setLabel(site, name, patch) {
       const [r] = sql
