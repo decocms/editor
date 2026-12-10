@@ -440,3 +440,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. If the warehouse has no `otel_metrics_gauge` table yet, the read fails (a toast) and the card hides.
 - Undo: revert the commit of this branch.
 - Status: open
+
+### 2026-12-10 · fix/monitor-audience-without-telemetry · Keep Traffic when server metrics are missing
+
+- Agent: gpt-6.2-sol
+- Context: The server metrics and audience sources are independent. The Monitor hid every tab when the server metric probe returned `no_telemetry` or `server_metric_missing`.
+- Decision: Probe audience after a successful but empty server metric response. If the audience source is available, open Traffic and show a telemetry setup prompt in the tab frame. Keep the full setup page if both sources are absent, and keep access or plan refusals.
+- Other options: Remove the gate entirely (this would also change the empty and refusal behavior for sites with no data) or change the telemetry site slug to the analytics slug (these identify different data sources).
+- Risk: low
+- Undo: Revert this change.
+- Status: open
