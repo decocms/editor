@@ -480,12 +480,11 @@ function PageName({ p, cms }: { p: PageStat; cms: Map<string, string> }) {
   );
 }
 
-/** The one pages table: route, requests, 5xx share, p50, p95, edge cache hit (when the site reports it) and the trend. */
+/** The one pages table: route, requests, 5xx share, p50, p95 and edge cache hit (when the site reports it). */
 function PagesTable({ rows }: { rows: PageStat[] }) {
   const cms = usePages();
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "requests", desc: true });
   const withCache = rows.some((r) => r.cacheHitRate != null);
-  const max = Math.max(1, ...rows.map((r) => r.requests));
   const sorted = [...rows].sort((a, b) => {
     const x = a[sort.key] ?? -1,
       y = b[sort.key] ?? -1;
@@ -513,23 +512,15 @@ function PagesTable({ rows }: { rows: PageStat[] }) {
                 </button>
               </th>
             ))}
-            <th className="pb-2 text-right font-normal">Trend</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {sorted.map((r, i) => (
+          {sorted.map((r) => (
             <tr key={r.route}>
               <td className="max-w-0 py-1.5 pr-3">
                 <PageName p={r} cms={cms} />
               </td>
-              <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
-                <span className="inline-flex items-center gap-2">
-                  <span className="w-14">
-                    <GrowBar pct={(r.requests / max) * 100} delay={i * 40} className="bg-foreground/25" />
-                  </span>
-                  <span className="font-medium">{fmt.n(r.requests)}</span>
-                </span>
-              </td>
+              <td className="py-1.5 pr-3 text-right font-medium whitespace-nowrap tabular-nums">{fmt.n(r.requests)}</td>
               <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
                 <span className={cn(HEAT, heat(r.errorRate, 0.005, 0.015))}>{fmt.pct(r.errorRate, 2)}</span>
               </td>
@@ -538,9 +529,6 @@ function PagesTable({ rows }: { rows: PageStat[] }) {
                 <span className={cn(HEAT, r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span>
               </td>
               {withCache && <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{fmt.pct(r.cacheHitRate, 0)}</td>}
-              <td className="w-28 py-1.5">
-                <Sparkline values={r.series.map((p) => p.requests)} className="h-5" />
-              </td>
             </tr>
           ))}
         </tbody>
