@@ -243,9 +243,9 @@ export function toErrorGroups(rows: Array<{ message: string; route: string; t: N
 const headers = { "cache-control": "no-store" };
 const failedAnswer = (event: string, site: string, e: unknown) => {
   console.warn(JSON.stringify({ event, site, error: e instanceof Error ? e.message : String(e) }));
-  return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed" }, { status: 502, headers });
+  return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed", source: "clickhouse" }, { status: 502, headers });
 };
-const badRange = () => Response.json({ error: "Unknown range.", code: "bad_range" }, { status: 400 });
+const badRange = () => Response.json({ error: "Unknown range.", code: "bad_range", source: "editor" }, { status: 400 });
 
 /** GET site/pages?range=1h|24h|7d */
 export async function sitePages(env: CHEnv, site: string, search: string, opts: Opts = {}): Promise<Response> {
@@ -287,10 +287,10 @@ export async function siteRouteEvents(env: CHEnv, site: string, search: string, 
   if (!w) return badRange();
   const route = sp.get("route") ?? "";
   const q = (sp.get("q") ?? "").trim();
-  if (!route || route.length > 512 || q.length > 200) return Response.json({ error: "Bad route or query.", code: "bad_query" }, { status: 400 });
+  if (!route || route.length > 512 || q.length > 200) return Response.json({ error: "Bad route or query.", code: "bad_query", source: "editor" }, { status: 400 });
   const levels = (sp.get("levels") ?? "error,warn,info").split(",").filter((l) => LEVELS.has(l));
   const cursor = sp.get("cursor");
-  if (cursor && !/^\d{1,20}$/.test(cursor)) return Response.json({ error: "Bad cursor.", code: "bad_query" }, { status: 400 });
+  if (cursor && !/^\d{1,20}$/.test(cursor)) return Response.json({ error: "Bad cursor.", code: "bad_query", source: "editor" }, { status: 400 });
   const empty = { total: 0, histogram: [], events: [], nextCursor: null };
   if (!collectorConfigured(env)) return Response.json({ ...empty, reason: "collector_unconfigured" }, { headers });
   try {

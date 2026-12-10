@@ -43,8 +43,8 @@ LIMIT 500`;
 export const heapSql = `SELECT
   toUnixTimestamp(b) * 1000 AS t,
   max(used / lim) AS ratio,
-  argMax(used, used / lim) AS used,
-  argMax(lim, used / lim) AS lim
+  argMax(used, used / lim) AS used_bytes,
+  argMax(lim, used / lim) AS limit_bytes
 FROM (
   SELECT b, m, inst,
     sumIf(v, name = 'v8js.memory.heap.used') AS used,
@@ -83,7 +83,7 @@ LIMIT 500`;
 
 type Num = number | string | null;
 type LoopSqlRow = { t: Num; p99: Num; max: Num; elu: Num };
-type HeapSqlRow = { t: Num; ratio: Num; used: Num; lim: Num };
+type HeapSqlRow = { t: Num; ratio: Num; used_bytes: Num; limit_bytes: Num };
 
 export interface LoopPoint {
   t: number;
@@ -145,8 +145,8 @@ export function toHeap(rows: HeapSqlRow[]): HeapPoint[] {
   for (const r of rows) {
     const t = Number(r.t),
       ratio = n(r.ratio),
-      used = n(r.used),
-      lim = n(r.lim);
+      used = n(r.used_bytes),
+      lim = n(r.limit_bytes);
     if (!Number.isFinite(t) || ratio === null || used === null || lim === null || lim <= 0) continue;
     out.push({ t, ratio, usedBytes: used, limitBytes: lim });
   }
@@ -171,7 +171,7 @@ export function summarize(loop: LoopPoint[], heap: HeapPoint[], instances: Insta
 export async function siteRuntime(env: Pick<Env, "CLICKHOUSE_ANALYTICS_ADDRESS" | "CLICKHOUSE_ANALYTICS_USERNAME" | "CLICKHOUSE_ANALYTICS_PASSWORD">, site: string, search: string, opts: { now?: number; fetch?: typeof fetch } = {}): Promise<Response> {
   const range = new URLSearchParams(search).get("range") ?? "24h";
   const r = RANGES[range];
-  if (!r) return Response.json({ error: "Unknown range.", code: "bad_range" }, { status: 400 });
+  if (!r) return Response.json({ error: "Unknown range.", code: "bad_range", source: "editor" }, { status: 400 });
   const headers = { "cache-control": "no-store" };
   const empty: RuntimeData = { loop: [], heap: [], summary: summarize([], []) };
   if (!collectorConfigured(env)) return Response.json({ data: empty, reason: "collector_unconfigured" }, { headers });
@@ -188,6 +188,6 @@ export async function siteRuntime(env: Pick<Env, "CLICKHOUSE_ANALYTICS_ADDRESS" 
     return Response.json({ data, window: { startMs: params.start, endMs: now, stepS: step } }, { headers });
   } catch (e) {
     console.warn(JSON.stringify({ event: "monitor.runtime_failed", site, error: e instanceof Error ? e.message : String(e) }));
-    return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed" }, { status: 502, headers });
+    return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed", source: "clickhouse" }, { status: 502, headers });
   }
 }

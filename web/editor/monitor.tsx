@@ -29,13 +29,16 @@ export const MonitorProvider = ({ call, children }: { call: MonitorTransport; ch
 type Range = "1h" | "24h" | "7d";
 type Load<T> = { kind: "loading" } | { kind: "ok"; data: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } } | { kind: "off"; why: string; setup: boolean } | { kind: "error"; message: string };
 
+/** Who answered a failed read: the editor's own warehouse reads tag `source`; anything untagged came through Studio. */
+export const answeredBy = (source: string | undefined) => (source === "clickhouse" ? "ClickHouse" : source === "editor" ? "The editor" : "Studio");
+
 /** Why monitoring is off; `setup` when it means monitoring isn't set up (the plan, a traffic source, the data). */
 function why(status: number, body: unknown): { why: string; setup: boolean } | null {
-  const b = (body ?? {}) as { code?: string; available?: boolean; reason?: string; error?: string };
+  const b = (body ?? {}) as { code?: string; available?: boolean; reason?: string; error?: string; source?: string };
   if (status === 403 && b.code === "feature_not_in_plan") return { why: "Monitoring is not in this organization's plan.", setup: true };
   if (status === 403) return { why: "You can't see this site's monitoring.", setup: false };
   if (status === 404) return { why: "Studio doesn't list this site as owned by the organization.", setup: false };
-  if (status >= 400) return { why: `Studio answered ${status}.`, setup: false };
+  if (status >= 400) return { why: `${answeredBy(b.source)} answered ${status}.`, setup: false };
   if (b.available === false) return { why: b.reason === "no-source" ? "No traffic source for this site yet." : "Monitoring data isn't available for this site.", setup: true };
   return null;
 }

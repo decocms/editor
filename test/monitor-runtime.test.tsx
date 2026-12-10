@@ -31,7 +31,7 @@ describe("monitor runtime: queries", () => {
       const body = String(init.body);
       if (body.includes("uniqExact")) return new Response(`${JSON.stringify({ t: 1000, n: 2 })}\n${JSON.stringify({ t: 2000, n: "3" })}\n`);
       if (body.includes("nodejs.eventloop")) return new Response(`${JSON.stringify({ t: 1000, p99: 0.02, max: 1.2, elu: 0.5 })}\n${JSON.stringify({ t: 2000, p99: null, max: null, elu: null })}\n`);
-      return new Response(`${JSON.stringify({ t: 1000, ratio: 0.9, used: 900, lim: 1000 })}\n`);
+      return new Response(`${JSON.stringify({ t: 1000, ratio: 0.9, used_bytes: 900, limit_bytes: 1000 })}\n`);
     }) as unknown as typeof fetch;
     const now = 1e12;
     const res = await siteRuntime(CH, "Site", "?range=1h", { fetch: f, now });
@@ -64,7 +64,7 @@ describe("monitor runtime: shaping", () => {
     expect(toLoop([{ t: "60000", p99: "0.0123", max: 0.5, elu: 1.4 }, { t: 1, p99: null, max: "", elu: null }])).toEqual([{ t: 60000, p99Ms: 12.3, maxMs: 500, utilization: 1 }]);
   });
   it("keeps heap rows with a positive limit", () => {
-    expect(toHeap([{ t: 1, ratio: 0.5, used: 50, lim: 100 }, { t: 2, ratio: null, used: 1, lim: 0 }])).toEqual([{ t: 1, ratio: 0.5, usedBytes: 50, limitBytes: 100 }]);
+    expect(toHeap([{ t: 1, ratio: 0.5, used_bytes: 50, limit_bytes: 100 }, { t: 2, ratio: null, used_bytes: 1, limit_bytes: 0 }])).toEqual([{ t: 1, ratio: 0.5, usedBytes: 50, limitBytes: 100 }]);
   });
   it("summarizes the worst delay, the peak heap and the mean utilization", () => {
     const s = summarize(

@@ -10,6 +10,8 @@ import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
 import { RUNTIME_ROUTE, siteRuntime } from "./monitor-runtime";
 import { ERROR_KINDS_ROUTE, PAGES_ROUTE, ROUTE_EVENTS_ROUTE, siteErrorKinds, sitePages, siteRouteEvents } from "./monitor-pages";
+import { collectorConfigured } from "./monitor-paths";
+import { SITE_DATA_ROUTE, SITE_EVENTS_ROUTE, siteData, siteEvents } from "./monitor-site";
 
 export { studioOrigin };
 export const callbackUrl = (origin: string) => `${origin}/auth/studio/callback`;
@@ -388,6 +390,13 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   if (path === PAGES_ROUTE) return sitePages(env, site, search);
   if (path === ERROR_KINDS_ROUTE) return siteErrorKinds(env, site, search);
   if (path === ROUTE_EVENTS_ROUTE) return siteRouteEvents(env, site, search);
+  // Every site/data view and the Logs stream: the same warehouse and SQL as Studio's (src/monitor-site.ts). Studio
+  // answers them still when the warehouse isn't configured here. audience and analytics/* stay on Studio: they read
+  // the org's customer lake (per-org registration via the control plane), OneDollarStats and Plausible.
+  if (collectorConfigured(env)) {
+    if (path === SITE_DATA_ROUTE) return siteData(env, site, search);
+    if (path === SITE_EVENTS_ROUTE) return siteEvents(env, site, search);
+  }
   const route = monitorRouteAllowed(path) ? MONITOR_ROUTES[path] : undefined;
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
@@ -395,7 +404,22 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   const res = await fetch(`${studioOrigin(env)}${route(encodeURIComponent(org), encodeURIComponent(site))}${q.size ? `?${q}` : ""}`, {
     headers: { ...authHeaders(auth), accept: "application/json" },
   });
-  return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+  return withSource(res, "studio");
+}
+
+/** Studio's answer, its failures tagged `source: "studio"` so the Monitor says who failed (ClickHouse reads say "clickhouse"). */
+export async function withSource(res: Response, source: string): Promise<Response> {
+  const headers = { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
+  if (res.ok) return new Response(res.body, { status: res.status, headers });
+  const text = await res.text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // not JSON
+  }
+  const out = body && typeof body === "object" && !Array.isArray(body) ? { ...(body as object), source } : { error: text.slice(0, 500) || `HTTP ${res.status}`, source };
+  return Response.json(out, { status: res.status, headers: { "cache-control": "no-store" } });
 }
 
 /**
