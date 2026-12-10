@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { flagOf, sourceKind } from "../web/editor/monitor";
 import { authorOf, initialsOf } from "../web/editor/people";
-import { bandOf, CountUp, deltaOf, flagRows, Gauge, needleDeg, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
+import { bandOf, CountUp, deltaOf, flagRows, splitUnit, TimelineChart } from "../web/editor/monitor-viz";
 
 const SHA = "8f2c41aa77e0c1d2e3f4";
 const meta = { previous: null, author: "marina", via: "editor", message: "PDP loader to v2 API", publishedAt: "2026-12-01T00:00:00Z" };
@@ -46,20 +46,15 @@ describe("hero numbers and gauges", () => {
     expect(deltaOf(100, 100, "rel")?.tone).toBe("flat");
     expect(deltaOf(1, 0, "rel")).toBeNull();
   });
-  test("web vitals bands and needle", () => {
+  test("web vitals bands", () => {
     expect(bandOf(2500, 2500, 4000)).toBe("good");
     expect(bandOf(2600, 2500, 4000)).toBe("needs work");
     expect(bandOf(0.3, 0.1, 0.25)).toBe("poor");
-    expect(needleDeg(0, 10)).toBe(-90);
-    expect(needleDeg(20, 10)).toBe(90);
   });
   test("static render shows final values (no animation without a window)", () => {
     expect(splitUnit("648k")).toEqual(["648", "k"]);
     expect(splitUnit("1.21 s")).toEqual(["1.21", "s"]);
     expect(renderToStaticMarkup(<CountUp value={648200} format={(v) => `${Math.round(v / 1000)}k`} />)).toContain(">648<");
-    const g = renderToStaticMarkup(<Gauge label="LCP" value={2600} good={2500} poor={4000} format={(v) => `${v}`} tick={String} />);
-    expect(g).toContain("needs work");
-    expect(g).toContain(">2600<");
   });
   test("error sources are sections or loaders", () => {
     expect(sourceKind("site/sections/Shelf.tsx")).toBe("section");

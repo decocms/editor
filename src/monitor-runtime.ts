@@ -69,6 +69,18 @@ GROUP BY b
 ORDER BY b
 LIMIT 500`;
 
+/** Processes reporting per bucket: distinct `service.instance.id` of the utilization gauge (one reading a minute each). */
+export const instancesSql = `SELECT
+  toUnixTimestamp(toStartOfInterval(TimeUnix, INTERVAL {step:UInt32} SECOND)) * 1000 AS t,
+  uniqExact(Attributes['service.instance.id']) AS n
+FROM default.otel_metrics_gauge
+WHERE ${SCOPE}
+  AND MetricName = 'nodejs.eventloop.utilization'
+  AND Attributes['service.instance.id'] != ''
+GROUP BY t
+ORDER BY t
+LIMIT 500`;
+
 type Num = number | string | null;
 type LoopSqlRow = { t: Num; p99: Num; max: Num; elu: Num };
 type HeapSqlRow = { t: Num; ratio: Num; used: Num; lim: Num };
@@ -85,7 +97,15 @@ export interface HeapPoint {
   usedBytes: number;
   limitBytes: number;
 }
+export interface InstancePoint {
+  t: number;
+  count: number;
+}
 export interface RuntimeSummary {
+  /** The most processes reporting in one bucket; null when none carry an instance id. */
+  instancesPeak?: number | null;
+  /** Processes reporting in the latest bucket. */
+  instancesNow?: number | null;
   /** The worst event-loop delay of any process in the window. */
   maxDelayMs: number | null;
   /** The worst minute's p99 delay. */
@@ -98,8 +118,12 @@ export interface RuntimeSummary {
 export interface RuntimeData {
   loop: LoopPoint[];
   heap: HeapPoint[];
+  instances?: InstancePoint[];
   summary: RuntimeSummary;
 }
+
+export const toInstances = (rows: Array<{ t: Num; n: Num }>): InstancePoint[] =>
+  rows.map((r) => ({ t: Number(r.t), count: Number(r.n) || 0 })).filter((p) => Number.isFinite(p.t) && p.count > 0);
 
 const n = (v: Num): number | null => (v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const ms = (s: Num) => {
@@ -129,7 +153,7 @@ export function toHeap(rows: HeapSqlRow[]): HeapPoint[] {
   return out;
 }
 
-export function summarize(loop: LoopPoint[], heap: HeapPoint[]): RuntimeSummary {
+export function summarize(loop: LoopPoint[], heap: HeapPoint[], instances: InstancePoint[] = []): RuntimeSummary {
   const max = (xs: Array<number | null>) => xs.reduce<number | null>((m, x) => (x === null ? m : m === null ? x : Math.max(m, x)), null);
   const elus = loop.map((p) => p.utilization).filter((x): x is number => x !== null);
   const heapPeak = heap.reduce<HeapPoint | null>((m, p) => (m === null || p.ratio > m.ratio ? p : m), null);
@@ -138,6 +162,8 @@ export function summarize(loop: LoopPoint[], heap: HeapPoint[]): RuntimeSummary 
     p99Ms: max(loop.map((p) => p.p99Ms)),
     utilization: elus.length ? elus.reduce((s, x) => s + x, 0) / elus.length : null,
     heapPeak,
+    instancesPeak: instances.length ? Math.max(...instances.map((p) => p.count)) : null,
+    instancesNow: instances.at(-1)?.count ?? null,
   };
 }
 
@@ -154,10 +180,11 @@ export async function siteRuntime(env: Pick<Env, "CLICKHOUSE_ANALYTICS_ADDRESS" 
   const params = { slug: site.toLowerCase(), start: now - span, end: now + 1, step };
   try {
     const f = opts.fetch ?? fetch;
-    const [loopRows, heapRows] = await Promise.all([query<LoopSqlRow>(env, loopSql, params, f), query<HeapSqlRow>(env, heapSql, params, f)]);
+    const [loopRows, heapRows, instRows] = await Promise.all([query<LoopSqlRow>(env, loopSql, params, f), query<HeapSqlRow>(env, heapSql, params, f), query<{ t: Num; n: Num }>(env, instancesSql, params, f)]);
     const loop = toLoop(loopRows),
-      heap = toHeap(heapRows);
-    const data: RuntimeData = { loop, heap, summary: summarize(loop, heap) };
+      heap = toHeap(heapRows),
+      instances = toInstances(instRows);
+    const data: RuntimeData = { loop, heap, instances, summary: summarize(loop, heap, instances) };
     return Response.json({ data, window: { startMs: params.start, endMs: now, stepS: step } }, { headers });
   } catch (e) {
     console.warn(JSON.stringify({ event: "monitor.runtime_failed", site, error: e instanceof Error ? e.message : String(e) }));

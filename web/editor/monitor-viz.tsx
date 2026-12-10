@@ -1,10 +1,11 @@
 // The Monitoring section's charts (Monitor v2, "hero numbers"): count-up numbers, delta chips, sparklines, Core Web
-// Vitals gauges and the timeline with release flags. Plain SVG and CSS. Every animation is skipped when the person
-// asks for reduced motion (and on the server, so a static render shows the final values).
+// Vitals gauges and the timeline with release flags. Plain SVG, animated with `motion`. Every animation is skipped
+// when the person asks for reduced motion (and on the server, so a static render shows the final values).
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
+import { animate, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 const reducedNow = () => typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -34,7 +35,6 @@ export function useEntered(): boolean {
   return entered || reduced;
 }
 
-const easeOut = (k: number) => 1 - Math.pow(1 - k, 3);
 
 /** A number that runs from its last value (0 at first) to `target` in `ms` (at once with reduced motion). */
 export function useTween(target: number, ms = 1100): number {
@@ -46,18 +46,15 @@ export function useTween(target: number, ms = 1100): number {
       from.current = target;
       return setV(target);
     }
-    const start = from.current;
-    const t0 = performance.now();
-    let id = 0;
-    const step = (t: number) => {
-      const k = Math.min(1, (t - t0) / ms);
-      const now = start + (target - start) * easeOut(k);
-      from.current = now;
-      setV(now);
-      if (k < 1) id = requestAnimationFrame(step);
-    };
-    id = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(id);
+    const controls = animate(from.current, target, {
+      duration: ms / 1000,
+      ease: [0.16, 1, 0.3, 1],
+      onUpdate: (now) => {
+        from.current = now;
+        setV(now);
+      },
+    });
+    return () => controls.stop();
   }, [target, ms, reduced]);
   return reduced ? target : v;
 }
@@ -102,16 +99,11 @@ export function DeltaChip({ now, before, kind, invert, className }: { now: numbe
   );
 }
 
-/** The stroke of a path drawn in from start to end (pathLength 1, dash offset 1 → 0). */
-function drawStyle(entered: boolean, ms = 1400, delay = 0) {
-  return { strokeDasharray: 1, strokeDashoffset: entered ? 0 : 1, transition: `stroke-dashoffset ${ms}ms cubic-bezier(.3,.7,.2,1) ${delay}ms` };
-}
-
 /** A clip that reveals its content from left to right (for lines with non-scaling strokes, where a dash offset can't). */
 function Reveal({ id, entered, w, h, ms = 1400 }: { id: string; entered: boolean; w: number; h: number; ms?: number }) {
   return (
     <clipPath id={id}>
-      <rect x={0} y={-h} width={w} height={h * 3} style={{ transformOrigin: "0 0", transform: `scaleX(${entered ? 1 : 0})`, transition: `transform ${ms}ms cubic-bezier(.3,.7,.2,1)` }} />
+      <motion.rect x={0} y={-h} width={w} height={h * 3} style={{ originX: 0, originY: 0 }} initial={false} animate={{ scaleX: entered ? 1 : 0 }} transition={{ duration: ms / 1000, ease: [0.3, 0.7, 0.2, 1] }} />
     </clipPath>
   );
 }
@@ -208,7 +200,7 @@ export function Sparkline({ values, color = "var(--brand-soft)", className }: { 
         <Fade id={"fade" + uid} color={color} top={0.22} />
         <Reveal id={clip} entered={entered} w={W} h={H} />
       </defs>
-      <path d={`${line}L${W},${H}L0,${H}Z`} fill={`url(#fade${uid})`} style={{ opacity: entered ? 1 : 0, transition: "opacity 800ms 300ms" }} />
+      <motion.path d={`${line}L${W},${H}L0,${H}Z`} fill={`url(#fade${uid})`} initial={false} animate={{ opacity: entered ? 1 : 0 }} transition={{ duration: 0.8, delay: 0.3 }} />
       <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
     </svg>
   );
@@ -216,117 +208,30 @@ export function Sparkline({ values, color = "var(--brand-soft)", className }: { 
 
 export type Band = "good" | "needs work" | "poor";
 export const bandOf = (v: number, good: number, poor: number): Band => (v <= good ? "good" : v <= poor ? "needs work" : "poor");
-const BAND_COLOR: Record<Band, string> = { good: "var(--success)", "needs work": "var(--warning)", poor: "var(--destructive)" };
-const BAND_CHIP: Record<Band, string> = { good: "bg-success/15 text-success", "needs work": "bg-warning/15 text-warning", poor: "bg-destructive/15 text-destructive" };
-const BAND_ICON: Record<Band, string> = { good: "✓", "needs work": "!", poor: "✕" };
-
-/** The needle's angle in degrees for `v` on a 0..max semicircle: -90 at 0, +90 at max. */
-export const needleDeg = (v: number, max: number) => (Math.min(Math.max(v, 0), max) / max) * 180 - 90;
-
-/** The gauge's frame, shared with its skeleton so loading and loaded take the same space. */
-export const GAUGE = {
-  S: 200,
-  th: 16,
-  viewBox: "0 -16 200 162",
-  svg: "w-full max-w-48",
-  label: "mt-1 flex flex-wrap items-center justify-center gap-1.5 text-sm font-medium text-foreground",
-} as const;
-
-/** A gauge while it loads: the empty semicircle track at the gauge's size, and its label row. */
-export function GaugeSkeleton() {
-  const { S, th } = GAUGE,
-    r = S / 2 - th,
-    cx = S / 2,
-    cy = S / 2 + 4;
-  return (
-    <div className="flex flex-col items-center" data-skeleton="gauge">
-      <svg viewBox={GAUGE.viewBox} className={cn(GAUGE.svg, "animate-pulse")} aria-hidden>
-        <path d={`M${cx - r},${cy}A${r},${r} 0 0 1 ${cx + r},${cy}`} stroke="var(--secondary-hover)" strokeWidth={th} strokeLinecap="round" fill="none" />
-        <rect x={cx - 40} y={cy + 10} width={80} height={28} rx={6} fill="var(--secondary-hover)" />
-      </svg>
-      <div className={GAUGE.label}>
-        <Skeleton className="h-5 w-24" />
-      </div>
-    </div>
-  );
-}
-
-/** A semicircle gauge with the good / needs work / poor bands, its needle running to `value`. */
-export function Gauge({ label, value, good, poor, format, tick, children }: { label: string; value: number; good: number; poor: number; format(v: number): string; tick(v: number): string; children?: ReactNode }) {
-  const entered = useEntered();
-  const shown = useTween(value, 1300);
-  const max = poor * 1.5;
-  const S = GAUGE.S,
-    th = GAUGE.th,
-    r = S / 2 - th,
-    cx = S / 2,
-    cy = S / 2 + 4;
-  const ang = (x: number) => Math.PI * (1 - Math.min(x, max) / max);
-  const pt = (x: number, rr = r) => [cx + rr * Math.cos(ang(x)), cy - rr * Math.sin(ang(x))] as const;
-  const arc = (a: number, b: number) => {
-    const [x1, y1] = pt(a),
-      [x2, y2] = pt(b);
-    return `M${x1},${y1}A${r},${r} 0 0 1 ${x2},${y2}`;
-  };
-  const band = bandOf(value, good, poor);
-  const bands: Array<[number, number, Band]> = [
-    [0, good, "good"],
-    [good, poor, "needs work"],
-    [poor, max, "poor"],
-  ];
-  return (
-    <div className="flex flex-col items-center">
-      <svg viewBox={GAUGE.viewBox} className={GAUGE.svg} role="img" aria-label={`${label} ${format(value)}, ${band}`}>
-        {bands.map(([a, b, k]) => (
-          <path key={k} d={arc(a, b)} stroke={BAND_COLOR[k]} strokeOpacity={0.22} strokeWidth={th} strokeLinecap="round" fill="none" />
-        ))}
-        {[good, poor].map((x) => {
-          const [a, b] = pt(x, r + th / 2 + 2),
-            [c, d] = pt(x, r - th / 2 - 2);
-          return <line key={x} x1={a} y1={b} x2={c} y2={d} stroke="var(--card)" strokeWidth={2} />;
-        })}
-        <path d={arc(0, Math.max(value, max * 0.001))} stroke={BAND_COLOR[band]} strokeWidth={th * 0.45} strokeLinecap="round" fill="none" pathLength={1} style={drawStyle(entered, 1300)} />
-        <g style={{ transformOrigin: `${cx}px ${cy}px`, transform: `rotate(${entered ? needleDeg(value, max) : -90}deg)`, transition: "transform 1.4s cubic-bezier(.2,.9,.25,1.1)" }}>
-          <line x1={cx} y1={cy} x2={cx} y2={cy - r + th} stroke="var(--foreground)" strokeWidth={3} strokeLinecap="round" />
-          <circle cx={cx} cy={cy} r={6} fill="var(--foreground)" />
-        </g>
-        {[good, poor].map((x) => {
-          const [a, b] = pt(x, r + th + 6);
-          return (
-            <text key={x} x={a} y={b} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)">
-              {tick(x)}
-            </text>
-          );
-        })}
-        <text x={cx} y={cy + 32} textAnchor="middle" fontSize={30} fontWeight={600} fill="var(--foreground)" className="tabular-nums">
-          {format(shown)}
-        </text>
-      </svg>
-      <div className={GAUGE.label}>
-        {label}
-        <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", BAND_CHIP[band])}>
-          <span aria-hidden>{BAND_ICON[band]}</span>
-          {band}
-        </span>
-        {children}
-      </div>
-    </div>
-  );
-}
+export const BAND_CHIP: Record<Band, string> = { good: "bg-success/15 text-success", "needs work": "bg-warning/15 text-warning", poor: "bg-destructive/15 text-destructive" };
 
 /** A bar that grows from 0 to `pct` of its track. */
 export function GrowBar({ pct, delay = 0, className }: { pct: number; delay?: number; className?: string }) {
   const entered = useEntered();
   return (
     <div className="relative h-3.5 overflow-hidden rounded bg-muted">
-      <div className={cn("absolute inset-y-0 left-0 rounded bg-brand-soft", className)} style={{ width: `${entered ? Math.max(1, Math.min(100, pct)) : 0}%`, transition: `width 1s cubic-bezier(.2,.8,.2,1) ${delay}ms` }} />
+      <motion.div className={cn("absolute inset-y-0 left-0 rounded bg-brand-soft", className)} initial={false} animate={{ width: `${entered ? Math.max(1, Math.min(100, pct)) : 0}%` }} transition={{ duration: 1, ease: [0.2, 0.8, 0.2, 1], delay: delay / 1000 }} />
     </div>
   );
 }
 
 // ---- Timeline ----
 
-export type TimelinePoint = { t: number; requests: number; "2xx": number; "5xx": number; p95Ms: number | null };
+/** The error kinds stacked under the requests: 5xx and 4xx from the request metric, loader and section from error logs. */
+export const ERROR_KINDS = [
+  { key: "5xx", label: "5xx", color: "var(--destructive)" },
+  { key: "4xx", label: "4xx", color: "var(--warning)" },
+  { key: "loader", label: "loader", color: "var(--chart-1)" },
+  { key: "section", label: "section", color: "var(--chart-4)" },
+] as const;
+export type ErrorKind = (typeof ERROR_KINDS)[number]["key"];
+
+export type TimelinePoint = { t: number; requests: number; "2xx": number; "5xx": number; "4xx"?: number; loader?: number; section?: number; p95Ms: number | null };
 /** One release flag: where (ms), what it says (the release message, never a commit hash), who launched it (name,
  * avatar, initials; null when unknown) and the short commit hash, shown only in the card. */
 export type Flag = { id: string; atMs: number; label: string; initial: string; author: string | null; image: string | null; hash: string };
@@ -342,13 +247,19 @@ export function flagRows(xs: number[], gap = 0.2): number[] {
   });
 }
 
-/** The timeline: requests as a smoothed area (drawn in from the left), 5xx as a thin smoothed area in its own strip below (its own scale),
- * releases as labelled flags. Hovering the plot shows the bucket; hovering a flag shades `spanMs` before and after
- * it and shows `card(flag)`. */
-export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode }) {
+/** Where a pill of `row` sits, as a share of the chart's height (mid-chart, alternating rows). */
+export const PILL_TOP = [0.4, 0.58] as const;
+
+/** The timeline: requests as a smoothed area (drawn in from the left) with 2xx dotted over it, the error kinds as
+ * stacked bars at the bottom on their own scale (legend toggles them), releases as dashed lines with a pill mid-chart.
+ * Hovering the plot shows the bucket; hovering a pill shades `spanMs` before and after it and shows `card(flag)`.
+ * `kinds` lists the error kinds that have data (others are left out of the bars and the legend). */
+export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, kinds = ["5xx"] }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode; kinds?: readonly ErrorKind[] }) {
   const entered = useEntered();
+  const reduced = useReducedMotion();
   const [hover, setHover] = useState<number | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [off, setOff] = useState<ReadonlySet<ErrorKind>>(() => new Set());
   const uid = useId().replace(/[^\w-]/g, "");
   const clip = "clip" + uid;
   const plot = useRef<HTMLDivElement>(null);
@@ -356,8 +267,8 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
   const t0 = points[0]?.t ?? 0;
   const t1 = (points.at(-1)?.t ?? 0) + step;
   const W = 1000,
-    H = 220,
-    EH = 48;
+    H = 240;
+  const EH = H * 0.32;
   const xr = (t: number) => (t - t0) / Math.max(1, t1 - t0);
   const max = Math.max(1, ...points.map((p) => p.requests)) * 1.1;
   const y = (v: number) => H - (v / max) * H;
@@ -371,13 +282,13 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
     xn = xs.at(-1) ?? 0;
   const area = `${line}L${xn},${H}L${x0},${H}Z`;
   const ok = curve(points.map((p) => p["2xx"]), y);
-  const e5 = smooth3(bucketAvg(points.map((p) => p["5xx"]), N));
-  const emax = Math.max(1e-9, ...e5);
-  const errLine = monotonePath(e5.map((v, i) => [xs[i]!, EH - 2 - (v / emax) * (EH - 6)] as const));
-  const hasErr = points.some((p) => p["5xx"] > 0);
+  const shownKinds = ERROR_KINDS.filter((k) => kinds.includes(k.key));
+  const on = shownKinds.filter((k) => !off.has(k.key));
+  const errOf = (p: TimelinePoint, k: ErrorKind) => Number(p[k] ?? 0) || 0;
+  const emax = Math.max(1, ...points.map((p) => on.reduce((s, k) => s + errOf(p, k.key), 0)));
+  const bw = W / Math.max(1, points.length);
   const seen = flags.filter((f) => f.atMs >= t0 && f.atMs <= t1).sort((a, b) => a.atMs - b.atMs);
   const rows = flagRows(seen.map((f) => xr(f.atMs)));
-  const flagBand = seen.length ? (Math.max(...rows) + 1) * TIMELINE.flagRow + TIMELINE.flagPad : 0;
   const act = seen.find((f) => f.id === active) ?? null;
   const hp = hover == null ? null : points[hover];
   const grid = [0.25, 0.5, 0.75, 1].map((k) => (max / 1.1) * k);
@@ -387,45 +298,19 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
     const k = (e.clientX - r.left) / r.width;
     setHover(Math.max(0, Math.min(points.length - 1, Math.floor(k * points.length))));
   };
+  const toggle = (k: ErrorKind) =>
+    setOff((s) => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
   return (
     <div className="relative select-none">
-      {seen.length > 0 && (
-        <div className="relative" style={{ height: flagBand }}>
-          {seen.map((f, i) => {
-            const x = xr(f.atMs);
-            const right = x > 0.72;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                className={cn(
-                  "absolute flex max-w-56 items-center gap-1.5 rounded-lg border py-0.5 pr-2 pl-0.5 text-xs font-medium whitespace-nowrap shadow-xs transition-[opacity,colors] duration-500 motion-reduce:transition-none",
-                  active === f.id ? "border-brand-soft bg-brand/20 text-foreground" : "border-border bg-card text-foreground",
-                  entered ? "opacity-100" : "opacity-0",
-                )}
-                style={{ top: rows[i]! * TIMELINE.flagRow, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }), transitionDelay: `${900 + i * 150}ms` }}
-                onPointerEnter={() => setActive(f.id)}
-                onPointerLeave={() => setActive(null)}
-                onFocus={() => setActive(f.id)}
-                onBlur={() => setActive(null)}
-                aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}`}
-              >
-                {f.author ? (
-                  <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className="size-5 shrink-0" />
-                ) : (
-                  <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">{f.initial}</span>
-                )}
-                <span className="truncate">{f.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
       <div ref={plot} className="relative" onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label="Requests over time">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label="Requests and errors over time">
           <defs>
             <Fade id={"area" + uid} color="var(--brand-soft)" top={0.35} />
-            <Fade id={"err" + uid} color="var(--destructive)" top={0.3} />
           </defs>
           {grid.map((v) => (
             <line key={v} x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
@@ -436,12 +321,39 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
               <rect x={xr(act.atMs) * W} y={0} width={(spanMs / (t1 - t0)) * W} height={H} fill="var(--brand)" opacity={0.25} />
             </>
           )}
-          <path d={area} fill={`url(#area${uid})`} style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 400ms" }} />
-          <path d={ok} fill="none" stroke="var(--success)" strokeWidth={2} strokeDasharray="1 5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 600ms" }} />
+          <motion.path d={area} fill={`url(#area${uid})`} initial={false} animate={{ opacity: entered ? 1 : 0 }} transition={{ duration: 0.9, delay: 0.4 }} />
+          <g data-errors="">
+            {points.map((p, i) => {
+              let top = H;
+              return on.map((k, j) => {
+                const v = errOf(p, k.key);
+                if (v <= 0) return null;
+                const h = (v / emax) * EH;
+                top -= h;
+                return (
+                  <motion.rect
+                    key={`${p.t}-${k.key}`}
+                    x={i * bw + bw * 0.2}
+                    y={top}
+                    width={bw * 0.6}
+                    height={h}
+                    rx={1.5}
+                    fill={k.color}
+                    opacity={0.85}
+                    style={{ originY: 1 }}
+                    initial={false}
+                    animate={{ scaleY: entered ? 1 : 0 }}
+                    transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 22, delay: 0.3 + Math.min(i * 0.004, 0.4) + j * 0.02 }}
+                  />
+                );
+              });
+            })}
+          </g>
+          <motion.path d={ok} fill="none" stroke="var(--success)" strokeWidth={2} strokeDasharray="1 5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" initial={false} animate={{ opacity: entered ? 1 : 0 }} transition={{ duration: 0.9, delay: 0.6 }} />
           <Reveal id={clip} entered={entered} w={W} h={H} />
           <path d={line} fill="none" stroke="var(--brand-soft)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" clipPath={`url(#${clip})`} />
           {seen.map((f) => (
-            <line key={f.id} x1={xr(f.atMs) * W} x2={xr(f.atMs) * W} y1={-flagBand} y2={H} stroke="var(--foreground)" strokeOpacity={active === f.id ? 0.9 : 0.45} strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+            <line key={f.id} x1={xr(f.atMs) * W} x2={xr(f.atMs) * W} y1={0} y2={H} stroke="var(--foreground)" strokeOpacity={active === f.id ? 0.9 : 0.45} strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
           ))}
           {hp && <line x1={mid(hp)} x2={mid(hp)} y1={0} y2={H} stroke="var(--foreground)" strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />}
         </svg>
@@ -450,23 +362,50 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
             {fmtN(v)}
           </span>
         ))}
-        <svg viewBox={`0 0 ${W} ${EH}`} preserveAspectRatio="none" className={TIMELINE.strip} role="img" aria-label="5xx errors over time">
-          <line x1={0} x2={W} y1={EH} y2={EH} stroke="var(--border)" strokeOpacity={0.6} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
-          {hasErr && (
-            <g style={{ opacity: entered ? 1 : 0, transition: "opacity 900ms 500ms" }}>
-              <path d={`${errLine}L${xn},${EH}L${x0},${EH}Z`} fill={`url(#err${uid})`} />
-              <path d={errLine} fill="none" stroke="var(--destructive)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-            </g>
-          )}
-          {hp && <line x1={mid(hp)} x2={mid(hp)} y1={0} y2={EH} stroke="var(--foreground)" strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />}
-        </svg>
-        {hp && (
-          <div className="pointer-events-none absolute top-2 z-10 min-w-40 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" style={xr(hp.t) > 0.6 ? { right: `${(1 - xr(hp.t)) * 100 + 1}%` } : { left: `${xr(hp.t + step) * 100 + 1}%` }}>
+        {seen.map((f, i) => {
+          const x = xr(f.atMs);
+          const right = x > 0.72;
+          return (
+            <motion.button
+              key={f.id}
+              type="button"
+              className={cn("absolute z-10 flex max-w-56 -translate-y-1/2 items-center gap-1.5 rounded-lg border py-0.5 pr-2 pl-0.5 text-xs font-medium whitespace-nowrap shadow-xs", active === f.id ? "border-brand-soft bg-brand/20 text-foreground" : "border-border bg-card text-foreground")}
+              style={{ top: `${PILL_TOP[rows[i]! % 2]! * 100}%`, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }) }}
+              initial={false}
+              animate={{ opacity: entered ? 1 : 0, scale: entered ? 1 : 0.9 }}
+              transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 320, damping: 20, delay: 0.8 + i * 0.15 }}
+              onPointerEnter={() => setActive(f.id)}
+              onPointerLeave={() => setActive(null)}
+              onFocus={() => setActive(f.id)}
+              onBlur={() => setActive(null)}
+              aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}`}
+            >
+              {f.author ? (
+                <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className="size-5 shrink-0" />
+              ) : (
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">{f.initial}</span>
+              )}
+              <span className="truncate">{f.label}</span>
+            </motion.button>
+          );
+        })}
+        {hp && !act && (
+          <div className="pointer-events-none absolute top-2 z-20 min-w-40 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" style={xr(hp.t) > 0.6 ? { right: `${(1 - xr(hp.t)) * 100 + 1}%` } : { left: `${xr(hp.t + step) * 100 + 1}%` }}>
             <p className="font-medium">{time(hp.t)}</p>
-            <p>Requests <b className="font-medium tabular-nums">{fmtN(hp.requests)}</b></p>
-            <p>2xx <b className="font-medium tabular-nums">{hp.requests ? ((hp["2xx"] / hp.requests) * 100).toFixed(1) : "–"}%</b></p>
-            <p>5xx <b className="font-medium tabular-nums">{fmtN(hp["5xx"])}</b></p>
-            <p>Latency p95 <b className="font-medium tabular-nums">{fmtMs(hp.p95Ms)}</b></p>
+            <p>
+              Requests <b className="font-medium tabular-nums">{fmtN(hp.requests)}</b>
+            </p>
+            <p>
+              2xx <b className="font-medium tabular-nums">{hp.requests ? ((hp["2xx"] / hp.requests) * 100).toFixed(1) : "–"}%</b>
+            </p>
+            {shownKinds.map((k) => (
+              <p key={k.key}>
+                {k.label} <b className="font-medium tabular-nums">{fmtN(errOf(hp, k.key))}</b>
+              </p>
+            ))}
+            <p>
+              Latency p95 <b className="font-medium tabular-nums">{fmtMs(hp.p95Ms)}</b>
+            </p>
           </div>
         )}
         {act && (
@@ -475,39 +414,43 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card }
           </div>
         )}
       </div>
-      <TimelineLegend start={points[0] && time(points[0].t)} end={points.at(-1) && time(points.at(-1)!.t)} />
+      <TimelineLegend start={points[0] && time(points[0].t)} end={points.at(-1) && time(points.at(-1)!.t)} kinds={shownKinds.map((k) => ({ ...k, on: !off.has(k.key), toggle: () => toggle(k.key) }))} />
     </div>
   );
 }
 
-/** The frame of the timeline, shared with its skeleton: flag row (per row), chart, 5xx strip. */
-export const TIMELINE = { flagRow: 30, flagPad: 6, chart: "h-56 w-full", strip: "mt-2 h-10 w-full" } as const;
+/** The frame of the timeline, shared with its skeleton. */
+export const TIMELINE = { chart: "h-60 w-full", legend: "mt-1 flex flex-wrap items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums" } as const;
 
-function TimelineLegend({ start, end }: { start: ReactNode; end: ReactNode }) {
+type LegendKind = { key: string; label: string; color: string; on: boolean; toggle(): void };
+
+function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNode; kinds: LegendKind[] }) {
   return (
-    <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums">
+    <div className={TIMELINE.legend}>
       <span>{start}</span>
-      <span className="flex items-center gap-3">
+      <span className="flex flex-wrap items-center gap-3">
         <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
         <Legend swatch="h-0 w-3 border-t-2 border-dotted border-success">2xx</Legend>
-        <Legend swatch="h-0.5 w-3 rounded-full bg-destructive">5xx (own scale)</Legend>
+        {kinds.map((k) => (
+          <button key={k.key} type="button" aria-pressed={k.on} onClick={k.toggle} className={cn("flex items-center gap-1 rounded px-1 hover:bg-accent", !k.on && "opacity-40")}>
+            <span className="inline-block size-2.5 rounded-xs" style={{ background: k.color }} />
+            {k.label}
+          </button>
+        ))}
+        {kinds.length > 0 && <span>· errors stacked, own scale</span>}
       </span>
       <span>{end}</span>
     </div>
   );
 }
 
-/** The timeline while it loads: one row of release flags, the chart, the 5xx strip and the legend, at their sizes. */
+/** The timeline while it loads: the chart and the legend, at their sizes. */
 export function TimelineSkeleton() {
   const time = <Skeleton className="inline-block h-3 w-10 align-middle" />;
   return (
     <div className="relative" data-skeleton="timeline">
-      <div className="relative" style={{ height: TIMELINE.flagRow + TIMELINE.flagPad }}>
-        <Skeleton className="absolute top-0 left-[38%] h-[26px] w-48 rounded-lg" />
-      </div>
       <Skeleton className={TIMELINE.chart} />
-      <Skeleton className={TIMELINE.strip} />
-      <TimelineLegend start={time} end={time} />
+      <TimelineLegend start={time} end={time} kinds={[]} />
     </div>
   );
 }
@@ -518,6 +461,44 @@ const Legend = ({ swatch, children }: { swatch: string; children: ReactNode }) =
     {children}
   </span>
 );
+
+/** A number that counts up to `value` when it changes (the runtime's instances, the error groups' counts). */
+export function BigNumber({ value, className }: { value: number; className?: string }) {
+  const v = useTween(value, 900);
+  return (
+    <span className={cn("tabular-nums", className)} aria-label={String(value)}>
+      {Math.round(v)}
+    </span>
+  );
+}
+
+/** A small requests line with error bars under it (the page detail's chart). */
+export function MiniCombo({ requests, errors, className }: { requests: number[]; errors: number[]; className?: string }) {
+  const entered = useEntered();
+  const reduced = useReducedMotion();
+  const uid = useId().replace(/[^\w-]/g, "");
+  const W = 400,
+    H = 80;
+  if (requests.length < 2) return null;
+  const n = requests.length,
+    bw = W / n,
+    mx = Math.max(1, ...requests),
+    em = Math.max(1, ...errors);
+  const line = monotonePath(requests.map((v, i) => [(i + 0.5) * bw, H - (v / mx) * H * 0.95] as const));
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn("h-20 w-full", className)} role="img" aria-label="Requests and 5xx over time">
+      <defs>
+        <Reveal id={"mc" + uid} entered={entered} w={W} h={H} />
+      </defs>
+      {errors.map((e, i) =>
+        e > 0 ? (
+          <motion.rect key={i} x={i * bw + bw * 0.2} y={H - (e / em) * H * 0.4} width={bw * 0.6} height={(e / em) * H * 0.4} rx={1} fill="var(--destructive)" opacity={0.8} style={{ originY: 1 }} initial={false} animate={{ scaleY: entered ? 1 : 0 }} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 22, delay: 0.2 + i * 0.01 }} />
+        ) : null,
+      )}
+      <path d={line} fill="none" stroke="var(--brand-soft)" strokeWidth={2} vectorEffect="non-scaling-stroke" clipPath={`url(#mc${uid})`} />
+    </svg>
+  );
+}
 
 // --- Logs tab: severity filter, stacked histogram, time axis ---------------------------------------------------------
 
@@ -591,6 +572,7 @@ const LEVEL_BG: Record<LogLevel, string> = { error: "bg-destructive", warn: "bg-
 /** The Logs tab's events-over-time bars: stacked by the selected levels, hour ticks below, the bucket on hover. */
 export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly LevelBucket[]; levels: readonly string[]; stepMs?: number; fmtN(v: number): string }) {
   const [hover, setHover] = useState<number | null>(null);
+  const entered = useEntered();
   const bars = levelBars(hist, levels);
   if (!bars.length) return null;
   const step = stepMs ?? (bars.length > 1 ? bars[1]!.t - bars[0]!.t : 60_000);
@@ -606,9 +588,9 @@ export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly L
     <div className="relative">
       <div className="flex h-24 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
         {bars.map((b, i) => (
-          <div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%" }} onPointerEnter={() => setHover(i)}>
+          <motion.div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%", originY: 1 }} initial={false} animate={{ scaleY: entered ? 1 : 0 }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: Math.min(i * 0.008, 0.4) }} onPointerEnter={() => setHover(i)}>
             {b.counts.map((c) => c.n > 0 && <div key={c.level} className={LEVEL_BG[c.level]} style={{ height: `${(c.n / max) * 100}%` }} />)}
-          </div>
+          </motion.div>
         ))}
       </div>
       <div className="relative h-4 border-t border-border" aria-hidden>

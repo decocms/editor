@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { heapSql, loopSql, siteRuntime, summarize, toHeap, toLoop } from "../src/monitor-runtime";
+import { heapSql, loopSql, siteRuntime, summarize, toHeap, toInstances, toLoop } from "../src/monitor-runtime";
 import { RUNTIME, RuntimeSkeleton } from "../web/editor/monitor";
 import { fmtBytes, hasRuntimeData, runtimeHints } from "../web/editor/runtime-health";
 
@@ -29,19 +29,22 @@ describe("monitor runtime: queries", () => {
     const f = (async (u: URL, init: RequestInit) => {
       calls.push(Object.fromEntries(u.searchParams));
       const body = String(init.body);
+      if (body.includes("uniqExact")) return new Response(`${JSON.stringify({ t: 1000, n: 2 })}\n${JSON.stringify({ t: 2000, n: "3" })}\n`);
       if (body.includes("nodejs.eventloop")) return new Response(`${JSON.stringify({ t: 1000, p99: 0.02, max: 1.2, elu: 0.5 })}\n${JSON.stringify({ t: 2000, p99: null, max: null, elu: null })}\n`);
       return new Response(`${JSON.stringify({ t: 1000, ratio: 0.9, used: 900, lim: 1000 })}\n`);
     }) as unknown as typeof fetch;
     const now = 1e12;
     const res = await siteRuntime(CH, "Site", "?range=1h", { fetch: f, now });
     expect(res.status).toBe(200);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     for (const c of calls) {
       expect(c.param_slug).toBe("site");
       expect(Number(c.param_start)).toBe(now - 3600_000);
       expect(c.param_step).toBe("60");
     }
-    const { data } = (await res.json()) as { data: { loop: unknown[]; heap: unknown[]; summary: { maxDelayMs: number; heapPeak: { ratio: number } } } };
+    const { data } = (await res.json()) as { data: { loop: unknown[]; heap: unknown[]; summary: { maxDelayMs: number; heapPeak: { ratio: number }; instancesPeak: number; instancesNow: number } } };
+    expect(data.summary.instancesPeak).toBe(3);
+    expect(data.summary.instancesNow).toBe(3);
     expect(data.loop).toHaveLength(1);
     expect(data.summary.maxDelayMs).toBe(1200);
     expect(data.summary.heapPeak.ratio).toBe(0.9);
@@ -74,8 +77,9 @@ describe("monitor runtime: shaping", () => {
         { t: 2, ratio: 0.8, usedBytes: 8, limitBytes: 10 },
       ],
     );
-    expect(s).toEqual({ maxDelayMs: 40, p99Ms: 30, utilization: 0.4, heapPeak: { t: 2, ratio: 0.8, usedBytes: 8, limitBytes: 10 } });
-    expect(summarize([], [])).toEqual({ maxDelayMs: null, p99Ms: null, utilization: null, heapPeak: null });
+    expect(s).toEqual({ maxDelayMs: 40, p99Ms: 30, utilization: 0.4, heapPeak: { t: 2, ratio: 0.8, usedBytes: 8, limitBytes: 10 }, instancesPeak: null, instancesNow: null });
+    expect(summarize([], [])).toEqual({ maxDelayMs: null, p99Ms: null, utilization: null, heapPeak: null, instancesPeak: null, instancesNow: null });
+    expect(summarize([], [], toInstances([{ t: 1, n: 4 }, { t: 2, n: 2 }, { t: 3, n: 0 }]))).toMatchObject({ instancesPeak: 4, instancesNow: 2 });
   });
 });
 
@@ -106,6 +110,7 @@ describe("monitor runtime: hints and card", () => {
   it("skeleton shares the loaded layout", () => {
     const html = renderToStaticMarkup(<RuntimeSkeleton />);
     expect(html).toContain(`class="${RUNTIME.grid}"`);
-    expect(html).toContain('data-skeleton="gauge"');
+    expect(html).toContain("Instances (peak)");
+    expect(html).not.toContain("gauge");
   });
 });

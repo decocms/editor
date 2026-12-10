@@ -1,6 +1,7 @@
-// Monitoring of a v8 site, from Studio's monitoring routes (see src/studio.ts monitorCall): the site's own telemetry
-// (requests, status codes, latency, cache, routes, errors, upstream calls, releases, logs), and traffic and Core Web
-// Vitals when the site has Deco Analytics. Read only.
+// Monitoring of a v8 site, from Studio's monitoring routes and the editor's own warehouse reads (see src/studio.ts
+// monitorCall): three tabs. Overview: requests and errors by kind with releases, one pages table, runtime. Logs: the
+// error groups and the event stream. Tráfego: audience and Web Vitals (Deco Analytics), the pages and one page's
+// detail. The range in the header applies to every read. Read only.
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
@@ -11,8 +12,9 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { CountUp, DeltaChip, filterEvents, Gauge, GaugeSkeleton, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type Flag } from "./monitor-viz";
+import { BAND_CHIP, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEditorOptional } from "./store";
 import { authorOf, initialsOf, usePeople, type Person } from "./people";
 import { toast } from "sonner";
@@ -169,46 +171,12 @@ interface Period {
   cacheHitRate: number | null;
 }
 
-type Col<T> = { label: string; cell(r: T): ReactNode; right?: boolean; grow?: boolean };
-
-function Table<T>({ rows, cols, empty }: { rows: T[]; cols: Array<Col<T>>; empty: string }) {
-  if (rows.length === 0) return <Empty size="inline" kind="results" title={empty} />;
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            {cols.map((c) => (
-              <th key={c.label} className={cn("pb-2 font-normal", c.right && "text-right", c.grow && "w-full")}>
-                {c.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {cols.map((c) => (
-                <td key={c.label} className={cn("py-1.5 pr-3 last:pr-0", c.right && "text-right tabular-nums whitespace-nowrap", c.grow && "max-w-0 truncate")}>
-                  {c.cell(r)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 type Point = { t: number; requests: number; "2xx": number; "3xx": number; "4xx": number; "5xx": number; p95Ms: number | null };
 type SiteRelease = { release: string; firstSeenMs: number };
 type ReleaseMeta = NonNullable<ReleasesPage["revisions"][number]["meta"]>;
-type RouteRow = { route: string; requests: number; p50Ms: number; p95Ms: number; errorRate: number };
 type ErrorRow = { message: string; route: string | null; code: string | null; source: string | null; count: number; lastSeenMs: number };
-type Aud = { visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null };
-type Ranks = { rows: Array<{ key: string; count: number }> };
-type AudienceRange = "24h" | "7d" | "30d";
+/** One row of the pages table (`site/pages`, src/monitor-pages.ts). */
+type PageStat = { route: string; page: string; requests: number; errors5xx: number; errors4xx: number; errorRate: number; p50Ms: number | null; p95Ms: number | null; cacheHitRate: number | null; series: Array<{ t: number; requests: number; errors5xx: number }> };
 
 /** A block of the view: `skeleton` (the block's own layout, at its loaded size) while loading, hidden when its read
  * failed (a toast says so) or has no data. `children` is a render function called after early returns: it must not
@@ -343,13 +311,6 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
   );
 }
 
-function Timeline({ points, releases, range }: { points: Point[]; releases: SiteRelease[]; range: Range }) {
-  const meta = useReleaseMeta();
-  const people = usePeople(useContext(Ctx), peopleError);
-  const time = (ms: number) => fmt.time(ms, range);
-  const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time, people));
-  return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
-}
 
 /** The CMS pages of the open draft (path → page block name), empty until the content index is read. */
 function usePages(): Map<string, string> {
@@ -362,44 +323,8 @@ function usePages(): Map<string, string> {
 /** Whether an error's source is a section or a loader, from its path. */
 export const sourceKind = (source: string | null): "section" | "loader" | null => (!source ? null : /(^|\/)sections\//.test(source) ? "section" : /(^|\/)loaders\//.test(source) || source.includes(" · ") ? "loader" : null);
 
-function ErrorsBlock({ state, limit, className, onViewAll }: { state: Load<ErrorRow[]>; limit?: number; className?: string; onViewAll?: () => void }) {
-  return (
-    <Block
-      title={ERRORS_TITLE}
-      state={state}
-      className={className}
-      skeleton={<ErrorsSkeleton rows={limit ?? 5} />}
-      skeletonAction={<Skeleton className="h-4 w-10 rounded-full" />}
-      empty={(d) => list(d).length === 0}
-      action={(d) => (
-        <span className="flex items-center gap-2">
-          <Badge size="sm" variant="destructive">{fmt.n(list(d).reduce((n, e) => n + e.count, 0))}</Badge>
-          {onViewAll && (
-            <Button variant="ghost" size="xs" onClick={onViewAll}>
-              View all
-            </Button>
-          )}
-        </span>
-      )}
-    >
-      {(d) => (
-        <ul className={ERRORS_LIST}>
-          {[...list(d)]
-            .sort((a, b) => b.count - a.count)
-            .slice(0, limit)
-            .map((r, i) => (
-              <ErrorItem key={i} r={r} />
-            ))}
-        </ul>
-      )}
-    </Block>
-  );
-}
-
-const ERRORS_TITLE = "Errors by section / loader";
-/** The errors list's layout, shared by its skeleton. */
-export const ERROR_ROW = { list: "divide-y divide-border", item: "flex items-center gap-3 py-2", count: "min-w-16 text-2xl font-semibold text-foreground", head: "flex min-w-0 items-center gap-1.5" } as const;
-const ERRORS_LIST = ERROR_ROW.list;
+/** The error groups' layout, shared by their skeleton. */
+export const ERROR_ROW = { list: "divide-y divide-border", item: "flex w-full items-center gap-3 py-2 text-left", count: "min-w-16 text-2xl font-semibold text-foreground", head: "flex min-w-0 items-center gap-1.5" } as const;
 
 export function ErrorsSkeleton({ rows = 5 }: { rows?: number }) {
   return (
@@ -425,10 +350,13 @@ export function ErrorsSkeleton({ rows = 5 }: { rows?: number }) {
   );
 }
 
-function ErrorItem({ r }: { r: ErrorRow }) {
+const groupKey = (message: string, route: string | null) => `${message}\u0000${route ?? ""}`;
+
+/** One error group: count, section / loader badge, source, code, route and message, its sparkline, last seen. */
+function ErrorItem({ r, spark, onOpen }: { r: ErrorRow; spark?: number[]; onOpen?: () => void }) {
   const kind = sourceKind(r.source);
-  return (
-    <li className={ERROR_ROW.item}>
+  const body = (
+    <>
       <CountUp value={r.count} format={fmt.n} className={ERROR_ROW.count} />
       <div className="min-w-0 flex-1">
         <div className={ERROR_ROW.head}>
@@ -451,312 +379,252 @@ function ErrorItem({ r }: { r: ErrorRow }) {
           {r.message}
         </p>
       </div>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmt.ago(r.lastSeenMs)}</span>
+      {spark && spark.some((v) => v > 0) && <Sparkline values={spark} color="var(--destructive)" className="hidden h-7 w-28 shrink-0 sm:block" />}
+      <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{fmt.ago(r.lastSeenMs)}</span>
+    </>
+  );
+  return (
+    <li>
+      {onOpen ? (
+        <button type="button" className={cn(ERROR_ROW.item, "rounded-md px-1 hover:bg-accent/50")} onClick={onOpen}>
+          {body}
+        </button>
+      ) : (
+        <div className={ERROR_ROW.item}>{body}</div>
+      )}
     </li>
   );
 }
 
 /** The tone of a cell by thresholds (lower is better). */
-const heat = (v: number, ok: number, bad: number) => (v <= ok ? "bg-success/10 text-success" : v <= bad ? "bg-warning/10 text-warning" : "bg-destructive/10 text-destructive");
+const heat = (v: number, ok: number, bad: number) => (v <= ok ? "" : v <= bad ? "bg-warning/10 text-warning" : "bg-destructive/10 text-destructive");
+const HEAT = "rounded px-1.5 py-0.5 font-medium";
 
-function RoutesBlock({ state, className }: { state: Load<RouteRow[]>; className?: string }) {
-  const pages = usePages();
-  return (
-    <Block title="Routes × CMS pages" state={state} className={className} empty={(d) => list(d).length === 0} skeleton={<RoutesSkeleton />}>
-      {(d) => {
-        const rows = list(d);
-        return (
-          <>
-            <Table
-              rows={rows}
-              empty="No requests."
-              cols={[
-                { label: "Route", cell: (r) => <code className="font-mono text-xs whitespace-nowrap">{r.route}</code> },
-                {
-                  label: "CMS page",
-                  grow: true,
-                  cell: (r) => {
-                    const p = pages.get(r.route);
-                    return p ? <span className="font-medium">{blockLabel(p)}</span> : <span className="text-muted-foreground">no exact match</span>;
-                  },
-                },
-                { label: "Requests", right: true, cell: (r) => <span className="font-medium">{fmt.n(r.requests)}</span> },
-                { label: "p95", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span> },
-                { label: "Errors", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", heat(r.errorRate, 0.005, 0.015))}>{fmt.pct(r.errorRate)}</span> },
-              ]}
-            />
-            <p className={ROUTES_NOTE.className}>{ROUTES_NOTE.text}</p>
-          </>
-        );
-      }}
-    </Block>
-  );
-}
+// ---- Overview ------------------------------------------------------------------------------------------------------
 
-const ROUTES_NOTE = { className: "mt-2 text-xs text-muted-foreground", text: "A route matches a page when the route is exactly the page's path." };
-const ROUTE_SKELETON_COLS: Array<Col<number>> = [
-  { label: "Route", cell: (i) => <Skeleton className="h-3.5 w-16" style={{ width: `${3 + ((i * 3) % 5)}rem` }} /> },
-  { label: "CMS page", grow: true, cell: () => <Skeleton className="h-3.5 w-28" /> },
-  { label: "Requests", right: true, cell: () => <Skeleton className="ml-auto h-3.5 w-10" /> },
-  { label: "p95", right: true, cell: () => <Skeleton className="ml-auto h-5 w-14 rounded" /> },
-  { label: "Errors", right: true, cell: () => <Skeleton className="ml-auto h-5 w-12 rounded" /> },
-];
+type ErrorKindsData = { kinds: Array<{ t: number; section: number; loader: number; other: number }>; groups: Array<{ message: string; route: string; series: number[] }> };
 
-/** The routes table while it loads: its header, five rows at the row height, and its note. */
-export function RoutesSkeleton({ rows = 5 }: { rows?: number }) {
-  return (
-    <div data-skeleton="routes">
-      <Table rows={Array.from({ length: rows }, (_, i) => i)} cols={ROUTE_SKELETON_COLS.map((c) => ({ ...c, cell: (i: number) => <span className="flex h-[18px] items-center">{c.cell(i)}</span> }))} empty="" />
-      <p className={ROUTES_NOTE.className}>{ROUTES_NOTE.text}</p>
-    </div>
-  );
-}
-
-function AudienceBlock({ range, nonce }: { range: AudienceRange; nonce: number }) {
-  const pages = useMonitor<Ranks>("audience", { view: "pages", range }, nonce);
-  const sources = useMonitor<Ranks>("audience", { view: "sources", range }, nonce);
-  const pageRows = pages.kind === "ok" && !pages.reason ? list(pages.data?.rows) : [];
-  const sourceRows = sources.kind === "ok" && !sources.reason ? list(sources.data?.rows) : [];
-  const loading = pages.kind === "loading" || sources.kind === "loading";
-  // Not null: Block hides a block whose data is null.
-  const state: Load<true> = loading ? LOADING : { kind: "ok", data: true };
-  if (!loading && pageRows.length === 0 && sourceRows.length === 0) return null;
-  return (
-    <Block title="Top pages & sources" state={state} empty={() => false} skeleton={<AudienceSkeleton />}>
-      {() => (
-        <div className={cn(RANKS.grid, pageRows.length > 0 && sourceRows.length > 0 && RANKS.two)}>
-          {pageRows.length > 0 && (
-            <div>
-              <p className={RANKS.caption}>Pages · pageviews</p>
-              <Ranked rows={pageRows} mono />
-            </div>
-          )}
-          {sourceRows.length > 0 && (
-            <div>
-              <p className={RANKS.caption}>Sources · visitors</p>
-              <Ranked rows={sourceRows} />
-            </div>
-          )}
-        </div>
-      )}
-    </Block>
-  );
-}
-
-/** The ranked bars' layout, shared by their skeleton. */
-export const RANKS = { grid: "grid gap-6", two: "lg:grid-cols-2", caption: "mb-1 text-xs text-muted-foreground", list: "flex flex-col gap-2", row: "grid grid-cols-[minmax(0,10rem)_1fr_4rem] items-center gap-3 text-sm" } as const;
-
-/** Top pages and sources while they load: both columns, captions and five bars each. */
-export function AudienceSkeleton({ rows = 5 }: { rows?: number }) {
-  return (
-    <div className={cn(RANKS.grid, RANKS.two)} data-skeleton="audience">
-      {["Pages · pageviews", "Sources · visitors"].map((caption) => (
-        <div key={caption}>
-          <p className={RANKS.caption}>{caption}</p>
-          <ul className={RANKS.list}>
-            {Array.from({ length: rows }, (_, i) => (
-              <li key={i} className={cn(RANKS.row, "h-[18px]")}>
-                <Skeleton className="h-3.5" style={{ width: `${90 - i * 12}%` }} />
-                <Skeleton className="h-3.5 rounded" style={{ width: `${100 - i * 18}%` }} />
-                <Skeleton className="ml-auto h-3.5 w-10" />
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-const VITALS = [
-  { key: "lcp_p75", label: "LCP", good: 2500, poor: 4000, unit: "ms" },
-  { key: "inp_p75", label: "INP", good: 200, poor: 500, unit: "ms" },
-  { key: "cls_p75", label: "CLS", good: 0.1, poor: 0.25, unit: "" },
-  { key: "fcp_p75", label: "FCP", good: 1800, poor: 3000, unit: "ms" },
-  { key: "ttfb_p75", label: "TTFB", good: 800, poor: 1800, unit: "ms" },
-] as const;
-type VitalsData = { vitals?: Array<Record<string, number | null>>; previous?: Array<Record<string, number | null>> | Record<string, number | null> };
-const vitalFmt = (unit: string) => (v: number) => (unit ? fmt.ms(v) : v.toFixed(2));
-const vitalTick = (unit: string) => (v: number) => (!unit ? String(v) : v >= 1000 ? `${v / 1000}s` : `${v}`);
-
-function VitalsBlock({ range, nonce, className }: { range: Range; nonce: number; className?: string }) {
-  const status = useMonitor<{ registered?: boolean }>("analytics/status", {}, nonce);
-  const registered = status.kind === "ok" && status.data?.registered === true;
-  const vitals = useVitals(registered, range === "1h" ? "24h" : range, nonce);
-  if (status.kind !== "loading" && !registered) return null;
-  const state: Load<VitalsData> = status.kind === "loading" ? LOADING : vitals;
-  return (
-    <Block title="Core Web Vitals (p75)" state={state} className={className} empty={(d) => !VITALS.some((m) => d.vitals?.[0]?.[m.key] != null)} skeleton={<VitalsSkeleton />}>
-      {(d) => {
-        const v = d.vitals![0]!;
-        const prev = Array.isArray(d.previous) ? d.previous[0] : d.previous;
-        return (
-          <div className={VITALS_GRID}>
-            {VITALS.filter((m) => v[m.key] != null).map((m) => (
-              <Gauge key={m.key} label={m.label} value={v[m.key]!} good={m.good} poor={m.poor} format={vitalFmt(m.unit)} tick={vitalTick(m.unit)}>
-                {prev && <DeltaChip now={v[m.key]!} before={prev[m.key] ?? null} kind="rel" invert />}
-              </Gauge>
-            ))}
-            {typeof v.samples === "number" && <p className={VITALS_SAMPLES}>{fmt.n(v.samples)} samples</p>}
-          </div>
-        );
-      }}
-    </Block>
-  );
-}
-
-export const VITALS_GRID = "grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3";
-const VITALS_SAMPLES = "col-span-full text-xs text-muted-foreground";
-
-/** The vitals while they load: a gauge placeholder of the gauge's size for each vital, and the samples line. */
-export function VitalsSkeleton() {
-  return (
-    <div className={VITALS_GRID} data-skeleton="vitals">
-      {VITALS.map((m) => (
-        <GaugeSkeleton key={m.key} />
-      ))}
-      <p className={cn(VITALS_SAMPLES, "flex h-4 items-center")}>
-        <Skeleton className="h-3 w-24" />
-      </p>
-    </div>
-  );
-}
-
-type Tile = { label: string; value: number; format(v: number): string; delta: ReactNode; spark?: Array<number | null> };
-
-function SummaryBlock({ range, nonce, timeline }: { range: Range; nonce: number; timeline: Point[] }) {
-  const site = useMonitor<{ current: Period; previous: Period }>("site/data", { view: "summary", range }, nonce);
-  const raw = useMonitor<{ summary?: Aud; previous?: Aud } & Partial<Aud>>("audience", { view: "summary", range: audienceRange(range) }, nonce);
-  const tiles: Tile[] = [];
-  if (site.kind === "ok" && !site.reason && site.data?.current) {
-    const c = site.data.current,
-      p = site.data.previous;
-    tiles.push({ label: "Requests", value: c.requests, format: fmt.n, delta: p && <DeltaChip now={c.requests} before={p.requests} kind="rel" />, spark: timeline.map((t) => t.requests) });
-    tiles.push({ label: "5xx error rate", value: c.errorRate, format: (v) => fmt.pct(v, 2), delta: p && <DeltaChip now={c.errorRate} before={p.errorRate} kind="pts" invert />, spark: timeline.map((t) => (t.requests ? t["5xx"] / t.requests : null)) });
-    if (c.p95Ms != null) tiles.push({ label: "Latency p95", value: c.p95Ms, format: fmt.ms, delta: p && <DeltaChip now={c.p95Ms} before={p.p95Ms} kind="rel" invert />, spark: timeline.map((t) => t.p95Ms) });
+/** The timeline's points with the loader / section error counts of the same bucket added. */
+export function withErrorKinds(points: Point[], kinds: ErrorKindsData["kinds"]): Point[] {
+  if (!points.length || !kinds.length) return points;
+  const step = points.length > 1 ? points[1]!.t - points[0]!.t : 60_000;
+  const t0 = points[0]!.t;
+  const out = points.map((p) => ({ ...p, loader: 0, section: 0 }));
+  for (const k of kinds) {
+    const i = Math.floor((k.t - t0) / step);
+    if (i >= 0 && i < out.length) {
+      out[i]!.loader += k.loader;
+      out[i]!.section += k.section;
+    }
   }
-  if (raw.kind === "ok" && !raw.reason && raw.data) {
-    // Studio answers { summary, previous } (older builds: the summary itself with `previous`).
-    const c = (raw.data.summary ?? raw.data) as Aud,
-      p = raw.data.previous;
-    if (typeof c.visitors === "number") tiles.push({ label: "Visitors", value: c.visitors, format: fmt.n, delta: p && <DeltaChip now={c.visitors} before={p.visitors} kind="rel" /> });
-    if (typeof c.pageviews === "number") tiles.push({ label: "Pageviews", value: c.pageviews, format: fmt.n, delta: p && <DeltaChip now={c.pageviews} before={p.pageviews} kind="rel" /> });
-    if (c.bounceRate != null) tiles.push({ label: "Bounce rate", value: c.bounceRate, format: (v) => fmt.pct(v, 0), delta: p && <DeltaChip now={c.bounceRate} before={p.bounceRate} kind="pts" invert /> });
-  }
-  const loading = site.kind === "loading" || raw.kind === "loading";
-  if (!loading && tiles.length === 0) return null;
-  return <Kpis tiles={tiles} loading={loading} />;
+  return out;
 }
 
-/** The tiles while loading: the site's three (with a sparkline) and the audience's three (without), as loaded. */
-const KPI_SKELETON: Array<[string, boolean]> = [
-  ["Requests", true],
-  ["5xx error rate", true],
-  ["Latency p95", true],
-  ["Visitors", false],
-  ["Pageviews", false],
-  ["Bounce rate", false],
-];
+const okData = <T,>(s: Load<T>): T | null => (s.kind === "ok" && !s.reason && s.data != null ? s.data : null);
 
-/** A KPI tile's layout, shared by the loaded tile and its skeleton. `value` is text-4xl leading-none with its smaller unit: 2.5rem tall. */
-export const KPI = {
-  grid: "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3",
-  tile: "flex flex-col rounded-xl border border-border bg-card p-4",
-  label: "text-sm text-muted-foreground",
-  value: "mt-1 text-4xl leading-none font-semibold tracking-tight text-foreground",
-  delta: "mt-2 flex h-5 items-center gap-1.5",
-  spark: "mt-2",
-} as const;
-
-export function KpiSkeleton({ label, spark }: { label: string; spark: boolean }) {
+/** The chart's header: requests, 5xx rate, p95 and edge cache hit rate of the period, against the period before. */
+function Totals({ summary }: { summary: Load<{ current: Period; previous: Period }> }) {
+  const d = okData(summary);
+  if (summary.kind === "loading") return <Skeleton className="h-4 w-72" />;
+  if (!d?.current) return null;
+  const c = d.current,
+    p = d.previous;
   return (
-    <div className={KPI.tile} data-skeleton="kpi">
-      <p className={KPI.label}>{label}</p>
-      <span className={cn(KPI.value, "flex h-10 items-center")}>
-        <Skeleton className="h-8 w-32" />
+    <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1">
+        <b className="font-semibold text-foreground tabular-nums">{fmt.n(c.requests)}</b> requests
+        {p && <DeltaChip now={c.requests} before={p.requests} kind="rel" />}
       </span>
-      <div className={KPI.delta}>
-        <Skeleton className="h-4 w-14 rounded-full" />
-        <Skeleton className="h-3 w-16" />
-      </div>
-      {spark && <Skeleton className={cn(KPI.spark, "h-9 w-full")} />}
-    </div>
+      <span className="flex items-center gap-1">
+        <b className="font-semibold text-foreground tabular-nums">{fmt.pct(c.errorRate, 2)}</b> 5xx
+        {p && <DeltaChip now={c.errorRate} before={p.errorRate} kind="pts" invert />}
+      </span>
+      {c.p95Ms != null && (
+        <span>
+          p95 <b className="font-semibold text-foreground tabular-nums">{fmt.ms(c.p95Ms)}</b>
+        </span>
+      )}
+      {c.cacheHitRate != null && (
+        <span>
+          cache <b className="font-semibold text-foreground tabular-nums">{fmt.pct(c.cacheHitRate)}</b>
+        </span>
+      )}
+    </span>
   );
 }
 
-function Kpis({ tiles, loading }: { tiles: Tile[]; loading: boolean }) {
-  return (
-    <div className={KPI.grid} aria-busy={loading || undefined}>
-      {loading
-        ? KPI_SKELETON.map(([l, spark]) => <KpiSkeleton key={l} label={l} spark={spark} />)
-        : tiles.map((t) => (
-            <div key={t.label} className={KPI.tile}>
-              <p className={KPI.label}>{t.label}</p>
-              <CountUp value={t.value} format={t.format} className={KPI.value} />
-              <div className={KPI.delta}>
-                {t.delta}
-                {t.delta && <span className="text-xs text-muted-foreground">vs previous</span>}
-              </div>
-              {t.spark && <Sparkline values={t.spark} className={KPI.spark} />}
-            </div>
-          ))}
-    </div>
-  );
+export const CHART_TITLE = "Requests & erros";
+
+function Timeline({ points, releases, range, kinds }: { points: Point[]; releases: SiteRelease[]; range: Range; kinds: readonly ErrorKind[] }) {
+  const meta = useReleaseMeta();
+  const people = usePeople(useContext(Ctx), peopleError);
+  const time = (ms: number) => fmt.time(ms, range);
+  const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time, people));
+  return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} kinds={kinds} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
 }
 
-const audienceRange = (r: Range): AudienceRange => (r === "1h" ? "24h" : r);
-
-function TimelineBlock({ timeline, range, nonce }: { timeline: Load<Point[]>; range: Range; nonce: number }) {
+function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) {
+  const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
+  const summary = useMonitor<{ current: Period; previous: Period }>("site/data", { view: "summary", range }, nonce);
   const releases = useMonitor<SiteRelease[]>("site/data", { view: "releases", range }, nonce);
+  const errorKinds = useMonitor<ErrorKindsData>("site/error-kinds", { range }, nonce);
   const rels = releases.kind === "ok" ? list(releases.data) : [];
+  const ek = okData(errorKinds);
+  // Loader and section errors only when the warehouse answered (else the bars would read as zero, not unknown).
+  const kinds: ErrorKind[] = ek ? ["5xx", "4xx", "loader", "section"] : ["5xx", "4xx"];
   return (
-    <Block title="Traffic & releases" state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />}>
-      {(pts) => <Timeline points={list(pts)} releases={rels} range={range} />}
+    <Block title={CHART_TITLE} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />} action={() => <Totals summary={summary} />}>
+      {(pts) => <Timeline points={withErrorKinds(list(pts), list(ek?.kinds))} releases={rels} range={range} kinds={kinds} />}
     </Block>
   );
 }
 
-/** Two blocks side by side on wide screens; one alone (the other hidden) takes the whole row. */
-const PAIR = "grid gap-4 lg:grid-cols-2 [&>*:only-child]:col-span-full empty:hidden";
+type SortKey = "route" | "requests" | "errorRate" | "p50Ms" | "p95Ms" | "cacheHitRate";
 
-function Overview({ range, nonce, onViewErrors }: { range: Range; nonce: number; onViewErrors: () => void }) {
-  const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
-  const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
-  const routes = useMonitor<RouteRow[]>("site/data", { view: "routes", range }, nonce);
-  const points = timeline.kind === "ok" ? list(timeline.data) : [];
+/** The page's name next to its route: the CMS page whose path is the route, else the page the site reported. */
+function PageName({ p, cms }: { p: PageStat; cms: Map<string, string> }) {
+  const name = cms.get(p.route);
+  const label = name ? blockLabel(name) : p.page && !p.page.startsWith("route:") ? p.page : null;
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <code className="truncate font-mono text-xs" title={p.route}>
+        {p.route}
+      </code>
+      {label && <span className="truncate text-xs text-muted-foreground">{label}</span>}
+    </span>
+  );
+}
+
+/** The one pages table: route, requests, 5xx share, p50, p95, edge cache hit (when the site reports it) and the trend. */
+function PagesTable({ rows }: { rows: PageStat[] }) {
+  const cms = usePages();
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "requests", desc: true });
+  const withCache = rows.some((r) => r.cacheHitRate != null);
+  const max = Math.max(1, ...rows.map((r) => r.requests));
+  const sorted = [...rows].sort((a, b) => {
+    const x = a[sort.key] ?? -1,
+      y = b[sort.key] ?? -1;
+    return (sort.desc ? -1 : 1) * (x > y ? 1 : x < y ? -1 : 0);
+  });
+  const cols: Array<[SortKey, string]> = [
+    ["route", "Path / page"],
+    ["requests", "Requests"],
+    ["errorRate", "Errors (5xx)"],
+    ["p50Ms", "p50"],
+    ["p95Ms", "p95"],
+    ...(withCache ? ([["cacheHitRate", "Cache hit"]] as Array<[SortKey, string]>) : []),
+  ];
+  const by = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== "route" }));
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs text-muted-foreground">
+            {cols.map(([k, label], i) => (
+              <th key={k} className={cn("pb-2 font-normal whitespace-nowrap", i > 0 && "text-right", i === 0 && "w-full")} aria-sort={sort.key === k ? (sort.desc ? "descending" : "ascending") : undefined}>
+                <button type="button" className="hover:text-foreground" onClick={() => by(k)}>
+                  {label}
+                  {sort.key === k ? (sort.desc ? " ↓" : " ↑") : ""}
+                </button>
+              </th>
+            ))}
+            <th className="pb-2 text-right font-normal">Trend</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {sorted.map((r, i) => (
+            <tr key={r.route}>
+              <td className="max-w-0 py-1.5 pr-3">
+                <PageName p={r} cms={cms} />
+              </td>
+              <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-14">
+                    <GrowBar pct={(r.requests / max) * 100} delay={i * 40} className="bg-foreground/25" />
+                  </span>
+                  <span className="font-medium">{fmt.n(r.requests)}</span>
+                </span>
+              </td>
+              <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
+                <span className={cn(HEAT, heat(r.errorRate, 0.005, 0.015))}>{fmt.pct(r.errorRate, 2)}</span>
+              </td>
+              <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{fmt.ms(r.p50Ms)}</td>
+              <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
+                <span className={cn(HEAT, r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span>
+              </td>
+              {withCache && <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{fmt.pct(r.cacheHitRate, 0)}</td>}
+              <td className="w-28 py-1.5">
+                <Sparkline values={r.series.map((p) => p.requests)} className="h-5" />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export const PAGES_TITLE = "Pages";
+
+export function PagesSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div className="flex flex-col gap-2.5 pt-1" data-skeleton="pages">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex h-5 items-center gap-3">
+          <Skeleton className="h-3.5" style={{ width: `${40 - i * 4}%` }} />
+          {Array.from({ length: 5 }, (_, j) => (
+            <Skeleton key={j} className="ml-auto h-3.5 w-12" />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const rangeWord = (r: Range) => (r === "1h" ? "last hour" : r === "24h" ? "last 24 hours" : "last 7 days");
+
+function PagesBlock({ state, range }: { state: Load<{ pages: PageStat[] }>; range: Range }) {
+  return (
+    <Block title={PAGES_TITLE} state={state} empty={(d) => list(d.pages).length === 0} skeleton={<PagesSkeleton />} action={() => <span className="text-xs text-muted-foreground">{rangeWord(range)} · click a header to sort</span>}>
+      {(d) => <PagesTable rows={list(d.pages)} />}
+    </Block>
+  );
+}
+
+function Overview({ range, nonce }: { range: Range; nonce: number }) {
+  const pages = useMonitor<{ pages: PageStat[] }>("site/pages", { range }, nonce);
   return (
     <>
-      <SummaryBlock range={range} nonce={nonce} timeline={points} />
-      <TimelineBlock timeline={timeline} range={range} nonce={nonce} />
-      <div className={PAIR}>
-        <VitalsBlock range={range} nonce={nonce} />
-        <ErrorsBlock state={errors} limit={5} onViewAll={onViewErrors} />
-      </div>
-      <RoutesBlock state={routes} />
+      <RequestsErrorsBlock range={range} nonce={nonce} />
+      <PagesBlock state={pages} range={range} />
       <RuntimeBlock range={range} nonce={nonce} />
-      <PathsBlocks range={range} nonce={nonce} />
-      <AudienceBlock range={audienceRange(range)} nonce={nonce} />
     </>
   );
 }
 
-/** One sparkline tile of the runtime card, shared by the loaded tile and its skeleton. */
+// ---- Runtime -------------------------------------------------------------------------------------------------------
+
+/** The runtime row's layout, shared by the loaded row and its skeleton. */
 export const RUNTIME = {
-  grid: "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4",
+  grid: "grid grid-cols-1 items-center gap-6 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.1fr]",
   tile: "flex flex-col",
   label: "text-xs text-muted-foreground",
   value: "mt-1 h-7 text-2xl leading-7 font-semibold tabular-nums text-foreground",
-  spark: "mt-2 h-9",
+  spark: "mt-2 h-14",
+  big: "mt-1 text-6xl leading-none font-semibold tracking-tight text-foreground",
   hints: "mt-4 flex flex-col gap-1.5 text-sm",
 } as const;
 
-function RuntimeTile({ label, value, spark, color }: { label: string; value: string; spark: Array<number | null>; color?: string }) {
+function RuntimeTile({ label, value, sub, spark, color }: { label: string; value: string; sub?: string; spark: Array<number | null>; color?: string }) {
   return (
     <div className={RUNTIME.tile}>
       <p className={RUNTIME.label}>{label}</p>
-      <p className={RUNTIME.value}>{value}</p>
+      <p className={RUNTIME.value}>
+        {value}
+        {sub && <span className="ml-1 text-xs font-normal text-muted-foreground">{sub}</span>}
+      </p>
       <div className={RUNTIME.spark}>
-        <Sparkline values={spark} color={color} />
+        <Sparkline values={spark} color={color} className="h-14" />
       </div>
     </div>
   );
@@ -766,7 +634,7 @@ export function RuntimeSkeleton() {
   return (
     <div data-skeleton="runtime">
       <div className={RUNTIME.grid}>
-        {["Loop delay p99", "Loop delay max", "Loop utilization"].map((l) => (
+        {["Memory (heap)", "Event loop delay p99", "Event loop utilization"].map((l) => (
           <div key={l} className={RUNTIME.tile}>
             <p className={RUNTIME.label}>{l}</p>
             <span className={cn(RUNTIME.value, "flex items-center")}>
@@ -775,10 +643,10 @@ export function RuntimeSkeleton() {
             <Skeleton className={cn(RUNTIME.spark, "w-full")} />
           </div>
         ))}
-        <GaugeSkeleton />
-      </div>
-      <div className={RUNTIME.hints}>
-        <Skeleton className="h-4 w-2/3" />
+        <div className={RUNTIME.tile}>
+          <p className={RUNTIME.label}>Instances (peak)</p>
+          <Skeleton className="mt-1 h-14 w-20" />
+        </div>
       </div>
     </div>
   );
@@ -786,27 +654,30 @@ export function RuntimeSkeleton() {
 
 const HINT_TONE = { warn: "text-warning", info: "text-foreground", ok: "text-muted-foreground" } as const;
 
-/** Event loop and heap of a Node.js site (blocks 8.28+ on Next.js). Hidden when the site sends none (Workers, older blocks). */
+/** Memory, event loop and instances of a Node.js site (blocks 8.28+ on Next.js). Hidden when the site sends none
+ * (Workers, older blocks). No CPU: the site sends no process CPU metric. */
 function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
   const state = useMonitor<RuntimeData>("site/runtime", { range }, nonce);
   return (
-    <Block title="Runtime health" state={state} empty={(d) => !hasRuntimeData(d)} skeleton={<RuntimeSkeleton />}>
+    <Block title="Runtime" state={state} empty={(d) => !hasRuntimeData(d)} skeleton={<RuntimeSkeleton />}>
       {(d) => {
         const s = d.summary;
         const peak = s.heapPeak;
+        const loop = list(d.loop);
+        const heap = list(d.heap);
         return (
           <>
             <div className={RUNTIME.grid}>
-              <RuntimeTile label="Loop delay p99" value={fmt.ms(s.p99Ms)} spark={list(d.loop).map((p) => p.p99Ms)} />
-              <RuntimeTile label="Loop delay max" value={fmt.ms(s.maxDelayMs)} spark={list(d.loop).map((p) => p.maxMs)} color={s.maxDelayMs != null && s.maxDelayMs >= 1000 ? "var(--warning)" : undefined} />
-              <RuntimeTile label="Loop utilization" value={fmt.pct(s.utilization, 0)} spark={list(d.loop).map((p) => p.utilization)} />
-              {peak ? (
-                <Gauge label="Heap used (peak)" value={peak.ratio} good={0.7} poor={HEAP_WARN} format={(v) => fmt.pct(v, 0)} tick={(v) => `${Math.round(v * 100)}%`}>
-                  <span className="text-xs text-muted-foreground">
-                    {fmtBytes(peak.usedBytes)} of {fmtBytes(peak.limitBytes)}
-                  </span>
-                </Gauge>
-              ) : null}
+              {heap.length > 0 && <RuntimeTile label="Memory (heap, peak)" value={peak ? fmtBytes(peak.usedBytes) : "–"} sub={peak ? `of ${fmtBytes(peak.limitBytes)}` : undefined} spark={heap.map((p) => p.usedBytes)} color={peak && peak.ratio >= HEAP_WARN ? "var(--warning)" : "var(--chart-1)"} />}
+              {loop.length > 0 && <RuntimeTile label="Event loop delay p99" value={fmt.ms(s.p99Ms)} sub={s.maxDelayMs != null ? `max ${fmt.ms(s.maxDelayMs)}` : undefined} spark={loop.map((p) => p.p99Ms)} color={s.maxDelayMs != null && s.maxDelayMs >= 1000 ? "var(--warning)" : undefined} />}
+              {loop.length > 0 && <RuntimeTile label="Event loop utilization" value={fmt.pct(s.utilization, 0)} spark={loop.map((p) => p.utilization)} color="var(--chart-4)" />}
+              {s.instancesPeak != null && (
+                <div className={RUNTIME.tile}>
+                  <p className={RUNTIME.label}>Instances (peak in period)</p>
+                  <BigNumber value={s.instancesPeak} className={RUNTIME.big} />
+                  {s.instancesNow != null && <p className="mt-2 text-xs text-muted-foreground">{s.instancesNow} reporting now</p>}
+                </div>
+              )}
             </div>
             <ul className={RUNTIME.hints}>
               {runtimeHints(s).map((h) => (
@@ -822,154 +693,302 @@ function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
   );
 }
 
-type PageRow = { page: string; requests: number; p95Ms: number | null; errors5xx: number; errorRate: number | null };
-type PathRow = { path: string; template: string; page: string; count: number; p95Ms: number | null; errors5xx: number };
-type TailRow = { timeMs: number; reason: string; path: string; route: string; page: string; method: string; status: number | null; durationMs: number | null };
-type PathsData = { pages: PageRow[]; top: PathRow[]; tails: TailRow[] };
+// ---- Tráfego -------------------------------------------------------------------------------------------------------
 
-/** `deco.page` as people read it: the CMS page's name, or the route template the request matched. */
-const pageLabel = (p: string) => (p.startsWith("route:") ? <code className="font-mono text-xs">{p.slice(6)}</code> : <span className="font-medium">{p}</span>);
-const PATHS_EMPTY = "No page data yet. Sites send it from @decocms/blocks 8.24 or newer.";
+type Aud = { visitors: number; pageviews: number; sessions: number | null; bounceRate: number | null; visitDurationS: number | null };
+type Ranks = { rows: Array<{ key: string; count: number }> };
+type AudienceRange = "24h" | "7d";
 
-/** A card that keeps its place: skeleton while loading, an empty state when there is no data, hidden when the read
- * failed (a toast says so). `children` must not call hooks. */
-function PathsCard<T>({ title, state, rows, skeleton, children }: { title: string; state: Load<PathsData>; rows(d: PathsData): T[]; skeleton: ReactNode; children(rows: T[]): ReactNode }) {
-  if (state.kind === "loading")
+/** Audience reads whole days (Studio's audience has no 1 h range): the last hour reads today. */
+const audienceRange = (r: Range): AudienceRange => (r === "1h" ? "24h" : r);
+
+const VITALS = [
+  { key: "lcp_p75", label: "LCP", good: 2500, poor: 4000, unit: "ms" },
+  { key: "inp_p75", label: "INP", good: 200, poor: 500, unit: "ms" },
+  { key: "cls_p75", label: "CLS", good: 0.1, poor: 0.25, unit: "" },
+  { key: "fcp_p75", label: "FCP", good: 1800, poor: 3000, unit: "ms" },
+  { key: "ttfb_p75", label: "TTFB", good: 800, poor: 1800, unit: "ms" },
+] as const;
+type VitalsData = { vitals?: Array<Record<string, number | null>> };
+
+/** Core Web Vitals (Deco Analytics) for the selected range; Studio's analytics reads 1 h, 24 h and 7 d alike. */
+function useVitals(range: Range, nonce: number): Load<VitalsData> {
+  const status = useMonitor<{ registered?: boolean }>("analytics/status", {}, nonce);
+  const registered = status.kind === "ok" && status.data?.registered === true;
+  const call = useContext(Ctx)!;
+  const [s, set] = useState<Load<VitalsData>>({ kind: "loading" });
+  useEffect(() => {
+    if (!registered) return;
+    let live = true;
+    set({ kind: "loading" });
+    call("analytics/data", { view: "vitals", range }).then(
+      ({ status, body }) => {
+        if (!live) return;
+        const off = why(status, body);
+        if (off && !off.setup) failed("analytics/data", { view: "vitals" }, off.why);
+        set(off ? { kind: "off", ...off } : { kind: "ok", data: ((body as { data?: unknown }).data ?? {}) as VitalsData });
+      },
+      (e) => {
+        if (!live) return;
+        failed("analytics/data", { view: "vitals" }, String(e));
+        set({ kind: "error", message: String(e) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [registered, range, nonce, call]);
+  if (status.kind === "loading") return LOADING;
+  if (!registered) return { kind: "off", why: "Deco Analytics is not set up for this site.", setup: true };
+  return s;
+}
+
+const vitalShow = (unit: string, v: number) => (unit ? fmt.ms(v) : v.toFixed(2));
+
+function VitalsList({ v }: { v: Record<string, number | null> }) {
+  return (
+    <ul className="flex flex-col gap-1">
+      {VITALS.filter((m) => v[m.key] != null).map((m) => {
+        const val = v[m.key]!;
+        const band = bandOf(val, m.good, m.poor);
+        return (
+          <li key={m.key} className="flex items-center justify-between gap-2 text-xs">
+            <span>{m.label}</span>
+            <span className="flex items-center gap-1.5">
+              <b className="font-semibold tabular-nums">{vitalShow(m.unit, val)}</b>
+              <span className={cn("rounded-full px-1.5 py-px text-[10px] font-medium", BAND_CHIP[band])}>{band}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Ranked({ rows, color }: { rows: Array<{ key: string; count: number }>; color: string }) {
+  const total = Math.max(1, rows.reduce((n, r) => n + r.count, 0));
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {rows.slice(0, 5).map((r, i) => (
+        <li key={r.key} className="grid grid-cols-[minmax(0,5rem)_1fr_2.5rem] items-center gap-2 text-xs">
+          <span className="truncate" title={r.key}>
+            {r.key || "(direct)"}
+          </span>
+          <GrowBar pct={(r.count / total) * 100} delay={i * 70} className={color} />
+          <span className="text-right text-muted-foreground tabular-nums">{Math.round((r.count / total) * 100)}%</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const STRIP_CAPTION = "mb-1.5 text-xs text-muted-foreground";
+
+/** Visitors, pageviews and bounce, the site's Web Vitals, and where visitors come from, on one card. */
+function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
+  const ar = audienceRange(range);
+  const summary = useMonitor<{ summary?: Aud; previous?: Aud | null } & Partial<Aud>>("audience", { view: "summary", range: ar }, nonce);
+  const sources = useMonitor<Ranks>("audience", { view: "sources", range: ar }, nonce);
+  const devices = useMonitor<Ranks>("audience", { view: "devices", range: ar }, nonce);
+  const countries = useMonitor<Ranks>("audience", { view: "countries", range: ar }, nonce);
+  const vitals = useVitals(range, nonce);
+  const states = [summary, sources, devices, countries, vitals];
+  if (states.some((s) => s.kind === "loading"))
     return (
-      <Card title={title}>
-        <div aria-busy="true" className="contents">
-          {skeleton}
+      <Card title="Audience">
+        <div aria-busy="true" className="grid gap-6 md:grid-cols-5" data-skeleton="audience">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="flex flex-col gap-2">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-6 w-24" />
+              <Skeleton className="h-3 w-full" />
+            </div>
+          ))}
         </div>
       </Card>
     );
-  if (state.kind !== "ok") return null;
-  const r = state.data ? list(rows(state.data)) : [];
-  return <Card title={title}>{r.length === 0 ? <Empty size="inline" kind="results" title={PATHS_EMPTY} /> : children(r)}</Card>;
-}
-
-const PathsSkeleton = ({ cols }: { cols: number }) => (
-  <div className="flex flex-col gap-2.5 pt-1">
-    {Array.from({ length: 5 }, (_, i) => (
-      <div key={i} className="flex items-center gap-3">
-        <Skeleton className="h-3.5" style={{ width: `${55 - i * 6}%` }} />
-        {Array.from({ length: cols }, (_, j) => (
-          <Skeleton key={j} className="ml-auto h-3.5 w-10" />
+  const sum = okData(summary);
+  const aud = sum ? ((sum.summary ?? sum) as Aud) : null;
+  const prev = sum?.previous ?? null;
+  const v = okData(vitals)?.vitals?.[0] ?? null;
+  const hasVitals = !!v && VITALS.some((m) => v[m.key] != null);
+  const ranks: Array<[string, Ranks | null, string]> = [
+    ["Sources", okData(sources), "bg-brand-soft"],
+    ["Devices", okData(devices), "bg-chart-2"],
+    ["Countries", okData(countries), "bg-chart-1"],
+  ];
+  const shown = ranks.filter(([, r]) => list(r?.rows).length > 0);
+  if (!(aud && typeof aud.visitors === "number") && !hasVitals && shown.length === 0) return null;
+  return (
+    <Card title="Audience" action={range === "1h" ? <span className="text-xs text-muted-foreground">Visitors and sources are read by day: showing today (UTC). Web Vitals use the last hour.</span> : undefined}>
+      <div className="grid gap-6 md:grid-cols-[1.1fr_1.3fr_1fr_1fr_1fr]">
+        {aud && typeof aud.visitors === "number" && (
+          <div>
+            <p className={STRIP_CAPTION}>Visitors</p>
+            <CountUp value={aud.visitors} format={fmt.n} className="text-3xl leading-none font-semibold tracking-tight" />
+            <div className="mt-1 flex items-center gap-1">{prev && <DeltaChip now={aud.visitors} before={prev.visitors} kind="rel" />}</div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {fmt.n(aud.pageviews)} pageviews{aud.bounceRate != null && ` · bounce ${Math.round(aud.bounceRate)}%`}
+            </p>
+          </div>
+        )}
+        {hasVitals && (
+          <div>
+            <p className={STRIP_CAPTION}>Core Web Vitals (p75, site)</p>
+            <VitalsList v={v!} />
+          </div>
+        )}
+        {shown.map(([label, r, color]) => (
+          <div key={label}>
+            <p className={STRIP_CAPTION}>{label}</p>
+            <Ranked rows={list(r!.rows)} color={color} />
+          </div>
         ))}
       </div>
-    ))}
-  </div>
-);
-
-function TopPagesBlock({ state }: { state: Load<PathsData> }) {
-  return (
-    <PathsCard title="Top pages" state={state} rows={(d) => d.pages} skeleton={<PathsSkeleton cols={3} />}>
-      {(rows: PageRow[]) => (
-        <Table
-          rows={rows.slice(0, 10)}
-          empty=""
-          cols={[
-            { label: "Page", grow: true, cell: (r) => pageLabel(r.page) },
-            { label: "Requests", right: true, cell: (r) => <span className="font-medium">{fmt.n(r.requests)}</span> },
-            { label: "p95", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span> },
-            { label: "5xx", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.errorRate != null && heat(r.errorRate, 0.005, 0.015))}>{fmt.n(r.errors5xx)}</span> },
-          ]}
-        />
-      )}
-    </PathsCard>
+    </Card>
   );
 }
 
-function TopPathsBlock({ state }: { state: Load<PathsData> }) {
-  return (
-    <PathsCard title="Top paths (last 15 min)" state={state} rows={(d) => d.top} skeleton={<PathsSkeleton cols={2} />}>
-      {(rows: PathRow[]) => (
-        <Table
-          rows={rows.slice(0, 10)}
-          empty=""
-          cols={[
-            { label: "Path", grow: true, cell: (r) => <code className="font-mono text-xs" title={r.page ? `${r.path} · ${r.page}` : r.path}>{r.path}</code> },
-            { label: "Requests", right: true, cell: (r) => <span className="font-medium">{fmt.n(r.count)}</span> },
-            { label: "p95", right: true, cell: (r) => <span className={cn("rounded px-1.5 py-0.5 font-medium", r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span> },
-          ]}
-        />
-      )}
-    </PathsCard>
-  );
-}
+type PathRow = { path: string; template: string; page: string; count: number; p95Ms: number | null; errors5xx: number };
 
-function TailsBlock({ state }: { state: Load<PathsData> }) {
-  return (
-    <PathsCard title="Slow / errors" state={state} rows={(d) => d.tails} skeleton={<ErrorsSkeleton rows={5} />}>
-      {(rows: TailRow[]) => (
-        <ul className={ERROR_ROW.list}>
-          {rows.slice(0, 20).map((r, i) => (
-            <li key={`${r.timeMs}-${i}`} className={ERROR_ROW.item}>
-              <span className="min-w-16 text-sm font-semibold text-foreground tabular-nums">{fmt.ms(r.durationMs)}</span>
-              <div className="min-w-0 flex-1">
-                <div className={ERROR_ROW.head}>
-                  <Badge size="sm" variant={r.status != null && r.status >= 500 ? "destructive" : "secondary"}>
-                    {r.status ?? r.reason}
-                  </Badge>
-                  <code className="truncate font-mono text-xs" title={r.path}>
-                    {r.method} {r.path}
-                  </code>
-                </div>
-                <p className="truncate text-xs text-muted-foreground">{r.page ? pageLabel(r.page) : r.route}</p>
-              </div>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmt.ago(r.timeMs)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </PathsCard>
-  );
-}
-
-function PathsBlocks({ range, nonce }: { range: Range; nonce: number }) {
-  const paths = useMonitor<PathsData>("site/paths", { range }, nonce);
-  return (
-    <>
-      <div className={PAIR}>
-        <TopPagesBlock state={paths} />
-        <TopPathsBlock state={paths} />
-      </div>
-      <TailsBlock state={paths} />
-    </>
-  );
-}
-
-function PagesTab({ range, nonce }: { range: Range; nonce: number }) {
-  const routes = useMonitor<RouteRow[]>("site/data", { view: "routes", range }, nonce);
-  return (
-    <>
-      <RoutesBlock state={routes} />
-      <PathsBlocks range={range} nonce={nonce} />
-      <AudienceBlock range={audienceRange(range)} nonce={nonce} />
-    </>
-  );
-}
-
-function ErrorsTab({ range, nonce }: { range: Range; nonce: number }) {
+/** The pages, and the selected one's detail: its numbers, requests and 5xx over time, busiest URLs, error groups. */
+function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; onLogs(route: string): void }) {
+  const pages = useMonitor<{ pages: PageStat[] }>("site/pages", { range }, nonce);
+  const paths = useMonitor<{ top: PathRow[] }>("site/paths", { range }, nonce);
   const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
-  return <ErrorsBlock state={errors} />;
+  const [sel, setSel] = useState<string | null>(null);
+  const cms = usePages();
+  const rows = list(okData(pages)?.pages);
+  if (pages.kind === "loading")
+    return (
+      <Card title={PAGES_TITLE}>
+        <div aria-busy="true" className="contents">
+          <PagesSkeleton />
+        </div>
+      </Card>
+    );
+  if (rows.length === 0) return null;
+  const r = rows.find((x) => x.route === sel) ?? rows[0]!;
+  const urls = list(okData(paths)?.top).filter((u) => u.template === r.route);
+  const errs = list(okData(errors)).filter((e) => e.route === r.route);
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      <Card title={PAGES_TITLE} action={<span className="text-xs text-muted-foreground">click a page for its detail</span>}>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="w-full pb-2 font-normal">Page</th>
+              <th className="pb-2 text-right font-normal">Requests</th>
+              <th className="pb-2 pl-3 text-right font-normal">Errors</th>
+              <th className="pb-2 pl-3 text-right font-normal">p95</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((x) => (
+              <tr key={x.route} className={cn("cursor-pointer hover:bg-accent/50", x.route === r.route && "bg-brand/15")} onClick={() => setSel(x.route)} aria-selected={x.route === r.route}>
+                <td className="max-w-0 py-1.5 pr-3">
+                  <PageName p={x} cms={cms} />
+                </td>
+                <td className="py-1.5 text-right tabular-nums">{fmt.n(x.requests)}</td>
+                <td className="py-1.5 pl-3 text-right whitespace-nowrap tabular-nums">
+                  <span className={cn(HEAT, heat(x.errorRate, 0.005, 0.015))}>{fmt.pct(x.errorRate, 2)}</span>
+                </td>
+                <td className="py-1.5 pl-3 text-right whitespace-nowrap tabular-nums">
+                  <span className={cn(HEAT, x.p95Ms != null && heat(x.p95Ms, 1000, 2500))}>{fmt.ms(x.p95Ms)}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={r.route} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }} className="lg:sticky lg:top-2">
+          <Card
+            title={r.route}
+            action={
+              <Button variant="ghost" size="xs" onClick={() => onLogs(r.route)}>
+                Ver logs desta página →
+              </Button>
+            }
+          >
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {(
+                [
+                  ["Requests", fmt.n(r.requests)],
+                  ["Errors (5xx)", fmt.pct(r.errorRate, 2)],
+                  ["p50 / p95", `${fmt.ms(r.p50Ms)} / ${fmt.ms(r.p95Ms)}`],
+                  ...(r.cacheHitRate != null ? [["Cache hit", fmt.pct(r.cacheHitRate, 0)]] : []),
+                ] as Array<[string, string]>
+              ).map(([l, v]) => (
+                <div key={l}>
+                  <p className="text-xs text-muted-foreground">{l}</p>
+                  <p className="text-base font-semibold tabular-nums">{v}</p>
+                </div>
+              ))}
+            </div>
+            <p className="mt-4 text-xs text-muted-foreground">Requests (line) and 5xx (bars), {rangeWord(range)}</p>
+            <MiniCombo requests={r.series.map((p) => p.requests)} errors={r.series.map((p) => p.errors5xx)} className="mt-1" />
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <p className="mb-1 text-xs text-muted-foreground">Busiest URLs</p>
+                {urls.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No URLs reported for this route.</p>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {urls.slice(0, 6).map((u) => (
+                      <li key={u.path} className="flex items-center justify-between gap-2 py-1 text-xs">
+                        <code className="truncate font-mono" title={u.path}>
+                          {u.path}
+                        </code>
+                        <span className="shrink-0 tabular-nums">{fmt.n(u.count)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div>
+                <p className="mb-1 text-xs text-muted-foreground">Errors on this page</p>
+                {errs.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No error groups.</p>
+                ) : (
+                  <ul className="flex flex-col gap-1">
+                    {errs.slice(0, 5).map((e) => (
+                      <li key={groupKey(e.message, e.route)} className="flex min-w-0 items-center gap-1.5 text-xs">
+                        <Badge size="sm" variant="destructive">
+                          {e.code ?? sourceKind(e.source) ?? fmt.n(e.count)}
+                        </Badge>
+                        <span className="truncate" title={e.message}>
+                          {e.message}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </Card>
+        </motion.div>
+      </AnimatePresence>
+    </div>
+  );
 }
 
-function TrafficTab({ range, nonce }: { range: Range; nonce: number }) {
+function TrafficTab({ range, nonce, onLogs }: { range: Range; nonce: number; onLogs(route: string): void }) {
   return (
     <>
-      <AudienceBlock range={audienceRange(range)} nonce={nonce} />
-      <VitalsBlock range={range} nonce={nonce} />
-      {range === "1h" && <p className="text-xs text-muted-foreground">Traffic and vitals use 24 h, their shortest range.</p>}
+      <AudienceStrip range={range} nonce={nonce} />
+      <PagesExplorer range={range} nonce={nonce} onLogs={onLogs} />
     </>
   );
 }
-type Tab = "overview" | "pages" | "errors" | "traffic" | "logs";
+
+// ---- Shell ---------------------------------------------------------------------------------------------------------
+
+type Tab = "overview" | "logs" | "traffic";
 const TABS: Array<[Tab, string]> = [
   ["overview", "Overview"],
-  ["pages", "Pages"],
-  ["errors", "Errors"],
-  ["traffic", "Traffic & vitals"],
   ["logs", "Logs"],
+  ["traffic", "Tráfego"],
 ];
 
 export function MonitorView() {
@@ -984,46 +1003,54 @@ export function MonitorView() {
   return <MonitorTabs />;
 }
 
+/** What the Logs tab shows: the error groups or the stream, and the stream's route or group filter. */
+type LogsState = { mode: "grouped" | "stream"; route: string | null; group: { message: string; route: string | null; label: string } | null };
+
 /** While the availability check runs: the section's real frame with the Overview's skeletons, and every control
  * inert so nothing can be opened before the answer. */
 export function MonitorTabs({ pending = false }: { pending?: boolean }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
+  const [logs, setLogs] = useState<LogsState>({ mode: "grouped", route: null, group: null });
   // Like Studio: refresh every minute on the last hour.
   useEffect(() => {
     if (range !== "1h") return;
     const t = setInterval(() => setNonce((n) => n + 1), 60_000);
     return () => clearInterval(t);
   }, [range]);
+  const openLogs = (route: string) => {
+    setLogs({ mode: "stream", route, group: null });
+    setTab("logs");
+  };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <SectionHeader
-        title="Monitoring"
-        description={`Last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : "7 days"}, compared with the period before`}
-        actions={
-          <>
-            <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
-            <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
-              <RefreshCw01 size={14} />
-            </Button>
-          </>
-        }
-      />
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={TABS} />
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
-          {pending && <OverviewSkeleton />}
-          {!pending && tab === "overview" && <Overview range={range} nonce={nonce} onViewErrors={() => setTab("errors")} />}
-          {!pending && tab === "pages" && <PagesTab range={range} nonce={nonce} />}
-          {!pending && tab === "errors" && <ErrorsTab range={range} nonce={nonce} />}
-          {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} />}
-          {!pending && tab === "logs" && <Logs range={range} nonce={nonce} />}
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SectionHeader
+          title="Monitoring"
+          description={`Last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : "7 days"}, compared with the period before`}
+          actions={
+            <>
+              <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+              <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
+                <RefreshCw01 size={14} />
+              </Button>
+            </>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+          <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={TABS} />
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
+            {pending && <OverviewSkeleton />}
+            {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
+            {!pending && tab === "logs" && <LogsTab range={range} nonce={nonce} state={logs} setState={setLogs} />}
+            {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} onLogs={openLogs} />}
+          </div>
         </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }
 
@@ -1045,23 +1072,20 @@ const LOADING: Load<never> = { kind: "loading" };
 function OverviewSkeleton() {
   return (
     <>
-      <Kpis tiles={[]} loading />
-      <Block title="Traffic & releases" state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />}>
+      <Block title={CHART_TITLE} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />}>
         {() => null}
       </Block>
-      <div className={PAIR}>
-        <Block title="Core Web Vitals (p75)" state={LOADING} empty={() => true} skeleton={<VitalsSkeleton />}>
-          {() => null}
-        </Block>
-        <ErrorsBlock state={LOADING} limit={5} />
-      </div>
-      <RoutesBlock state={LOADING} />
-      <Block title="Top pages & sources" state={LOADING} empty={() => true} skeleton={<AudienceSkeleton />}>
+      <Block title={PAGES_TITLE} state={LOADING} empty={() => true} skeleton={<PagesSkeleton />}>
+        {() => null}
+      </Block>
+      <Block title="Runtime" state={LOADING} empty={() => true} skeleton={<RuntimeSkeleton />}>
         {() => null}
       </Block>
     </>
   );
 }
+
+// ---- Logs ----------------------------------------------------------------------------------------------------------
 
 interface SiteEvent {
   id: string;
@@ -1085,20 +1109,79 @@ interface EventsPage {
 const LEVELS = LOG_LEVELS;
 const LEVEL_TONE: Record<string, string> = { error: "text-destructive", warn: "text-warning", info: "text-foreground", ok: "text-success", debug: "text-muted-foreground" };
 
-function Logs({ range, nonce }: { range: Range; nonce: number }) {
+/** The Logs tab: the error groups (what the Errors tab showed, with a sparkline each) or the stream; a group or a
+ * page opens the stream filtered to it. */
+function LogsTab({ range, nonce, state, setState }: { range: Range; nonce: number; state: LogsState; setState(s: LogsState): void }) {
+  return (
+    <>
+      <div className="flex items-center justify-end">
+        <Segmented<LogsState["mode"]>
+          value={state.mode}
+          onChange={(mode) => setState({ ...state, mode })}
+          options={[
+            ["grouped", "Erros agrupados"],
+            ["stream", "Stream"],
+          ]}
+        />
+      </div>
+      {state.mode === "grouped" ? (
+        <ErrorGroups range={range} nonce={nonce} onOpen={(group) => setState({ mode: "stream", route: group.route, group })} />
+      ) : (
+        <Logs key={`${state.route}|${state.group?.message ?? ""}`} range={range} nonce={nonce} route={state.group ? state.group.route : state.route} group={state.group} onClear={() => setState({ ...state, route: null, group: null })} />
+      )}
+    </>
+  );
+}
+
+export const GROUPS_TITLE = "Erros agrupados";
+
+function ErrorGroups({ range, nonce, onOpen }: { range: Range; nonce: number; onOpen(g: NonNullable<LogsState["group"]>): void }) {
+  const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
+  const kinds = useMonitor<ErrorKindsData>("site/error-kinds", { range }, nonce);
+  const series = new Map(list(okData(kinds)?.groups).map((g) => [groupKey(g.message, g.route), g.series] as const));
+  return (
+    <Block
+      title={GROUPS_TITLE}
+      state={errors}
+      skeleton={<ErrorsSkeleton rows={6} />}
+      empty={(d) => list(d).length === 0}
+      action={(d) => (
+        <span className="text-xs text-muted-foreground">
+          {fmt.n(list(d).reduce((n, e) => n + e.count, 0))} errors · {list(d).length} groups · click one for its events
+        </span>
+      )}
+    >
+      {(d) => (
+        <ul className={ERROR_ROW.list}>
+          {[...list(d)]
+            .sort((a, b) => b.count - a.count)
+            .map((r) => (
+              <ErrorItem key={groupKey(r.message, r.route)} r={r} spark={series.get(groupKey(r.message, r.route))} onOpen={() => onOpen({ message: r.message, route: r.route, label: r.source ? r.source.split("/").pop()! : r.message.slice(0, 40) })} />
+            ))}
+        </ul>
+      )}
+    </Block>
+  );
+}
+
+/** The event stream. With a route, the route's own logs (the editor's `site/route-events`, matched on the logs'
+ * `http.route`); with a group, its message as the search. */
+function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: number; route: string | null; group: LogsState["group"]; onClear(): void }) {
   const call = useContext(Ctx)!;
-  const [levels, setLevels] = useState<string[]>(["error", "warn", "info"]);
+  const [levels, setLevels] = useState<string[]>(group ? ["error"] : ["error", "warn", "info"]);
   const [kinds, setKinds] = useState<string[]>(["log"]);
   const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [typed, setTyped] = useState("");
   const [state, setState] = useState<{ page: EventsPage | null; loading: boolean; error: string | null }>({ page: null, loading: true, error: null });
   const [open, setOpen] = useState<string | null>(null);
   // Studio sends 100 events a page; the list shows them 25 at a time (see revealMore).
   const [shown, setShown] = useState(LOGS_VISIBLE_STEP);
   useEffect(() => {
-    const t = setTimeout(() => setQuery(q.trim()), 400);
+    const t = setTimeout(() => setTyped(q.trim()), 400);
     return () => clearTimeout(t);
   }, [q]);
+  // A group searches its message (Studio's search is a substring of the message, at most 200 characters).
+  const query = group ? group.message.slice(0, 200) : typed;
   // Every request gets a number; only the latest one may write the list. Without this, a slower response for an
   // earlier filter (or a "Load more" page of it) landed after the new one and put e.g. warn rows under "error" only.
   const seq = useRef(0);
@@ -1111,11 +1194,11 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
         setOpen(null);
         setShown(LOGS_VISIBLE_STEP);
       }
-      const params: Record<string, string> = { range, levels: levels.join(","), kinds: kinds.join(",") };
+      const params: Record<string, string> = route ? { range, route, levels: levels.filter((l) => l !== "ok").join(",") } : { range, levels: levels.join(","), kinds: kinds.join(",") };
       if (query) params.q = query;
       if (cursor) params.cursor = cursor;
       try {
-        const { status, body } = await call("site/events", params);
+        const { status, body } = await call(route ? "site/route-events" : "site/events", params);
         if (id !== seq.current) return;
         const off = why(status, body);
         if (off && cursor) {
@@ -1132,10 +1215,11 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
           toast.error(`Could not load more events: ${msg}`);
           return setState((s) => ({ ...s, loading: false }));
         }
+        toast.error("Monitoring: couldn't read the logs", { id: "monitor:logs", description: msg });
         setState((s) => ({ ...s, loading: false, error: msg }));
       }
     },
-    [call, range, levels.join(), kinds.join(), query],
+    [call, range, levels.join(), kinds.join(), query, route],
   );
   useEffect(() => {
     void load(null);
@@ -1149,7 +1233,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   const received = Object.values(state.page?.facets?.levels ?? { x: 1 }).reduce<number>((n, v) => n + (v ?? 0), 0);
   const toggle = (list: string[], v: string, set: (l: string[]) => void) => set(list.includes(v) ? (list.length > 1 ? list.filter((x) => x !== v) : list) : [...list, v]);
   const hist = state.page?.histogram ?? [];
-  const events = filterEvents(state.page?.events ?? [], levels, kinds);
+  const events = filterEvents(state.page?.events ?? [], levels, route ? ["log"] : kinds);
   const visible = events.slice(0, shown);
   const more = () => {
     const r = revealMore(shown, events.length, !!state.page?.nextCursor);
@@ -1159,17 +1243,29 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-56 flex-1">
-          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder="Search messages" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        {(["log", "span"] as const).map((k) => (
-          <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggleKind(k)}>
-            {k === "log" ? "Logs" : "Spans"}
-          </Button>
-        ))}
+        {group ? null : (
+          <div className="relative min-w-56 flex-1">
+            <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+            <Input className="h-8 pl-8" placeholder="Search messages" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+        )}
+        {(group || route) && (
+          <Badge variant="destructive" className="max-w-96 gap-1">
+            <span className="truncate">{group ? `group: ${group.label}` : `route: ${route}`}</span>
+            <button type="button" aria-label="Clear filter" className="ml-1" onClick={onClear}>
+              ✕
+            </button>
+          </Badge>
+        )}
+        {group && <span className="flex-1" />}
+        {!route &&
+          (["log", "span"] as const).map((k) => (
+            <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggleKind(k)}>
+              {k === "log" ? "Logs" : "Spans"}
+            </Button>
+          ))}
         <span className="mx-1 h-4 w-px bg-border" />
-        {LEVELS.map((l) => (
+        {LEVELS.filter((l) => !route || l !== "ok").map((l) => (
           <Button key={l} size="xs" variant={levels.includes(l) ? "secondary" : "ghost"} onClick={() => toggle(levels, l, setLevels)} className="capitalize">
             {l}
           </Button>
@@ -1178,7 +1274,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
       {hist.length > 0 && <LogsHistogram hist={hist} levels={levels} fmtN={fmt.n} />}
       <div className="rounded-xl border border-border bg-card">
         <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
-          <span>{state.page ? `${fmt.n(state.page.total)} events` : ""}</span>
+          <span>{state.page ? `${fmt.n(route ? events.length : state.page.total)}${route && state.page.nextCursor ? "+" : ""} events` : ""}</span>
         </div>
         {state.error ? (
           <Empty size="inline" kind="error" title={state.error} />
@@ -1189,7 +1285,7 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
             ))}
           </div>
         ) : state.page && events.length === 0 ? (
-          <Empty size="inline" kind="results" title={!query && received === 0 ? "No logs received in this range." : "No events match."} />
+          <Empty size="inline" kind="results" title={!query && !route && received === 0 ? "No logs received in this range." : "No events match."} />
         ) : (
           <ul className="divide-y divide-border font-mono text-xs">
             {visible.map((e, i) => {
@@ -1233,49 +1329,5 @@ function Logs({ range, nonce }: { range: Range; nonce: number }) {
         )}
       </div>
     </>
-  );
-}
-
-function useVitals(enabled: boolean, range: "24h" | "7d", nonce: number): Load<{ vitals?: Array<Record<string, number | null>> }> {
-  const call = useContext(Ctx)!;
-  const [s, set] = useState<Load<{ vitals?: Array<Record<string, number | null>> }>>({ kind: "loading" });
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    call("analytics/data", { view: "vitals", range }).then(
-      ({ status, body }) => {
-        if (!live) return;
-        const off = why(status, body);
-        if (off && !off.setup) failed("analytics/data", { view: "vitals" }, off.why);
-        set(off ? { kind: "off", ...off } : { kind: "ok", data: ((body as { data?: unknown }).data ?? {}) as never });
-      },
-      (e) => {
-        if (!live) return;
-        failed("analytics/data", { view: "vitals" }, String(e));
-        set({ kind: "error", message: String(e) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [enabled, range, nonce, call]);
-  return s;
-}
-
-function Ranked({ rows, mono }: { rows: Array<{ key: string; count: number }>; mono?: boolean }) {
-  const max = Math.max(1, ...rows.map((r) => r.count));
-  if (rows.length === 0) return <Empty size="inline" kind="results" title="Nothing yet." />;
-  return (
-    <ul className="flex flex-col gap-2">
-      {rows.slice(0, 10).map((r, i) => (
-        <li key={r.key} className="grid grid-cols-[minmax(0,10rem)_1fr_4rem] items-center gap-3 text-sm">
-          <span className={cn("min-w-0 truncate", mono && "font-mono text-xs")} title={r.key}>
-            {r.key || "(direct)"}
-          </span>
-          <GrowBar pct={(r.count / max) * 100} delay={i * 70} />
-          <span className="text-right font-medium tabular-nums">{fmt.n(r.count)}</span>
-        </li>
-      ))}
-    </ul>
   );
 }
