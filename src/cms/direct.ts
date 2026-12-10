@@ -47,8 +47,8 @@ export const fail = (status: number, code: string, error: string) => Response.js
 export function editorContext(access: AppAccess): EditorContext {
   return {
     userId: access.claims.sub,
-    // As Studio derives it from the credential: a Studio session `studio`, an OAuth token `cli`, an API key `token`.
-    via: viaOf({ method: access.claims.cred }),
+    // From the credential: the editor's own session `editor`, an OAuth token `cli`, an API key `token`.
+    via: access.claims.cred === "session" ? "editor" : viaOf({ method: access.claims.cred }),
     owner: { id: access.claims.org.id, slug: access.claims.org.slug },
     projectId: access.grant.projectId,
     seed: access.grant.settings,

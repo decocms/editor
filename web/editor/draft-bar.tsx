@@ -302,7 +302,7 @@ export function DraftBar() {
 const SAVE_TOAST = "draft-save-error";
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-const VIA: Record<string, string> = { studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
+const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 
 /** When a draft was made: "today", "yesterday", "2 days ago". */
 function draftWhen(d: DraftRow): string {

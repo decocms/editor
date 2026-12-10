@@ -5,7 +5,7 @@
 // and the one field of `StudioContext["auth"]` that via.ts reads. Copied unchanged except where noted.
 
 /** How a draft file or a revision was made (`via`, Studio's storage/types.ts). */
-export type CmsVia = "studio" | "cli" | "token" | "studio-agent";
+export type CmsVia = "studio" | "cli" | "token" | "studio-agent" | "editor";
 
 /** One row of Studio's `drafts` table, as `GET /api/cms/:site/drafts` lists it. */
 export interface CmsDraftRow {

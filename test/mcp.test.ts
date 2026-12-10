@@ -169,7 +169,7 @@ describe("mcp", () => {
     const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs" } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any;
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent).toEqual({ drafts: [] });
-    expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "studio" });
+    expect(objectCalls[0]!.ctx).toMatchObject({ userId: "usr_viewer", via: "editor" });
     // Studio's drafts list (src/cms/studio-drafts.ts), with the person's Studio sign-in; no other call to Studio.
     expect(studio.calls).toEqual(["/api/auth/jwks", "/api/cms/docs/drafts"]);
   });

@@ -95,11 +95,11 @@ describe("permission per route", () => {
     expect(studio.calls).toEqual([]);
   });
 
-  test("a Studio session's token is recorded as `studio`, an API key's as `token`", async () => {
+  test("an editor session's token is recorded as `editor`, an API key's as `token`", async () => {
     const t = harness();
     await t.call(await mint(claims({ cred: "session" })), "POST", "drafts");
     await t.call(await mint(claims({ cred: "apiKey" })), "POST", "drafts");
-    expect(t.objectCalls.map((c) => c.ctx.via)).toEqual(["studio", "token"]);
+    expect(t.objectCalls.map((c) => c.ctx.via)).toEqual(["editor", "token"]);
   });
 });
 
