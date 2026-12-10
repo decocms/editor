@@ -2,10 +2,13 @@
 
 export type LoopPoint = { t: number; p99Ms: number | null; maxMs: number | null; utilization: number | null };
 export type HeapPoint = { t: number; ratio: number; usedBytes: number; limitBytes: number };
+export type InstancePoint = { t: number; count: number };
 export type RuntimeData = {
   loop: LoopPoint[];
   heap: HeapPoint[];
-  summary: { maxDelayMs: number | null; p99Ms: number | null; utilization: number | null; heapPeak: HeapPoint | null };
+  /** Processes reporting per bucket (absent from older editors' answers). */
+  instances?: InstancePoint[];
+  summary: { maxDelayMs: number | null; p99Ms: number | null; utilization: number | null; heapPeak: HeapPoint | null; instancesPeak?: number | null; instancesNow?: number | null };
 };
 
 /** Heap use above this share of the limit is a warning (the gauge's "poor" band). */

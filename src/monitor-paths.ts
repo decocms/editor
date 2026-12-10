@@ -4,7 +4,7 @@
  * Studio. Signals from `@decocms/blocks` 8.24+:
  *   - `http.server.request.duration` (histogram, DELTA, seconds) labelled `deco.page` (the CMS page, else
  *     `route:<template>`) and `status_class`;
- *   - `deco.paths.top` log events (one a minute per isolate): `deco.paths` is a JSON table of
+ *   - `deco.paths.top` log events (one a minute per isolate, merged over the whole window): `deco.paths` is a JSON table of
  *     `[path, template, page, count, over, sumMs, p95Ms, 5xx, hits]` (Space-Saving counts, `over` = overestimate);
  *   - `deco.request.tail` log events (5xx or slower than its page's p95, at most 10/min per isolate).
  *
@@ -22,8 +22,6 @@ import type { Env } from "./env";
 export const PATHS_ROUTE = "site/paths";
 
 const RANGES: Record<string, number> = { "1h": 3600_000, "24h": 86400_000, "7d": 7 * 86400_000 };
-/** How far back the latest top-paths tables are merged (one per isolate per minute). */
-const TOP_WINDOW_MS = 15 * 60_000;
 const TIMEOUT_MS = 15_000;
 
 const SCOPE = `ServiceName = {slug:String}
@@ -100,13 +98,27 @@ GROUP BY page, bounds
 ORDER BY count DESC
 LIMIT 200`;
 
-export const topSql = `SELECT LogAttributes['deco.paths'] AS paths
-FROM default.otel_logs
-WHERE ${SCOPE}
-  AND LogAttributes['event.name'] = 'deco.paths.top'
-  AND ${IN_WINDOW("Timestamp")}
-ORDER BY Timestamp DESC
-LIMIT 300`;
+/** Every top-paths table of the window (one per isolate per minute), merged in the warehouse: counts and 5xx summed,
+ * p95 as the count-weighted mean of the isolates' own (an estimate; the exact one needs the raw samples). */
+export const topSql = `SELECT
+  JSONExtractString(r, 1) AS path,
+  any(JSONExtractString(r, 2)) AS template,
+  any(JSONExtractString(r, 3)) AS page,
+  sum(JSONExtractFloat(r, 4)) AS count,
+  sumIf(JSONExtractFloat(r, 7) * JSONExtractFloat(r, 4), JSONExtractRaw(r, 7) NOT IN ('', 'null')) AS p95w,
+  sumIf(JSONExtractFloat(r, 4), JSONExtractRaw(r, 7) NOT IN ('', 'null')) AS p95n,
+  sum(JSONExtractFloat(r, 8)) AS errors
+FROM (
+  SELECT arrayJoin(JSONExtractArrayRaw(LogAttributes['deco.paths'])) AS r
+  FROM default.otel_logs
+  WHERE ${SCOPE}
+    AND LogAttributes['event.name'] = 'deco.paths.top'
+    AND ${IN_WINDOW("Timestamp")}
+)
+WHERE path != ''
+GROUP BY path
+ORDER BY count DESC
+LIMIT 200`;
 
 export const tailsSql = `SELECT
   toUnixTimestamp64Milli(Timestamp) AS t,
@@ -168,36 +180,17 @@ export function toPages(rows: HistRow[]): PageRow[] {
     .slice(0, 20);
 }
 
-/** Merges the latest top-paths tables (each isolate's own minute) into the top 50 paths by count. */
-export function toTop(rows: Array<{ paths: string }>): PathRow[] {
-  const by = new Map<string, PathRow & { weighted: number }>();
-  for (const r of rows) {
-    let table: unknown;
-    try {
-      table = JSON.parse(r.paths);
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(table)) continue;
-    for (const row of table) {
-      if (!Array.isArray(row) || typeof row[0] !== "string") continue;
-      const [path, template, page, count, , , p95, errors] = row as [string, string, string, number, number, number, number | null, number];
-      const c = Number(count) || 0;
-      const g = by.get(path) ?? { path, template: String(template ?? ""), page: String(page ?? ""), count: 0, p95Ms: null, errors5xx: 0, weighted: 0 };
-      g.count += c;
-      g.errors5xx += Number(errors) || 0;
-      // p95 across isolates: the count-weighted mean of theirs (an estimate; the exact one needs the raw samples).
-      if (typeof p95 === "number") {
-        g.weighted += c;
-        g.p95Ms = Math.round(((g.p95Ms ?? 0) * (g.weighted - c) + p95 * c) / (g.weighted || 1));
-      }
-      by.set(path, g);
-    }
-  }
-  return [...by.values()]
+type TopSqlRow = { path: string; template: string; page: string; count: Num; p95w: Num; p95n: Num; errors: Num };
+
+/** The warehouse's merged top paths, top 200 by count. */
+export function toTop(rows: TopSqlRow[]): PathRow[] {
+  return rows
+    .map((r) => {
+      const n = Number(r.p95n) || 0;
+      return { path: r.path, template: r.template ?? "", page: r.page ?? "", count: Number(r.count) || 0, p95Ms: n > 0 ? Math.round(Number(r.p95w) / n) : null, errors5xx: Number(r.errors) || 0 };
+    })
     .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
-    .slice(0, 50)
-    .map(({ weighted: _, ...r }) => r);
+    .slice(0, 200);
 }
 
 type TailSqlRow = { t: Num; reason: string; path: string; route: string; page: string; method: string; status: string; duration: string };
@@ -219,11 +212,11 @@ export async function sitePaths(env: PathsEnv, site: string, search: string, opt
   try {
     const [pages, top, tails] = await Promise.all([
       query<HistRow>(env, pagesSql, w, f),
-      query<{ paths: string }>(env, topSql, { ...w, start: now - Math.min(ms, TOP_WINDOW_MS) }, f),
+      query<TopSqlRow>(env, topSql, w, f),
       query<TailSqlRow>(env, tailsSql, w, f),
     ]);
     const data: PathsData = { pages: toPages(pages), top: toTop(top), tails: toTails(tails) };
-    return Response.json({ data, window: { startMs: w.start, endMs: now, topStartMs: now - Math.min(ms, TOP_WINDOW_MS) } }, { headers });
+    return Response.json({ data, window: { startMs: w.start, endMs: now, topStartMs: w.start } }, { headers });
   } catch (e) {
     console.warn(JSON.stringify({ event: "monitor.paths_failed", site, error: e instanceof Error ? e.message : String(e) }));
     return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed" }, { status: 502, headers });

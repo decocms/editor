@@ -9,6 +9,7 @@ import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type Sit
 import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
 import { RUNTIME_ROUTE, siteRuntime } from "./monitor-runtime";
+import { ERROR_KINDS_ROUTE, PAGES_ROUTE, ROUTE_EVENTS_ROUTE, siteErrorKinds, sitePages, siteRouteEvents } from "./monitor-pages";
 
 export { studioOrigin };
 export const callbackUrl = (origin: string) => `${origin}/auth/studio/callback`;
@@ -383,6 +384,10 @@ export async function monitorCall(env: Env, org: string, site: string, auth: Stu
   if (path === PATHS_ROUTE) return sitePaths(env, site, search);
   // Node.js runtime health (event loop, heap): the same warehouse, by the editor itself (src/monitor-runtime.ts).
   if (path === RUNTIME_ROUTE) return siteRuntime(env, site, search);
+  // Per-route stats, errors by kind over time and a route's logs: the same warehouse (src/monitor-pages.ts).
+  if (path === PAGES_ROUTE) return sitePages(env, site, search);
+  if (path === ERROR_KINDS_ROUTE) return siteErrorKinds(env, site, search);
+  if (path === ROUTE_EVENTS_ROUTE) return siteRouteEvents(env, site, search);
   const route = monitorRouteAllowed(path) ? MONITOR_ROUTES[path] : undefined;
   if (!route) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   const q = new URLSearchParams();
