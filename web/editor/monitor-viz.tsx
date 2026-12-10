@@ -220,6 +220,57 @@ export function GrowBar({ pct, delay = 0, className }: { pct: number; delay?: nu
   );
 }
 
+/** Bars side by side on one track (shares of a whole, e.g. devices), each growing from 0 to its `pct`. */
+export function StackBar({ parts }: { parts: Array<{ key: string; pct: number; className: string }> }) {
+  const entered = useEntered();
+  return (
+    <div className="flex h-2.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+      {parts.map((p, i) => (
+        <motion.div key={p.key} className={cn("h-full", p.className)} initial={false} animate={{ width: `${entered ? Math.max(0, Math.min(100, p.pct)) : 0}%` }} transition={{ duration: 1, ease: [0.2, 0.8, 0.2, 1], delay: i * 0.09 }} />
+      ))}
+    </div>
+  );
+}
+
+/** Where a value sits on a gauge (0..1): the poor threshold at 2/3 of the arc, capped at the end. */
+export const gaugeShare = (v: number, poor: number) => Math.max(0, Math.min(1, v / (poor * 1.5)));
+
+const RING = { c: 40, r: 32, a0: Math.PI * 0.75, sweep: Math.PI * 1.5 } as const;
+const ringAt = (share: number, r: number = RING.r) => [RING.c + r * Math.cos(RING.a0 + RING.sweep * share), RING.c + r * Math.sin(RING.a0 + RING.sweep * share)] as const;
+const ringArc = (share: number) => {
+  const [x0, y0] = ringAt(0),
+    [x1, y1] = ringAt(share);
+  return `M${x0.toFixed(2)},${y0.toFixed(2)}A${RING.r},${RING.r} 0 ${RING.sweep * share > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
+};
+const BAND_STROKE: Record<Band, string> = { good: "var(--success)", "needs work": "var(--warning)", poor: "var(--destructive)" };
+
+/** A 270° ring with the value's arc drawn in (its band's color), ticks at the good and poor thresholds and the value
+ * counting up in the middle. */
+export function RingGauge({ value, good, poor, format, className }: { value: number; good: number; poor: number; format(v: number): string; className?: string }) {
+  const entered = useEntered();
+  const reduced = useReducedMotion();
+  const band = bandOf(value, good, poor);
+  const tick = (v: number, color: string) => {
+    const s = gaugeShare(v, poor);
+    const [x0, y0] = ringAt(s, RING.r - 7),
+      [x1, y1] = ringAt(s, RING.r + 7);
+    return <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={color} strokeWidth={2} strokeLinecap="round" />;
+  };
+  return (
+    <div className={cn("relative size-20 shrink-0", className)}>
+      <svg viewBox="0 0 80 80" className="size-20" aria-hidden>
+        <path d={ringArc(1)} fill="none" stroke="var(--muted)" strokeWidth={8} strokeLinecap="round" />
+        <motion.path d={ringArc(Math.max(0.005, gaugeShare(value, poor)))} fill="none" stroke={BAND_STROKE[band]} strokeWidth={8} strokeLinecap="round" initial={false} animate={{ pathLength: entered ? 1 : 0 }} transition={reduced ? { duration: 0 } : { duration: 1.2, ease: [0.16, 1, 0.3, 1] }} />
+        {tick(good, "var(--success)")}
+        {tick(poor, "var(--destructive)")}
+      </svg>
+      <span className="absolute inset-0 grid place-items-center">
+        <CountUp value={value} format={format} className="text-sm leading-none font-semibold" />
+      </span>
+    </div>
+  );
+}
+
 // ---- Timeline ----
 
 /** The error kinds stacked under the requests: 5xx and 4xx from the request metric, loader and section from error logs. */
