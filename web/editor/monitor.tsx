@@ -12,7 +12,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { BAND_CHIP, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, Sparkline, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
+import { BAND_CHIP, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEditorOptional } from "./store";
@@ -736,24 +736,33 @@ function useVitals(range: Range, nonce: number): Load<VitalsData> {
 
 const vitalShow = (unit: string, v: number) => (unit ? fmt.ms(v) : v.toFixed(2));
 
-function VitalsList({ v }: { v: Record<string, number | null> }) {
-  return (
-    <ul className="flex flex-col gap-1">
-      {VITALS.filter((m) => v[m.key] != null).map((m) => {
-        const val = v[m.key]!;
-        const band = bandOf(val, m.good, m.poor);
-        return (
-          <li key={m.key} className="flex items-center justify-between gap-2 text-xs">
-            <span>{m.label}</span>
-            <span className="flex items-center gap-1.5">
-              <b className="font-semibold tabular-nums">{vitalShow(m.unit, val)}</b>
-              <span className={cn("rounded-full px-1.5 py-px text-[10px] font-medium", BAND_CHIP[band])}>{band}</span>
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
+type AudPoint = { t: string; visitors: number; pageviews: number };
+type Kpi = { key: string; label: string; value: number; before: number | null; format(v: number): string; invert?: boolean; spark: number[] | null; color: string };
+
+const fmtDuration = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, "0")}s` : `${Math.round(s)} s`);
+
+/** The smaller KPIs beside visitors: pageviews always, bounce rate and visit duration only when the source reports
+ * them (OneDollarStats does; the customer lake doesn't). Sparklines from the timeline when it has 2+ points. */
+export function audienceKpis(aud: Aud, prev: Aud | null, points: AudPoint[]): Kpi[] {
+  const series = points.length > 1 ? points : null;
+  const out: Kpi[] = [{ key: "pageviews", label: "Pageviews", value: aud.pageviews, before: prev?.pageviews ?? null, format: fmt.n, spark: series?.map((p) => p.pageviews) ?? null, color: "var(--chart-1)" }];
+  if (aud.bounceRate != null) out.push({ key: "bounce", label: "Bounce rate", value: aud.bounceRate, before: prev?.bounceRate ?? null, format: (v) => `${v.toFixed(1)}%`, invert: true, spark: null, color: "var(--chart-4)" });
+  if (aud.visitDurationS != null) out.push({ key: "duration", label: "Visit duration", value: aud.visitDurationS, before: prev?.visitDurationS ?? null, format: fmtDuration, spark: null, color: "var(--chart-2)" });
+  return out;
+}
+
+/** The vitals the site reports (others hidden), each with its band, and how many are good. */
+export function vitalsShown(v: Record<string, number | null> | null) {
+  const shown = v ? VITALS.flatMap((m) => (v[m.key] != null && Number.isFinite(v[m.key]) ? [{ ...m, value: v[m.key]!, band: bandOf(v[m.key]!, m.good, m.poor) }] : [])) : [];
+  return { shown, green: shown.filter((m) => m.band === "good").length };
+}
+
+const DEVICE_COLORS = ["bg-chart-2", "bg-chart-1", "bg-chart-4", "bg-brand-soft"];
+/** Devices as shares of one bar (biggest first, at most 4). */
+export function deviceSplit(rows: Array<{ key: string; count: number }>) {
+  const top = rows.filter((r) => r.count > 0).slice(0, 4);
+  const total = top.reduce((n, r) => n + r.count, 0);
+  return total ? top.map((r, i) => ({ key: r.key || "(unknown)", pct: (r.count / total) * 100, className: DEVICE_COLORS[i]! })) : [];
 }
 
 function Ranked({ rows, color }: { rows: Array<{ key: string; count: number }>; color: string }) {
@@ -761,7 +770,7 @@ function Ranked({ rows, color }: { rows: Array<{ key: string; count: number }>; 
   return (
     <ul className="flex flex-col gap-1.5">
       {rows.slice(0, 5).map((r, i) => (
-        <li key={r.key} className="grid grid-cols-[minmax(0,5rem)_1fr_2.5rem] items-center gap-2 text-xs">
+        <li key={r.key} className="grid grid-cols-[minmax(0,6rem)_1fr_2.5rem] items-center gap-2 text-xs">
           <span className="truncate" title={r.key}>
             {r.key || "(direct)"}
           </span>
@@ -774,6 +783,7 @@ function Ranked({ rows, color }: { rows: Array<{ key: string; count: number }>; 
 }
 
 const STRIP_CAPTION = "mb-1.5 text-xs text-muted-foreground";
+const AUD_SECTION = "mt-4 border-t border-border pt-3";
 
 /** Why the audience card has nothing to show: the summary read's reason (failures were toasted), else no visits. */
 export function audienceOff(summary: Load<unknown>): { why: string; setup: boolean } {
@@ -782,41 +792,156 @@ export function audienceOff(summary: Load<unknown>): { why: string; setup: boole
   return { why: "No visits recorded in this range.", setup: false };
 }
 
-/** Visitors, pageviews and bounce, the site's Web Vitals, and where visitors come from, on one card. */
+export interface AudienceData {
+  aud: Aud | null;
+  prev: Aud | null;
+  points: AudPoint[];
+  vitals: Record<string, number | null> | null;
+  sources: Ranks | null;
+  devices: Ranks | null;
+  countries: Ranks | null;
+}
+
+/** Layout B: visitors in large with its line, the smaller KPIs, devices on one bar, sources and countries; beside it
+ * the Web Vitals as ring gauges. Whatever the data lacks is left out. */
+export function AudienceView({ d, note }: { d: AudienceData; note?: ReactNode }) {
+  const { aud, prev, points } = d;
+  const hasVisitors = !!aud && typeof aud.visitors === "number";
+  const kpis = hasVisitors ? audienceKpis(aud!, prev, points) : [];
+  const { shown: vitals, green } = vitalsShown(d.vitals);
+  const devices = deviceSplit(list(d.devices?.rows));
+  const ranks = ([["Sources", d.sources, "bg-brand-soft"], ["Countries", d.countries, "bg-chart-1"]] as const).filter(([, r]) => list(r?.rows).length > 0);
+  const hasMain = hasVisitors || devices.length > 0 || ranks.length > 0;
+  return (
+    <div className={cn("grid items-start gap-4", hasMain && vitals.length > 0 && "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]")}>
+      {hasMain && (
+        <Card title="Audience" action={note}>
+          {hasVisitors && (
+            <>
+              <div className="flex items-baseline gap-2.5">
+                <CountUp value={aud!.visitors} format={fmt.n} className="text-6xl leading-none font-semibold tracking-tight" />
+                {prev && <DeltaChip now={aud!.visitors} before={prev.visitors} kind="rel" />}
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">Visitors{prev ? " · vs the period before" : ""}</p>
+              {points.length > 1 && <Sparkline values={points.map((p) => p.visitors)} className="mt-2 h-24" />}
+              <div className={cn(AUD_SECTION, "grid grid-cols-1 gap-4 sm:grid-cols-3")}>
+                {kpis.map((k) => (
+                  <div key={k.key} data-kpi={k.key}>
+                    <p className={STRIP_CAPTION}>{k.label}</p>
+                    <div className="flex items-center gap-1.5">
+                      <CountUp value={k.value} format={k.format} className="text-2xl leading-7 font-semibold" />
+                      {k.before != null && <DeltaChip now={k.value} before={k.before} kind="rel" invert={k.invert} />}
+                    </div>
+                    {k.spark && <Sparkline values={k.spark} color={k.color} className="mt-1.5" />}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {devices.length > 0 && (
+            <div className={cn(hasVisitors && AUD_SECTION)} data-devices>
+              <p className={STRIP_CAPTION}>Devices</p>
+              <StackBar parts={devices} />
+              <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                {devices.map((p) => (
+                  <span key={p.key} className="flex items-center gap-1">
+                    <span className={cn("size-2 rounded-xs", p.className)} />
+                    {p.key} <span className="tabular-nums">{Math.round(p.pct)}%</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {ranks.length > 0 && (
+            <div className={cn("grid gap-6 sm:grid-cols-2", (hasVisitors || devices.length > 0) && AUD_SECTION)}>
+              {ranks.map(([label, r, color]) => (
+                <div key={label}>
+                  <p className={STRIP_CAPTION}>{label}</p>
+                  <Ranked rows={list(r!.rows)} color={color} />
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+      {vitals.length > 0 && (
+        <Card title="Core Web Vitals" action={<span className="text-xs text-muted-foreground">p75 · site</span>}>
+          <p className="mb-3 text-xs text-muted-foreground" data-vitals-green>
+            <b className="font-semibold text-foreground tabular-nums">
+              {green}/{vitals.length}
+            </b>{" "}
+            in the green
+          </p>
+          <ul className="flex flex-col gap-3.5">
+            {vitals.map((m) => (
+              <li key={m.key} className="flex items-center gap-3">
+                <RingGauge value={m.value} good={m.good} poor={m.poor} format={(v) => vitalShow(m.unit, v)} />
+                <div className="text-xs">
+                  <p className="text-sm font-medium">
+                    {m.label} <span className="text-xs font-normal text-muted-foreground">p75</span>
+                  </p>
+                  <span className={cn("rounded-full px-1.5 py-px text-[10px] font-medium", BAND_CHIP[m.band])}>{m.band}</span>
+                  <p className="mt-1 text-muted-foreground">good ≤ {vitalShow(m.unit, m.good)}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/** The Tráfego tab's top: reads the audience (summary, timeline, sources, devices, countries) and the Web Vitals. */
 function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
   const ar = audienceRange(range);
   const summary = useMonitor<{ summary?: Aud; previous?: Aud | null } & Partial<Aud>>("audience", { view: "summary", range: ar }, nonce);
+  const timeline = useMonitor<{ points?: AudPoint[] }>("audience", { view: "timeline", range: ar }, nonce);
   const sources = useMonitor<Ranks>("audience", { view: "sources", range: ar }, nonce);
   const devices = useMonitor<Ranks>("audience", { view: "devices", range: ar }, nonce);
   const countries = useMonitor<Ranks>("audience", { view: "countries", range: ar }, nonce);
   const vitals = useVitals(range, nonce);
-  const states = [summary, sources, devices, countries, vitals];
+  const states = [summary, timeline, sources, devices, countries, vitals];
   if (states.some((s) => s.kind === "loading"))
     return (
-      <Card title="Audience">
-        <div aria-busy="true" className="grid gap-6 md:grid-cols-5" data-skeleton="audience">
-          {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className="flex flex-col gap-2">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-6 w-24" />
-              <Skeleton className="h-3 w-full" />
-            </div>
-          ))}
-        </div>
-      </Card>
+      <div aria-busy="true" className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" data-skeleton="audience">
+        <Card title="Audience">
+          <Skeleton className="h-14 w-40" />
+          <Skeleton className="mt-3 h-24 w-full" />
+          <div className={cn(AUD_SECTION, "grid grid-cols-3 gap-4")}>
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i} className="flex flex-col gap-2">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-6 w-24" />
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card title="Core Web Vitals">
+          <div className="flex flex-col gap-3.5">
+            {Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="flex items-center gap-3">
+                <Skeleton className="size-20 rounded-full" />
+                <Skeleton className="h-4 w-24" />
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
     );
   const sum = okData(summary);
   const aud = sum ? ((sum.summary ?? sum) as Aud) : null;
-  const prev = sum?.previous ?? null;
-  const v = okData(vitals)?.vitals?.[0] ?? null;
-  const hasVitals = !!v && VITALS.some((m) => v[m.key] != null);
-  const ranks: Array<[string, Ranks | null, string]> = [
-    ["Sources", okData(sources), "bg-brand-soft"],
-    ["Devices", okData(devices), "bg-chart-2"],
-    ["Countries", okData(countries), "bg-chart-1"],
-  ];
-  const shown = ranks.filter(([, r]) => list(r?.rows).length > 0);
-  if (!(aud && typeof aud.visitors === "number") && !hasVitals && shown.length === 0) {
+  const d: AudienceData = {
+    aud,
+    prev: sum?.previous ?? null,
+    points: list(okData(timeline)?.points),
+    vitals: okData(vitals)?.vitals?.[0] ?? null,
+    sources: okData(sources),
+    devices: okData(devices),
+    countries: okData(countries),
+  };
+  const empty = !(aud && typeof aud.visitors === "number") && vitalsShown(d.vitals).shown.length === 0 && [d.sources, d.devices, d.countries].every((r) => list(r?.rows).length === 0);
+  if (empty) {
     const off = audienceOff(summary);
     return (
       <Card title="Audience">
@@ -824,34 +949,7 @@ function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
       </Card>
     );
   }
-  return (
-    <Card title="Audience" action={range === "1h" ? <span className="text-xs text-muted-foreground">Visitors and sources are read by day: showing today (UTC). Web Vitals use the last hour.</span> : undefined}>
-      <div className="grid gap-6 md:grid-cols-[1.1fr_1.3fr_1fr_1fr_1fr]">
-        {aud && typeof aud.visitors === "number" && (
-          <div>
-            <p className={STRIP_CAPTION}>Visitors</p>
-            <CountUp value={aud.visitors} format={fmt.n} className="text-3xl leading-none font-semibold tracking-tight" />
-            <div className="mt-1 flex items-center gap-1">{prev && <DeltaChip now={aud.visitors} before={prev.visitors} kind="rel" />}</div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {fmt.n(aud.pageviews)} pageviews{aud.bounceRate != null && ` · bounce ${Math.round(aud.bounceRate)}%`}
-            </p>
-          </div>
-        )}
-        {hasVitals && (
-          <div>
-            <p className={STRIP_CAPTION}>Core Web Vitals (p75, site)</p>
-            <VitalsList v={v!} />
-          </div>
-        )}
-        {shown.map(([label, r, color]) => (
-          <div key={label}>
-            <p className={STRIP_CAPTION}>{label}</p>
-            <Ranked rows={list(r!.rows)} color={color} />
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
+  return <AudienceView d={d} note={range === "1h" ? <span className="text-xs text-muted-foreground">Visitors and sources are read by day: showing today (UTC). Web Vitals use the last hour.</span> : undefined} />;
 }
 
 type PathRow = { path: string; template: string; page: string; count: number; p95Ms: number | null; errors5xx: number };
