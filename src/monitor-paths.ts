@@ -202,7 +202,7 @@ export const toTails = (rows: TailSqlRow[]): TailRow[] =>
 export async function sitePaths(env: PathsEnv, site: string, search: string, opts: { now?: number; fetch?: typeof fetch } = {}): Promise<Response> {
   const range = new URLSearchParams(search).get("range") ?? "24h";
   const ms = RANGES[range];
-  if (!ms) return Response.json({ error: "Unknown range.", code: "bad_range" }, { status: 400 });
+  if (!ms) return Response.json({ error: "Unknown range.", code: "bad_range", source: "editor" }, { status: 400 });
   const headers = { "cache-control": "no-store" };
   if (!collectorConfigured(env)) return Response.json({ data: { pages: [], top: [], tails: [] }, reason: "collector_unconfigured" }, { headers });
   const now = opts.now ?? Date.now();
@@ -219,6 +219,6 @@ export async function sitePaths(env: PathsEnv, site: string, search: string, opt
     return Response.json({ data, window: { startMs: w.start, endMs: now, topStartMs: w.start } }, { headers });
   } catch (e) {
     console.warn(JSON.stringify({ event: "monitor.paths_failed", site, error: e instanceof Error ? e.message : String(e) }));
-    return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed" }, { status: 502, headers });
+    return Response.json({ error: "The telemetry warehouse did not answer.", code: "collector_failed", source: "clickhouse" }, { status: 502, headers });
   }
 }
