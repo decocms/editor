@@ -483,7 +483,6 @@ function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNod
             {k.label}
           </button>
         ))}
-        {kinds.length > 0 && <span>· errors stacked, own scale</span>}
       </span>
       <span>{end}</span>
     </div>
