@@ -106,6 +106,15 @@ export const sectionsEditor = {
     "To change who sees it, open Experiments.",
   "sectionsEditor.namedRulePicker.campaignRowHint":
     "To change its dates, open Calendar.",
+  "sectionsEditor.namedRulePicker.testRowEditHint":
+    "Shared by every variant that uses this test.",
+  "sectionsEditor.namedRulePicker.campaignRowEditHint":
+    "The variant shows between these dates. Shared by every variant that uses this campaign.",
+  "sectionsEditor.namedRulePicker.unnamedTest": "Choose the A/B test this variant belongs to.",
+  "sectionsEditor.namedRulePicker.unnamedCampaign": "Choose the campaign that shows this variant, or create one with its dates.",
+  "sectionsEditor.namedRulePicker.newTestButton": "New A/B test",
+  "sectionsEditor.namedRulePicker.newCampaignButton": "New campaign",
+  "sectionsEditor.namedRulePicker.loadingNames": "Loading…",
   "sectionsEditor.namedRulePicker.missingTest":
     "This test isn't in your A/B tests. Pick another, create it, or remove this variant.",
   "sectionsEditor.namedRulePicker.missingCampaign":

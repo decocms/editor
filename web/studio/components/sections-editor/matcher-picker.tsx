@@ -35,6 +35,7 @@ import {
 } from "./named-rule-picker";
 import {
   type NamedRuleBlocksLoad,
+  type NamedRuleEntryAccess,
   NamedRuleCreateForm,
   NamedRuleKindItems,
   NamedRuleNameStep,
@@ -202,6 +203,8 @@ export interface NamedRulePickerProps {
    * are listed once they are loaded. Absent: they are always at hand.
    */
   load?: NamedRuleBlocksLoad;
+  /** A test's share or a campaign's dates, edited under the picker. */
+  entry?: NamedRuleEntryAccess;
 }
 
 type PickerStep =

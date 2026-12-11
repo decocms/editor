@@ -104,6 +104,17 @@ export interface NamedRuleFieldSupport {
   ensureBlock: (kind: NamedRuleKind) => Promise<boolean>;
   /** The picker's load of the tests and campaigns blocks. */
   load?: NamedRuleBlocksLoad;
+  /** Reads and saves a test's share or a campaign's dates, edited inline. */
+  entry?: NamedRuleEntryAccess;
+}
+
+/**
+ * A named test's share or campaign's window, read from and saved to its
+ * block (`experiments`, `campaigns`), so the rule editor edits it in place.
+ */
+export interface NamedRuleEntryAccess {
+  value: (kind: NamedRuleKind, name: string) => number | CampaignWindow | undefined;
+  save: (kind: NamedRuleKind, name: string, value: number | CampaignWindow) => void;
 }
 
 const NamedRuleFieldContext = createContext<NamedRuleFieldSupport | null>(null);
@@ -572,12 +583,15 @@ export function NamedRuleRow({
   missing,
   conflict,
   inlineDate,
+  editable,
   onCreate,
 }: {
   kind: NamedRuleKind;
   name: string;
   summary: string;
   missing: boolean;
+  /** Its share or dates are edited right under the row. */
+  editable?: boolean;
   /** The kind's block holds something else (the picker's `conflict`). */
   conflict?: boolean;
   inlineDate?: boolean;
@@ -600,9 +614,13 @@ export function NamedRuleRow({
           : tests
             ? t("sectionsEditor.namedRulePicker.missingTestNoCreate")
             : t("sectionsEditor.namedRulePicker.missingCampaignNoCreate")
-        : tests
-          ? t("sectionsEditor.namedRulePicker.testRowHint")
-          : t("sectionsEditor.namedRulePicker.campaignRowHint");
+        : editable
+          ? tests
+            ? t("sectionsEditor.namedRulePicker.testRowEditHint")
+            : t("sectionsEditor.namedRulePicker.campaignRowEditHint")
+          : tests
+            ? t("sectionsEditor.namedRulePicker.testRowHint")
+            : t("sectionsEditor.namedRulePicker.campaignRowHint");
   return (
     <div
       className="flex flex-col gap-1.5 rounded-[var(--studio-control-radius,var(--radius-md))] border border-border/80 bg-muted/30 px-3 py-2"
@@ -676,5 +694,176 @@ export function NamedRuleViewsLink({
         : t("sectionsEditor.namedRulePicker.openCalendar")}
       <ArrowUpRight className="size-3" />
     </button>
+  );
+}
+
+/**
+ * A named rule's value edited in place under its row: a campaign's start and
+ * end (saved to the `campaigns` block as they change, never with the end
+ * before the start) or a test's share of visitors (the `experiments` block).
+ */
+export function NamedRuleValueEditor({
+  kind,
+  name,
+  value,
+  onSave,
+}: {
+  kind: NamedRuleKind;
+  name: string;
+  value: number | CampaignWindow | undefined;
+  onSave: (value: number | CampaignWindow) => void;
+}) {
+  const t = useT();
+  const window = typeof value === "object" && value ? value : {};
+  const [start, setStart] = useState(isoToLocalInput(window.start));
+  const [end, setEnd] = useState(isoToLocalInput(window.end));
+  const [problem, setProblem] = useState(false);
+  if (kind === "experiments") {
+    const share = typeof value === "number" ? value : 50;
+    return (
+      <div className="flex flex-col gap-1.5" data-testid="named-rule-share">
+        <span className="text-sm font-medium">
+          {t("experiments.v8.shareTitle")}
+        </span>
+        <ShareSplit
+          compact
+          value={share}
+          onChange={(v) => onSave(v)}
+          sliderLabel={t("experiments.v8.shareLabel")}
+          inTestLabel={t("experiments.v8.split.inTest")}
+          restLabel={t("experiments.v8.split.rest")}
+          centerLabel={t("experiments.v8.split.center")}
+        />
+      </div>
+    );
+  }
+  const change = (nextStart: string, nextEnd: string) => {
+    setStart(nextStart);
+    setEnd(nextEnd);
+    const next = windowFromInputs(nextStart, nextEnd);
+    setProblem("problem" in next);
+    if ("window" in next) onSave(next.window);
+  };
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="named-rule-window">
+      <CampaignWindowInputs
+        idPrefix={`named-rule-${name}`}
+        start={start}
+        end={end}
+        onStartChange={(v) => change(v, end)}
+        onEndChange={(v) => change(start, v)}
+      />
+      {problem ? (
+        <p className="text-xs text-destructive">
+          {t("sectionsEditor.namedRules.endBeforeStart")}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t("sectionsEditor.namedRules.windowHint")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * An `experiment` or `campaign` rule that names nothing yet: the site's tests
+ * or campaigns to pick from, and the form that creates a new one (a test's
+ * share, a campaign's dates), in place of the raw `name` text.
+ */
+export function NamedRuleChooser({
+  kind,
+  load,
+  onPick,
+}: {
+  kind: NamedRulePickerKind;
+  load?: NamedRuleBlocksLoad;
+  onPick: (pick: NamedRulePick) => Promise<unknown> | void;
+}) {
+  const t = useT();
+  const tests = kind.kind === "experiments";
+  const ready = !load || load.ready;
+  const [creating, setCreating] = useState(false);
+  const [pending, setPending] = useState(false);
+  const names = kind.entries.map((e) => e.name);
+  const pick = async (p: NamedRulePick) => {
+    setPending(true);
+    try {
+      await onPick(p);
+    } finally {
+      setPending(false);
+    }
+  };
+  const showForm = ready && kind.state !== "conflict" && (creating || kind.entries.length === 0);
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-[var(--studio-control-radius,var(--radius-md))] border border-border/80 bg-muted/30 px-3 py-2"
+      data-testid="named-rule-chooser"
+    >
+      <p className="text-xs text-foreground">
+        {kind.state === "conflict"
+          ? tests
+            ? t("sectionsEditor.namedRulePicker.conflictTests")
+            : t("sectionsEditor.namedRulePicker.conflictCampaigns")
+          : tests
+            ? t("sectionsEditor.namedRulePicker.unnamedTest")
+            : t("sectionsEditor.namedRulePicker.unnamedCampaign")}
+      </p>
+      {!ready ? (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner className="size-3.5" />
+          {t("sectionsEditor.namedRulePicker.loadingNames")}
+        </span>
+      ) : (
+        !showForm &&
+        kind.state !== "conflict" && (
+          <div className="flex flex-col gap-1">
+            {kind.entries.map((e) => (
+              <button
+                key={e.name}
+                type="button"
+                disabled={pending}
+                onClick={() => void pick({ kind: kind.kind, name: e.name } as NamedRulePick)}
+                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+              >
+                <MatcherIcon iconName={namedRuleIconName(kind.kind)} size="sm" />
+                <span className="truncate font-medium">{e.name}</span>
+                {e.summary && (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {e.summary}
+                  </span>
+                )}
+              </button>
+            ))}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 w-fit"
+              onClick={() => setCreating(true)}
+            >
+              <Plus className="size-4" />
+              {tests
+                ? t("sectionsEditor.namedRulePicker.newTestButton")
+                : t("sectionsEditor.namedRulePicker.newCampaignButton")}
+            </Button>
+          </div>
+        )
+      )}
+      {showForm && (
+        <div className="-mx-3 -mb-2 border-t border-border/80">
+          <NamedRuleCreateForm
+            kind={kind.kind}
+            initialName=""
+            existingNames={names}
+            pending={pending}
+            dismiss="cancel"
+            standalone
+            onBack={() => setCreating(false)}
+            onSubmit={(p) => void pick(p)}
+          />
+        </div>
+      )}
+    </div>
   );
 }
