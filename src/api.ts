@@ -187,7 +187,7 @@ api.get("/:org/sites/status", async (c) => {
   const statuses = await mapCapped(sites, SITES_AT_ONCE, (site) =>
     siteStatus(site, {
       tool: async (name, args) => {
-        const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio });
+        const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: true });
         return { status: out.isError ? Number(out.structuredContent.status) || 500 : 200, body: out.structuredContent };
       },
       monitor: async (path, query) => {
@@ -245,7 +245,7 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
   } catch {
     return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
   }
-  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio });
+  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer });
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
   return c.json(out, status as 200);
 }
@@ -331,7 +331,7 @@ api.all("/:org/:site/cms/*", async (c) => {
     if (!body) body = "{}";
   }
   try {
-    return await restCmsCall(c.env, org, site, method, path, url.search, body, { cred: creds.cred, studio: creds.studio });
+    return await restCmsCall(c.env, org, site, method, path, url.search, body, { cred: creds.cred, studio: creds.studio, session: !creds.bearer });
   } catch (e) {
     return studioFail(c, e);
   }

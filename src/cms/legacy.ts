@@ -450,7 +450,7 @@ export async function legacyDirectCall(env: Env, org: string, site: string, auth
         return new Response(res.body, { status: res.status, headers: { "content-type": "application/json" } });
       }
     : undefined;
-  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: viaOf(auth), remote };
+  const deps: DirectDeps = { store: createR2DeliveryStore(env.DELIVERY, { trace }), checks, site, via: ctx?.via ?? viaOf(auth), remote };
   const res = method === "GET" ? await getDraft(deps, name) : await draftRpc(deps, name, body ?? "{}");
   // Where the time went (the browser's devtools show it): each Studio check, and the whole call.
   const out = new Response(res.body, res);

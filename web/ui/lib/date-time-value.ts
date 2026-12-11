@@ -41,3 +41,13 @@ export function pickTime(current: string, time: string, today = new Date()): str
   const day = parsePickerValue(current)?.date ?? today;
   return formatPickerValue(day, time);
 }
+
+/**
+ * The button text of a picker value: a short date ("14 Dec 2026", in the browser's locale) and, for a date-time, the
+ * "HH:mm" apart, so a narrow button can cut the date and still show the time.
+ */
+export function pickerLabel(value: string, withTime: boolean, locale?: string): { date: string; time: string | null } | null {
+  const p = parsePickerValue(value);
+  if (!p) return null;
+  return { date: p.date.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }), time: withTime ? p.time : null };
+}

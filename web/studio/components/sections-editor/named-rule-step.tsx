@@ -369,7 +369,8 @@ export function CampaignWindowInputs({
 }) {
   const t = useT();
   return (
-    <div className={cn("grid grid-cols-2 gap-3", className)}>
+    // Side by side when there is room, stacked full-width in a narrow sidebar, so date and time stay readable.
+    <div className={cn("grid grid-cols-[repeat(auto-fit,minmax(12.5rem,1fr))] gap-3", className)}>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${idPrefix}-start`}>
           {t("sectionsEditor.namedRules.startLabel")}
