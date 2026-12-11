@@ -322,6 +322,31 @@ describe("draft files", () => {
     expect(parseDraftFile(null)).toBeNull();
   });
 
+  it('accept via "editor" and refuse an unknown via', () => {
+    const set = { operation: "set", data: { a: 1 }, user: "u", at: 1 };
+    const del = { operation: "delete", user: "u", at: 1 };
+    for (const file of [set, del]) {
+      const stored = JSON.parse(JSON.stringify({ ...file, via: "editor" }));
+      expect(parseDraftFile(stored)).toMatchObject({ via: "editor" });
+      expect(parseDraftFile({ ...file, via: "nope" })).toBeNull();
+      expect(parseDraftFile(file)).toBeNull();
+    }
+  });
+
+  it('a stored file with via "editor" reads back (no 500 malformed)', async () => {
+    const delivery = memoryDeliveryStore();
+    const slug = newDraftSlug();
+    const name = "pages-home-692b20280f03";
+    await updateDraftIndex(delivery.store, SITE, slug, () => [name]);
+    await delivery.store.putJson(
+      deliveryKeys.draftFile(SITE, slug, name),
+      { operation: "set", data: { a: 1 }, user: "u", via: "editor", at: 1 },
+      "",
+    );
+    const state = await readDraftState(delivery.store, SITE, slug);
+    expect(state.files.get(name)?.file).toMatchObject({ operation: "set", via: "editor" });
+  });
+
   it("a malformed file fails the read", async () => {
     const delivery = memoryDeliveryStore();
     const slug = newDraftSlug();

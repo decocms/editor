@@ -365,6 +365,9 @@ describe("helpers", () => {
     const table = draftsTable(sql, () => new Date(Date.UTC(2026, 11, 4, 0, 0, n++)));
     await table.insertIfAbsent({ site: "acme", name: "a", slug: "s1", createdBy: "u", via: "cli" });
     await table.insertIfAbsent({ site: "acme", name: "b", slug: "s2", createdBy: "u", via: "studio-agent" });
+    await table.insertIfAbsent({ site: "acme", name: "e", slug: "s4", createdBy: "u", via: "editor" });
+    expect((await table.get("acme", "e"))?.via).toBe("editor");
+    await table.delete("acme", "e");
     expect((await table.list("acme")).map((r) => r.name)).toEqual(["b", "a"]);
     await expect(table.insertIfAbsent({ site: "acme", name: "c", slug: "s3", createdBy: "u", via: "x" as never })).rejects.toThrow("invalid via");
     const org1 = { id: "org_1", slug: "one", projectId: "p1" };
