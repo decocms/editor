@@ -4,7 +4,7 @@
 // editor's store (load, edit), like the Experiments and Campaigns views (rules.tsx).
 import { NamedRuleFieldProvider, type NamedRuleFieldSupport } from "@/components/sections-editor/named-rule-step";
 import { namedRulePickerKinds, planNamedRulePick, type NamedRulePick } from "@/components/sections-editor/named-rule-picker";
-import { NAMED_RULE_BLOCKS, namedRuleKindInfo, readNamedRuleBlock, type NamedRuleKind } from "@/components/sections-editor/named-rules";
+import { NAMED_RULE_BLOCKS, namedRuleKindInfo, readNamedRuleBlock, withNamedRuleEntry, type CampaignWindow, type NamedRuleKind } from "@/components/sections-editor/named-rules";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { translate } from "@/i18n/use-t.ts";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -51,6 +51,29 @@ export function ensureNamedRuleBlock(decofile: Obj, kind: NamedRuleKind, save: (
   return true;
 }
 
+/** A test's share or a campaign's dates as saved in its block; undefined when the block or the name isn't there. */
+export function namedRuleEntryValue(decofile: Obj, kind: NamedRuleKind, name: string): number | CampaignWindow | undefined {
+  const read = readNamedRuleBlock(decofile, kind);
+  if (read.kind === "conflict") return undefined;
+  return Object.hasOwn(read.values, name) ? read.values[name] : undefined;
+}
+
+/** Saves a test's share or a campaign's dates into its block (`experiments`, `campaigns`), keeping the other names.
+ * `false`, with nothing saved, when the block holds something else or the value doesn't fit the kind. */
+export function saveNamedRuleEntry(decofile: Obj, kind: NamedRuleKind, name: string, value: number | CampaignWindow, save: (key: string, body: Obj) => void): boolean {
+  const read = readNamedRuleBlock(decofile, kind);
+  if (read.kind === "conflict" || !name || name.startsWith("__")) return false;
+  if (kind === "experiments") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return false;
+    save(namedRuleKindInfo(kind).blockKey, withNamedRuleEntry(read.block, "experiments", name, Math.min(100, Math.max(0, Math.round(value)))));
+    return true;
+  }
+  if (typeof value !== "object" || value === null) return false;
+  const window: CampaignWindow = { ...(value.start ? { start: value.start } : {}), ...(value.end ? { end: value.end } : {}) };
+  save(namedRuleKindInfo(kind).blockKey, withNamedRuleEntry(read.block, "campaigns", name, window));
+  return true;
+}
+
 /** The picker's support for the open draft; null when the site's schema has neither tests nor campaigns. */
 export function useNamedRuleSupport(meta: LiveMeta | null): NamedRuleFieldSupport | null {
   const ed = useEditor();
@@ -74,6 +97,10 @@ export function useNamedRuleSupport(meta: LiveMeta | null): NamedRuleFieldSuppor
       load: { ready: wanted && ready, failed, retry: () => setTries((n) => n + 1), request: () => setWanted(true) },
       prepare: async (pick) => applyNamedRulePick(decofile, pick, save),
       ensureBlock: async (kind) => ensureNamedRuleBlock(decofile, kind, save),
+      entry: {
+        value: (kind, n) => namedRuleEntryValue(decofile, kind, n),
+        save: (kind, n, value) => void saveNamedRuleEntry(decofile, kind, n, value, save),
+      },
     };
   }, [meta, ed.blocks, ed.index, wanted, ready, failed, ed.edit]);
 }

@@ -5,6 +5,7 @@ import {
   isInlineDateRule,
   namedRule,
   namedRuleKindInfo,
+  namedRuleKindOfMatcher,
   namedRuleOf,
   namedRuleSupport,
   type NamedRuleKind,
@@ -248,6 +249,12 @@ export interface NamedRuleRowState {
   conflict: boolean;
   /** A `date { start, end }` rule from before campaigns. */
   inlineDate: boolean;
+  /**
+   * An `experiment` or `campaign` rule that names nothing yet (no `name`, or
+   * an empty one): the editor asks which test or campaign, never for the raw
+   * `name` text.
+   */
+  unnamed?: boolean;
 }
 
 /**
@@ -259,6 +266,20 @@ export function namedRuleRowState(
   rule: unknown,
   kinds: NamedRulePickerKind[],
 ): NamedRuleRowState | null {
+  const unnamedKind = unnamedRuleKind(rule);
+  if (unnamedKind && kinds.some((k) => k.kind === unnamedKind)) {
+    return {
+      kind: unnamedKind,
+      name: "",
+      summary: "",
+      missing: false,
+      conflict: kinds.some(
+        (k) => k.kind === unnamedKind && k.state === "conflict",
+      ),
+      inlineDate: false,
+      unnamed: true,
+    };
+  }
   const current = currentNamedRule(rule, kinds);
   if (current) {
     const conflict = kinds.some(
@@ -286,6 +307,20 @@ export function namedRuleRowState(
     };
   }
   return null;
+}
+
+/**
+ * The kind of an `experiment` or `campaign` rule that names nothing yet: its
+ * `name` is missing or blank (a rule picked as a plain matcher).
+ */
+export function unnamedRuleKind(rule: unknown): NamedRuleKind | null {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return null;
+  const record = rule as Record<string, unknown>;
+  const kind = namedRuleKindOfMatcher(record.__resolveType);
+  if (!kind) return null;
+  const name = record[namedRuleKindInfo(kind).field];
+  if (name === undefined || name === null) return kind;
+  return typeof name === "string" && name.trim() === "" ? kind : null;
 }
 
 /**

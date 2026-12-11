@@ -323,6 +323,7 @@ export function MultivariateFieldWrapper({
           campaignPrefill: inlineDateWindow(currentRule),
           onPick: handlePickNamedRule,
           ...(namedSupport.load ? { load: namedSupport.load } : {}),
+          ...(namedSupport.entry ? { entry: namedSupport.entry } : {}),
         }
       : undefined;
   const namedRow = namedSupport

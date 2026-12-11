@@ -15,7 +15,12 @@ import {
   newNameProblem,
 } from "./named-rule-picker";
 import { useT } from "@/i18n/use-t.ts";
-import { NamedRuleCreateForm, NamedRuleRow } from "./named-rule-step";
+import {
+  NamedRuleChooser,
+  NamedRuleCreateForm,
+  NamedRuleRow,
+  NamedRuleValueEditor,
+} from "./named-rule-step";
 import { VariantRuleForm } from "./sections-editor-panels";
 import { type LiveMeta, type SchemaProperty } from "./resolve-schema";
 import type { SandboxConfig } from "./fields/field-props";
@@ -98,7 +103,13 @@ function LoadedVariantRuleEditor({
   const seemsMissingWithin = named
     ? missingNamedRuleWithin(rule, named.kinds, decofile)
     : null;
-  const seemsMissing = !!namedRow?.missing || seemsMissingWithin !== null;
+  // A row that edits its test's share or campaign's dates in place reads
+  // them from the loaded block, so it asks for it too.
+  const seemsMissing =
+    !!namedRow?.missing ||
+    !!namedRow?.unnamed ||
+    (!!named?.entry && !!namedRow && !namedRow.inlineDate) ||
+    seemsMissingWithin !== null;
   const requestNames = named?.load?.request;
   // oxlint-disable-next-line ban-use-effect/ban-use-effect -- loads the blocks the row reads once it would call a name missing, as a view loads what it opens (hosted-content.ts)
   useEffect(() => {
@@ -121,6 +132,15 @@ function LoadedVariantRuleEditor({
     !!rowKind &&
     rowKind.state !== "conflict" &&
     newNameProblem(namedRow.name, existingNames) === null;
+  // A test or campaign the site has: its share or dates are edited in place.
+  const editable =
+    !!named?.entry &&
+    !!namedRow &&
+    !namedRow.unnamed &&
+    !namedRow.inlineDate &&
+    !namedRow.conflict &&
+    !namedRow.missing &&
+    namesLoaded;
   const create = async (pick: NamedRulePick) => {
     if (!named) return;
     setCreatePending(true);
@@ -145,7 +165,14 @@ function LoadedVariantRuleEditor({
       />
       {named && namedRow && !currentGlobalKey ? (
         <div className={formWrapperClassName}>
-          {canCreate && creating ? (
+          {namedRow.unnamed && rowKind ? (
+            <NamedRuleChooser
+              key={formKey}
+              kind={rowKind}
+              load={named.load}
+              onPick={named.onPick}
+            />
+          ) : canCreate && creating ? (
             <div className="rounded-[var(--studio-control-radius,var(--radius-md))] border border-border/80">
               <NamedRuleCreateForm
                 key={createFor ?? ""}
@@ -160,6 +187,7 @@ function LoadedVariantRuleEditor({
               />
             </div>
           ) : (
+            <div className="flex flex-col gap-3">
             <NamedRuleRow
               kind={namedRow.kind}
               name={namedRow.name}
@@ -167,10 +195,21 @@ function LoadedVariantRuleEditor({
               missing={rowMissing}
               conflict={namedRow.conflict}
               inlineDate={namedRow.inlineDate}
+              editable={editable}
               {...(canCreate
                 ? { onCreate: () => setCreatingFor(createFor) }
                 : {})}
             />
+            {editable && named.entry && (
+              <NamedRuleValueEditor
+                key={`${formKey}\u0000${namedRow.kind}\u0000${namedRow.name}`}
+                kind={namedRow.kind}
+                name={namedRow.name}
+                value={named.entry.value(namedRow.kind, namedRow.name)}
+                onSave={(v) => named.entry?.save(namedRow.kind, namedRow.name, v)}
+              />
+            )}
+            </div>
           )}
         </div>
       ) : (
