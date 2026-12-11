@@ -52,16 +52,16 @@ export const sectionsEditor = {
   "sectionsEditor.formatMatcher.dateRange": "From {start} to {end}",
   "sectionsEditor.formatMatcher.fromDate": "Starts on {date}",
   "sectionsEditor.formatMatcher.untilDate": "Ends on {date}",
-  "sectionsEditor.formatMatcher.experiment": "A/B test",
-  "sectionsEditor.formatMatcher.experimentNamed": "A/B test: {name}",
-  "sectionsEditor.formatMatcher.experimentShare": "A/B test: {name} ({share}%)",
+  "sectionsEditor.formatMatcher.experiment": "Experiment",
+  "sectionsEditor.formatMatcher.experimentNamed": "Experiment: {name}",
+  "sectionsEditor.formatMatcher.experimentShare": "Experiment: {name} ({share}%)",
   "sectionsEditor.formatMatcher.campaign": "Campaign",
   "sectionsEditor.formatMatcher.campaignNamed": "Campaign: {name}",
   "sectionsEditor.formatMatcher.campaignWindow": "Campaign: {name} ({window})",
   "sectionsEditor.formatMatcher.windowRange": "{start} – {end}",
   "sectionsEditor.formatMatcher.windowFrom": "from {date}",
   "sectionsEditor.formatMatcher.windowUntil": "until {date}",
-  "sectionsEditor.namedRulePicker.abTestTitle": "A/B test",
+  "sectionsEditor.namedRulePicker.abTestTitle": "Experiment",
   "sectionsEditor.namedRulePicker.abTestDescription":
     "Show this variant to a share of visitors",
   "sectionsEditor.namedRulePicker.campaignTitle": "Campaign",
@@ -69,34 +69,34 @@ export const sectionsEditor = {
     "Show this variant while a campaign is running",
   "sectionsEditor.namedRulePicker.back": "All rules",
   "sectionsEditor.namedRulePicker.searchTests":
-    "Search your tests or type a new name…",
+    "Search your experiments or type a new name…",
   "sectionsEditor.namedRulePicker.searchCampaigns":
     "Search your campaigns or type a new name…",
-  "sectionsEditor.namedRulePicker.testsHeading": "Your A/B tests",
+  "sectionsEditor.namedRulePicker.testsHeading": "Your experiments",
   "sectionsEditor.namedRulePicker.campaignsHeading": "Your campaigns",
   "sectionsEditor.namedRulePicker.noTests":
-    "No tests yet. Type a name to create one.",
+    "No experiments yet. Type a name to create one.",
   "sectionsEditor.namedRulePicker.noCampaigns":
     "No campaigns yet. Type a name to create one.",
-  "sectionsEditor.namedRulePicker.loadFailedTests": "Couldn't load your tests.",
+  "sectionsEditor.namedRulePicker.loadFailedTests": "Couldn't load your experiments.",
   "sectionsEditor.namedRulePicker.loadFailedCampaigns":
     "Couldn't load your campaigns.",
-  "sectionsEditor.namedRulePicker.createTest": "Create test “{name}”",
+  "sectionsEditor.namedRulePicker.createTest": "Create experiment “{name}”",
   "sectionsEditor.namedRulePicker.createCampaign": "Create campaign “{name}”",
   "sectionsEditor.namedRulePicker.shareOfVisitors": "{share}% of visitors",
   "sectionsEditor.namedRulePicker.alwaysRunning": "No dates: always running",
   "sectionsEditor.namedRulePicker.conflictTests":
-    "Your site has a block named “experiments” that isn't a list of A/B tests, so tests can't be added yet. Rename that block, then come back here.",
+    "Your site has a block named “experiments” that isn't a list of experiments, so experiments can't be added yet. Rename that block, then come back here.",
   "sectionsEditor.namedRulePicker.conflictCampaigns":
     "Your site has a block named “campaigns” that isn't a list of campaigns, so campaigns can't be added yet. Rename that block, then come back here.",
-  "sectionsEditor.namedRulePicker.newTestTitle": "New A/B test",
+  "sectionsEditor.namedRulePicker.newTestTitle": "New experiment",
   "sectionsEditor.namedRulePicker.newCampaignTitle": "New campaign",
   "sectionsEditor.namedRulePicker.shareHint":
-    "0 keeps the test off, 100 shows it to everyone. You can change it later in Experiments.",
+    "0 keeps the experiment off, 100 shows it to everyone. You can change it later in Experiments.",
   "sectionsEditor.namedRulePicker.createAndUse": "Create and use",
   "sectionsEditor.namedRulePicker.cancel": "Back",
   "sectionsEditor.namedRulePicker.cancelCreate": "Cancel",
-  "sectionsEditor.namedRulePicker.createdTest": "Test “{name}” added",
+  "sectionsEditor.namedRulePicker.createdTest": "Experiment “{name}” added",
   "sectionsEditor.namedRulePicker.createdCampaign": "Campaign “{name}” added",
   "sectionsEditor.namedRulePicker.createdHint":
     "It's saved in your draft and goes live when you publish.",
@@ -107,32 +107,32 @@ export const sectionsEditor = {
   "sectionsEditor.namedRulePicker.campaignRowHint":
     "To change its dates, open Calendar.",
   "sectionsEditor.namedRulePicker.testRowEditHint":
-    "Shared by every variant that uses this test.",
+    "Shared by every variant that uses this experiment.",
   "sectionsEditor.namedRulePicker.campaignRowEditHint":
     "The variant shows between these dates. Shared by every variant that uses this campaign.",
-  "sectionsEditor.namedRulePicker.unnamedTest": "Choose the A/B test this variant belongs to.",
+  "sectionsEditor.namedRulePicker.unnamedTest": "Choose the experiment this variant belongs to.",
   "sectionsEditor.namedRulePicker.unnamedCampaign": "Choose the campaign that shows this variant, or create one with its dates.",
-  "sectionsEditor.namedRulePicker.newTestButton": "New A/B test",
+  "sectionsEditor.namedRulePicker.newTestButton": "New experiment",
   "sectionsEditor.namedRulePicker.newCampaignButton": "New campaign",
   "sectionsEditor.namedRulePicker.loadingNames": "Loading…",
   "sectionsEditor.namedRulePicker.missingTest":
-    "This test isn't in your A/B tests. Pick another, create it, or remove this variant.",
+    "This experiment isn't in your experiments. Pick another, create it, or remove this variant.",
   "sectionsEditor.namedRulePicker.missingCampaign":
     "This campaign isn't in your campaigns. Pick another, create it, or remove this variant.",
   "sectionsEditor.namedRulePicker.missingTestNoCreate":
-    "This test isn't in your A/B tests. Pick another or remove this variant.",
+    "This experiment isn't in your experiments. Pick another or remove this variant.",
   "sectionsEditor.namedRulePicker.missingCampaignNoCreate":
     "This campaign isn't in your campaigns. Pick another or remove this variant.",
   "sectionsEditor.namedRulePicker.createMissing": "Create it",
   "sectionsEditor.namedRulePicker.missingTestWithin":
-    "This rule uses a test that isn't in your A/B tests. Change the rule or remove this variant.",
+    "This rule uses an experiment that isn't in your experiments. Change the rule or remove this variant.",
   "sectionsEditor.namedRulePicker.missingCampaignWithin":
     "This rule uses a campaign that isn't in your campaigns. Change the rule or remove this variant.",
   "sectionsEditor.namedRulePicker.inlineDate":
     "These dates aren't a campaign yet, so this variant doesn't show. Choose Campaign above to pick a campaign, or create one with these dates.",
-  "sectionsEditor.namedRulePicker.fieldTests": "Your A/B tests",
+  "sectionsEditor.namedRulePicker.fieldTests": "Your experiments",
   "sectionsEditor.namedRulePicker.fieldTestsHint":
-    "The section gets each test as on or off for the visitor.",
+    "The section gets each experiment as on or off for the visitor.",
   "sectionsEditor.namedRulePicker.fieldCampaigns": "Your campaigns",
   "sectionsEditor.namedRulePicker.fieldCampaignsHint":
     "The section gets each campaign as running or not.",
@@ -478,8 +478,8 @@ export const sectionsEditor = {
   "sectionsEditor.formConflict.titleStepInYou":
     'You also changed the {field} of "{block}" in another tab or window',
   "sectionsEditor.formConflict.summaryTheirsNamed": "{name}'s",
-  "sectionsEditor.formConflict.ruleExperiment": 'A/B test "{name}"',
-  "sectionsEditor.formConflict.ruleExperimentPhrase": 'the A/B test "{name}"',
+  "sectionsEditor.formConflict.ruleExperiment": 'Experiment "{name}"',
+  "sectionsEditor.formConflict.ruleExperimentPhrase": 'the experiment "{name}"',
   "sectionsEditor.formConflict.ruleCampaign": 'Campaign "{name}"',
   "sectionsEditor.formConflict.ruleCampaignPhrase":
     'the dates of the campaign "{name}"',
