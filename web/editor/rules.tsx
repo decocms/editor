@@ -28,12 +28,12 @@ import { SectionBody, SectionHeader } from "./ui/section";
 const COPY = {
   experiments: {
     title: "Experiments",
-    description: "A/B tests: share of visitors per test",
-    newLabel: "New test",
-    emptyTitle: "No tests yet",
-    emptyBody: "A test splits visitors: the share you set sees the variants that use it.",
-    missingTitle: "No A/B tests on this site",
-    placeholder: "New test name",
+    description: "Experiments: share of visitors per experiment",
+    newLabel: "New experiment",
+    emptyTitle: "No experiments yet",
+    emptyBody: "An experiment splits visitors: the share you set sees the variants that use it.",
+    missingTitle: "No experiments on this site",
+    placeholder: "New experiment name",
     missing: "This site's schema has no built-in experiments (split-traffic). Update @decocms/blocks and run deco schema.",
   },
   campaigns: {

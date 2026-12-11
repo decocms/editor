@@ -26,7 +26,7 @@ export const experiments = {
   "experiments.prompt.regenerate": "Try a different prompt",
   "experiments.prompt.regeneratePlaceholder":
     "Something wrong? Describe the fix and regenerate.",
-  "experiments.dialog.key": "Test key",
+  "experiments.dialog.key": "Experiment key",
   "experiments.dialog.name": "Name",
   "experiments.dialog.variantDescriptionPlaceholder":
     "Describe what this version shows",
@@ -74,10 +74,10 @@ export const experiments = {
   "experiments.meta.started": "Started {when}",
   "experiments.meta.created": "Created {when}",
   "experiments.meta.ended": "Ended {when}",
-  "experiments.action.start": "Start test",
+  "experiments.action.start": "Start experiment",
   "experiments.action.pause": "Pause",
   "experiments.action.resume": "Resume",
-  "experiments.action.end": "End test",
+  "experiments.action.end": "End experiment",
   "experiments.action.more": "More actions",
   "experiments.split.seeChange": "see a change",
   "experiments.split.even": "Even split",
@@ -268,7 +268,7 @@ export const experiments = {
   "experiments.results.goal": "Goal",
   "experiments.results.sourceDeco": "Source: Deco Analytics",
   "experiments.v8.intro":
-    "Your A/B tests are part of your site's content. Every change is saved in your draft and goes live when you publish.",
+    "Your experiments are part of your site's content. Every change is saved in your draft and goes live when you publish.",
   "experiments.v8.count.running": "{count} running",
   "experiments.v8.count.everyone": "{count} for everyone",
   "experiments.v8.count.offOne": "1 off",
@@ -278,11 +278,11 @@ export const experiments = {
   "experiments.v8.versions.control": "Page as it is",
   "experiments.v8.versions.published": "Published version",
   "experiments.v8.versions.ofTraffic": "of traffic",
-  "experiments.v8.new": "New A/B test",
-  "experiments.v8.allTests": "All A/B tests",
-  "experiments.v8.empty.title": "No A/B tests yet",
+  "experiments.v8.new": "New experiment",
+  "experiments.v8.allTests": "All experiments",
+  "experiments.v8.empty.title": "No experiments yet",
   "experiments.v8.empty.desc":
-    "Create one here, or from a variant in the site editor: choose the rule “A/B test” and type a name.",
+    "Create one here, or from a variant in the site editor: choose the rule “Experiment” and type a name.",
   "experiments.v8.status.off": "Off",
   "experiments.v8.status.running": "Running",
   "experiments.v8.status.everyone": "Everyone",
@@ -290,7 +290,7 @@ export const experiments = {
   "experiments.v8.state.changed": "Changed in your draft",
   "experiments.v8.removedTitle": "Removed in your draft",
   "experiments.v8.removedHint":
-    "These tests stop when you publish. To keep one, create it again with the same name.",
+    "These experiments stop when you publish. To keep one, create it again with the same name.",
   "experiments.v8.shareLabel": "Visitors who see the test",
   "experiments.v8.shareTitle": "Who sees the test",
   "experiments.v8.split.inTest": "See the test",
@@ -298,51 +298,51 @@ export const experiments = {
   "experiments.v8.split.center": "see the test",
   "experiments.v8.split.reset": "Back to {share}%",
   "experiments.v8.shareHint":
-    "Drag the slider, or use the arrow keys. 0 turns the test off, 100 shows it to everyone. Each visitor keeps the side they got.",
+    "Drag the slider, or use the arrow keys. 0 turns the experiment off, 100 shows it to everyone. Each visitor keeps the side they got.",
   "experiments.v8.publishedShare": "Published: {share}% of visitors",
   "experiments.v8.save": "Save",
-  "experiments.v8.delete": "Delete test",
-  "experiments.v8.deleted": "Test “{name}” deleted from your draft",
+  "experiments.v8.delete": "Delete experiment",
+  "experiments.v8.deleted": "Experiment “{name}” deleted from your draft",
   "experiments.v8.deletedHint":
     "It leaves the site when you publish. Undo brings it back.",
-  "experiments.v8.missing.title": "Your site needs an update for A/B tests",
+  "experiments.v8.missing.title": "Your site needs an update for experiments",
   "experiments.v8.missing.desc":
-    "Ask your developer to update the site to the latest version of Blocks and publish it. Your tests will show up here.",
+    "Ask your developer to update the site to the latest version of Blocks and publish it. Your experiments will show up here.",
   "experiments.v8.replaced.title":
-    "Your site handles A/B tests in its own code",
+    "Your site handles experiments in its own code",
   "experiments.v8.replaced.desc":
-    "Its developers defined their own tests, so they can't be changed here. Ask them how to change one.",
+    "Its developers defined their own experiments, so they can't be changed here. Ask them how to change one.",
   "experiments.v8.conflict.title":
     "Your site already has a block named “experiments”",
   "experiments.v8.conflict.desc":
-    "It isn't a list of A/B tests, so tests can't be added yet. Rename that block in the site editor, then come back here.",
-  "experiments.v8.noDraft.title": "Pick a draft to edit your tests",
+    "It isn't a list of experiments, so experiments can't be added yet. Rename that block in the site editor, then come back here.",
+  "experiments.v8.noDraft.title": "Pick a draft to edit your experiments",
   "experiments.v8.noDraft.desc":
-    "Your tests are saved in a draft, like any other edit. Pick a draft in the bar above, or open the site editor to start one.",
-  "experiments.v8.loadFailed": "Couldn't load your tests.",
+    "Your experiments are saved in a draft, like any other edit. Pick a draft in the bar above, or open the site editor to start one.",
+  "experiments.v8.loadFailed": "Couldn't load your experiments.",
   "experiments.v8.previewHint":
-    "To see a test on or off before publishing, use “Preview as” in the site editor's preview.",
+    "To see an experiment on or off before publishing, use “Preview as” in the site editor's preview.",
   "experiments.live.title": "Live now",
   "experiments.live.intro": "What visitors get on the published site.",
   "experiments.live.edit": "Edit in Experiments",
   "experiments.live.editTest": "Edit",
   "experiments.live.viewInMonitor": "View in Monitor",
   "experiments.live.unpublished":
-    "Your draft has A/B test changes that aren't published yet.",
+    "Your draft has experiment changes that aren't published yet.",
   "experiments.live.unpublishedTest":
-    "Your draft changes this test; it isn't published yet.",
+    "Your draft changes this experiment; it isn't published yet.",
   "experiments.live.removedTest":
-    "Your draft removes this test; it stays live until you publish.",
+    "Your draft removes this experiment; it stays live until you publish.",
   "experiments.live.notLive": "“{name}” isn't live yet.",
   "experiments.live.editNamed": "Edit {name} in Experiments",
   "experiments.live.editRow": "Edit {name}",
   "experiments.live.unknown.title": "Couldn't read what's live",
   "experiments.live.unknown.desc":
-    "Your draft changes the A/B tests, and their published copy couldn't be read. Try again in a moment.",
-  "experiments.live.empty.title": "No A/B tests live",
+    "Your draft changes the experiments, and their published copy couldn't be read. Try again in a moment.",
+  "experiments.live.empty.title": "No experiments live",
   "experiments.live.empty.desc": "Create one in Experiments and publish it.",
   "experiments.live.noDraft.title": "Pick a draft to see what's live",
   "experiments.live.noDraft.desc":
-    "What's live is read through a draft. Pick one in Experiments to see this site's tests here.",
+    "What's live is read through a draft. Pick one in Experiments to see this site's experiments here.",
   "experiments.live.noDraft.action": "Pick a draft in Experiments",
 } as const;
