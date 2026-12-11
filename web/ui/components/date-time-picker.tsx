@@ -7,7 +7,7 @@ import { Calendar } from "./calendar.tsx";
 import { Input } from "./input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover.tsx";
 import { cn } from "../lib/utils.ts";
-import { parsePickerValue, pickDay, pickTime } from "../lib/date-time-value.ts";
+import { parsePickerValue, pickDay, pickTime, pickerLabel } from "../lib/date-time-value.ts";
 
 export type DateTimePickerProps = Readonly<{
   /** "YYYY-MM-DD" (date) or "YYYY-MM-DDTHH:mm" (date-time), in the browser's clock; "" for no value. */
@@ -49,8 +49,9 @@ export function DateTimePicker({
 }: DateTimePickerProps) {
   const [open, setOpen] = useState(false);
   const parsed = parsePickerValue(value);
-  const label = parsed
-    ? parsed.date.toLocaleDateString(undefined, { dateStyle: "medium" }) + (withTime ? ` ${parsed.time}` : "")
+  const shown = pickerLabel(value, withTime);
+  const label = shown
+    ? [shown.date, shown.time].filter(Boolean).join(", ")
     : (placeholder ?? (withTime ? "Pick a date and time" : "Pick a date"));
   return (
     <div data-slot="date-time-picker" className={cn("flex min-w-0 items-center gap-1", className)}>
@@ -63,6 +64,7 @@ export function DateTimePicker({
             disabled={disabled}
             aria-label={ariaLabel ? `${ariaLabel}: ${parsed ? label : "not set"}` : undefined}
             aria-invalid={invalid || undefined}
+            title={shown ? label : undefined}
             className={cn(
               "min-w-0 flex-1 justify-start gap-2 font-normal tabular-nums",
               size === "sm" ? "h-8 px-2.5 text-xs" : "h-[var(--studio-control-height,2.25rem)]",
@@ -71,7 +73,15 @@ export function DateTimePicker({
             )}
           >
             <CalendarIcon className="size-4 shrink-0 opacity-70" />
-            <span className="truncate">{label}</span>
+            {shown ? (
+              <>
+                {/* Only the date gives way when the button is narrow: the time stays readable. */}
+                <span className="min-w-0 truncate">{shown.time ? `${shown.date},` : shown.date}</span>
+                {shown.time && <span className="shrink-0">{shown.time}</span>}
+              </>
+            ) : (
+              <span className="truncate">{label}</span>
+            )}
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start" container={container ?? undefined}>

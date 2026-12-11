@@ -36,8 +36,8 @@ function harness() {
       }),
     },
   } as never;
-  const call = async (token: string | { studioBearer: string }, method: string, path: string, org = "acme-org", site = "acme") =>
-    cmsCall(env, org, site, typeof token === "string" ? { appToken: token } : token, null, method, path, "", method === "GET" || method === "DELETE" ? null : "{}");
+  const call = async (token: string | { studioBearer: string }, method: string, path: string, org = "acme-org", site = "acme", session = false) =>
+    cmsCall(env, org, site, typeof token === "string" ? { appToken: token } : token, null, method, path, "", method === "GET" || method === "DELETE" ? null : "{}", session);
   return { call, objectCalls, env };
 }
 
@@ -100,6 +100,15 @@ describe("permission per route", () => {
     await t.call(await mint(claims({ cred: "session" })), "POST", "drafts");
     await t.call(await mint(claims({ cred: "apiKey" })), "POST", "drafts");
     expect(t.objectCalls.map((c) => c.ctx.via)).toEqual(["editor", "token"]);
+  });
+
+  test("the editor's browser session is `editor` even though its Studio token is MCP OAuth; the CLI's Bearer stays `cli`", async () => {
+    const t = harness();
+    const oauth = await mint(claims({ cred: "mcpOAuth" }));
+    await t.call(oauth, "POST", "drafts", "acme-org", "acme", true);
+    await t.call(oauth, "POST", "drafts/d1/rpc", "acme-org", "acme", true);
+    await t.call(oauth, "POST", "drafts");
+    expect(t.objectCalls.map((c) => c.ctx.via)).toEqual(["editor", "editor", "cli"]);
   });
 });
 

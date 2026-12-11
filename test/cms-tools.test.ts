@@ -293,7 +293,10 @@ describe("agents and the UI get the same answers", () => {
     const ui = await viaUi(name, args);
     expect(ui.status).toBe(200);
     expect(ui.result).toEqual(agent);
-    expect(objectCalls).toEqual(agentCalls);
+    // The same calls; only who made them differs: the agent's MCP OAuth is `cli`, the editor's session `editor`.
+    const as = (calls: ObjectCall[], via: string) => calls.map((c) => ({ ...c, ctx: c.ctx && { ...(c.ctx as object), via } }));
+    expect(as(objectCalls, "?")).toEqual(as(agentCalls, "?"));
+    for (const c of objectCalls) if (c.ctx) expect((c.ctx as { via: string }).via).toBe("editor");
   });
 
   test.each([["publish", { draft: "d" }, "editor:site.publish"], ["rollback", { revision: REV }, "editor:release.rollback"], ["update_site_settings", { fastPreviewInPlace: true }, "editor:settings.write"]] as const)(
@@ -368,6 +371,14 @@ describe("the tools route with a Bearer token (the deco CLI)", () => {
       expect(((await res.json()) as any).isError).toBe(true);
     }
     expect(objectCalls).toHaveLength(0);
+  });
+
+  test("a draft made in the editor (cookie) is `editor`; the CLI's (same MCP OAuth credential, Bearer) stays `cli`", async () => {
+    // Studio's token says `mcpOAuth` for both: the editor signs in to Studio the way the CLI does.
+    expect((await viaUi("create_draft", { draft: "ana-ui" })).status).toBe(200);
+    expect((await viaCliTool("create_draft", { draft: "ana-cli" })).status).toBe(200);
+    expect((await viaCli("POST", "drafts", { name: "ana-rest" })).status).toBe(200);
+    expect(objectCalls.map((c) => (c.ctx as { via: string }).via)).toEqual(["editor", "cli", "cli"]);
   });
 
   test("with a Bearer token the cookie is never used", async () => {

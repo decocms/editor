@@ -43,12 +43,16 @@ export function ownsSite(env: Pick<Env, "CMS_EDITOR_SITES">, site: string): bool
 /** Studio's error answer (`{ error, code }`). */
 export const fail = (status: number, code: string, error: string) => Response.json({ error, code }, { status, headers: { "cache-control": "no-store" } });
 
-/** The object's context for a verified token. */
-export function editorContext(access: AppAccess): EditorContext {
+/**
+ * The object's context for a verified token. `session`: the call came with the editor's browser session. The editor
+ * signs in to Studio with MCP OAuth, like the CLI, so its token's `cred` is `mcpOAuth` too: only the cookie tells them
+ * apart.
+ */
+export function editorContext(access: AppAccess, session = false): EditorContext {
   return {
     userId: access.claims.sub,
     // From the credential: the editor's own session `editor`, an OAuth token `cli`, an API key `token`.
-    via: access.claims.cred === "session" ? "editor" : viaOf({ method: access.claims.cred }),
+    via: session || access.claims.cred === "session" ? "editor" : viaOf({ method: access.claims.cred }),
     owner: { id: access.claims.org.id, slug: access.claims.org.slug },
     projectId: access.grant.projectId,
     seed: access.grant.settings,

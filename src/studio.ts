@@ -254,6 +254,8 @@ export async function cmsCall(
   path: string,
   search: string,
   body: string | null,
+  /** The call came with the editor's browser session: its writes are recorded as `editor` (./cms/direct.ts). */
+  session = false,
 ): Promise<Response> {
   if (!cmsRouteAllowed(method, path) || !cmsPathSafe(path, search)) return Response.json({ error: "not allowed", code: "route_not_allowed" }, { status: 404 });
   let access: AppAccess;
@@ -273,13 +275,13 @@ export async function cmsCall(
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
   if (ownsSite(env, site)) {
     // With a Studio sign-in, the drafts that Studio's table still lists are this site's too (src/cms/studio-drafts.ts).
-    if (studio) return withStudioDrafts(env, org, site, access, editorContext(access), studio, method, path, search, body);
-    return directCmsCall(env, site, editorContext(access), method, path, search, body);
+    if (studio) return withStudioDrafts(env, org, site, access, editorContext(access, session), studio, method, path, search, body);
+    return directCmsCall(env, site, editorContext(access, session), method, path, search, body);
   }
   // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
   // Postgres otherwise).
   if (!studio || path === "settings") return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: use Studio's API.");
-  return legacyCmsCall(env, org, site, studio, method, path, search, body, editorContext(access));
+  return legacyCmsCall(env, org, site, studio, method, path, search, body, editorContext(access, session));
 }
 
 /** One release of a v8 site, as `GET cms/releases` lists it. */

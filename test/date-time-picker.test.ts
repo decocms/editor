@@ -1,7 +1,7 @@
 // The shared DateTimePicker's values: the strings a native date / datetime-local input held, so every caller keeps
 // its saved shape (ISO with offset for campaigns, UTC midnight for date fields, an instant for date-time fields).
 import { describe, expect, test } from "bun:test";
-import { formatPickerValue, parsePickerValue, pickDay, pickTime } from "../web/ui/lib/date-time-value";
+import { formatPickerValue, parsePickerValue, pickDay, pickerLabel, pickTime } from "../web/ui/lib/date-time-value";
 import { isoToLocalInput, localInputToIso, windowFromInputs } from "../web/studio/components/sections-editor/named-rule-picker";
 import { dateInputToIso, dateTimeInputToIso, isoToDateInput, isoToDateTimeInput } from "../web/studio/components/sections-editor/fields/string-field";
 
@@ -29,6 +29,15 @@ describe("picker value", () => {
     expect(pickTime("2027-12-20T09:00", "18:45")).toBe("2027-12-20T18:45");
     expect(pickTime("", "18:45", new Date(2027, 0, 2))).toBe("2027-01-02T18:45");
     expect(pickTime("2027-12-20T09:00", "")).toBe("2027-12-20T09:00");
+  });
+});
+
+describe("button label", () => {
+  test("a short date with the time apart, so a narrow button keeps the time", () => {
+    expect(pickerLabel("2026-12-14T09:30", true, "en-GB")).toEqual({ date: "14 Dec 2026", time: "09:30" });
+    expect(pickerLabel("2026-12-14T09:30", true, "en-US")).toEqual({ date: "Dec 14, 2026", time: "09:30" });
+    expect(pickerLabel("2026-12-14", false, "en-GB")).toEqual({ date: "14 Dec 2026", time: null });
+    expect(pickerLabel("", true)).toBeNull();
   });
 });
 

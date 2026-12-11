@@ -286,6 +286,8 @@ const issuesText = (issues: ReadonlyArray<{ path: PropertyKey[]; message: string
 export interface CmsCaller {
   cred: AppCredential | null;
   studio: StudioAuth | null;
+  /** The call came with the editor's browser session (its cookie), not a Bearer header: its writes are `editor`'s. */
+  session?: boolean;
 }
 
 /**
@@ -310,7 +312,7 @@ export async function runCmsTool(
   if (body !== null && byteLength(body) > maxBody) throw new ToolInputError(`The arguments of ${name} are over ${maxBody / 1024 / 1024} MiB.`);
   if (!caller.cred) throw new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
   // The gate: the app token for this org and site, the route's permission, then the site's object (or Studio's routes).
-  const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body);
+  const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body, caller.session === true);
   const answer: CmsAnswer = { status: res.status, body: await res.json().catch(() => null) };
   const view = () => {
     const b = answer.body;
