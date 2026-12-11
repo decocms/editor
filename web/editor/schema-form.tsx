@@ -11,6 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { FormHostProvider, type FormHost } from "./form-host";
+import { NamedRuleSupport } from "./named-rules";
 import { useEditor } from "./store";
 import { OneToaster } from "./toaster";
 
@@ -94,6 +95,7 @@ export function BlockForm({
         <OneToaster />
         <div className="flex min-w-0 flex-col gap-3">
           {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label="Form breadcrumb" backTitle="Back to the top" />}
+          <NamedRuleSupport meta={meta}>
           <SchemaForm
             schema={schema}
             value={value}
@@ -107,6 +109,7 @@ export function BlockForm({
             onSaveReferencedBlock={saveReferenced}
             previewBaseUrl={assetBase}
           />
+          </NamedRuleSupport>
         </div>
       </FormHostProvider>
     </QueryClientProvider>

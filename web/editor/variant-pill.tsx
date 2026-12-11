@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronDown, Plus, Settings01, Trash01 } from "@untitledui/icons";
 import { toast } from "sonner";
+import { NamedRuleSupport } from "./named-rules";
 import { FormProviders } from "./schema-form";
 import type { Multivariate, VariantEntry } from "./variants";
 
@@ -138,6 +139,7 @@ export function VariantManager({
     <FormProviders assetBase={assetBase}>
       <BlocksSiteEditorProvider value>
         <RootVariantFocusProvider value={{ index, remember: onIndex }}>
+          <NamedRuleSupport meta={meta}>
           <div className="py-2">
             <MultivariateFieldWrapper
               key={listKey}
@@ -154,6 +156,7 @@ export function VariantManager({
               renderInnerField={() => null}
             />
           </div>
+          </NamedRuleSupport>
         </RootVariantFocusProvider>
       </BlocksSiteEditorProvider>
     </FormProviders>
