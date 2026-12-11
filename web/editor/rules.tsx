@@ -12,10 +12,14 @@ import {
   type CampaignWindow,
   type NamedRuleKind,
 } from "@/components/sections-editor/named-rules";
+import { isoToLocalInput, localInputToIso } from "@/components/sections-editor/named-rule-picker";
+import { CampaignMonth } from "./campaign-calendar-view";
+import { calendarCampaigns } from "./campaign-calendar";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
+import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { DotsHorizontal, Plus, Trash01 } from "@untitledui/icons";
@@ -47,23 +51,6 @@ const COPY = {
     missing: "This site's schema has no built-in calendar (calendar and campaign). Update @decocms/blocks and run deco schema.",
   },
 } as const;
-
-/** `2026-11-28T00:00:00-03:00` ↔ the value of a datetime-local input (in the browser's zone). */
-function toLocalInput(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-function fromLocalInput(v: string): string | undefined {
-  if (!v) return undefined;
-  const d = new Date(v);
-  const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? "+" : "-";
-  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
-  return `${v}:00${sign}${pad(off / 60)}:${pad(off % 60)}`;
-}
 
 function campaignStatus(w: CampaignWindow, now = Date.now()): "scheduled" | "running" | "ended" | "always" {
   const s = w.start ? Date.parse(w.start) : null;
@@ -155,6 +142,12 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
               <p className="border-b border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
                 This site defines {info.resolveType} or {info.matcher} itself, so its code decides what these values mean.
               </p>
+            )}
+            {kind === "campaigns" && names.length > 0 && (
+              <CampaignMonth
+                campaigns={calendarCampaigns(values.values)}
+                editor={(n) => <WindowEditor window={values.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))} />}
+              />
             )}
             <List label={copy.title}>
               {names.map((n) =>
@@ -297,20 +290,22 @@ function CampaignRow({ name, window: w, onChange, onDelete }: { name: string; wi
 
 function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChange(v: CampaignWindow): void }) {
   const set = (bound: "start" | "end", v: string) => {
-    const next = { ...w, [bound]: fromLocalInput(v) };
+    const next = { ...w, [bound]: localInputToIso(v) ?? undefined };
     if (!next[bound]) delete next[bound];
     onChange(next);
   };
+  const bad = !!w.start && !!w.end && Date.parse(w.end) <= Date.parse(w.start);
   return (
-    <div className="flex flex-col gap-2">
-      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-        Start
-        <Input type="datetime-local" className="h-8 w-56" value={toLocalInput(w.start)} onChange={(e) => set("start", e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-        End
-        <Input type="datetime-local" className="h-8 w-56" value={toLocalInput(w.end)} onChange={(e) => set("end", e.target.value)} />
-      </label>
+    <div className="flex w-64 flex-col gap-2">
+      <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <span>Start</span>
+        <DateTimePicker withTime size="sm" aria-label="Start" value={isoToLocalInput(w.start)} onChange={(v) => set("start", v)} />
+      </div>
+      <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <span>End</span>
+        <DateTimePicker withTime size="sm" aria-label="End" invalid={bad} value={isoToLocalInput(w.end)} onChange={(v) => set("end", v)} />
+      </div>
+      {bad && <p className="text-xs text-destructive">The end must be after the start.</p>}
     </div>
   );
 }
