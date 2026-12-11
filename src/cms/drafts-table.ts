@@ -33,7 +33,7 @@ export function parseLabelPatch(body: unknown): { label?: string; color?: string
   return out.label !== undefined || out.color !== undefined ? out : null;
 }
 
-const VIAS: ReadonlySet<string> = new Set<CmsVia>(["studio", "cli", "token", "studio-agent"]);
+const VIAS: ReadonlySet<string> = new Set<CmsVia>(["studio", "cli", "token", "studio-agent", "editor"]);
 
 type Row = { name: string; slug: string; created_by: string; via: string; created_at: string; label: string | null; color: string | null };
 
