@@ -108,7 +108,8 @@ describe("rule editor", () => {
       <VariantRuleEditor {...base} currentRt="campaign" formValue={rule} rule={rule} named={{ ...named, selected: { kind: "campaigns", name: "natal" } }} namedRow={namedRuleRowState(rule, kinds)} />,
     );
     expect(html).toContain("named-rule-window");
-    expect(html.match(/type="datetime-local"/g)?.length).toBe(2);
+    expect(html.match(/data-slot="date-time-picker"/g)?.length).toBe(2);
+    expect(html).not.toContain(`type="datetime-local"`);
     expect(html).not.toContain("A campaign in the saved block campaigns");
   });
 

@@ -7,6 +7,7 @@ import {
   CommandItem,
   CommandList,
 } from "@decocms/ui/components/command.tsx";
+import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
@@ -20,7 +21,6 @@ import {
   namedRuleKindInfo,
 } from "./named-rules";
 import {
-  DATE_INPUT_SCHEME,
   isoToLocalInput,
   type NewNameProblem,
   newNameProblem,
@@ -349,7 +349,7 @@ export function nameProblemMessage(
 }
 
 /**
- * A campaign's start and end, as two `datetime-local` inputs side by side:
+ * A campaign's start and end, as two date-time pickers side by side:
  * the create form and the Calendar view's detail.
  */
 export function CampaignWindowInputs({
@@ -374,24 +374,22 @@ export function CampaignWindowInputs({
         <Label htmlFor={`${idPrefix}-start`}>
           {t("sectionsEditor.namedRules.startLabel")}
         </Label>
-        <Input
+        <DateTimePicker
           id={`${idPrefix}-start`}
-          type="datetime-local"
-          className={DATE_INPUT_SCHEME}
+          withTime
           value={start}
-          onChange={(e) => onStartChange(e.target.value)}
+          onChange={onStartChange}
         />
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${idPrefix}-end`}>
           {t("sectionsEditor.namedRules.endLabel")}
         </Label>
-        <Input
+        <DateTimePicker
           id={`${idPrefix}-end`}
-          type="datetime-local"
-          className={DATE_INPUT_SCHEME}
+          withTime
           value={end}
-          onChange={(e) => onEndChange(e.target.value)}
+          onChange={onEndChange}
         />
       </div>
     </div>
