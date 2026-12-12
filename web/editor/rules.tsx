@@ -126,13 +126,13 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
         loading={loading || queued !== null}
         empty={
           status === "none" ? (
-            <EmptyRules kind={kind} onNew={() => setAdding(true)} />
+            <EmptyRules kind={kind} />
           ) : support === "missing" ? (
             <EmptyWithPrompt title={copy.missingTitle} body={copy.missing} docs={[DOCS.builtInBlocks]} task={`Enable the built-in ${kind === "experiments" ? "experiments (split-traffic)" : "calendar (campaigns)"} blocks for {site}: update @decocms/blocks and run deco schema push`} />
           ) : read?.kind === "conflict" ? (
             <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
           ) : (
-            names.length === 0 && <EmptyRules kind={kind} onNew={() => setAdding(true)} />
+            names.length === 0 && <EmptyRules kind={kind} />
           )
         }
       >
@@ -172,8 +172,8 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
   );
 }
 
-function EmptyRules({ kind, onNew }: { kind: NamedRuleKind; onNew(): void }) {
-  return <Empty kind="none" title={COPY[kind].emptyTitle} body={COPY[kind].emptyBody} actions={[{ label: COPY[kind].newLabel, primary: true, onClick: onNew }]} />;
+function EmptyRules({ kind }: { kind: NamedRuleKind }) {
+  return <Empty kind="none" title={COPY[kind].emptyTitle} body={COPY[kind].emptyBody} />;
 }
 
 /** The name of a new test or campaign. Without a draft, adding creates one first (Changes are made in a draft). */
