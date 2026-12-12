@@ -7,7 +7,9 @@ import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsO
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Globe01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Globe01, Plus, SearchMd } from "@untitledui/icons";
+import { Button } from "@decocms/ui/components/button.tsx";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { validateBlockId } from "@/components/sections-editor/page-sections";
 import { applySchemaDefaults } from "@/components/sections-editor/schema-defaults";
@@ -148,6 +150,7 @@ export function ContentBrowser() {
     }
   };
   const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
+  const newLabel = createKind === "page" ? "New page" : `New ${listTitle || "entry"}`;
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
@@ -205,13 +208,21 @@ export function ContentBrowser() {
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5">
             <span className="truncate text-sm font-semibold">{listTitle || "Content"}</span>
             {createKind && (
-              <button
-                type="button"
-                onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
-                className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent hover:text-accent-foreground"
-              >
-                {createKind === "page" ? "New page" : `New ${listTitle || "entry"}`}
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={newLabel}
+                    onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
+                    className="shrink-0"
+                  >
+                    <Plus size={16} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{newLabel}</TooltipContent>
+              </Tooltip>
             )}
           </div>
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">

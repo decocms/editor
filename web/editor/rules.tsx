@@ -116,8 +116,8 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
         description={copy.description}
         actions={
           <>
-            <DraftBar />
             <NewButton kind={kind} disabled={!canAdd || queued !== null} onClick={() => setAdding(true)} />
+            <DraftBar />
           </>
         }
       />
@@ -310,9 +310,10 @@ function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChang
   );
 }
 
+/** Left of the draft pill, at its 32px height (Button's default size is h-8, the pill's too). */
 function NewButton({ kind, disabled, onClick }: { kind: NamedRuleKind; disabled?: boolean; onClick?(): void }) {
   return (
-    <Button size="sm" variant="outline" disabled={disabled} onClick={onClick}>
+    <Button variant="outline" disabled={disabled} onClick={onClick}>
       <Plus size={14} /> {COPY[kind].newLabel}
     </Button>
   );
@@ -327,8 +328,8 @@ export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
         description={COPY[kind].description}
         actions={
           <>
-            <DraftBarSkeleton />
             <NewButton kind={kind} disabled />
+            <DraftBarSkeleton />
           </>
         }
       />
