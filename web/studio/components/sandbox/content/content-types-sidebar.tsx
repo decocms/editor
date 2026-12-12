@@ -136,7 +136,7 @@ export function ContentTypesSidebar({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("siteEditor.contentTypes.searchContent")}
           aria-label={t("siteEditor.contentTypes.searchContent")}
-          className="w-full rounded-lg bg-muted/60 px-3 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground"
+          className="h-8 w-full rounded-lg bg-muted/60 px-3 py-1.5 text-[13px] outline-none placeholder:text-muted-foreground"
         />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-4 flex flex-col gap-px">

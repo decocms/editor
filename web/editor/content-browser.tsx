@@ -213,7 +213,7 @@ export function ContentBrowser() {
                   <Button
                     type="button"
                     variant="outline"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={newLabel}
                     onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
                     className="shrink-0"
