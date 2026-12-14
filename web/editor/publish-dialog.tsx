@@ -721,7 +721,7 @@ export function diffParts(rows: DiffRow[], context = 3): DiffPart[] {
 
 function DiffLines({ rows }: { rows: DiffRow[] }) {
   return rows.map((r, k) => (
-    <div key={k} className={cn("px-2", r.op === "+" && "bg-success/15 text-success-foreground", r.op === "-" && "bg-destructive/15 text-destructive")}>
+    <div key={k} className={cn("px-2", r.op === "+" && "bg-success/15 text-success", r.op === "-" && "bg-destructive/15 text-destructive")}>
       <span className="mr-2 inline-block w-3 select-none text-muted-foreground">{r.op}</span>
       {r.line}
     </div>
