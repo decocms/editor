@@ -58,6 +58,12 @@ describe("host transport", () => {
     expect(hostTransport.studioHostOrigin(doc("https://studio.decocms.com"), { origin: "https://editor.test", ancestorOrigins: ancestors("https://evil.test") })).toBeNull();
     expect(hostTransport.studioHostOrigin(doc("https://studio.decocms.com", "https://evil.test/"), { origin: "https://editor.test" })).toBeNull();
     expect(hostTransport.studioHostOrigin(doc(""), { origin: "https://editor.test" })).toBeNull();
+    expect(hostTransport.inSandboxProxy({ referrer: "" }, { origin: "https://ab12.apps.decocms.com", ancestorOrigins: ancestors("https://ab12.apps.decocms.com") })).toBe(true);
+    expect(hostTransport.inSandboxProxy({ referrer: "" }, { origin: "https://editor.test", ancestorOrigins: ancestors("https://ab12.apps.decocms.com") })).toBe(true);
+    expect(hostTransport.inSandboxProxy({ referrer: "https://ab12.apps.decocms.com/sandbox.html" }, { origin: "https://ab12.apps.decocms.com" })).toBe(true);
+    expect(hostTransport.inSandboxProxy({ referrer: "" }, { origin: "https://editor.test", ancestorOrigins: ancestors("https://studio.decocms.com") })).toBe(false);
+    expect(hostTransport.inSandboxProxy({ referrer: "" }, { origin: "https://editor.test", ancestorOrigins: ancestors("https://evil.apps.decocms.com.evil.test") })).toBe(false);
+    expect(hostTransport.inSandboxProxy({ referrer: "" }, { origin: "https://editor.test" })).toBe(false);
   });
 
   test("posts only to the host origin and only accepts its messages", async () => {
