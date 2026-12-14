@@ -1,4 +1,4 @@
-// The top-right of the editor: a split "Review & publish · N | ▾" button (V4) with the save state. The main segment opens the publish
+// The top-right of the editor: a split "Review N changes | ▾" button (V4) with the save state. The main segment opens the publish
 // dialog (with no changes it shows the draft's name and opens the draft selector instead); the ▾ segment opens the draft selector.
 import { PublishDialog } from "./publish-dialog";
 import {
@@ -33,7 +33,7 @@ import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 
-/** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review & publish · N": brand lime when the
+/** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
  * label (not clickable: only ▾ opens the drafts menu); a spinner while loading or saving; the draft's
  * name and details in its tooltip. The ▾ segment opens the drafts menu: search, Production, the current draft, the other drafts
@@ -339,13 +339,13 @@ const NEUTRAL = "border border-border bg-card";
 const LIME_HOVER = "hover:bg-black/10 data-[state=open]:bg-black/10";
 const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:hover:bg-transparent data-[state=open]:bg-accent";
 
-/** The split "Review & publish | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known; DraftBar
- * also shows "Review & publish" while its draft loads, then the count or the draft's name). */
+/** The split "Review changes | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known; DraftBar
+ * also shows "Review changes" while its draft loads, then the count or the draft's name). */
 export function DraftBarSkeleton() {
   return (
     <div className={BAR} aria-hidden>
       <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>
-        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>Review &amp; publish</span>
+        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>Review changes</span>
         <span className="h-4 w-px shrink-0 bg-border" />
         <span className={cn(SEGMENT, "pr-2.5 pl-2")}>
           <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
