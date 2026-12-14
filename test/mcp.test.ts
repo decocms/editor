@@ -95,6 +95,7 @@ describe("mcp", () => {
     const c = out.result.contents[0];
     expect(c.mimeType).toBe("text/html;profile=mcp-app");
     expect(c._meta.ui.csp.frameDomains).toContain("https://*.decocms.com");
+    expect(c._meta.ui.csp.frameDomains).toContain("https:");
   });
 
   test("the app page names the Worker origin (Studio's sandboxed iframe has an opaque origin)", async () => {
