@@ -246,9 +246,18 @@ describe("mcp", () => {
     expect(studioCalls.filter((c) => c.url.includes("file") || c.url.includes("mcp/self"))).toHaveLength(0);
   });
 
-  test("outside Studio, open_site_editor with no arguments still asks for the org", async () => {
-    const out = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
-    expect(out.error.message).toContain("org is required");
+  test("outside Studio, open_site_editor with no org lists the orgs to pick from, or opens the only one", async () => {
+    let orgs = [{ id: "o1", slug: "acme", name: "Acme" }, { id: "o2", slug: "beta", name: "Beta" }];
+    const base = studio.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/api/_me/organizations") ? Response.json({ organizations: orgs }) : base(input, init)) as typeof fetch;
+    const many = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
+    expect(many.result.structuredContent).toEqual({ org: null, site: null, organizations: [{ slug: "acme", name: "Acme" }, { slug: "beta", name: "Beta" }] });
+    orgs = orgs.slice(0, 1);
+    const one = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
+    expect(one.result.structuredContent.org).toBe("acme");
+    expect(one.result.structuredContent.site).toBeNull();
+    expect(one.result.structuredContent.sites.map((s: any) => s.site)).toContain("docs");
   });
 
   test("a 403 from Studio's token exchange becomes a tool error, not a crash", async () => {

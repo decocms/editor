@@ -52,7 +52,7 @@ const TOOLS = [
   {
     name: "open_site_editor",
     description:
-      "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker.",
+      "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker. Elsewhere, with no org, the app opens the person's only org or shows an org picker.",
     inputSchema: {
       ...siteArgs,
       properties: { ...siteArgs.properties, project: { type: "string", description: "A project id from list_sites, for a project with no site slug yet: it gets one from its title when opened." } },
@@ -212,7 +212,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     return { org, site: await createSite(env, org, auth, { name: siteName }, await projects(env, org, auth)) };
   }
   if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
-  const org = String(args.org ?? defaultOrg ?? "");
+  let org = String(args.org ?? defaultOrg ?? "");
+  if (name === "open_site_editor" && !org) {
+    // Outside Studio with no org: open the person's only org, or hand the app the list to pick from (the picker then
+    // calls this tool again with `org`).
+    const orgs = await organizations(env, needStudio());
+    if (orgs.length !== 1) return { org: null, site: null, organizations: orgs.map((o) => ({ slug: o.slug, name: o.name })) };
+    org = orgs[0]!.slug;
+  }
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
     // Studio's project app view calls this tool with no arguments. The token names the org (not the project), so open
     // the org's only project, or hand the app the list to pick from (the picker then calls it with `project`). Opening

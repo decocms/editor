@@ -24,7 +24,9 @@ const followHostTheme = hostThemeFollower();
 type Opened = { org: string; site: string; access: SiteAccess; view?: string };
 /** open_site_editor without a site (Studio's project app view): the org's sites to pick from. */
 type Picking = { org: string; site: null; sites: Array<{ id: string; title: string; site: string | null }> };
-type State = Opened | Picking | { error: string };
+/** open_site_editor without an org outside Studio: the person's orgs to pick from (one org opens directly). */
+type PickingOrg = { org: null; site: null; organizations: Array<{ slug: string; name: string }> };
+type State = Opened | Picking | PickingOrg | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const r = await app.callServerTool({ name, arguments: args });
@@ -67,7 +69,7 @@ const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() a
 app.ontoolresult = (result) => {
   const value = result.isError
     ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? "Could not open the site." }
-    : (result.structuredContent as Opened | Picking);
+    : (result.structuredContent as Opened | Picking | PickingOrg);
   pending = value;
   setOpened(value);
   const view = initialView(SECTION_IDS, (value as Partial<Opened>).view, (app.getHostContext() as { view?: unknown } | undefined)?.view);
@@ -96,6 +98,7 @@ function Root() {
       <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>
     );
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
+  if (opened.org === null) return <OrgPicker picking={opened} onOpen={set} />;
   if (opened.site === null) return <SitePicker picking={opened} onOpen={set} />;
   return (
     <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
@@ -122,6 +125,41 @@ function Root() {
           <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
         </SiteEditor>
       </div>
+    </div>
+  );
+}
+
+function OrgPicker({ picking, onOpen }: { picking: PickingOrg; onOpen: (s: State) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const open = async (org: string) => {
+    setBusy(org);
+    try {
+      onOpen(await call<Opened | Picking>("open_site_editor", { org }));
+    } catch (e) {
+      toast.error(`Couldn't open this organization: ${e instanceof Error ? e.message : String(e)}`);
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="mx-auto flex max-w-md flex-col gap-2 p-6">
+      <h1 className="text-sm font-medium">{picking.organizations.length ? "Pick an organization" : "You are not in an organization yet."}</h1>
+      {picking.organizations.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {picking.organizations.map((o) => (
+            <li key={o.slug}>
+              <button
+                onClick={() => open(o.slug)}
+                disabled={busy !== null}
+                className="flex w-full items-center justify-between rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-60"
+              >
+                <span>{o.name}</span>
+                <span className="text-muted-foreground">{busy === o.slug ? "Opening…" : o.slug}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <OneToaster />
     </div>
   );
 }
