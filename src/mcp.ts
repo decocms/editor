@@ -33,8 +33,10 @@ export const APP_URL_META = "deco/appUrl";
 const EDITOR_URI = "ui://sites/editor";
 
 // Where a v8 site's preview may live. The preview iframe is nested inside the sandboxed app iframe, so its origin must
-// be listed in the app's CSP frame-src (Studio's csp-injector accepts exact hosts and *.wildcards).
-export const FRAME_DOMAINS = ["https://*.decocms.com", "https://*.deco-cx.workers.dev", "https://*.workers.dev", "https://*.deco.site", "https://*.deco.page"];
+// be in the app's CSP frame-src. The preview is on the host the project names (previewServerUrl or productionUrl), often
+// the store's own domain, which no fixed list can know: `https:` allows any https frame, as the /app page does
+// (APP_FRAME_SRC). deco.chat and Studio accept `https:` in frameDomains; a host that drops it still gets the deco hosts.
+export const FRAME_DOMAINS = ["https:", "https://*.decocms.com", "https://*.deco-cx.workers.dev", "https://*.workers.dev", "https://*.deco.site", "https://*.deco.page"];
 
 const SLUG = ORG_SLUG;
 const SITE_SLUG_RE = SITE_SLUG;
