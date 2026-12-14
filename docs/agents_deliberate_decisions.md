@@ -450,3 +450,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-14 · fix/code-diff-collapse-unchanged · Code tab collapses unchanged lines
+
+- Agent: claude-opus-5-5
+- Context: The publish Code tab showed the full JSON of a block. A block can have thousands of lines, so a person scrolled to find a one-field edit. Above 2,000 × 2,000 lines, `lineDiff` showed the full block as removed and then added.
+- Decision: Match the common head and tail before the LCS. Keep 3 unchanged lines next to each change, as GitHub does, and show each longer unchanged run as an "N unchanged lines" button that opens it.
+- Other options: Use the Monaco diff editor with `hideUnchangedRegions`, as Studio does (more code to load into the publish dialog); add a minimap (the person still scrolls).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

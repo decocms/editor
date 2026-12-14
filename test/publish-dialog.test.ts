@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoNote, changeDigest, compareUrls, lineDiff, previewFromSettings, publishChanges } from "../web/editor/publish-dialog";
+import { autoNote, changeDigest, compareUrls, diffParts, lineDiff, previewFromSettings, publishChanges } from "../web/editor/publish-dialog";
 
 const index = {
   revision: "r",
@@ -33,6 +33,31 @@ describe("publish dialog", () => {
   });
   test("line diff", () => {
     expect(lineDiff(["a", "b"], ["a", "c"]).map((r) => r.op + r.line)).toEqual([" a", "-b", "+c"]);
+  });
+  test("line diff matches the common head and tail, so a small edit in a big block is not all removed and added", () => {
+    const a = Array.from({ length: 5000 }, (_, k) => `line ${k}`);
+    const b = a.with(3000, "changed");
+    const rows = lineDiff(a, b);
+    expect(rows.filter((r) => r.op !== " ").map((r) => r.op + r.line)).toEqual(["-line 3000", "+changed"]);
+    expect(rows).toHaveLength(5001);
+    expect(lineDiff([], ["a"]).map((r) => r.op + r.line)).toEqual(["+a"]);
+    expect(lineDiff(["a"], []).map((r) => r.op + r.line)).toEqual(["-a"]);
+    expect(lineDiff(["a", "a"], ["a"]).map((r) => r.op + r.line)).toEqual([" a", "-a"]);
+  });
+  test("diff parts keep 3 lines around each change and collapse the rest", () => {
+    const a = Array.from({ length: 100 }, (_, k) => `${k}`);
+    const parts = diffParts(lineDiff(a, a.with(50, "x")));
+    expect(parts.map((p) => `${p.kind}:${p.rows.length}`)).toEqual(["gap:47", "rows:8", "gap:46"]);
+    expect(parts[1]!.rows.map((r) => r.op + r.line)).toEqual([" 47", " 48", " 49", "-50", "+x", " 51", " 52", " 53"]);
+  });
+  test("diff parts show a one-line gap and join it to the rows around it", () => {
+    const a = Array.from({ length: 9 }, (_, k) => `${k}`);
+    const parts = diffParts(lineDiff(a, a.with(0, "x").with(8, "y")));
+    expect(parts.map((p) => `${p.kind}:${p.rows.length}`)).toEqual(["rows:11"]);
+  });
+  test("diff parts with no change are one gap, and an empty diff has no parts", () => {
+    expect(diffParts(lineDiff(["a", "b", "c"], ["a", "b", "c"])).map((p) => p.kind)).toEqual(["gap"]);
+    expect(diffParts(lineDiff([], []))).toEqual([]);
   });
 
   test("before/after only when the settings name a preview address", () => {
