@@ -657,14 +657,28 @@ function CompareFrame({ url, device, title, missing }: { url: string | null; dev
   );
 }
 
-/** A line diff of the two sides as JSON (Studio's Code tab shows the same through its diff editor). */
-export function lineDiff(a: string[], b: string[]): Array<{ op: " " | "-" | "+"; line: string }> {
+type DiffRow = { op: " " | "-" | "+"; line: string };
+
+/** A line diff of the two sides as JSON (Studio's Code tab shows the same through its diff editor). The common head and
+ *  tail are matched before the LCS, so a small edit in a block of thousands of lines stays under the LCS size cap. */
+export function lineDiff(a: string[], b: string[]): DiffRow[] {
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const same = (lines: string[]) => lines.map((line) => ({ op: " " as const, line }));
+  const x = a.slice(head, a.length - tail);
+  const y = b.slice(head, b.length - tail);
+  return [...same(a.slice(0, head)), ...middleDiff(x, y), ...same(a.slice(a.length - tail))];
+}
+
+function middleDiff(a: string[], b: string[]): DiffRow[] {
   const n = a.length;
   const m = b.length;
   if (n * m > 4_000_000) return [...a.map((line) => ({ op: "-" as const, line })), ...b.map((line) => ({ op: "+" as const, line }))];
   const lcs: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
-  const out: Array<{ op: " " | "-" | "+"; line: string }> = [];
+  const out: DiffRow[] = [];
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
@@ -680,17 +694,60 @@ export function lineDiff(a: string[], b: string[]): Array<{ op: " " | "-" | "+";
   return out;
 }
 
+export type DiffPart = { kind: "rows"; rows: DiffRow[] } | { kind: "gap"; rows: DiffRow[] };
+
+/** Splits a diff into shown rows and gaps of unchanged rows, keeping `context` unchanged rows next to each change, as
+ *  GitHub does. A gap shorter than two rows is shown, because its expand bar would be as tall as the rows. */
+export function diffParts(rows: DiffRow[], context = 3): DiffPart[] {
+  const shown = rows.map(() => false);
+  rows.forEach((r, k) => {
+    if (r.op === " ") return;
+    for (let d = Math.max(0, k - context); d <= Math.min(rows.length - 1, k + context); d++) shown[d] = true;
+  });
+  const parts: DiffPart[] = [];
+  let k = 0;
+  while (k < rows.length) {
+    let end = k;
+    while (end < rows.length && shown[end] === shown[k]) end++;
+    const slice = rows.slice(k, end);
+    const last = parts[parts.length - 1];
+    if (!shown[k] && slice.length >= 2) parts.push({ kind: "gap", rows: slice });
+    else if (last?.kind === "rows") last.rows.push(...slice);
+    else parts.push({ kind: "rows", rows: slice });
+    k = end;
+  }
+  return parts;
+}
+
+function DiffLines({ rows }: { rows: DiffRow[] }) {
+  return rows.map((r, k) => (
+    <div key={k} className={cn("px-2", r.op === "+" && "bg-success/15 text-success", r.op === "-" && "bg-destructive/15 text-destructive")}>
+      <span className="mr-2 inline-block w-3 select-none text-muted-foreground">{r.op}</span>
+      {r.line}
+    </div>
+  ));
+}
+
 function JsonDiff({ before, after }: { before: unknown; after: unknown }) {
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
   const lines = (v: unknown) => (v == null ? [] : JSON.stringify(v, null, 2).split("\n"));
-  const rows = lineDiff(lines(before), lines(after));
+  const parts = diffParts(lineDiff(lines(before), lines(after)));
   return (
     <pre className="min-w-max p-3 font-mono text-xs leading-5">
-      {rows.map((r, k) => (
-        <div key={k} className={cn("px-2", r.op === "+" && "bg-success/15 text-success-foreground", r.op === "-" && "bg-destructive/15 text-destructive")}>
-          <span className="mr-2 inline-block w-3 select-none text-muted-foreground">{r.op}</span>
-          {r.line}
-        </div>
-      ))}
+      {parts.map((part, k) =>
+        part.kind === "rows" || opened.has(k) ? (
+          <DiffLines key={k} rows={part.rows} />
+        ) : (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setOpened((s) => new Set(s).add(k))}
+            className="my-0.5 block w-full rounded bg-muted px-2 text-left font-sans text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {part.rows.length} unchanged lines
+          </button>
+        ),
+      )}
     </pre>
   );
 }
