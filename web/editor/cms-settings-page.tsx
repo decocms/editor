@@ -1,6 +1,6 @@
 // The site's Settings (Content → Settings): Studio's CmsSettingsPage (apps/web/src/components/sandbox/content/
 // cms-settings-page.tsx), ported. The page, its rows, strings and rules are Studio's; only the save differs: an edit goes
-// into the open draft through the editor's autosave (Studio: useDebouncedSaveBlock), published with Review & Publish.
+// into the open draft through the editor's autosave (Studio: useDebouncedSaveBlock), published with Review changes.
 import { type ReactNode, useId, useState } from "react";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
