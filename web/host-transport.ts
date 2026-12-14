@@ -3,7 +3,7 @@
 // event.source; on a real origin the page pins the host instead: the parent's origin must be one of the Studio
 // origins the Worker wrote into <meta name="deco-studio-origins"> (the same list as the page's frame-ancestors), every
 // message is posted to that exact origin and only messages from it (and from window.parent) are accepted.
-// In a srcdoc iframe (opaque origin) this returns null and the SDK default is used, as before.
+// In a srcdoc iframe (opaque origin) or inside a host's sandbox proxy (*.apps.decocms.com) the SDK default is used.
 import type { App } from "@modelcontextprotocol/ext-apps";
 
 type Transport = NonNullable<Parameters<App["connect"]>[0]>;
@@ -28,6 +28,25 @@ export function studioHostOrigin(doc: Pick<Document, "querySelector" | "referrer
     }
   }
   return parent && allowed.includes(parent) ? parent : null;
+}
+
+const SANDBOX_PROXY = /^https:\/\/[a-z0-9-]+\.apps\.decocms\.com$/;
+
+/**
+ * True when the parent is an MCP host's sandbox proxy (spec "Rendering the MCP App"; deco.chat uses
+ * https://<label>.apps.decocms.com/sandbox.html, which writes this page into a same-origin inner iframe). The proxy
+ * checks the host's origin and relays JSON-RPC, so the SDK default transport to window.parent is right there.
+ */
+export function inSandboxProxy(doc: Pick<Document, "referrer"> = document, loc: Loc = location): boolean {
+  let parent = loc.ancestorOrigins?.length ? loc.ancestorOrigins[0] : null;
+  if (!parent && doc.referrer) {
+    try {
+      parent = new URL(doc.referrer).origin;
+    } catch {
+      parent = null;
+    }
+  }
+  return !!parent && parent !== "null" && (parent === loc.origin || SANDBOX_PROXY.test(parent));
 }
 
 /** Same contract as the SDK's PostMessageTransport, pinned to one host origin. */
@@ -62,12 +81,12 @@ export class OriginPinnedTransport implements Transport {
 }
 
 /**
- * The transport for app.connect(): undefined (SDK default) in an opaque-origin srcdoc frame; the pinned transport on a
+ * The transport for app.connect(): undefined (SDK default) in an opaque-origin srcdoc frame or a sandbox proxy; the pinned transport on a
  * real origin; throws on a real origin whose parent is not an allowed Studio origin (frame-ancestors should already
  * have stopped such an embed).
  */
 export function hostTransport(): Transport | undefined {
-  if (location.origin === "null" || window.parent === window) return undefined;
+  if (location.origin === "null" || window.parent === window || inSandboxProxy()) return undefined;
   const origin = studioHostOrigin();
   if (!origin) throw new Error("deco Editor: the host is not an allowed deco Studio origin");
   return new OriginPinnedTransport(window.parent, origin);
