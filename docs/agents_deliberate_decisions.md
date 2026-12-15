@@ -534,3 +534,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-15 · feat/route-params-preview · Fill the params of a template page in the preview bar
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to bring back the v7 way to fill `:slug` and `*` of a page path in the preview (deco.chat room c520c345ecef, message 3324). Rules: no cache on top of the block store, and no extra fetch for data already resolved. The details below were the agent's.
+- Decision:
+  - The preview bar shows the address of a template page; each param is an inline segment of it (option A, picked by Gimenes in message 3351, after four options in a room app). The segment opens a field: type any value, or pick a value of an address of this page already opened in the preview (links followed). No fetch.
+  - The preview shows the home page until every param has a value, as before. The picker shows the template with the values filled so far.
+  - The values stay in memory per page for the session.
+- Other options: product and category suggestions from the site's loaders (Studio's picker, one fetch to the site per search); suggestions from the Monitor's top paths.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

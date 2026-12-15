@@ -67,6 +67,7 @@ import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
+import { EditableAddress, filledPath, valuesOf, type ParamValues } from "./path-params";
 import { NoPreviewUrl } from "./settings-link";
 import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
 
@@ -85,6 +86,10 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // The address the preview shows after a link: its page (a real product for `/:slug/p`, or a search's query), or no page
   // (`page: null`) for an address the store answers by itself, without one in the CMS.
   const [visited, setVisited] = useState<{ page: string | null; path: string } | null>(null);
+  // The values typed or picked for a template page's params, and the addresses of each page opened in the preview (the
+  // chips' suggestions), per page.
+  const [params, setParams] = useState<Record<string, ParamValues>>({});
+  const [seen, setSeen] = useState<Record<string, string[]>>({});
   const offCms = visited?.page === null ? visited.path : null;
   const selected = offCms ? null : chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");
@@ -129,6 +134,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const open = (n: string, path: string | null = null) => {
     setSelected(n);
     setVisited(path ? { page: n, path } : null);
+    if (path) setSeen((s) => ({ ...s, [n]: [...(s[n] ?? []).filter((p) => p !== path), path].slice(-20) }));
     setScreen({ kind: "list" });
   };
   const withPreview = mode === "editor";
@@ -151,7 +157,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
-  const previewPath = offCms ?? (visited && visited.page === page?.name ? visited.path : !page || isTemplatePath(page.path) ? "/" : page.path);
+  const template = page && isTemplatePath(page.path) ? page.path : null;
+  const visitedHere = visited && visited.page === page?.name ? visited.path : null;
+  const paramValues = template && page ? ((visitedHere ? valuesOf(template, visitedHere) : null) ?? params[page.name] ?? {}) : {};
+  // A template page shows its filled address; until every param has a value, the home page.
+  // The bar shows the template's address with its params editable, also after a link to an address of it.
+  const editable = !!template && !offCms && (!visitedHere || !!valuesOf(template, visitedHere));
+  const previewPath = offCms ?? visitedHere ?? (!page ? "/" : template ? (filledPath(template, paramValues) ?? "/") : page.path);
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
   const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
   // A link followed in the preview: the panel opens the page that answers it, and the preview goes to the link's address.
@@ -194,6 +206,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       onPick={(n) => open(n)}
       onAdd={() => setCreating(true)}
       anchor={pickerBar}
+      fit={editable}
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
@@ -245,6 +258,17 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {withPreview && (
         <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
+          {editable && template && page && (
+            <EditableAddress
+              template={template}
+              values={paramValues}
+              seen={seen[page.name] ?? []}
+              onChange={(v) => {
+                setParams((s) => ({ ...s, [page.name]: v }));
+                setVisited(null);
+              }}
+            />
+          )}
           <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
@@ -499,7 +523,7 @@ export type Trail = {
 
 // The Editor's frame, shared by the loaded view and its skeleton so the two cannot drift apart.
 const TOPBAR = "flex h-12 shrink-0 items-center gap-2 border-b border-border px-3";
-const PICKER_BAR = "mx-auto flex h-8 w-full max-w-[380px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5";
+const PICKER_BAR = "mx-auto flex h-8 w-full max-w-[480px] min-w-0 items-center gap-0.5 rounded-full border border-border bg-muted p-0.5";
 const VIEWPORT_TOGGLE = "hidden h-8 items-center rounded-lg bg-muted p-1 md:flex";
 const PANE = "flex flex-col w-[400px] shrink-0 border-r border-border";
 const PREVIEW_AREA = "relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-2";

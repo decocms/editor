@@ -69,6 +69,7 @@ export function PagePicker({
   onPick,
   onAdd,
   anchor,
+  fit = false,
 }: {
   pages: PickerPage[];
   current: string | null;
@@ -78,6 +79,8 @@ export function PagePicker({
   onAdd(): void;
   /** The element the popover centers on (the select with its reload and new-tab buttons); the trigger when absent. */
   anchor?: RefObject<HTMLElement | null>;
+  /** Only as wide as the label: the address follows it in the bar, with its params editable (a template page). */
+  fit?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -115,11 +118,11 @@ export function PagePicker({
           role="combobox"
           aria-expanded={open}
           aria-label="Page"
-          className="focus-ring flex h-7 min-w-0 flex-1 items-center justify-start gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-sm whitespace-nowrap outline-none transition-[color,background-color] hover:bg-secondary-hover"
+          className={cn("focus-ring flex h-7 min-w-0 items-center justify-start gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-sm whitespace-nowrap outline-none transition-[color,background-color] hover:bg-secondary-hover", fit ? "max-w-[45%] shrink-0" : "flex-1")}
         >
           <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
           <span className="min-w-0 shrink truncate text-xs font-medium">{label}</span>
-          <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground">{path}</span>
+          {!fit && <span className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground">{path}</span>}
           <ChevronDown className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground" />
         </button>
       </PopoverTrigger>
