@@ -103,6 +103,9 @@ export type PromptSite = { org?: string; site?: string; openLink?(url: string): 
 const PromptSiteCtx = createContext<PromptSite>({});
 export const PromptSiteProvider = ({ value, children }: { value: PromptSite; children: ReactNode }) => <PromptSiteCtx.Provider value={value}>{children}</PromptSiteCtx.Provider>;
 
+/** Opens an address outside the editor: through the host inside Studio, else in a new tab. */
+export const useOpenLink = () => useContext(PromptSiteCtx).openLink ?? ((url: string) => void window.open(url, "_blank", "noopener,noreferrer"));
+
 /** How a prompt names the site: `the site "x" (org "y")`, or "this site". */
 export const siteName = (org?: string, site?: string) => (site ? `the site "${site}"${org ? ` (org "${org}")` : ""}` : "this site");
 

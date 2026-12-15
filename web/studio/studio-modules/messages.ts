@@ -6,8 +6,8 @@
  * preview asks the page for both once it says `deco:ready`.
  *
  * - `wireframe`: outlines the page's editable sections on hover, reports the
- *   hovered and the clicked one, and keeps the page from navigating away
- *   while the Blocks panel edits it.
+ *   hovered and the clicked one, and reports a clicked link instead of
+ *   following it, so the editor opens that page.
  * - `html-swap`: after a save, shows the page's new content: through the
  *   page's own router when its binding offers one (`STUDIO_PAGE_REFRESH`),
  *   else by fetching its new HTML and swapping the document inside a View
@@ -84,7 +84,14 @@ export type WireframeOut =
       sectionIndex: number;
       manifestKey: string;
       clickSeq: number;
-    };
+    }
+  /**
+   * A click on a link to another page (an absolute URL), which the page did
+   * not follow. `sectionIndex` is the editable section it is in, `null`
+   * outside one or while the panel is closed. It comes in place of
+   * `wireframe:select`: the editor decides whether to select or to navigate.
+   */
+  | { type: "wireframe:link"; href: string; sectionIndex: number | null };
 
 /** Studio → HTML swap. */
 export type HtmlSwapIn =
