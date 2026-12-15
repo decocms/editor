@@ -163,11 +163,14 @@ export function CreatePageDialog({
   open,
   onOpenChange,
   templates,
+  initialPath,
   onSubmit,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   templates: Array<{ name: string; label: string; path: string }>;
+  /** The path the dialog opens with (the address the preview shows, when no page answers it). */
+  initialPath?: string;
   /** Resolves when created; rejects with the message to show. */
   onSubmit(values: { name: string; path: string; templateKey: string | null }): Promise<void>;
 }) {
@@ -179,10 +182,10 @@ export function CreatePageDialog({
   useEffect(() => {
     if (!open) return;
     setName("My New Page");
-    setPath("/example-path");
+    setPath(initialPath ?? "/example-path");
     setTemplateKey(BLANK_TEMPLATE);
     setError(null);
-  }, [open]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

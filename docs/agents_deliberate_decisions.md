@@ -529,7 +529,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The first click on a link in a section selects the section. A click on a link in the open section follows it. Banners and product cards are links as a whole, so a click that always navigates would leave no way to select them in the preview.
   - A link outside every editable section, or with the pane closed, is followed on the first click.
   - The page is found with `matchRoute` of `@decocms/blocks`, the function that the site uses, so a template page (`/:slug/p`) opens with the real address in the preview. It adds approximately 50 KB to the app (not compressed).
-  - Links to the production address are links to the site. A link with no page in the CMS, or to another site, does not move the preview: a toast offers "Open".
+  - Links to the production address are links to the site. A link to another site does not move the preview: a toast offers "Open". A link to an address with no page in the CMS is followed, and the panel offers "Create page" with that path (changed on 2026-12-15 after Tavano tried `/protex-baby`; before, a toast).
 - Other options: every click on a link navigates; only Cmd or Ctrl with a click; an Edit / Browse switch.
 - Risk: low
 - Undo: Revert this change.
