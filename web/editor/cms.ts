@@ -1,6 +1,7 @@
 // The client of the hosted CMS (Blocks v8), through this app's backend (Host.cms): the typed CMS tools
 // (src/cms/tools.ts), the same ones agents call. Drafts, the content JSON-RPC (cms.index, cms.blocks, blocks.apply,
 // changes.*, schema.get), publish, releases, rollback. See docs/architecture.md, "Editor".
+import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
 
@@ -346,4 +347,19 @@ export function blockLabel(name: string, body?: unknown): string {
     s = decodeURIComponent(name);
   } catch {}
   return s.replace(/^pages-/, "").replace(/-[0-9a-f]{5,}$/i, "");
+}
+
+/** The blocks `names` like Studio's hosted decofile: loaded bodies, and index stubs (type and refs) for the rest. Only
+ * for code that checks `isIndexStub`: a value copied from a stub must never be saved. */
+export function decofileWithStubs(names: string[], blocks: Record<string, { body: unknown }>, index: Pick<ContentIndex, "entries"> | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const n of names) {
+    const body = blocks[n]?.body;
+    if (body !== undefined) out[n] = body;
+    else {
+      const m = index?.entries[n]?.meta;
+      out[n] = { [INDEX_STUB]: true, ...(m?.type ? { __resolveType: m.type } : {}), ...(m?.refs ? { [INDEX_STUB_REFS]: m.refs } : {}) };
+    }
+  }
+  return out;
 }

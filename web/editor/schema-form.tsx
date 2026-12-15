@@ -1,7 +1,6 @@
 // The block form: Studio's own SchemaForm (web/studio/components/sections-editor, vendored unchanged), around the value
 // of one block against the schema of its `__resolveType`. This file only gives it what Studio's editor gives it: the
 // saved blocks (the decofile, with index stubs until loaded), the drill-down breadcrumb, a query client and toasts.
-import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import { SchemaForm } from "@/components/sections-editor/schema-form";
@@ -10,6 +9,7 @@ import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { decofileWithStubs } from "./cms";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { NamedRuleSupport } from "./named-rules";
 import { useEditor } from "./store";
@@ -67,18 +67,7 @@ export function BlockForm({
   }, [rt, meta, omitKey]);
 
   // Like Studio's hosted decofile: loaded bodies, and index stubs (type and refs) for the rest.
-  const decofile = useMemo(() => {
-    const out: Obj = {};
-    for (const n of savedBlocks) {
-      const body = ed.blocks[n]?.body;
-      if (body !== undefined) out[n] = body;
-      else {
-        const m = ed.index?.entries[n]?.meta;
-        out[n] = { [INDEX_STUB]: true, ...(m?.type ? { __resolveType: m.type } : {}), ...(m?.refs ? { [INDEX_STUB_REFS]: m.refs } : {}) };
-      }
-    }
-    return out;
-  }, [savedBlocks, ed.blocks, ed.index]);
+  const decofile = useMemo(() => decofileWithStubs(savedBlocks, ed.blocks, ed.index), [savedBlocks, ed.blocks, ed.index]);
 
   const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
   const shared = useContext(FormCrumbs);
