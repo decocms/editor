@@ -46,13 +46,11 @@ export function TopBar({ account, children }: { account: ReactNode; children?: R
 export function Home({
   me,
   api,
-  account,
   selector,
   onCreate,
 }: {
   me: { name: string | null; email: string; organizations: HomeOrg[] };
   api: LandingApi;
-  account: ReactNode;
   /** The org / site cards (web/selector.tsx). */
   selector: SelectorApi;
   /** Opens the existing create dialog: a new org, or a new site in `org`. */
@@ -61,8 +59,7 @@ export function Home({
   const [searchOpen, setSearchOpen] = useState(false);
   const orgs = me.organizations;
   return (
-    <div className="relative flex h-dvh flex-col bg-background text-foreground">
-      <div className="absolute right-3 top-2 z-10 md:right-4">{account}</div>
+    <div className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
       <main className="min-h-0 flex-1 overflow-y-auto">
         <SelectorHome
           api={selector}

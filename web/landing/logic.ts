@@ -170,7 +170,8 @@ export function switcherOptions<O extends LandingOrg, S extends LandingSite>(
     for (const r of recent.filter((r) => known.has(r.org)).slice(0, maxRecent)) out.push({ kind: "recent", key: `r:${r.org}/${r.site}`, recent: r });
   if (org) {
     const { sites: withSlug, more } = splitSites(sites ?? []);
-    for (const s of [...withSlug, ...more]) if (has(s.title) || has(s.site) || has(s.url)) out.push({ kind: "site", key: `s:${org}/${s.id}`, org, site: s });
+    // No query: only the sites with a site slug. A query searches every project, those with no slug too.
+    for (const s of q ? [...withSlug, ...more] : withSlug) if (has(s.title) || has(s.site) || has(s.url)) out.push({ kind: "site", key: `s:${org}/${s.id}`, org, site: s });
   }
   for (const o of orgs) if (has(o.name) || has(o.slug)) out.push({ kind: "org", key: `o:${o.slug}`, org: o });
   return out;

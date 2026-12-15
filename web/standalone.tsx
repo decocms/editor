@@ -32,7 +32,7 @@ import {
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Calendar, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Building02, Calendar, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { toast } from "sonner";
 import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
@@ -338,8 +338,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      // At "/" the home's own bar takes ⌘K.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && location.pathname !== "/") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherOpen((o) => !o);
       }
@@ -347,7 +346,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, []);
-  // The switcher's data and navigation (web/selector.tsx): the rail's popover here, the bar on the home.
+  // The switcher's data and navigation (web/selector.tsx): the rail's popover and the home's cards.
   const selector: SelectorApi = {
     orgs: me.organizations,
     loadSites,
@@ -366,24 +365,11 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
       create={createIt}
     />
   );
-  // "/": the first-run wizard (no organization yet, or one in progress), else the home.
+  // "/": the first-run wizard (no organization yet, or one in progress), else the home, in the same shell as org pages.
   if (!route.org) {
     const onboarding = readOnboarding();
-    const account = <AccountMenu me={me} side="bottom" />;
     if (me.organizations.length === 0 || (onboarding && me.organizations.some((o) => o.slug === onboarding.org)))
-      return <Wizard orgs={me.organizations} account={account} loadSites={loadSites} createOrg={createOrg} createSite={createSite} go={go} />;
-    return (
-      <>
-        <Home
-          me={me}
-          account={account}
-          selector={selector}
-          onCreate={(kind, org) => onCreate(kind, org ?? null)}
-          api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
-        />
-        {dialog}
-      </>
-    );
+      return <Wizard orgs={me.organizations} account={<AccountMenu me={me} side="bottom" />} loadSites={loadSites} createOrg={createOrg} createSite={createSite} go={go} />;
   }
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
@@ -404,7 +390,14 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
           <span className="truncate text-sm font-medium">{siteName ?? "deco Editor"}</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
-          {route.org && route.site ? (
+          {!route.org ? (
+            <Home
+              me={me}
+              selector={selector}
+              onCreate={(kind, org) => onCreate(kind, org ?? null)}
+              api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
+            />
+          ) : route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
             <Empty
@@ -853,6 +846,8 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
   const current = route.site ? sites.items?.find((s) => s.site === route.site) : undefined;
   const orgName = org?.name ?? route.org ?? "Organization";
   const siteName = current?.title ?? (route.site || "Select a site");
+  // On "/" no org is open: a neutral icon, and the popover lists the recent sites and the orgs.
+  const label = route.org ? `${orgName} / ${siteName}` : "Organizations and sites";
   return (
     <Popover open={open} onOpenChange={onOpen}>
       <Tooltip>
@@ -860,20 +855,22 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label={`${orgName} / ${siteName}, switch organization or site`}
+              aria-label={`${label}, switch organization or site`}
               className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
                 <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
+              ) : !route.org ? (
+                <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <Building02 size={16} />
+                </span>
               ) : (
                 <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
               )}
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent side="right">
-          {orgName} / {siteName}
-        </TooltipContent>
+        <TooltipContent side="right">{label}</TooltipContent>
       </Tooltip>
       <PopoverContent align="start" side="right" className="w-[min(400px,calc(100vw-1rem))] p-0">
         {open && <SwitcherPopover api={selector} org={route.org} site={route.site} scope="site" close={() => onOpen(false)} />}
