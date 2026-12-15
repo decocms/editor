@@ -535,14 +535,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
-### 2026-12-15 · fix/unloaded-block-warning · Index stubs only in the sections list's decofile
+### 2026-12-15 · fix/unloaded-block-warning · The sections list loads shared blocks, with a limit
 
 - Agent: claude-fable-5-2
-- Context: The sections list showed "Missing a required field" on a shared block that was not loaded. A human asked for the fix and for the existing stub marker (`INDEX_STUB`).
+- Context: The sections list showed "Missing a required field" on a shared block that was not loaded. Sacci asked for the right warning without opening the section. A teammate raised the risk of a large download, so the request also has a size limit. The details below were the agent's.
 - Decision:
-  - `BlockEditor` gives the list its own decofile with stubs (`decofileWithStubs`, which `BlockForm` also uses). The other decofile has no marker, because detach, make reusable and the variant rules copy values from it into a save.
-  - `sectionHasMissingRequiredField` (vendored) returns `false` for a stub. `web/studio/README.md` lists the change.
-- Other options: put the marker in the one decofile and add a guard to each write; give the list only the loaded blocks, with no change to the vendored file.
+  - The list loads the blocks that its warnings need in the background: 10 in a request, one request at a time. It stops when the bodies that it loaded reach 512 KB of JSON (`LIST_BYTES`). A measurement of real content (93 pages) gave a median of 18 KB for each page and a maximum of 302 KB, so 512 KB holds all of these pages.
+  - The rows that are left after the limit have no warning until their section opens. The index has no sizes, so the limit works only between requests. The maximum cost is 512 KB plus one request, and one very large block costs its whole size.
+  - The list does not load a block that cannot cause a warning: a block behind variants, or a type with no required field.
+  - A block is asked for once for each version. A load that fails shows no message, and the list does not try it again until the page opens again.
+  - The list has its own decofile with stubs (`decofileWithStubs`). The other decofile has no marker, because detach, make reusable and the variant rules copy values from it into a save.
+  - The warning follows a saved block that points to another one, and the v8 `lazy` block. The values on a reference replace the saved values, as in the runtime (`{ ...saved, ...arguments }`).
+- Other options: a size for each block in the index (Studio, the CLI and the published indexes must change); a size limit in `cms.blocks` on the server (a change to Studio's vendored code); all blocks in one request (no limit on the size).
 - Risk: low
 - Undo: Revert this change.
 - Status: open

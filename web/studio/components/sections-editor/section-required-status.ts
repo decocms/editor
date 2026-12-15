@@ -2,11 +2,14 @@ import { isIndexStub } from "@/cms/block-body";
 import { isV8Schema } from "@decocms/shared/blocks-major";
 import { arrayItemDisplayValue } from "./array-item-hidden";
 import { cachedResolveSchema } from "./fields/resolved-schema-cache";
+import { isSavedBlockResolveType } from "./block-type-utils";
 import { isEmptyFieldValue } from "./fields/required-field-context";
+import { isLazyWrapper } from "./lazy-value";
 import type { LiveMeta, SchemaProperty } from "./resolve-schema";
 import type { ParsedSection } from "./parse-sections";
-import type { RawSection } from "./section-types";
-import { unwrapSection } from "./unwrap-section";
+import { isLazyResolveType } from "./section-lazy";
+import { isNeverMatcherResolveType, type RawSection } from "./section-types";
+import { isVariantsBlockType, variantValueOn } from "./variant-shape";
 
 /** Internal deco props the form never renders — see schema-form's HIDDEN_PROPS. */
 const HIDDEN_PROPS = new Set(["__resolveType", "@type"]);
@@ -89,12 +92,117 @@ export function hasMissingRequiredField(
   return false;
 }
 
+/** What a section row holds in the end, or the saved block to load to know it. */
+type RowEnd =
+  | { data: Record<string, unknown>; resolveType: string }
+  | { unloaded: string };
+
 /**
- * Resolve a section row's real inner block (past saved/lazy/multivariate
- * wrappers) and report whether it has an empty required prop. `false` for
- * multivariate rows, a block whose body isn't loaded (its fields are unknown,
- * not empty) and anything that fails to resolve — the dot is an accelerator,
- * never a blocker.
+ * Follow a row to its real section: past lazy wrappers, the hidden wrapper and
+ * saved blocks, a saved block that points to another one included. A
+ * reference's own values go over the saved ones, as the runtime does
+ * (`{ ...saved, ...arguments }`). `null` for a row with variants.
+ */
+function followRow(
+  raw: RawSection,
+  decofile: Record<string, unknown>,
+  meta: LiveMeta,
+): RowEnd | null {
+  const v8 = isV8Schema(meta);
+  let value: unknown = raw;
+  for (let step = 0; step < MAX_DEPTH; step++) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const data = value as Record<string, unknown>;
+    const rt = data.__resolveType;
+    if (typeof rt !== "string" || !rt) return null;
+    if (isLazyResolveType(rt)) value = data.section;
+    else if (v8 && isLazyWrapper(data)) value = data.value;
+    else if (isVariantsBlockType(rt, v8)) {
+      const variants = Array.isArray(data.variants) ? data.variants : [];
+      const hidden =
+        variants.length === 1 &&
+        isNeverMatcherResolveType(variants[0]?.rule?.__resolveType, v8);
+      if (!hidden) return null;
+      value = variantValueOn(variants[0], v8);
+    } else if (
+      isSavedBlockResolveType(rt, meta) &&
+      Object.hasOwn(decofile, rt)
+    ) {
+      const saved = decofile[rt] as Record<string, unknown> | null;
+      if (isIndexStub(saved)) return { unloaded: rt };
+      value = { ...saved, ...data, __resolveType: saved?.__resolveType };
+    } else return { data, resolveType: rt };
+  }
+  return null;
+}
+
+/** Whether a value of this schema can have what {@link hasMissingRequiredField} looks for. */
+function canMissRequiredField(
+  schema: SchemaProperty | null | undefined,
+  seen = new Set<SchemaProperty>(),
+): boolean {
+  if (!schema?.properties || seen.has(schema)) return false;
+  seen.add(schema);
+  const { properties, required = [] } = schema;
+  return (
+    required.some(
+      (key) => !HIDDEN_PROPS.has(key) && properties[key]?.hidden !== true,
+    ) ||
+    Object.values(properties).some(
+      (child) =>
+        canMissRequiredField(child, seen) ||
+        canMissRequiredField(child.items, seen),
+    )
+  );
+}
+
+/** Whether a saved block of this type (from the index) can make its row warn. */
+function typeCanWarn(
+  type: unknown,
+  decofile: Record<string, unknown>,
+  meta: LiveMeta,
+): boolean {
+  const v8 = isV8Schema(meta);
+  let rt = type;
+  for (let step = 0; step < MAX_DEPTH; step++) {
+    if (typeof rt !== "string" || isVariantsBlockType(rt, v8)) return false;
+    // What a lazy wrapper holds is only in the body.
+    if (isLazyResolveType(rt) || (v8 && rt === "lazy")) return true;
+    if (!isSavedBlockResolveType(rt, meta) || !Object.hasOwn(decofile, rt)) {
+      return canMissRequiredField(cachedResolveSchema(rt, meta));
+    }
+    rt = (decofile[rt] as Record<string, unknown> | null)?.__resolveType;
+  }
+  return false;
+}
+
+/**
+ * The saved block to load for a row's warning: the index stub in its way.
+ * `null` when the row needs nothing more, or can't warn whatever the body is
+ * (a row with variants, a type with no required field).
+ */
+export function unloadedSectionBlock(
+  raw: RawSection,
+  decofile: Record<string, unknown>,
+  meta: LiveMeta,
+): string | null {
+  try {
+    const end = followRow(raw, decofile, meta);
+    if (!end || !("unloaded" in end)) return null;
+    const stub = decofile[end.unloaded] as Record<string, unknown>;
+    return typeCanWarn(stub.__resolveType, decofile, meta)
+      ? end.unloaded
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a section row's real section (see {@link followRow}) has an empty
+ * required prop. `false` for multivariate rows, a row whose saved block isn't
+ * loaded (its fields are unknown, not empty) and anything that fails to
+ * resolve — the dot is an accelerator, never a blocker.
  */
 export function sectionHasMissingRequiredField(
   raw: RawSection | undefined,
@@ -104,10 +212,10 @@ export function sectionHasMissingRequiredField(
 ): boolean {
   if (!raw || !parsed || !meta) return false;
   try {
-    const unwrapped = unwrapSection(raw, parsed, decofile, isV8Schema(meta));
-    if (!unwrapped || isIndexStub(unwrapped.data)) return false;
-    const schema = cachedResolveSchema(unwrapped.resolveType, meta);
-    return hasMissingRequiredField(schema, unwrapped.data);
+    const end = followRow(raw, decofile, meta);
+    if (!end || "unloaded" in end) return false;
+    const schema = cachedResolveSchema(end.resolveType, meta);
+    return hasMissingRequiredField(schema, end.data);
   } catch {
     return false;
   }

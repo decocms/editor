@@ -63,6 +63,7 @@ import { toast } from "sonner";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, decofileWithStubs, pagesOf } from "./cms";
+import { useListBlocks } from "./list-blocks";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
@@ -653,14 +654,16 @@ export function BlockEditor({
     for (const n of savedBlocks) out[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index?.entries[n]?.meta?.type };
     return out;
   }, [savedBlocks, ed.blocks, ed.index]);
-  // The list's copy marks the blocks that aren't loaded, so a row does not say their fields are empty. Only the list
-  // gets it: detach, make reusable and the variants copy values out of `decofile` into a save.
+  // The list's copy marks the blocks that aren't loaded, so a row does not say their fields are empty while
+  // useListBlocks loads them. Only the list gets it: detach, make reusable and the variants copy values out of
+  // `decofile` into a save.
   const listDecofile = useMemo(() => decofileWithStubs(savedBlocks, ed.blocks, ed.index), [savedBlocks, ed.blocks, ed.index]);
   const body = loaded && isObj(loaded.body) ? loaded.body : {};
   // A page with variants edits the list of the picked one.
   const pageMv = pageMultivariate(body.sections);
   const pv = selectedPageVariant(variants, name, body.sections);
   const raw = pageSectionsAt(body.sections, pv);
+  useListBlocks(raw, listDecofile);
   const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true, ed.meta) : []), [raw, decofile, ed.meta]);
   const listed = useMemo(() => (raw ? parsed.map((p, i) => ({ ...p, label: sectionListLabel(p, raw[i]!) })) : []), [raw, parsed]);
   // A drilled-in field owns the header slot (Studio's multivariate fields put their own select there).
