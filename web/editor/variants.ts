@@ -120,8 +120,10 @@ export function variantEntries(mv: Multivariate, decofile: Obj, meta?: LiveMeta 
   const labels = numberRepeatedLabels(mv.variants.map((v, i) => resolveVariantRuleLabel(isObj(v.rule) ? v.rule : undefined, decofile, fmt, meta) || `Variant ${i + 1}`));
   return mv.variants.map((v, i) => {
     const label = labels[i]!;
-    const rule = isObj(v.rule) ? fmt(resolveEffectiveMatcherRule(v.rule, decofile, meta)) : "";
-    return { label, rule: rule && !label.startsWith(rule) ? rule : "", live: variantLive(v) };
+    // A renamed variant points at a saved rule: what that rule does decides its summary and whether it can show.
+    const effective = isObj(v.rule) ? resolveEffectiveMatcherRule(v.rule, decofile, meta) : undefined;
+    const rule = effective ? fmt(effective) : "";
+    return { label, rule: rule && !label.startsWith(rule) ? rule : "", live: variantLive({ rule: effective }) };
   });
 }
 

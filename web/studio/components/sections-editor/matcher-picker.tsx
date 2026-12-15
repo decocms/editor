@@ -302,7 +302,16 @@ export function MatcherPicker({
         {CurrentIcon && (
           <CurrentIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
         )}
-        <span className="flex-1 truncate">{currentLabel}</span>
+        <span className="flex-1 truncate">
+          {currentLabel}
+          {/* A saved rule shows its own name: say what it does too. */}
+          {currentGlobal?.description &&
+            currentGlobal.description !== currentLabel && (
+              <span className="ml-2 text-xs text-muted-foreground">
+                {currentGlobal.description}
+              </span>
+            )}
+        </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       </button>
 
