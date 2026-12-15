@@ -20,6 +20,7 @@ function setThemeChoice(theme: Theme) {
   applyTheme(theme);
 }
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import {
   DropdownMenu,
@@ -492,7 +493,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
           <SiteGrid
             items={list}
             showAll={!!q}
-            render={(x) => <SiteCard org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />}
+            render={(x) => <SiteCard org={org!} orgInfo={o ?? { name: name ?? org! }} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />}
           />
         )}
       </div>
@@ -624,12 +625,15 @@ function SiteCardSkeleton() {
 /** A site on the org home: name and address, then its state (draft, last publish, health, next campaign). */
 function SiteCard({
   org,
+  orgInfo,
   site: s,
   status,
   loading,
   go,
 }: {
   org: string;
+  /** The org's name and logo, for the badge on the site's avatar. */
+  orgInfo: { name: string; logo?: string | null };
   site: SiteItem;
   status: SiteStatus | undefined;
   loading: boolean;
@@ -648,7 +652,7 @@ function SiteCard({
         className={cn(SITE_CARD_BODY, "rounded-xl focus-ring")}
       >
         <div className="flex min-w-0 items-center gap-3">
-          <Avatar url={s.icon ?? undefined} fallback={s.title} size="base" className="shrink-0" />
+          <SiteAvatar icon={s.icon} title={s.title} org={orgInfo} size="base" />
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="flex items-center gap-2">
               <span className="truncate font-medium text-foreground">{s.title}</span>
@@ -859,7 +863,7 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
               className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
-                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
+                <SiteAvatar icon={current.icon} title={current.title} org={org ?? { name: orgName }} size="sm" surface="sidebar" className="rounded-lg" />
               ) : !route.org ? (
                 <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   <Building02 size={16} />

@@ -3,6 +3,7 @@
 // org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
 // "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -78,6 +79,7 @@ export function OrgSiteBar({
   org,
   site,
   siteTitle,
+  siteIcon,
   compact,
   leading,
   children,
@@ -87,6 +89,8 @@ export function OrgSiteBar({
   org: string | null;
   site: string | null;
   siteTitle?: string;
+  /** The open site's favicon, for its avatar in the crumb. */
+  siteIcon?: string | null;
   compact?: boolean;
   leading?: ReactNode;
   children?: ReactNode;
@@ -120,6 +124,7 @@ export function OrgSiteBar({
             <>
               <span className="shrink-0 text-muted-foreground/50">/</span>
               <button type="button" className={cn(crumb, open === "site" && "bg-accent", compact ? "max-w-[45%]" : "max-w-72")} onClick={() => setOpen("site")} aria-label={`${site ? (siteTitle ?? site) : "Pick a site"}, switch site`}>
+                {site && <SiteAvatar icon={siteIcon} title={siteTitle ?? site} org={o ?? { name: orgName }} size="xs" className="rounded-md" />}
                 <span className={cn("truncate", !site && "text-muted-foreground")}>{site ? (siteTitle ?? site) : "Select a site"}</span>
                 <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
               </button>
@@ -168,6 +173,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
     listRef.current?.querySelector(`[data-i="${hl}"]`)?.scrollIntoView({ block: "nearest" });
   }, [hl]);
   const orgName = (slug: string) => api.orgs?.find((o) => o.slug === slug)?.name ?? slug;
+  const orgOf = (slug: string) => api.orgs?.find((o) => o.slug === slug) ?? { name: slug };
   const pick = (x: SwitcherOption<SelectorOrg, SelectorSite>) => {
     close();
     if (x.kind === "org") api.openOrg(x.org.slug);
@@ -224,9 +230,9 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
                 {x.kind === "org" ? (
                   <Avatar url={x.org.logo ?? undefined} fallback={x.org.name} size="xs" className="shrink-0 rounded-md" />
                 ) : x.kind === "site" ? (
-                  <Avatar url={x.site.icon ?? undefined} fallback={x.site.title} size="xs" className="shrink-0 rounded-md" />
+                  <SiteAvatar icon={x.site.icon} title={x.site.title} org={orgOf(x.org)} size="xs" surface="popover" className="rounded-md" />
                 ) : (
-                  <Avatar fallback={x.recent.title} size="xs" className="shrink-0 rounded-md" />
+                  <SiteAvatar title={x.recent.title} org={orgOf(x.recent.org)} size="xs" surface="popover" className="rounded-md" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{x.kind === "org" ? x.org.name : x.kind === "site" ? x.site.title : x.recent.title}</span>
                 {x.kind === "recent" && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{orgName(x.recent.org)}</span>}
@@ -282,11 +288,11 @@ export function OrgCard({ org, href, onOpen, compact }: { org: SelectorOrg; href
 }
 
 /** A plain site card: icon, name, address (or "no site yet" for a project with no site slug). */
-export function SiteCard({ site: s, sub, href, onOpen, compact }: { site: SelectorSite; sub?: string; href?: string; onOpen(): void; compact?: boolean }) {
+export function SiteCard({ site: s, org, sub, href, onOpen, compact }: { site: SelectorSite; org?: SelectorOrg | { name: string }; sub?: string; href?: string; onOpen(): void; compact?: boolean }) {
   return (
     <a href={href ?? "#"} onClick={(e) => plainClick(e, onOpen)} className={cn(CARD, compact ? "px-3 py-2.5" : "p-4", !s.site && "bg-muted/30")}>
       <span className="flex min-w-0 items-center gap-3">
-        <Avatar url={s.icon ?? undefined} fallback={s.title} size={compact ? "sm" : "base"} className="shrink-0 rounded-lg" />
+        <SiteAvatar icon={s.icon} title={s.title} org={org} size={compact ? "sm" : "base"} className="rounded-lg" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium text-foreground">{s.title}</span>
           <span className="truncate text-xs text-muted-foreground">{sub ?? (s.url ? host_(s.url) : (s.site ?? ""))}</span>
@@ -352,7 +358,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
           <SectionTitle>Recent sites</SectionTitle>
           <div className={cardGrid(compact)}>
             {shown.map((r) => (
-              <SiteCard key={`${r.org}/${r.site}`} site={recentSite(r)} sub={orgName(r.org)} href={`/${r.org}/${r.site}/editor`} onOpen={() => api.openSite(r.org, recentSite(r))} compact={compact} />
+              <SiteCard key={`${r.org}/${r.site}`} site={recentSite(r)} org={orgs?.find((o) => o.slug === r.org) ?? { name: orgName(r.org) }} sub={orgName(r.org)} href={`/${r.org}/${r.site}/editor`} onOpen={() => api.openSite(r.org, recentSite(r))} compact={compact} />
             ))}
           </div>
         </section>
@@ -431,7 +437,7 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
       ) : list.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
       ) : (
-        <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
+        <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} org={o ?? { name }} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
       )}
     </div>
   );
