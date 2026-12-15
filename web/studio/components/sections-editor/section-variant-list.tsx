@@ -53,16 +53,21 @@ export const VARIANT_MENU_ITEM_CLASS =
 export interface SectionVariantEntry {
   index: number;
   label: string;
+  /** What a renamed variant's rule does, shown after its name. */
+  rule?: string;
 }
 
 interface SortableVariantEntry {
   id: string;
   index: number;
   label: string;
+  rule?: string;
 }
 
 function variantsDisplayKey(variants: SectionVariantEntry[]): string {
-  return variants.map((variant) => variant.label).join("\n");
+  return variants
+    .map((variant) => `${variant.label}\t${variant.rule ?? ""}`)
+    .join("\n");
 }
 
 function createEntries(
@@ -72,6 +77,7 @@ function createEntries(
     id: crypto.randomUUID(),
     index: variant.index,
     label: variant.label,
+    rule: variant.rule,
   }));
 }
 
@@ -99,6 +105,7 @@ export function reuseVariantEntryIds(
       id: prior?.id ?? crypto.randomUUID(),
       index: variant.index,
       label: variant.label,
+      rule: variant.rule,
     };
   });
 }
@@ -111,6 +118,7 @@ function remapEntryIndices(
 
 function VariantRowContent({
   label,
+  rule,
   canDelete,
   dragging,
   onRename,
@@ -118,6 +126,7 @@ function VariantRowContent({
   onDelete,
 }: {
   label: string;
+  rule?: string;
   canDelete: boolean;
   dragging?: boolean;
   onRename?: () => void;
@@ -167,6 +176,11 @@ function VariantRowContent({
       )}
       <span className="min-w-0 flex-1 truncate text-sm font-medium">
         {label}
+        {rule && (
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
+            {rule}
+          </span>
+        )}
       </span>
 
       {!dragging && (
@@ -265,6 +279,7 @@ function SortableVariantRow({
     >
       <VariantRowContent
         label={entry.label}
+        rule={entry.rule}
         canDelete={canDelete}
         onRename={onRename}
         onDuplicate={onDuplicate}
@@ -468,6 +483,7 @@ export function SectionVariantList({
               >
                 <VariantRowContent
                   label={activeEntry.label}
+                  rule={activeEntry.rule}
                   canDelete={canDelete}
                   dragging
                 />

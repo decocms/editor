@@ -45,7 +45,7 @@ import {
   type NamedRulePick,
   namedRuleRowState,
 } from "../named-rule-picker";
-import { namedRuleOf } from "../named-rules";
+import { namedRuleOf, readNamedRuleValues } from "../named-rules";
 import { useNamedRuleFieldSupport } from "../named-rule-step";
 import { useBlocksSiteEditor } from "../blocks-site-editor";
 
@@ -195,19 +195,26 @@ export function MultivariateFieldWrapper({
   const variants = wrapper.variants;
   const safeIndex = Math.min(selectedIndex, variants.length - 1);
 
-  const variantEntries: SectionVariantEntry[] = variants.map((v, i) => ({
-    index: i,
-    label:
-      resolveVariantRuleLabel(
-        v.rule as Record<string, unknown> | undefined,
-        decofile ?? {},
-        formatMatcher,
-        meta,
-      ) ||
+  const variantEntries: SectionVariantEntry[] = variants.map((v, i) => {
+    const rule = v.rule as Record<string, unknown> | undefined;
+    const label =
+      resolveVariantRuleLabel(rule, decofile ?? {}, formatMatcher, meta) ||
       t("sectionsEditor.multivariateFieldWrapper.variantN", {
         n: String(i + 1),
-      }),
-  }));
+      });
+    // A renamed variant shows its own name: its row also says what its rule does.
+    const summary = isSavedMatcherBlockReference(rule, decofile ?? {}, meta)
+      ? formatMatcher(
+          resolveEffectiveMatcherRule(rule, decofile ?? {}, meta),
+          readNamedRuleValues(decofile ?? {}),
+        )
+      : "";
+    return {
+      index: i,
+      label,
+      rule: summary && summary !== label ? summary : undefined,
+    };
+  });
 
   const currentVariant = variants[safeIndex];
   const currentRule = (currentVariant?.rule ?? {}) as Record<string, unknown>;

@@ -87,6 +87,13 @@ describe("section variants", () => {
     expect(e[0]!.live).toBe(false);
     expect(e.every((x) => x.label.length > 0)).toBe(true);
   });
+  test("a renamed variant keeps its name, says what its rule does, and is not live when that rule is never", () => {
+    const meta = { major: 1, blocksMajor: 8, manifest: { blocks: { matchers: { never: {}, always: {} } } }, schema: { definitions: {}, root: {} } };
+    const mv = { __resolveType: "multivariate", variants: [{ rule: { __resolveType: "Natal" }, value: hero }, { rule: { __resolveType: "never" }, value: hero }] };
+    const e = variantEntries(mv as never, { Natal: { __resolveType: "never", name: "Natal" } }, meta as never);
+    expect(e[0]).toEqual({ label: "Natal", rule: "Never", live: false });
+    expect(e[1]).toEqual({ label: "Never", rule: "", live: false });
+  });
 });
 
 describe("preview pin", () => {

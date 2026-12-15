@@ -265,7 +265,8 @@ function formatRule(
   switch (!v8 && V8_SHORT_RULE_NAMES.has(rt) ? ANY_OTHER_RULE : rt) {
     case "website/matchers/never.ts":
     case "never":
-      return "Hidden";
+      // The same name as in the rule picker ("Hidden" is a section's state).
+      return "Never";
 
     case "website/matchers/device.ts":
     case "$live/matchers/MatchDevice.ts":
