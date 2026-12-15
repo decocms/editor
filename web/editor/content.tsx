@@ -6,6 +6,7 @@ import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-h
 import { studioModulesOrigin } from "../studio-modules-origin";
 import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
+import { sectionDisplayLabel } from "@/components/sections-editor/section-title";
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
 import { isLazyWrapper, unwrapLazy, wrapLazy } from "@/components/sections-editor/lazy-value";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -111,14 +112,14 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     if (!raw || !ed.index) return null;
     const decofile: Obj = {};
     for (const n of Object.keys(ed.index.entries)) decofile[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index.entries[n]?.meta?.type };
-    const parsed = parseSections(raw, decofile, true);
+    const parsed = parseSections(raw, decofile, true, ed.meta);
     const wire: WireSections = {
       labels: parsed.map((p) => (p.isSavedBlock ? p.label : "")),
       kinds: parsed.map((p): WireframeSectionKind => (p.isSavedBlock ? "global" : p.isMultivariate ? "variant" : "normal")),
       keys: raw.map((r) => resolveSectionCandidates(r as Obj, decofile, true)),
     };
     return { wire, raw, parsed };
-  }, [pageBody, pageVariant, ed.index, ed.blocks]);
+  }, [pageBody, pageVariant, ed.index, ed.blocks, ed.meta]);
   const open = (n: string) => {
     setSelected(n);
     setScreen({ kind: "list" });
@@ -628,7 +629,7 @@ export function BlockEditor({
   const pageMv = pageMultivariate(body.sections);
   const pv = selectedPageVariant(variants, name, body.sections);
   const raw = pageSectionsAt(body.sections, pv);
-  const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true) : []), [raw, decofile]);
+  const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true, ed.meta) : []), [raw, decofile, ed.meta]);
   const listed = useMemo(() => (raw ? parsed.map((p, i) => ({ ...p, label: sectionListLabel(p, raw[i]!) })) : []), [raw, parsed]);
   // A drilled-in field owns the header slot (Studio's multivariate fields put their own select there).
   const drilled = (useContext(FormCrumbs)?.crumbs.length ?? 0) > 0;
@@ -640,7 +641,7 @@ export function BlockEditor({
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
   const label =
     screen.kind === "section"
-      ? (current ? (screen.manage ? `${current.variantOf ?? current.label} · Variants` : (current.variantOf ?? current.label)) : null)
+      ? (current ? (screen.manage ? `${current.variantOf ?? current.label} · Variants` : (current.variantOf ?? sectionDisplayLabel(current, raw?.[screen.index], ed.meta))) : null)
       : screen.kind === "seo"
         ? "SEO"
         : screen.kind === "variants"

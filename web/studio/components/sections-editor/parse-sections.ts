@@ -1,11 +1,12 @@
 import { isSavedBlockResolveType } from "./block-type-utils";
 import { isLazyResolveType } from "./section-lazy";
 import {
-  labelFromResolveType,
   isNeverMatcherResolveType,
   type RawSection,
 } from "./section-types";
 import { isVariantsBlockType, variantValueOn } from "./variant-shape";
+import type { LiveMeta } from "./resolve-schema";
+import { sectionTypeTitle } from "./section-schema";
 
 export interface ParsedSection {
   index: number;
@@ -52,6 +53,8 @@ export function parseSections(
    * `lazy` block. Any other site reads v7's shapes only, as before.
    */
   v8 = false,
+  /** The site's schema: names each section by its `@title` (else its file name). */
+  meta?: LiveMeta | null,
 ): ParsedSection[] {
   return rawSections.map((s, idx) => {
     const rt = s.__resolveType ?? "";
@@ -106,7 +109,7 @@ export function parseSections(
               | undefined
           )?.__resolveType as string | undefined;
           const sectionLabel = firstValueRt
-            ? labelFromResolveType(firstValueRt)
+            ? sectionTypeTitle(firstValueRt, meta)
             : "Section";
           return {
             index: idx,
@@ -136,7 +139,7 @@ export function parseSections(
         return {
           index: idx,
           resolveType: rt,
-          label: labelFromResolveType(innerRt) || `Section ${idx + 1}`,
+          label: sectionTypeTitle(innerRt, meta) || `Section ${idx + 1}`,
           isHidden: true,
           isLazy: innerIsLazy,
         };
@@ -148,7 +151,7 @@ export function parseSections(
           | undefined
       )?.__resolveType as string | undefined;
       const sectionLabel = firstValueRt
-        ? labelFromResolveType(firstValueRt)
+        ? sectionTypeTitle(firstValueRt, meta)
         : "Section";
       return {
         index: idx,
@@ -179,7 +182,7 @@ export function parseSections(
     return {
       index: idx,
       resolveType: rt,
-      label: labelFromResolveType(effectiveRt) || `Section ${idx + 1}`,
+      label: sectionTypeTitle(effectiveRt, meta) || `Section ${idx + 1}`,
       isLazy,
     };
   });

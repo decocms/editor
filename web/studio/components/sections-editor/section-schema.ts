@@ -1,4 +1,5 @@
 import type { LiveMeta } from "./resolve-schema";
+import { labelFromResolveType } from "./section-types";
 
 export type RawSchema = Record<string, unknown>;
 
@@ -34,4 +35,23 @@ export function sectionSchemaChain(
     }
   }
   return chain;
+}
+
+/**
+ * A section type's name: the first plain `@title` in its schema chain (the
+ * block's own, e.g. "Prateleira de produtos"), else the file name. A Mustache
+ * template is skipped here: it needs the section's props (`getSectionDisplayTitle`).
+ */
+export function sectionTypeTitle(
+  resolveType: string,
+  meta: LiveMeta | null | undefined,
+): string {
+  if (meta) {
+    for (const schema of sectionSchemaChain(resolveType, meta)) {
+      const title =
+        typeof schema.title === "string" ? schema.title.trim() : "";
+      if (title && !title.includes("{{")) return title;
+    }
+  }
+  return labelFromResolveType(resolveType);
 }

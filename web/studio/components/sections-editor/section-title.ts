@@ -4,6 +4,7 @@ import { formatMustacheValue } from "./array-item-display";
 import type { LiveMeta } from "./resolve-schema";
 import { sectionSchemaChain } from "./section-schema";
 import { resolveSectionPreviewContext } from "./section-variants";
+import type { ParsedSection } from "./parse-sections";
 import type { RawSection } from "./section-types";
 
 /** Render the label as plain text — the section name is shown as-is, never as
@@ -55,4 +56,19 @@ export function getSectionDisplayTitle(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The name the editor shows for a parsed page section — the tree row, the pane
+ * header and its breadcrumb all use this, so they never diverge. Saved blocks
+ * and multivariate rows keep their own labels; any other section takes its
+ * `@title` (template rendered with its props, or plain), else `parsed.label`.
+ */
+export function sectionDisplayLabel(
+  parsed: ParsedSection,
+  raw: RawSection | undefined,
+  meta: LiveMeta | null | undefined,
+): string {
+  if (!raw || parsed.isSavedBlock || parsed.isMultivariate) return parsed.label;
+  return getSectionDisplayTitle(raw, meta) ?? parsed.label;
 }
