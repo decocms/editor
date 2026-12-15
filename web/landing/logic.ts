@@ -137,3 +137,41 @@ export function greeting(name: string | null, hour = new Date().getHours()): str
   const first = name?.trim().split(/\s+/)[0];
   return first ? `${part}, ${first}` : part;
 }
+
+// ---- The org / site selector (web/selector.tsx) ----
+
+/**
+ * An org's projects for its page: the sites (a site slug, `metadata.siteSlug` in Studio) first, in their order, and the
+ * projects with no site slug yet apart, behind "Show more (N)".
+ */
+export function splitSites<T extends { site: string | null }>(items: T[]): { sites: T[]; more: T[] } {
+  return { sites: items.filter((s) => !!s.site), more: items.filter((s) => !s.site) };
+}
+
+export type SwitcherOption<O, S> =
+  | { kind: "recent"; key: string; recent: RecentSite }
+  | { kind: "org"; key: string; org: O }
+  | { kind: "site"; key: string; org: string; site: S };
+
+/**
+ * The switcher popover's one list, in order: the recent sites (only with no query, at most `maxRecent`, in known
+ * orgs), the sites of `org` (sites with a slug first), then the orgs. A query filters each group by name, slug or
+ * address (case-insensitive substring); recents also match by title.
+ */
+export function switcherOptions<O extends LandingOrg, S extends LandingSite>(
+  query: string,
+  { orgs, org, sites, recent, maxRecent = 4 }: { orgs: O[]; org: string | null; sites: S[] | undefined; recent: RecentSite[]; maxRecent?: number },
+): SwitcherOption<O, S>[] {
+  const q = query.trim().toLowerCase();
+  const has = (s: string | null | undefined) => !q || !!s?.toLowerCase().includes(q);
+  const known = new Set(orgs.map((o) => o.slug));
+  const out: SwitcherOption<O, S>[] = [];
+  if (!q)
+    for (const r of recent.filter((r) => known.has(r.org)).slice(0, maxRecent)) out.push({ kind: "recent", key: `r:${r.org}/${r.site}`, recent: r });
+  if (org) {
+    const { sites: withSlug, more } = splitSites(sites ?? []);
+    for (const s of [...withSlug, ...more]) if (has(s.title) || has(s.site) || has(s.url)) out.push({ kind: "site", key: `s:${org}/${s.id}`, org, site: s });
+  }
+  for (const o of orgs) if (has(o.name) || has(o.slug)) out.push({ kind: "org", key: `o:${o.slug}`, org: o });
+  return out;
+}

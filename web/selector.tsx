@@ -1,0 +1,446 @@
+// The org / site selector, shared by the standalone app and the MCP app: the breadcrumb bar on top (logo, org ▾ / site ▾)
+// with its popover (search, recent sites, the org's sites, the orgs; ↑/↓, Enter, Esc; ⌘K opens it), the home with no
+// org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
+// "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
+import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { Check, ChevronDown, ChevronSelectorVertical, Globe01, Plus, SearchSm } from "@untitledui/icons";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { splitSites, switcherOptions, type RecentSite, type SwitcherOption } from "./landing/logic";
+
+export interface SelectorOrg {
+  slug: string;
+  name: string;
+  logo?: string | null;
+}
+
+export interface SelectorSite {
+  id: string;
+  title: string;
+  /** The site slug; null for a project that has none yet (it gets one when opened). */
+  site: string | null;
+  icon?: string | null;
+  url?: string | null;
+}
+
+export interface SelectorApi {
+  /** The person's orgs; undefined while they load. */
+  orgs: SelectorOrg[] | undefined;
+  /** The org's sites (cached by the caller). Throws with a readable message. */
+  loadSites(org: string): Promise<SelectorSite[]>;
+  /** The recent sites of this browser, newest first. */
+  recent(): RecentSite[];
+  goHome(): void;
+  openOrg(org: string): void;
+  /** Opens a site; a project with no site slug gets one first. */
+  openSite(org: string, site: SelectorSite): void;
+  /** "New organization" / "New site in org", when the host can create them. */
+  onCreate?(kind: "org" | "site", org?: string): void;
+}
+
+const host_ = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+const recentSite = (r: RecentSite): SelectorSite => ({ id: r.site, title: r.title, site: r.site });
+/** A plain click opens in place; a modified click keeps the browser's own link behavior. */
+const plainClick = (e: React.MouseEvent, f: () => void) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  f();
+};
+
+/** The org's sites through `api.loadSites`: undefined while loading. */
+export function useSiteList(api: SelectorApi, org: string | null): { items?: SelectorSite[]; error?: string } {
+  const [state, setState] = useState<{ org: string; items?: SelectorSite[]; error?: string } | null>(null);
+  useEffect(() => {
+    if (!org) return;
+    let live = true;
+    setState({ org });
+    api.loadSites(org).then(
+      (items) => live && setState({ org, items }),
+      (e: unknown) => live && setState({ org, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [org]);
+  return state?.org === org ? state : {};
+}
+
+// ---- The bar ----
+
+/**
+ * The breadcrumb bar: the product logo (home), the org and the site, each a button that opens the switcher. `leading`
+ * goes before the logo (e.g. a menu button), `children` on the right. `compact` fits a narrow panel (the MCP app).
+ */
+export function OrgSiteBar({
+  api,
+  org,
+  site,
+  siteTitle,
+  compact,
+  leading,
+  children,
+  className,
+}: {
+  api: SelectorApi;
+  org: string | null;
+  site: string | null;
+  siteTitle?: string;
+  compact?: boolean;
+  leading?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+}) {
+  const [open, setOpen] = useState<null | "org" | "site">(null);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen((o) => (o ? null : "site"));
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+  const o = api.orgs?.find((x) => x.slug === org);
+  const orgName = o?.name ?? org ?? "Organization";
+  const crumb = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition-colors hover:bg-accent focus-ring";
+  return (
+    <Popover open={open !== null} onOpenChange={(v) => !v && setOpen(null)}>
+      <PopoverAnchor asChild>
+        <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)}>
+          {leading}
+          <a
+            href="/"
+            onClick={(e) => plainClick(e, api.goHome)}
+            aria-label="deco Editor home"
+            className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand text-brand-foreground focus-ring"
+          >
+            <Globe01 size={15} />
+          </a>
+          <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={`${org ? orgName : "Pick an organization"}, switch organization`}>
+            {org ? <Avatar url={o?.logo ?? undefined} fallback={orgName} size="2xs" className="shrink-0 rounded" /> : null}
+            <span className={cn("truncate", !org && "text-muted-foreground")}>{org ? orgName : "Organizations"}</span>
+            <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
+          </button>
+          {org && (
+            <>
+              <span className="shrink-0 text-muted-foreground/50">/</span>
+              <button type="button" className={cn(crumb, open === "site" && "bg-accent", compact ? "max-w-[45%]" : "max-w-72")} onClick={() => setOpen("site")} aria-label={`${site ? (siteTitle ?? site) : "Pick a site"}, switch site`}>
+                <span className={cn("truncate", !site && "text-muted-foreground")}>{site ? (siteTitle ?? site) : "Select a site"}</span>
+                <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
+              </button>
+            </>
+          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {!compact && (
+              <button type="button" onClick={() => setOpen("site")} className="hidden items-center sm:flex" aria-label="Open the switcher">
+                <Kbd>⌘K</Kbd>
+              </button>
+            )}
+            {children}
+          </div>
+        </header>
+      </PopoverAnchor>
+      <PopoverContent align="start" sideOffset={-4} className={cn("p-0", compact ? "ml-2 w-[calc(100vw-1rem)]" : "ml-2 w-[min(400px,calc(100vw-1rem))]")}>
+        {open && <SwitcherPopover api={api} org={org} site={site} scope={open} close={() => setOpen(null)} />}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export const Kbd = ({ children }: { children: ReactNode }) => (
+  <kbd className="inline-flex h-5 items-center rounded border border-b-2 border-border bg-background px-1.5 font-mono text-2xs text-muted-foreground">{children}</kbd>
+);
+
+const GROUP_LABEL: Record<SwitcherOption<SelectorOrg, SelectorSite>["kind"], string> = { recent: "Recent", site: "Sites", org: "Organizations" };
+
+/**
+ * The switcher: one list with a search. From the org crumb (`scope` "org") only the orgs; else the recent sites, the
+ * current org's sites, then the orgs. Keys: ↑/↓ move, Enter opens, Esc closes.
+ */
+export function SwitcherPopover({ api, org, site, scope, close }: { api: SelectorApi; org: string | null; site: string | null; scope: "org" | "site"; close(): void }) {
+  const [query, setQuery] = useState("");
+  const [hl, setHl] = useState(0);
+  const sites = useSiteList(api, scope === "site" ? org : null);
+  const [recent] = useState(() => api.recent());
+  const listRef = useRef<HTMLDivElement>(null);
+  const all = switcherOptions(query, { orgs: api.orgs ?? [], org: scope === "site" ? org : null, sites: sites.items, recent: scope === "site" ? recent : [] });
+  // The current one starts highlighted.
+  useEffect(() => {
+    const i = all.findIndex((x) => (x.kind === "site" ? x.org === org && x.site.site === site && !!site : x.kind === "org" && scope === "org" && x.org.slug === org));
+    setHl(i >= 0 ? i : 0);
+  }, [query, !!sites.items, !!api.orgs]);
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-i="${hl}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [hl]);
+  const orgName = (slug: string) => api.orgs?.find((o) => o.slug === slug)?.name ?? slug;
+  const pick = (x: SwitcherOption<SelectorOrg, SelectorSite>) => {
+    close();
+    if (x.kind === "org") api.openOrg(x.org.slug);
+    else if (x.kind === "site") api.openSite(x.org, x.site);
+    else api.openSite(x.recent.org, recentSite(x.recent));
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (all.length) setHl((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (all[hl]) pick(all[hl]!);
+    }
+  };
+  const loadingSites = scope === "site" && !!org && !sites.items && !sites.error;
+  return (
+    <div className="flex flex-col" onKeyDown={onKey}>
+      <div className="flex items-center gap-2 border-b border-border px-3">
+        <SearchSm size={16} className="shrink-0 text-muted-foreground" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={scope === "org" ? "Find an organization…" : "Find a site or organization…"}
+          aria-label="Find an organization or site"
+          role="combobox"
+          aria-expanded
+          aria-controls="switcher-list"
+          aria-activedescendant={all[hl] ? `switcher-${hl}` : undefined}
+          className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+      <div ref={listRef} id="switcher-list" role="listbox" aria-label="Organizations and sites" className="flex max-h-[min(360px,60dvh)] flex-col overflow-y-auto p-1.5">
+        {all.map((x, i) => {
+          const head = i === 0 || all[i - 1]!.kind !== x.kind;
+          const current = x.kind === "org" ? x.org.slug === org : x.kind === "site" ? x.org === org && !!site && x.site.site === site : false;
+          return (
+            <Fragment key={x.key}>
+              {head && (
+                <p className="truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                  {x.kind === "site" ? `Sites in ${orgName(x.org)}` : GROUP_LABEL[x.kind]}
+                </p>
+              )}
+              <button
+                id={`switcher-${i}`}
+                data-i={i}
+                role="option"
+                aria-selected={i === hl}
+                onMouseMove={() => setHl(i)}
+                onClick={() => pick(x)}
+                className={cn("flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm", i === hl ? "bg-accent text-accent-foreground" : "text-foreground", current && "font-medium")}
+              >
+                {x.kind === "org" ? (
+                  <Avatar url={x.org.logo ?? undefined} fallback={x.org.name} size="xs" className="shrink-0 rounded-md" />
+                ) : x.kind === "site" ? (
+                  <Avatar url={x.site.icon ?? undefined} fallback={x.site.title} size="xs" className="shrink-0 rounded-md" />
+                ) : (
+                  <Avatar fallback={x.recent.title} size="xs" className="shrink-0 rounded-md" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{x.kind === "org" ? x.org.name : x.kind === "site" ? x.site.title : x.recent.title}</span>
+                {x.kind === "recent" && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{orgName(x.recent.org)}</span>}
+                {x.kind === "site" && !x.site.site && <span className="shrink-0 text-xs text-muted-foreground">no site yet</span>}
+                {current && <Check size={14} className="shrink-0" />}
+              </button>
+            </Fragment>
+          );
+        })}
+        {loadingSites && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-5" />)}
+        {!api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className="mx-2 my-1.5 h-5" />)}
+        {sites.error && <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>}
+        {!loadingSites && api.orgs && all.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nothing matches “{query}”.</p>}
+      </div>
+      {api.onCreate && (
+        <div className="flex gap-1 border-t border-border p-1.5">
+          {scope === "site" && org && (
+            <button type="button" onClick={() => (close(), api.onCreate!("site", org))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
+              <Plus size={14} /> New site
+            </button>
+          )}
+          <button type="button" onClick={() => (close(), api.onCreate!("org"))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
+            <Plus size={14} /> New organization
+          </button>
+        </div>
+      )}
+      <div className="flex gap-3 border-t border-border bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+        <span>↑↓ move</span>
+        <span>Enter open</span>
+        <span>Esc close</span>
+      </div>
+    </div>
+  );
+}
+
+// ---- Cards ----
+
+const CARD =
+  "flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-background text-left shadow-xs transition-all hover:-translate-y-px hover:border-foreground/20 hover:shadow-sm focus-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0";
+
+export function OrgCard({ org, href, onOpen, compact }: { org: SelectorOrg; href?: string; onOpen(): void; compact?: boolean }) {
+  return (
+    <a href={href ?? `/${org.slug}`} onClick={(e) => plainClick(e, onOpen)} className={cn(CARD, compact ? "px-3 py-2.5" : "p-4")}>
+      <span className="flex min-w-0 items-center gap-3">
+        <Avatar url={org.logo ?? undefined} fallback={org.name} size={compact ? "sm" : "base"} className="shrink-0 rounded-lg" />
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium text-foreground">{org.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{org.slug}</span>
+        </span>
+      </span>
+    </a>
+  );
+}
+
+/** A plain site card: icon, name, address (or "no site yet" for a project with no site slug). */
+export function SiteCard({ site: s, sub, href, onOpen, compact }: { site: SelectorSite; sub?: string; href?: string; onOpen(): void; compact?: boolean }) {
+  return (
+    <a href={href ?? "#"} onClick={(e) => plainClick(e, onOpen)} className={cn(CARD, compact ? "px-3 py-2.5" : "p-4", !s.site && "bg-muted/30")}>
+      <span className="flex min-w-0 items-center gap-3">
+        <Avatar url={s.icon ?? undefined} fallback={s.title} size={compact ? "sm" : "base"} className="shrink-0 rounded-lg" />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-medium text-foreground">{s.title}</span>
+          <span className="truncate text-xs text-muted-foreground">{sub ?? (s.url ? host_(s.url) : (s.site ?? ""))}</span>
+        </span>
+        {!s.site && <span className="shrink-0 rounded-md border border-warning/40 bg-warning/10 px-1.5 text-2xs text-warning-foreground dark:text-warning">no site yet</span>}
+      </span>
+    </a>
+  );
+}
+
+/** The grid for cards: one column when `compact`, else up to three. */
+export const cardGrid = (compact?: boolean) => cn("grid gap-3", compact ? "grid-cols-1 gap-2" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3");
+
+/**
+ * An org's projects as cards: the sites first; the projects with no site slug behind "Show more (N)" (open at once
+ * when there is no site at all, or when `showAll`, e.g. while searching).
+ */
+export function SiteGrid<T extends { id: string; site: string | null }>({ items, render, compact, showAll }: { items: T[]; render(item: T): ReactNode; compact?: boolean; showAll?: boolean }) {
+  const [more, setMore] = useState(false);
+  const { sites, more: rest } = splitSites(items);
+  const open = more || showAll || sites.length === 0;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className={cardGrid(compact)}>
+        {sites.map((s) => (
+          <Fragment key={s.id}>{render(s)}</Fragment>
+        ))}
+        {open &&
+          rest.map((s) => (
+            <Fragment key={s.id}>{render(s)}</Fragment>
+          ))}
+      </div>
+      {rest.length > 0 && !(showAll || sites.length === 0) && (
+        <button
+          type="button"
+          onClick={() => setMore((m) => !m)}
+          aria-expanded={more}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring"
+        >
+          {more ? "Show less" : `Show more (${rest.length})`}
+          <ChevronDown size={14} className={cn("transition-transform", more && "rotate-180")} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ---- Pages ----
+
+const SectionTitle = ({ children }: { children: ReactNode }) => <h2 className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{children}</h2>;
+
+/** The home with no org: the recent sites and the orgs, as cards. `before` goes on top (e.g. a greeting). */
+export function SelectorHome({ api, compact, before }: { api: SelectorApi; compact?: boolean; before?: ReactNode }) {
+  const [recent] = useState(() => api.recent());
+  const orgs = api.orgs;
+  const orgName = (slug: string) => orgs?.find((o) => o.slug === slug)?.name ?? slug;
+  const shown = recent.filter((r) => !orgs || orgs.some((o) => o.slug === r.org)).slice(0, compact ? 4 : 6);
+  return (
+    <div className={cn("mx-auto flex w-full flex-col gap-6", compact ? "px-3.5 py-4" : "max-w-5xl px-6 py-10 md:py-14")}>
+      {before}
+      {shown.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <SectionTitle>Recent sites</SectionTitle>
+          <div className={cardGrid(compact)}>
+            {shown.map((r) => (
+              <SiteCard key={`${r.org}/${r.site}`} site={recentSite(r)} sub={orgName(r.org)} href={`/${r.org}/${r.site}/editor`} onOpen={() => api.openSite(r.org, recentSite(r))} compact={compact} />
+            ))}
+          </div>
+        </section>
+      )}
+      <section className="flex flex-col gap-2.5">
+        <SectionTitle>Organizations</SectionTitle>
+        {!orgs ? (
+          <div className={cardGrid(compact)}>
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className={cn("rounded-xl", compact ? "h-14" : "h-[74px]")} />
+            ))}
+          </div>
+        ) : orgs.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">You are not in an organization yet.</p>
+        ) : (
+          <div className={cardGrid(compact)}>
+            {orgs.map((o) => (
+              <OrgCard key={o.slug} org={o} onOpen={() => api.openOrg(o.slug)} compact={compact} />
+            ))}
+            {api.onCreate && (
+              <button
+                type="button"
+                onClick={() => api.onCreate!("org")}
+                className={cn("flex items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring", compact ? "py-2.5" : "min-h-[74px]")}
+              >
+                <Plus size={14} /> New organization
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** An org's page with plain cards (the MCP app; standalone has its own cards with the sites' state). */
+export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string; compact?: boolean }) {
+  const [query, setQuery] = useState("");
+  const sites = useSiteList(api, org);
+  const o = api.orgs?.find((x) => x.slug === org);
+  const name = o?.name ?? org;
+  const q = query.trim().toLowerCase();
+  const list = (sites.items ?? []).filter((s) => !q || s.title.toLowerCase().includes(q) || !!s.site?.includes(q) || !!s.url?.toLowerCase().includes(q));
+  return (
+    <div className={cn("mx-auto flex w-full flex-col gap-4", compact ? "px-3.5 py-4" : "max-w-5xl px-6 py-10")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar url={o?.logo ?? undefined} fallback={name} size={compact ? "sm" : "md"} className="shrink-0 rounded-lg" />
+          <div className="flex min-w-0 flex-col">
+            <h1 className="truncate font-semibold text-foreground">{name}</h1>
+            <p className="text-xs text-muted-foreground">{sites.items ? `${splitSites(sites.items).sites.length} sites` : "Loading sites…"}</p>
+          </div>
+        </div>
+        {api.onCreate && (
+          <button type="button" onClick={() => api.onCreate!("site", org)} className="flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm hover:bg-accent focus-ring">
+            <Plus size={14} /> New site
+          </button>
+        )}
+      </div>
+      {(sites.items?.length ?? 0) > 6 && (
+        <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:ring-2 focus-within:ring-ring/30">
+          <SearchSm size={16} className="shrink-0 text-muted-foreground" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search sites" aria-label="Search sites" className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
+        </label>
+      )}
+      {sites.error ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">{sites.error}</p>
+      ) : !sites.items ? (
+        <div className={cardGrid(compact)}>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-14 rounded-xl" />
+          ))}
+        </div>
+      ) : sites.items.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">This organization has no site yet.</p>
+      ) : list.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
+      ) : (
+        <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
+      )}
+    </div>
+  );
+}

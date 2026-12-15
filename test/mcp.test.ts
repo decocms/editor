@@ -248,12 +248,14 @@ describe("mcp", () => {
   });
 
   test("outside Studio, open_site_editor with no org lists the orgs to pick from, or opens the only one", async () => {
-    let orgs = [{ id: "o1", slug: "acme", name: "Acme" }, { id: "o2", slug: "beta", name: "Beta" }];
+    let orgs: Array<{ id: string; slug: string; name: string; logo?: string }> = [{ id: "o1", slug: "acme", name: "Acme", logo: "https://x.test/acme.png" }, { id: "o2", slug: "beta", name: "Beta" }];
     const base = studio.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).endsWith("/api/_me/organizations") ? Response.json({ organizations: orgs }) : base(input, init)) as typeof fetch;
     const many = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
-    expect(many.result.structuredContent).toEqual({ org: null, site: null, organizations: [{ slug: "acme", name: "Acme" }, { slug: "beta", name: "Beta" }] });
+    expect(many.result.structuredContent).toEqual({ org: null, site: null, organizations: [{ slug: "acme", name: "Acme", logo: "https://x.test/acme.png" }, { slug: "beta", name: "Beta", logo: null }] });
+    const listed = (await (await rpc("tools/call", { name: "list_organizations", arguments: {} })).json()) as any;
+    expect(listed.result.structuredContent.organizations).toEqual([{ slug: "acme", name: "Acme", logo: "https://x.test/acme.png" }, { slug: "beta", name: "Beta", logo: null }]);
     orgs = orgs.slice(0, 1);
     const one = (await (await rpc("tools/call", { name: "open_site_editor", arguments: {} })).json()) as any;
     expect(one.result.structuredContent.org).toBe("acme");

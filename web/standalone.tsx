@@ -1,5 +1,6 @@
-// editor.decocms.com: sign in with deco Studio. The layout: a nav rail (the org + site switcher on top, the site's
-// sections as icons with small labels, the account menu below) and the main panel. URL: /:org/:site/:section.
+// editor.decocms.com: sign in with deco Studio. The layout: the org / site bar on top (web/selector.tsx), a nav rail
+// when a site is open (its sections as icons with small labels, the account menu below) and the main panel.
+// URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
 import { storedDraft } from "./editor/store";
@@ -31,8 +32,7 @@ import {
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { Calendar, Check, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Calendar, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { toast } from "sonner";
 import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
@@ -41,7 +41,8 @@ import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
 import { Home } from "./landing/home";
 import { Wizard } from "./landing/wizard";
-import { readOnboarding, rememberRecent } from "./landing/logic";
+import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
+import { OrgSiteBar, SiteGrid, type SelectorApi } from "./selector";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
@@ -73,7 +74,7 @@ interface SiteItem {
  * Opens `s` in the editor at `section`. A project with no site slug gets one first (saved in Studio, then the URL uses
  * it); when Studio refuses (e.g. no permission to update the project), a toast says so and nothing opens.
  */
-async function openSite(org: string, s: SiteItem, go: (path: string) => void, section: string = "editor") {
+async function openSite(org: string, s: Pick<SiteItem, "id" | "title" | "site">, go: (path: string) => void, section: string = "editor") {
   if (s.site) return go(`/${org}/${s.site}/${section}`);
   try {
     const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/projects/${encodeURIComponent(s.id)}/site`, {}, "open this site");
@@ -291,10 +292,8 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
-  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
   const onCreate: OnCreate = (kind, org = route.org) => {
-    setSwitcherOpen(false);
     setCreating({ kind, org: org ?? null });
   };
   const createOrg = async (name: string) => {
@@ -334,17 +333,16 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     setMenuOpen(false);
     go(path);
   };
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      // At "/" the home's own search takes ⌘K.
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && location.pathname !== "/") {
-        e.preventDefault();
-        setSwitcherOpen((o) => !o);
-      }
-    };
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, []);
+  // The org / site bar and its switcher (web/selector.tsx), on every page.
+  const selector: SelectorApi = {
+    orgs: me.organizations,
+    loadSites,
+    recent: () => readRecent(),
+    goHome: () => nav("/"),
+    openOrg: (org) => nav(`/${org}`),
+    openSite: (org, s) => void openSite(org, s, nav, route.site ? route.section : "editor"),
+    onCreate: (kind, org) => onCreate(kind, org ?? null),
+  };
   const dialog = (
     <CreateDialog
       kind={creating?.kind ?? "site"}
@@ -365,6 +363,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
         <Home
           me={me}
           account={account}
+          selector={selector}
           onCreate={(kind, org) => onCreate(kind, org ?? null)}
           api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
         />
@@ -374,23 +373,36 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   }
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
-      <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
-      <div
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
-          menuOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <Rail me={me} route={route} sites={sites} go={nav} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} onCreate={onCreate} />
-      </div>
-      <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
-            <Menu01 size={18} />
-          </Button>
-          <span className="truncate text-sm font-medium">{sites.items?.find((s) => s.site === route.site)?.title ?? "deco Editor"}</span>
-        </div>
+      {route.site && (
+        <>
+          <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
+          <div
+            className={cn(
+              "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
+              menuOpen ? "translate-x-0" : "-translate-x-full",
+            )}
+          >
+            <Rail me={me} route={route} go={nav} />
+          </div>
+        </>
+      )}
+      <main className={cn("flex min-w-0 flex-1 flex-col md:py-2 md:pr-2", !route.site && "md:pl-2")}>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
+          <OrgSiteBar
+            api={selector}
+            org={route.org}
+            site={route.site}
+            siteTitle={siteName}
+            leading={
+              route.site ? (
+                <Button variant="ghost" size="icon-sm" aria-label="Open the menu" className="md:hidden" onClick={() => setMenuOpen(true)}>
+                  <Menu01 size={18} />
+                </Button>
+              ) : null
+            }
+          >
+            {!route.site && <AccountMenu me={me} side="bottom" />}
+          </OrgSiteBar>
           {route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
@@ -401,7 +413,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
               actions={[{ label: "New organization", primary: true, onClick: () => onCreate("org") }]}
             />
           ) : (
-            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} onCreate={onCreate} />
+            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => go("/")} onCreate={onCreate} />
           )}
         </div>
       </main>
@@ -441,6 +453,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
     );
   if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
   const q = query.trim().toLowerCase();
+  const siteCount = (sites.items ?? []).filter((s) => !!s.site).length;
   // Most recent activity first (the publish or the newest draft; Studio's update time until the status answers).
   const activity = (x: SiteItem) => Date.parse((x.site && statuses?.get(x.site)?.activityAt) ?? x.updatedAt ?? "") || 0;
   const list = (sites.items ?? [])
@@ -455,7 +468,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
             <div className="flex flex-col">
               <h1 className="text-xl font-semibold text-foreground">{name}</h1>
               <p className="text-sm text-muted-foreground">
-                {sites.items ? `${sites.items.length} ${sites.items.length === 1 ? "site" : "sites"} · pick one to preview and edit` : "Loading sites…"}
+                {sites.items ? `${siteCount} ${siteCount === 1 ? "site" : "sites"} · pick one to preview and edit` : "Loading sites…"}
               </p>
             </div>
           </div>
@@ -482,11 +495,11 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {list.map((x) => (
-              <SiteCard key={x.id} org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />
-            ))}
-          </div>
+          <SiteGrid
+            items={list}
+            showAll={!!q}
+            render={(x) => <SiteCard org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />}
+          />
         )}
       </div>
     </div>
@@ -739,47 +752,26 @@ function RailItem({ label, icon, active, href, onClick, tooltip }: { label: stri
   );
 }
 
-/** The nav rail: the site avatar (org + site switcher) on top, the site's sections, and the account menu below. */
-function Rail({
-  me,
-  route,
-  sites,
-  go,
-  switcherOpen,
-  onSwitcherOpen,
-  onCreate,
-}: {
-  me: Me;
-  route: Route;
-  sites: Sites;
-  go(path: string): void;
-  switcherOpen: boolean;
-  onSwitcherOpen(open: boolean): void;
-  onCreate: OnCreate;
-}) {
+/** The nav rail of an open site: its sections, and the account menu below. The org / site switcher is in the bar on top. */
+function Rail({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
-      <div className="flex shrink-0 justify-center pt-3 pb-2">
-        <Switcher me={me} route={route} sites={sites} go={go} open={switcherOpen} onOpen={onSwitcherOpen} onCreate={onCreate} />
-      </div>
       <nav
-        aria-label={route.site ? "Site" : "Sites"}
-        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        aria-label="Site"
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {route.site ? (
-          SECTIONS.map((s) => (
-            <Fragment key={s.id}>
-              {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
-              <RailItem
-                label={s.label}
-                active={s.id === route.section}
-                href={`/${route.org}/${route.site}/${s.id}`}
-                onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
-                icon={<s.icon size={20} />}
-              />
-            </Fragment>
-          ))
-        ) : null}
+        {SECTIONS.map((s) => (
+          <Fragment key={s.id}>
+            {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
+            <RailItem
+              label={s.label}
+              active={s.id === route.section}
+              href={`/${route.org}/${route.site}/${s.id}`}
+              onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
+              icon={<s.icon size={20} />}
+            />
+          </Fragment>
+        ))}
       </nav>
       <div className="flex shrink-0 justify-center pt-2 pb-3">
         <AccountMenu me={me} side="right" />
@@ -828,187 +820,6 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-/**
- * The org + site switcher: the site's avatar (the org's when no site is open), with org / site in a tooltip. Opens a
- * popover with a search, the organizations on the left and the sites of the highlighted one on the right. Keys: ↑/↓
- * move, ←/→/Tab switch columns, Enter picks, Esc closes; ⌘K opens it from anywhere.
- */
-function Switcher({ me, route, sites, go, open, onOpen, onCreate }: { me: Me; route: Route; sites: Sites; go(path: string): void; open: boolean; onOpen(open: boolean): void; onCreate: OnCreate }) {
-  const org = me.organizations.find((o) => o.slug === route.org);
-  const current = sites.items?.find((s) => s.site === route.site);
-  const orgName = org?.name ?? route.org ?? "Organization";
-  const siteName = current?.title ?? (route.site || "Select a site");
-  return (
-    <Popover open={open} onOpenChange={onOpen}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={`${orgName} / ${siteName}, switch organization or site`}
-              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
-            >
-              {current ? (
-                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
-              ) : (
-                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
-              )}
-            </button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent side="right">
-          {orgName} / {siteName}
-        </TooltipContent>
-      </Tooltip>
-      <PopoverContent align="start" side="right" className="w-[min(560px,calc(100vw-1rem))] p-0">
-        {open && <SwitcherPanel me={me} route={route} go={go} close={() => onOpen(false)} onCreate={onCreate} />}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function SwitcherPanel({ me, route, go, close, onCreate }: { me: Me; route: Route; go(path: string): void; close(): void; onCreate: OnCreate }) {
-  const [query, setQuery] = useState("");
-  const [col, setCol] = useState<"org" | "site">(route.site ? "site" : "org");
-  const [hoverOrg, setHoverOrg] = useState(route.org ?? me.organizations[0]?.slug ?? null);
-  const [siteIdx, setSiteIdx] = useState(-1);
-  const q = query.trim().toLowerCase();
-  const orgs = me.organizations.filter((o) => !q || o.name.toLowerCase().includes(q) || o.slug.includes(q) || o.slug === hoverOrg);
-  const activeOrg = orgs.some((o) => o.slug === hoverOrg) ? hoverOrg : (orgs[0]?.slug ?? null);
-  const orgSites = useSites(activeOrg);
-  const orgMatches = !!q && !!me.organizations.find((o) => o.slug === activeOrg)?.name.toLowerCase().includes(q);
-  const list = (orgSites.items ?? []).filter((s) => !q || orgMatches || s.title.toLowerCase().includes(q) || !!s.site?.includes(q));
-  // The current site starts highlighted.
-  const si = siteIdx >= 0 ? Math.min(siteIdx, list.length - 1) : Math.max(0, list.findIndex((s) => activeOrg === route.org && s.site === route.site));
-  const oi = Math.max(0, orgs.findIndex((o) => o.slug === activeOrg));
-  const pick = (orgSlug: string, site: SiteItem | null) => {
-    close();
-    if (site) void openSite(orgSlug, site, go, route.site ? route.section : "editor");
-    else go(`/${orgSlug}`);
-  };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const d = e.key === "ArrowDown" ? 1 : -1;
-      if (col === "org" && orgs.length) {
-        setHoverOrg(orgs[(oi + d + orgs.length) % orgs.length]!.slug);
-        setSiteIdx(-1);
-      } else if (list.length) setSiteIdx((si + d + list.length) % list.length);
-    } else if (e.key === "ArrowRight" && col === "org") {
-      e.preventDefault();
-      setCol("site");
-    } else if (e.key === "ArrowLeft" && col === "site") {
-      e.preventDefault();
-      setCol("org");
-    } else if (e.key === "Tab") {
-      e.preventDefault();
-      setCol((c) => (c === "org" ? "site" : "org"));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (!activeOrg) return;
-      if (col === "org") {
-        if (list.length) setCol("site");
-        else pick(activeOrg, null);
-      } else if (list[si]) pick(activeOrg, list[si]!);
-    }
-  };
-  const opt = (hl: boolean, cur: boolean) =>
-    cn(
-      "flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors",
-      hl ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-accent/60",
-      cur && "font-medium",
-    );
-  return (
-    <div className="flex flex-col" onKeyDown={onKey}>
-      <div className="flex items-center gap-2 border-b border-border px-3">
-        <SearchSm size={16} className="shrink-0 text-muted-foreground" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setSiteIdx(-1);
-          }}
-          placeholder="Find an organization or site…"
-          aria-label="Find an organization or site"
-          className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-        />
-        <kbd className="text-2xs text-muted-foreground">Esc</kbd>
-      </div>
-      <div className="grid h-72 grid-cols-2">
-        <div role="listbox" aria-label="Organizations" className={cn("flex flex-col gap-0.5 overflow-y-auto border-r border-border p-1.5", col === "org" && "bg-muted/30")}>
-          <p className="px-2 pt-1 pb-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">Organizations</p>
-          {orgs.length === 0 ? (
-            <p className="px-2 py-1.5 text-sm text-muted-foreground">No matches</p>
-          ) : (
-            orgs.map((o) => (
-              <button
-                key={o.id}
-                role="option"
-                aria-selected={o.slug === activeOrg}
-                className={opt(o.slug === activeOrg, o.slug === route.org)}
-                onMouseEnter={() => {
-                  setHoverOrg(o.slug);
-                  setSiteIdx(-1);
-                }}
-                onClick={() => pick(o.slug, null)}
-              >
-                <Avatar url={o.logo ?? undefined} fallback={o.name} size="xs" className="shrink-0 rounded-md" />
-                <span className="min-w-0 flex-1 truncate">{o.name}</span>
-                {o.slug === route.org && <Check size={14} className="shrink-0" />}
-              </button>
-            ))
-          )}
-          <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("org")}>
-            <Plus size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate">New organization</span>
-          </button>
-        </div>
-        <div role="listbox" aria-label="Sites" className={cn("flex flex-col gap-0.5 overflow-y-auto p-1.5", col === "site" && "bg-muted/30")}>
-          <p className="truncate px-2 pt-1 pb-1.5 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-            Sites{activeOrg ? ` in ${me.organizations.find((o) => o.slug === activeOrg)?.name ?? activeOrg}` : ""}
-          </p>
-          {orgSites.error ? (
-            <p className="px-2 py-1.5 text-sm text-muted-foreground">{orgSites.error}</p>
-          ) : !orgSites.items && activeOrg ? (
-            [0, 1, 2].map((i) => <Skeleton key={i} className="mx-2 my-1 h-6" />)
-          ) : list.length === 0 ? (
-            <p className="px-2 py-1.5 text-sm text-muted-foreground">{orgSites.items?.length ? "No matching sites" : "No sites in this organization yet."}</p>
-          ) : (
-            list.map((s, i) => (
-              <button
-                key={s.id}
-                role="option"
-                aria-selected={col === "site" && i === si}
-                className={opt(col === "site" && i === si, activeOrg === route.org && s.site === route.site)}
-                onMouseEnter={() => {
-                  setCol("site");
-                  setSiteIdx(i);
-                }}
-                onClick={() => pick(activeOrg!, s)}
-              >
-                <SiteIcon site={s} />
-                <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                {activeOrg === route.org && s.site === route.site && <Check size={14} className="shrink-0" />}
-              </button>
-            ))
-          )}
-          {activeOrg && (
-            <button className={cn(opt(false, false), "mt-auto text-muted-foreground")} onClick={() => onCreate("site", activeOrg)}>
-              <Plus size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">New site</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SiteIcon({ site }: { site: SiteItem }) {
-  return <Avatar url={site.icon ?? undefined} fallback={site.title} size="xs" className="shrink-0 rounded-md" />;
 }
 
 type Sites = { org: string | null; items?: SiteItem[]; error?: string };

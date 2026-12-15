@@ -1,5 +1,5 @@
-// The home at `/` (direction B, "command center"): a greeting, a ⌘K search over every org and site, two big "New
-// site" / "New organization" cards, the recent sites and the orgs. And the first-run wizard for a person without an
+// The home at `/`: the org / site bar (⌘K), a greeting, a search over every org and site, two big "New site" / "New
+// organization" cards, then the recent sites and the orgs as cards (web/selector.tsx). And the first-run wizard for a person without an
 // organization (see wizard.tsx).
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@decocms/ui/components/command.tsx";
@@ -9,7 +9,8 @@ import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Building02, ChevronRight, Globe01, Plus, SearchSm } from "@untitledui/icons";
 import { useEffect, useState, type ReactNode } from "react";
-import { eachLimited, greeting, readRecent, searchHits, SEARCH_PARALLEL, type LandingOrg, type LandingSite, type RecentSite } from "./logic";
+import { OrgSiteBar, SelectorHome, type SelectorApi } from "../selector";
+import { eachLimited, greeting, searchHits, SEARCH_PARALLEL, type LandingOrg, type LandingSite } from "./logic";
 
 export interface HomeOrg extends LandingOrg {
   id: string;
@@ -43,141 +44,57 @@ export function TopBar({ account, children }: { account: ReactNode; children?: R
   );
 }
 
-const Kbd = ({ children }: { children: ReactNode }) => (
-  <kbd className="hidden h-5 items-center rounded border border-border bg-muted px-1.5 font-sans text-2xs text-muted-foreground sm:inline-flex">{children}</kbd>
-);
-
 export function Home({
   me,
   api,
   account,
+  selector,
   onCreate,
 }: {
   me: { name: string | null; email: string; organizations: HomeOrg[] };
   api: LandingApi;
   account: ReactNode;
+  /** The org / site bar and the cards (web/selector.tsx). */
+  selector: SelectorApi;
   /** Opens the existing create dialog: a new org, or a new site in `org`. */
   onCreate(kind: "org" | "site", org?: string): void;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
-  const [recent] = useState<RecentSite[]>(() => readRecent());
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen((o) => !o);
-      }
-    };
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, []);
   const orgs = me.organizations;
-  const orgName = (slug: string) => orgs.find((o) => o.slug === slug)?.name ?? slug;
-  const shown = recent.filter((r) => orgs.some((o) => o.slug === r.org)).slice(0, 5);
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
-      <TopBar account={account}>
-        <button
-          type="button"
-          onClick={() => setSearchOpen(true)}
-          className="flex h-8 items-center gap-2 rounded-lg border border-border px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring"
-          aria-label="Search sites and organizations"
-        >
-          <SearchSm size={15} />
-          <span className="hidden sm:inline">Search</span>
-          <Kbd>⌘K</Kbd>
-        </button>
-      </TopBar>
+      <OrgSiteBar api={selector} org={null} site={null} className="px-3 md:px-4">
+        {account}
+      </OrgSiteBar>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-4 py-10 md:py-20">
-          <div className="flex flex-col gap-1.5 text-center">
-            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">What do you want to work on{me.name ? `, ${me.name.trim().split(/\s+/)[0]}` : ""}?</h1>
-            <p className="text-sm text-muted-foreground">{greeting(null)}. Jump to a site or organization, or create something new.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="flex h-12 w-full items-center gap-3 rounded-xl border border-border bg-background px-4 text-left text-sm text-muted-foreground shadow-xs transition-colors hover:border-foreground/20 focus-ring"
-          >
-            <SearchSm size={18} className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate">Search sites and organizations…</span>
-            <Kbd>⌘K</Kbd>
-          </button>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <NewSiteCard orgs={orgs} onPick={(org) => onCreate("site", org)} />
-            <BigCard icon={<Building02 size={20} />} title="New organization" body="For a new client or team" onClick={() => onCreate("org")} />
-          </div>
-          <section className="flex flex-col gap-2" aria-labelledby="recent-h">
-            <h2 id="recent-h" className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Recent
-            </h2>
-            {shown.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Sites you open show up here.</p>
-            ) : (
-              <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border">
-                {shown.map((r) => (
-                  <li key={`${r.org}/${r.site}`}>
-                    <a
-                      href={`/${r.org}/${r.site}/editor`}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                        e.preventDefault();
-                        api.go(`/${r.org}/${r.site}/editor`);
-                      }}
-                      className="flex h-12 items-center gap-3 px-4 text-sm transition-colors hover:bg-accent/60 focus-ring"
-                    >
-                      <Avatar fallback={r.title} size="xs" className="shrink-0 rounded-md" />
-                      <span className="min-w-0 flex-1 truncate font-medium">{r.title}</span>
-                      <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">{orgName(r.org)}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{ago(r.at)}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className="flex flex-col gap-2" aria-labelledby="orgs-h">
-            <h2 id="orgs-h" className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Organizations
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {orgs.map((o) => (
-                <a
-                  key={o.id}
-                  href={`/${o.slug}`}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                    e.preventDefault();
-                    api.go(`/${o.slug}`);
-                  }}
-                  className="flex h-9 max-w-full items-center gap-2 rounded-lg border border-border px-2.5 text-sm transition-colors hover:bg-accent focus-ring"
-                >
-                  <Avatar url={o.logo ?? undefined} fallback={o.name} size="2xs" className="shrink-0 rounded" />
-                  <span className="truncate">{o.name}</span>
-                </a>
-              ))}
+        <SelectorHome
+          api={selector}
+          before={
+            <>
+              <div className="flex flex-col gap-1.5 text-center">
+                <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">What do you want to work on{me.name ? `, ${me.name.trim().split(/\s+/)[0]}` : ""}?</h1>
+                <p className="text-sm text-muted-foreground">{greeting(null)}. Jump to a site or organization, or create something new.</p>
+              </div>
               <button
                 type="button"
-                onClick={() => onCreate("org")}
-                className="flex h-9 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring"
+                onClick={() => setSearchOpen(true)}
+                className="mx-auto flex h-12 w-full max-w-2xl items-center gap-3 rounded-xl border border-border bg-background px-4 text-left text-sm text-muted-foreground shadow-xs transition-colors hover:border-foreground/20 focus-ring"
               >
-                <Plus size={14} /> New org
+                <SearchSm size={18} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">Search every site and organization…</span>
               </button>
-            </div>
-          </section>
-        </div>
+              <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
+                <NewSiteCard orgs={orgs} onPick={(org) => onCreate("site", org)} />
+                <BigCard icon={<Building02 size={20} />} title="New organization" body="For a new client or team" onClick={() => onCreate("org")} />
+              </div>
+            </>
+          }
+        />
       </main>
       {searchOpen && <SearchDialog orgs={orgs} api={api} onOpenChange={setSearchOpen} />}
     </div>
   );
 }
-
-const ago = (t: number) => {
-  const d = (t - Date.now()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  for (const [u, s] of [["day", 86400], ["hour", 3600], ["minute", 60]] as const) if (Math.abs(d) >= s) return rtf.format(Math.round(d / s), u);
-  return "just now";
-};
 
 function BigCard({ icon, title, body, onClick }: { icon: ReactNode; title: string; body: ReactNode; onClick?(): void }) {
   return (
