@@ -850,7 +850,7 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
  */
 function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route: Route; sites: Sites; selector: SelectorApi; open: boolean; onOpen(open: boolean): void }) {
   const org = me.organizations.find((o) => o.slug === route.org);
-  const current = sites.items?.find((s) => s.site === route.site);
+  const current = route.site ? sites.items?.find((s) => s.site === route.site) : undefined;
   const orgName = org?.name ?? route.org ?? "Organization";
   const siteName = current?.title ?? (route.site || "Select a site");
   return (
