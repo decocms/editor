@@ -306,9 +306,9 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   };
 
   /**
-   * The panel is closed: a plain click on a link of this site still goes
-   * through the editor, so the panel opens on the page the preview shows. A
-   * new-tab click and a link to another site stay the browser's.
+   * Nothing to edit (the panel is closed, or the page is not in the CMS): a
+   * plain click on a link still goes through the editor, so the panel and the
+   * preview stay on the same page. A new-tab click stays the browser's.
    */
   const onBrowseClick = (event: MouseEvent) => {
     if (active || event.button !== 0) return;
@@ -316,7 +316,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     const anchor = (event.target as Element | null)?.closest?.("a") ?? null;
     if (anchor?.target && anchor.target !== "_self") return;
     const href = pageUrlOf(anchor);
-    if (!href || new URL(href).origin !== location.origin) return;
+    if (!href) return;
     event.preventDefault();
     channel.send({ type: "wireframe:link", href, sectionIndex: null });
   };

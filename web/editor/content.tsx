@@ -82,7 +82,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // index already shows it instead of "Pick a page").
   const [chosen, setSelected] = useState<string | null>(null);
   const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
-  const selected = chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
+  // The address the preview shows after a link: its page (a real product for `/:slug/p`, or a search's query), or no page
+  // (`page: null`) for an address the store answers by itself, without one in the CMS.
+  const [visited, setVisited] = useState<{ page: string | null; path: string } | null>(null);
+  const offCms = visited?.page === null ? visited.path : null;
+  const selected = offCms ? null : chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
@@ -122,8 +126,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     };
     return { wire, raw, parsed };
   }, [pageBody, pageVariant, ed.index, ed.blocks, ed.meta]);
-  // The address the preview shows for a page reached by a link: a real product for `/:slug/p`, or a search's query.
-  const [visited, setVisited] = useState<{ page: string; path: string } | null>(null);
   const open = (n: string, path: string | null = null) => {
     setSelected(n);
     setVisited(path ? { page: n, path } : null);
@@ -149,7 +151,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
-  const previewPath = visited && visited.page === page?.name ? visited.path : !page || isTemplatePath(page.path) ? "/" : page.path;
+  const previewPath = offCms ?? (visited && visited.page === page?.name ? visited.path : !page || isTemplatePath(page.path) ? "/" : page.path);
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
   const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
   // A link followed in the preview: the panel opens the page that answers it, and the preview goes to the link's address.
@@ -157,7 +159,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     const path = sitePathOf(href, [ed.previewOf("/"), ed.productionUrl]);
     const target = path ? pageAt(pages, path) : null;
     if (path && target) return open(target.name, path);
-    toast.info(path ? `No page in the CMS at ${path}` : "This link goes to another site", {
+    if (path) {
+      setVisited({ page: null, path });
+      return setScreen({ kind: "list" });
+    }
+    toast.info("This link goes to another site", {
       action: { label: "Open", onClick: () => openLink(href) },
     });
   };
@@ -183,7 +189,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     <PagePicker
       pages={pickerPages}
       current={page?.name ?? null}
-      label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}
+      label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : offCms ? "Not in the CMS" : "Pick a page"}
       path={previewPath}
       onPick={(n) => open(n)}
       onAdd={() => setCreating(true)}
@@ -193,7 +199,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
     // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
   // path in its tooltip).
-  const path = [title, trail.label, ...crumbs.map(crumbLabel)].filter((l): l is string => !!l).map((label) => ({ label }));
+  const path = (offCms ? ["Not in the CMS"] : [title, trail.label, ...crumbs.map(crumbLabel)]).filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
   const back = crumbs.length
     ? () => setCrumbs(crumbs.slice(0, -1))
@@ -218,7 +224,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             <ChevronLeft className="size-4" />
           </button>
         )}
-        {current && trail.global && trail.label && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+        {current && !offCms && trail.global && trail.label && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
@@ -239,7 +245,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {withPreview && (
         <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
-          <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
+          <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
           <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
           </Button>
@@ -286,7 +292,14 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {paneHeader}
       <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
-        {!selected ? (
+        {offCms ? (
+          <Empty
+            kind="none"
+            title="This page is not in the CMS"
+            body={`The store answers ${offCms.split("?")[0]} by itself. Create a page at this path to edit it here.`}
+            actions={[{ label: "Create page", onClick: () => setCreating(true) }]}
+          />
+        ) : !selected ? (
           <Empty kind="pick" title="Pick a page" body="Choose a page in the address bar to edit its sections." />
         ) : json ? (
           <>
@@ -366,7 +379,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             </Row>
           </Group>
         </FocusSheetFrame>
-        <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
+        <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
       </div>
     );
   if (withPreview)
