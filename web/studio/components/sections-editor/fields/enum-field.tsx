@@ -59,11 +59,11 @@ export function EnumField({
               {t("sectionsEditor.enumField.clearOption")}
             </SelectItem>
           )}
-          {options.map((opt) => {
+          {options.map((opt, i) => {
             const itemValue = enumOptionToSelectValue(opt);
             return (
               <SelectItem key={itemValue} value={itemValue}>
-                {enumOptionLabel(opt)}
+                {schema.enumNames?.[i] ?? enumOptionLabel(opt)}
               </SelectItem>
             );
           })}
