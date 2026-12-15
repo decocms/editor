@@ -9,6 +9,7 @@
  *   sites/<site>/drafts/<slug>/index.json        { names }
  *   sites/<site>/drafts/<slug>/<name>.json       one draft file per block name
  *   sites/<site>/schema.json                     the schema the last `deco schema push` sent
+ *   sites/<site>/draft-schemas/<slug>.json       a draft's own schema (`deco schema push --draft`)
  *
  * Keys are only ever built here, from a validated site slug, block hash,
  * revision id, draft slug or block name, so no caller can address anything
@@ -81,6 +82,8 @@ export const deliveryKeys = {
   latest: (site: string) => `${siteKey(site)}/latest.json`,
   /** The schema the last `deco schema push` sent: `schema.json`. */
   schema: (site: string) => `${siteKey(site)}/schema.json`,
+  /** A draft's own schema (`deco schema push --draft`, deco Editor addition): read instead of the site's. */
+  draftSchema: (site: string, slug: string) => `${siteKey(site)}/draft-schemas/${slug}.json`,
   /** A block body by its hash (immutable): `blocks/<hash>.json`. */
   block: (site: string, hash: string) => {
     if (!BLOCK_HASH_RE.test(hash)) throw new Error("invalid block hash");

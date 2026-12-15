@@ -30,6 +30,8 @@ export interface DraftRow {
   /** The display name and color (deco Editor's drafts index), when someone set them. */
   label?: string | null;
   color?: string | null;
+  /** The draft's own preview address (a pull request's deploy preview), when it does not preview on the site's. */
+  previewServerUrl?: string | null;
 }
 
 /** A publish or rollback whose purge of latest.json at the CDN failed: the edge may show the old release for up to 1 h. */

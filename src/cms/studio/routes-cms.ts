@@ -363,8 +363,10 @@ export function createCmsRoutes(options: CmsRoutesOptions) {
       userId: site.userId,
       via: site.via,
       applyNames: applyNamesOf(body),
+      ownSchema: row.ownSchema === true,
     });
-    const origin = previewOrigin(site);
+    // deco Editor addition: the draft's own preview address wins over the site's (the row is already read).
+    const origin = row.previewServerUrl ?? previewOrigin(site);
     const onError = (error: unknown) =>
       console.error("cms content protocol: internal error", {
         site: site.site,

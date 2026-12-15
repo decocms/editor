@@ -505,3 +505,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-15 · feat/draft-schema-preview · A draft's own schema and preview address
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for a per-draft schema (`deco schema push --draft`) and a per-draft preview address, with no extra fetch and no second schema load in the editor (deco.chat room c520c345ecef, message 3239). The details below were the agent's.
+- Decision:
+  - The flag `own_schema` and `preview_url` are columns of the drafts index. The routes already read the row, so the schema read picks one key and `previewUrl` comes resolved.
+  - The draft's schema is at `sites/<site>/draft-schemas/<slug>.json`, outside the draft's folder, so it can never meet a block file.
+  - The draft resource has `previewServerUrl` only when the draft has its own address, so Studio's shape does not change otherwise.
+  - A site on hold refuses a draft preview address (409): it has no drafts index here.
+  - The schema of a deleted draft stays in the bucket. Nothing reads it.
+- Other options: read the draft's key, then the site's on a miss (two reads); keep the address in the draft's index.json in R2.
+- Risk: medium
+- Undo: Revert this change. The two columns stay and are not read.
+- Status: open

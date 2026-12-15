@@ -118,14 +118,14 @@ export function mergeDrafts(own: DraftIndexRow[], studio: CmsDraftRow[], dismiss
     names.add(r.name);
     slugs.add(r.slug);
     const l = labels.find((x) => x.branch === r.name);
-    extra.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: l?.name ?? null, color: l?.color || null });
+    extra.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: l?.name ?? null, color: l?.color || null, previewServerUrl: null, ownSchema: false });
   }
   return [...own, ...extra].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name));
 }
 
 /** The draft name of `drafts/<name>[/<action>]`, or null. */
 function draftOf(path: string): string | null {
-  const m = /^drafts\/([^/]+)(?:\/(rpc|publish))?$/.exec(path);
+  const m = /^drafts\/([^/]+)(?:\/(rpc|publish|schema))?$/.exec(path);
   if (!m) return null;
   try {
     const name = decodeURIComponent(m[1]!);

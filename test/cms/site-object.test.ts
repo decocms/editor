@@ -87,6 +87,45 @@ describe("drafts index", () => {
     expect((await t.call("GET", "drafts")).body.drafts).toEqual([]);
   });
 
+  test("a draft's own preview address: the draft routes answer its previewUrl, null resets it to the site's", async () => {
+    const t = site();
+    await t.call("POST", "drafts", { name: "feature/x" });
+    const set = await t.call("PATCH", "drafts/feature%2Fx", { previewServerUrl: "https://pr-928.acme.vercel.app/some/path" });
+    expect(set.body).toMatchObject({ name: "feature/x", previewServerUrl: "https://pr-928.acme.vercel.app" });
+    const got = await t.call("GET", "drafts/feature%2Fx");
+    expect(got.body.previewUrl).toStartWith("https://pr-928.acme.vercel.app/?__draft=");
+    expect(got.body.previewServerUrl).toBe("https://pr-928.acme.vercel.app");
+    // `cms.draft` in the batch the editor already sends: the same resolved address, no other call.
+    const inBatch = await t.rpc("feature/x", "cms.draft");
+    expect(inBatch.body.result.previewUrl).toStartWith("https://pr-928.acme.vercel.app/?__draft=");
+    expect((await t.call("GET", "drafts")).body.drafts[0].previewServerUrl).toBe("https://pr-928.acme.vercel.app");
+    // A label change keeps the address; null resets it.
+    expect((await t.call("PATCH", "drafts/feature%2Fx", { label: "PR 928" })).body.previewServerUrl).toBe("https://pr-928.acme.vercel.app");
+    expect((await t.call("PATCH", "drafts/feature%2Fx", { previewServerUrl: null })).body.previewServerUrl).toBeNull();
+    expect((await t.call("GET", "drafts/feature%2Fx")).body.previewUrl).toStartWith("https://preview.acme.com/?__draft=");
+    expect((await t.call("PATCH", "drafts/feature%2Fx", { previewServerUrl: "ftp://x" })).status).toBe(400);
+  });
+
+  test("a draft's own schema: schema.get reads only the draft's key, the site and other drafts keep the site's", async () => {
+    const t = site();
+    await t.r2.bucket.put("sites/acme/schema.json", JSON.stringify({ blocksMajor: 8, v: "main" }));
+    await t.call("POST", "drafts", { name: "pr" });
+    await t.call("POST", "drafts", { name: "other" });
+    expect((await t.call("PUT", "drafts/nope/schema", { v: 1 })).status).toBe(404);
+    expect((await t.call("PUT", "drafts/pr/schema", [1])).status).toBe(400);
+    const pushed = await t.call("PUT", "drafts/pr/schema", { blocksMajor: 8, v: "pr" });
+    expect(pushed.body).toMatchObject({ blocksMajor: 8, draft: "pr" });
+    expect(JSON.parse(t.r2.objects.get("sites/acme/schema.json")!.text).v).toBe("main");
+    t.r2.log.length = 0;
+    const own = await t.rpc("pr", "schema.get");
+    expect(own.body.result.schema.v).toBe("pr");
+    const schemaReads = t.r2.log.filter((l) => l.startsWith("get") && l.includes("schema"));
+    expect(schemaReads).toEqual([expect.stringContaining("sites/acme/draft-schemas/")]);
+    t.r2.log.length = 0;
+    expect((await t.rpc("other", "schema.get")).body.result.schema.v).toBe("main");
+    expect(t.r2.log.filter((l) => l.startsWith("get") && l.includes("schema"))).toEqual(["get sites/acme/schema.json"]);
+  });
+
   test("two creates of one name at once get one row and one slug", async () => {
     const t = site();
     const [a, b] = await Promise.all([t.call("POST", "drafts", { name: "d" }), t.call("POST", "drafts", { name: "d" })]);
@@ -355,6 +394,22 @@ describe("helpers", () => {
     expect(parseLabelPatch({ label: "x".repeat(81) })).toBeNull();
     expect(parseLabelPatch({ label: "x", via: "studio" })).toBeNull();
     expect(parseLabelPatch({})).toBeNull();
+    expect(parseLabelPatch({ previewServerUrl: "pr-1.acme.app/x" })).toEqual({ previewServerUrl: "https://pr-1.acme.app" });
+    expect(parseLabelPatch({ previewServerUrl: null })).toEqual({ previewServerUrl: null });
+    expect(parseLabelPatch({ previewServerUrl: 3 })).toBeNull();
+  });
+
+  test("migrate adds the preview and schema columns to an older drafts table", () => {
+    const db = new Database(":memory:");
+    db.run(`CREATE TABLE drafts (name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL, label TEXT, color TEXT)`);
+    db.run(`INSERT INTO drafts VALUES ('d', 's', 'u', 'cli', '2026-12-01T00:00:00.000Z', null, null)`);
+    const sql = sqlOf(db);
+    migrate(sql);
+    migrate(sql);
+    const table = draftsTable(sql);
+    expect(table.setLabel("acme", "d", { previewServerUrl: "https://p.app" })).toMatchObject({ previewServerUrl: "https://p.app", ownSchema: false });
+    expect(table.markOwnSchema("acme", "d")?.ownSchema).toBe(true);
+    expect(table.draftPreviewHosts()).toEqual(["p.app"]);
   });
 
   test("the drafts table: newest first, unknown via refused, owner kept", async () => {
