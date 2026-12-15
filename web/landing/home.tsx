@@ -9,7 +9,7 @@ import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Building02, ChevronRight, Globe01, Plus, SearchSm } from "@untitledui/icons";
 import { useEffect, useState, type ReactNode } from "react";
-import { OrgSiteBar, SelectorHome, type SelectorApi } from "../selector";
+import { SelectorHome, type SelectorApi } from "../selector";
 import { eachLimited, greeting, searchHits, SEARCH_PARALLEL, type LandingOrg, type LandingSite } from "./logic";
 
 export interface HomeOrg extends LandingOrg {
@@ -32,11 +32,10 @@ export interface LandingApi {
 export function TopBar({ account, children }: { account: ReactNode; children?: ReactNode }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4 md:px-6">
-      <a href="/" className="flex items-center gap-2 rounded-md focus-ring">
+      <a href="/" aria-label="deco Editor home" className="flex items-center gap-2 rounded-md focus-ring">
         <span className="flex size-7 items-center justify-center rounded-lg bg-brand text-brand-foreground">
           <Globe01 size={15} />
         </span>
-        <span className="text-sm font-semibold text-foreground">deco Editor</span>
       </a>
       <div className="flex min-w-0 flex-1 items-center justify-end gap-2">{children}</div>
       {account}
@@ -54,7 +53,7 @@ export function Home({
   me: { name: string | null; email: string; organizations: HomeOrg[] };
   api: LandingApi;
   account: ReactNode;
-  /** The org / site bar and the cards (web/selector.tsx). */
+  /** The org / site cards (web/selector.tsx). */
   selector: SelectorApi;
   /** Opens the existing create dialog: a new org, or a new site in `org`. */
   onCreate(kind: "org" | "site", org?: string): void;
@@ -62,10 +61,8 @@ export function Home({
   const [searchOpen, setSearchOpen] = useState(false);
   const orgs = me.organizations;
   return (
-    <div className="flex h-dvh flex-col bg-background text-foreground">
-      <OrgSiteBar api={selector} org={null} site={null} className="px-3 md:px-4">
-        {account}
-      </OrgSiteBar>
+    <div className="relative flex h-dvh flex-col bg-background text-foreground">
+      <div className="absolute right-3 top-2 z-10 md:right-4">{account}</div>
       <main className="min-h-0 flex-1 overflow-y-auto">
         <SelectorHome
           api={selector}

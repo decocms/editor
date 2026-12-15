@@ -1,4 +1,4 @@
-// The org / site selector, shared by the standalone app and the MCP app: the breadcrumb bar on top (logo, org ▾ / site ▾)
+// The org / site selector, shared by the standalone app and the MCP app: the breadcrumb bar on top (org ▾ / site ▾)
 // with its popover (search, recent sites, the org's sites, the orgs; ↑/↓, Enter, Esc; ⌘K opens it), the home with no
 // org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
 // "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
@@ -6,7 +6,7 @@ import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, ChevronSelectorVertical, Globe01, Plus, SearchSm } from "@untitledui/icons";
+import { Check, ChevronDown, ChevronSelectorVertical, Plus, SearchSm } from "@untitledui/icons";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { splitSites, switcherOptions, type RecentSite, type SwitcherOption } from "./landing/logic";
 
@@ -70,8 +70,8 @@ export function useSiteList(api: SelectorApi, org: string | null): { items?: Sel
 // ---- The bar ----
 
 /**
- * The breadcrumb bar: the product logo (home), the org and the site, each a button that opens the switcher. `leading`
- * goes before the logo (e.g. a menu button), `children` on the right. `compact` fits a narrow panel (the MCP app).
+ * The breadcrumb bar: the org and the site, each a button that opens the switcher. `leading`
+ * goes first (e.g. a menu button), `children` on the right. `compact` fits a narrow panel (the MCP app).
  */
 export function OrgSiteBar({
   api,
@@ -111,14 +111,6 @@ export function OrgSiteBar({
       <PopoverAnchor asChild>
         <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)}>
           {leading}
-          <a
-            href="/"
-            onClick={(e) => plainClick(e, api.goHome)}
-            aria-label="deco Editor home"
-            className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand text-brand-foreground focus-ring"
-          >
-            <Globe01 size={15} />
-          </a>
           <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={`${org ? orgName : "Pick an organization"}, switch organization`}>
             {org ? <Avatar url={o?.logo ?? undefined} fallback={orgName} size="2xs" className="shrink-0 rounded" /> : null}
             <span className={cn("truncate", !org && "text-muted-foreground")}>{org ? orgName : "Organizations"}</span>
