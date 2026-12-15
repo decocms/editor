@@ -1,7 +1,7 @@
 // A template page's params: read from an address, filled into the preview's address, and suggested from addresses seen.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PathParamChips, filledPath, paramsOf, suggestionsOf, valuesOf } from "../web/editor/path-params";
+import { EditableAddress, filledPath, paramsOf, suggestionsOf, valuesOf } from "../web/editor/path-params";
 
 describe("path params", () => {
   test("lists :params and the wildcard in order", () => {
@@ -24,9 +24,13 @@ describe("path params", () => {
   test("suggests seen values, most recent first, once", () => {
     expect(suggestionsOf("/:slug/p", "slug", ["/a/p", "/b/p", "/a/p", "/other"])).toEqual(["a", "b"]);
   });
-  test("an empty param reads as to fill", () => {
-    const html = renderToStaticMarkup(<PathParamChips template="/:slug/p" values={{}} seen={[]} onChange={() => {}} />);
-    expect(html).toContain(":slug");
-    expect(html).toContain("fill");
+  test("shows the address with each param as a segment to click", () => {
+    const empty = renderToStaticMarkup(<EditableAddress template="/:slug/p" values={{}} seen={[]} onChange={() => {}} />);
+    expect(empty).toContain(">:slug<");
+    expect(empty).toContain(">/p<");
+    expect(empty).toContain("border-dashed");
+    const filled = renderToStaticMarkup(<EditableAddress template="/:slug/p" values={{ slug: "tenis" }} seen={[]} onChange={() => {}} />);
+    expect(filled).toContain(">tenis<");
+    expect(filled).not.toContain("border-dashed");
   });
 });

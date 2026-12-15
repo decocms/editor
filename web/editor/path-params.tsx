@@ -1,5 +1,5 @@
-// The route params of a template page (`/:slug/p`, `/busca/*`): one chip each in the preview bar, as the v7 admin had.
-// A chip opens a field with suggestions: the values of the addresses of this page already opened in the preview (links
+// The address of a template page (`/:slug/p`, `/busca/*`) in the preview bar, as an editable URL: the literal parts as
+// text, each `:param` and `*` a segment to click (option A, Gimenes, deco.chat message 3351). A segment opens a field with suggestions: the values of the addresses of this page already opened in the preview (links
 // followed), so no extra fetch. Any typed value is used as is.
 import { useState } from "react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@decocms/ui/components/command.tsx";
@@ -53,7 +53,8 @@ export function suggestionsOf(template: string, name: string, seen: readonly str
   return out;
 }
 
-export function PathParamChips({
+/** The template's address with its params as editable segments. */
+export function EditableAddress({
   template,
   values,
   seen,
@@ -66,11 +67,17 @@ export function PathParamChips({
   onChange(values: ParamValues): void;
 }) {
   return (
-    <>
-      {paramsOf(template).map((name) => (
-        <ParamChip key={name} name={name} value={values[name] ?? ""} options={suggestionsOf(template, name, seen)} onPick={(v) => onChange({ ...values, [name]: v })} />
-      ))}
-    </>
+    <div className="flex min-w-0 flex-1 items-center overflow-hidden pl-1 text-xs whitespace-nowrap" aria-label="Address">
+      {splitPathTemplate(template).map((t, i) =>
+        t.type === "text" ? (
+          <span key={i} className="shrink-0 text-muted-foreground">
+            {t.text}
+          </span>
+        ) : (
+          <ParamChip key={i} name={t.name} value={values[t.name] ?? ""} options={suggestionsOf(template, t.name, seen)} onPick={(v) => onChange({ ...values, [t.name]: v })} />
+        ),
+      )}
+    </div>
   );
 }
 
@@ -99,12 +106,11 @@ function ParamChip({ name, value, options, onPick }: { name: string; value: stri
           aria-label={`Value of ${name === "*" ? "the wildcard" : `:${name}`}`}
           title={name === "*" ? "Fill the * of the path" : `Fill :${name}`}
           className={cn(
-            "focus-ring flex h-7 max-w-32 min-w-0 shrink items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap outline-none transition-colors hover:bg-secondary-hover",
-            value ? "bg-background" : "border border-dashed border-warning bg-warning/10 text-foreground",
+            "focus-ring inline-flex h-6 min-w-0 shrink items-center rounded-md px-1 text-xs whitespace-nowrap outline-none transition-colors hover:bg-secondary-hover",
+            value ? "font-medium text-foreground underline decoration-dotted underline-offset-4" : "border border-dashed border-warning text-warning",
           )}
         >
-          <span className="shrink-0 text-muted-foreground">{name === "*" ? "*" : `:${name}`}</span>
-          <span className="min-w-0 truncate font-medium">{value || "fill"}</span>
+          <span className="min-w-0 truncate">{value || (name === "*" ? "*" : `:${name}`)}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="center" className="w-72 p-0">

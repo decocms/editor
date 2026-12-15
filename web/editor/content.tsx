@@ -67,7 +67,7 @@ import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
-import { PathParamChips, filledPath, valuesOf, type ParamValues } from "./path-params";
+import { EditableAddress, filledPath, valuesOf, type ParamValues } from "./path-params";
 import { NoPreviewUrl } from "./settings-link";
 import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
 
@@ -161,6 +161,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const visitedHere = visited && visited.page === page?.name ? visited.path : null;
   const paramValues = template && page ? ((visitedHere ? valuesOf(template, visitedHere) : null) ?? params[page.name] ?? {}) : {};
   // A template page shows its filled address; until every param has a value, the home page.
+  // The bar shows the template's address with its params editable, also after a link to an address of it.
+  const editable = !!template && !offCms && (!visitedHere || !!valuesOf(template, visitedHere));
   const previewPath = offCms ?? visitedHere ?? (!page ? "/" : template ? (filledPath(template, paramValues) ?? "/") : page.path);
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
   const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
@@ -200,10 +202,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       pages={pickerPages}
       current={page?.name ?? null}
       label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : offCms ? "Not in the CMS" : "Pick a page"}
-      path={template && !offCms && !visitedHere ? (filledPath(template, paramValues) ?? template) : previewPath}
+      path={previewPath}
       onPick={(n) => open(n)}
       onAdd={() => setCreating(true)}
       anchor={pickerBar}
+      fit={editable}
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
@@ -255,8 +258,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {withPreview && (
         <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
-          {template && page && !offCms && (
-            <PathParamChips
+          {editable && template && page && (
+            <EditableAddress
               template={template}
               values={paramValues}
               seen={seen[page.name] ?? []}
