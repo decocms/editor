@@ -1,6 +1,6 @@
-// editor.decocms.com: sign in with deco Studio. The layout: the org / site bar on top (web/selector.tsx), a nav rail
-// when a site is open (its sections as icons with small labels, the account menu below) and the main panel.
-// URL: /:org/:site/:section.
+// editor.decocms.com: sign in with deco Studio. The layout: a nav rail (the org + site switcher on top, with the
+// popover of web/selector.tsx; the site's sections as icons with small labels; the account menu below) and the main
+// panel. URL: /:org/:site/:section.
 import { Empty } from "./editor/empty";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
 import { storedDraft } from "./editor/store";
@@ -42,7 +42,8 @@ import { pageTitle } from "./title";
 import { Home } from "./landing/home";
 import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
-import { OrgSiteBar, SiteGrid, type SelectorApi } from "./selector";
+import { SiteGrid, SwitcherPopover, type SelectorApi } from "./selector";
+import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
@@ -292,8 +293,10 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
   const onCreate: OnCreate = (kind, org = route.org) => {
+    setSwitcherOpen(false);
     setCreating({ kind, org: org ?? null });
   };
   const createOrg = async (name: string) => {
@@ -333,7 +336,18 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     setMenuOpen(false);
     go(path);
   };
-  // The org / site bar and its switcher (web/selector.tsx), on every page.
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      // At "/" the home's own bar takes ⌘K.
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && location.pathname !== "/") {
+        e.preventDefault();
+        setSwitcherOpen((o) => !o);
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+  // The switcher's data and navigation (web/selector.tsx): the rail's popover here, the bar on the home.
   const selector: SelectorApi = {
     orgs: me.organizations,
     loadSites,
@@ -373,36 +387,23 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   }
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
-      {route.site && (
-        <>
-          <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
-          <div
-            className={cn(
-              "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
-              menuOpen ? "translate-x-0" : "-translate-x-full",
-            )}
-          >
-            <Rail me={me} route={route} go={nav} />
-          </div>
-        </>
-      )}
-      <main className={cn("flex min-w-0 flex-1 flex-col md:py-2 md:pr-2", !route.site && "md:pl-2")}>
+      <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
+      <div
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
+          menuOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
+        <Rail me={me} route={route} sites={sites} go={nav} selector={selector} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
+      </div>
+      <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
+          <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
+            <Menu01 size={18} />
+          </Button>
+          <span className="truncate text-sm font-medium">{siteName ?? "deco Editor"}</span>
+        </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
-          <OrgSiteBar
-            api={selector}
-            org={route.org}
-            site={route.site}
-            siteTitle={siteName}
-            leading={
-              route.site ? (
-                <Button variant="ghost" size="icon-sm" aria-label="Open the menu" className="md:hidden" onClick={() => setMenuOpen(true)}>
-                  <Menu01 size={18} />
-                </Button>
-              ) : null
-            }
-          >
-            {!route.site && <AccountMenu me={me} side="bottom" />}
-          </OrgSiteBar>
           {route.org && route.site ? (
             <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
           ) : me.organizations.length === 0 ? (
@@ -413,7 +414,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
               actions={[{ label: "New organization", primary: true, onClick: () => onCreate("org") }]}
             />
           ) : (
-            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => go("/")} onCreate={onCreate} />
+            <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} onCreate={onCreate} />
           )}
         </div>
       </main>
@@ -752,26 +753,47 @@ function RailItem({ label, icon, active, href, onClick, tooltip }: { label: stri
   );
 }
 
-/** The nav rail of an open site: its sections, and the account menu below. The org / site switcher is in the bar on top. */
-function Rail({ me, route, go }: { me: Me; route: Route; go(path: string): void }) {
+/** The nav rail: the site avatar (org + site switcher) on top, the site's sections, and the account menu below. */
+function Rail({
+  me,
+  route,
+  sites,
+  go,
+  selector,
+  switcherOpen,
+  onSwitcherOpen,
+}: {
+  me: Me;
+  route: Route;
+  sites: Sites;
+  go(path: string): void;
+  selector: SelectorApi;
+  switcherOpen: boolean;
+  onSwitcherOpen(open: boolean): void;
+}) {
   return (
     <aside className="flex w-[72px] shrink-0 flex-col items-center">
+      <div className="flex shrink-0 justify-center pt-3 pb-2">
+        <Switcher me={me} route={route} sites={sites} selector={selector} open={switcherOpen} onOpen={onSwitcherOpen} />
+      </div>
       <nav
-        aria-label="Site"
-        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        aria-label={route.site ? "Site" : "Sites"}
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {SECTIONS.map((s) => (
-          <Fragment key={s.id}>
-            {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
-            <RailItem
-              label={s.label}
-              active={s.id === route.section}
-              href={`/${route.org}/${route.site}/${s.id}`}
-              onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
-              icon={<s.icon size={20} />}
-            />
-          </Fragment>
-        ))}
+        {route.site
+          ? SECTIONS.map((s) => (
+              <Fragment key={s.id}>
+                {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
+                <RailItem
+                  label={s.label}
+                  active={s.id === route.section}
+                  href={`/${route.org}/${route.site}/${s.id}`}
+                  onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
+                  icon={<s.icon size={20} />}
+                />
+              </Fragment>
+            ))
+          : null}
       </nav>
       <div className="flex shrink-0 justify-center pt-2 pb-3">
         <AccountMenu me={me} side="right" />
@@ -819,6 +841,44 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * The org + site switcher: the site's avatar (the org's when no site is open), with org / site in a tooltip. Opens the
+ * popover of web/selector.tsx (search, recent sites, the org's sites, the orgs); ⌘K opens it from anywhere.
+ */
+function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route: Route; sites: Sites; selector: SelectorApi; open: boolean; onOpen(open: boolean): void }) {
+  const org = me.organizations.find((o) => o.slug === route.org);
+  const current = sites.items?.find((s) => s.site === route.site);
+  const orgName = org?.name ?? route.org ?? "Organization";
+  const siteName = current?.title ?? (route.site || "Select a site");
+  return (
+    <Popover open={open} onOpenChange={onOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`${orgName} / ${siteName}, switch organization or site`}
+              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
+            >
+              {current ? (
+                <Avatar url={current.icon ?? undefined} fallback={current.title} size="sm" className="rounded-lg" />
+              ) : (
+                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
+              )}
+            </button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          {orgName} / {siteName}
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent align="start" side="right" className="w-[min(400px,calc(100vw-1rem))] p-0">
+        {open && <SwitcherPopover api={selector} org={route.org} site={route.site} scope="site" close={() => onOpen(false)} />}
+      </PopoverContent>
+    </Popover>
   );
 }
 
