@@ -124,13 +124,17 @@ export function previewFromSettings(s: { previewServerUrl?: string | null; produ
   return !!(s?.previewServerUrl?.trim() || s?.productionUrl?.trim());
 }
 
-export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
+/** `sheet`: a bottom sheet over the whole width (the focus mode of narrow screens, web/editor/focus.tsx). */
+export function PublishDialog({ open, onOpenChange, sheet }: { open: boolean; onOpenChange(v: boolean): void; sheet?: boolean }) {
   const lock = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(v) => (v || !lock.current) && onOpenChange(v)}>
       <DialogContent
         aria-describedby={undefined}
-        className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row"
+        className={cn(
+          "flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row",
+          sheet && "top-auto bottom-0 left-0 h-[92dvh] w-full translate-x-0 translate-y-0 rounded-b-none pb-[env(safe-area-inset-bottom)] data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+        )}
         closeButtonClassName="top-3.5 right-3.5"
       >
         <DialogTitle className="sr-only">Publish</DialogTitle>

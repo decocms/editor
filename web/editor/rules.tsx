@@ -23,6 +23,7 @@ import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { DotsHorizontal, Plus, Trash01 } from "@untitledui/icons";
+import { useFocusAction } from "./focus";
 import { useEffect, useState } from "react";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
@@ -108,6 +109,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
     }
   };
   const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
+  useFocusAction({ label: kind === "experiments" ? "New test" : "Campaign", icon: Plus, run: () => setAdding(true), disabled: !canAdd || queued !== null });
 
   return (
     <>

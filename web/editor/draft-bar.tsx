@@ -32,6 +32,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
+import { useFocus } from "./focus";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -41,6 +42,7 @@ import { editCycleRunning, useEditor } from "./store";
  * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
   const ed = useEditor();
+  const focusOn = useFocus().on;
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -184,6 +186,8 @@ export function DraftBar() {
       </div>
     );
   };
+  // Focus mode has the draft and Publish in its tab bar (web/editor/focus.tsx); the save-error toast above stays.
+  if (focusOn) return null;
   return (
     <div className={BAR}>
       <DropdownMenu

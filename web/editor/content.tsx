@@ -12,7 +12,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
@@ -66,6 +66,7 @@ import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
 import { NoPreviewUrl } from "./settings-link";
+import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -83,7 +84,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
-  const [viewport, setViewport] = useState<Viewport>("desktop");
+  const [wideViewport, setViewport] = useState<Viewport>("desktop");
+  // Focus mode (narrow MCP app): the tab bar picks the device, and the page list and the form open as sheets.
+  const focus = useFocus();
+  const focused = focus.on && mode === "editor";
+  const viewport = focused ? focus.viewport : wideViewport;
+  const [pageQuery, setPageQuery] = useState("");
+  useFocusAction(mode === "editor" ? { label: "Edit", icon: Edit05, run: () => focus.setSheet("edit") } : null);
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -260,7 +267,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const jsonKey = (screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : selected) ?? "";
   const pane = (
     <HeaderSlotProvider>
-    <section className={withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
+    <section className={focused ? "flex min-h-0 min-w-0 flex-1 flex-col" : withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
       {paneHeader}
       <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
@@ -284,6 +291,68 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </section>
     </HeaderSlotProvider>
   );
+  const pq = pageQuery.trim().toLowerCase();
+  const closePages = () => {
+    setPageQuery("");
+    focus.setSheet(null);
+  };
+  if (focused)
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <DraftPreview
+          path={previewPath}
+          nonce={nonce}
+          viewport={viewport}
+          variants={forced}
+          sections={active?.wire ?? null}
+          editing
+          focus={screen.kind === "section" ? screen.index : null}
+          onPick={(index) => {
+            setJson(false);
+            setScreen({ kind: "section", index });
+            focus.setSheet("edit");
+          }}
+        />
+        <FocusSheetFrame open={focus.sheet === "edit"} title={title ?? "Edit"} bare>
+          {pane}
+        </FocusSheetFrame>
+        <FocusSheetFrame open={focus.sheet === "pages"} title="Page" onClose={closePages}>
+          {pickerPages.length > 8 && <SearchField value={pageQuery} onChange={setPageQuery} placeholder="Search pages" />}
+          <Group>
+            {pickerPages
+              .filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq))
+              .map((p) => (
+                <Row
+                  key={p.name}
+                  selected={p.name === page?.name}
+                  onClick={() => {
+                    open(p.name);
+                    closePages();
+                  }}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{p.label}</span>
+                    <span className="truncate text-xs text-muted-foreground">{p.path}</span>
+                  </span>
+                  {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+                </Row>
+              ))}
+          </Group>
+          <Group>
+            <Row
+              onClick={() => {
+                closePages();
+                setCreating(true);
+              }}
+            >
+              <Plus size={18} className="shrink-0 text-primary" />
+              <span className="flex-1 text-primary">New page</span>
+            </Row>
+          </Group>
+        </FocusSheetFrame>
+        <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} onSubmit={createPage} />
+      </div>
+    );
   if (withPreview)
     return (
       <div className="flex min-h-0 flex-1">

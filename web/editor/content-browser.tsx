@@ -8,6 +8,7 @@ import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/comp
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Plus, SearchMd } from "@untitledui/icons";
+import { useFocusAction } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -17,7 +18,7 @@ import { resolveSchema } from "@/components/sections-editor/resolve-schema";
 import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
@@ -89,6 +90,9 @@ export function ContentBrowser() {
   }, [rows, ed.blocks]);
   const deferredQuery = useDeferredValue(query);
   const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
+  // Focus mode's action item: the list's "New …" (set below, once the type is known).
+  const createNow = useRef<(() => void) | null>(null);
+  useFocusAction({ label: "New", icon: Plus, run: () => createNow.current?.(), disabled: view.kind !== "type" || !type });
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!tree) return <ContentSkeleton />;
@@ -151,6 +155,7 @@ export function ContentBrowser() {
   };
   const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
   const newLabel = createKind === "page" ? "New page" : `New ${listTitle || "entry"}`;
+  createNow.current = createKind ? () => (ed.draft ? setCreating(createKind) : toast.error("No draft open")) : null;
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
