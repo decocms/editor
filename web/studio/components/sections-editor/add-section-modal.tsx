@@ -353,7 +353,11 @@ export function AddSectionModal({
                     image={
                       previewBaseUrl || !meta
                         ? undefined
-                        : resolveSectionGalleryImage(entry.resolveType, meta)
+                        : resolveSectionGalleryImage(
+                            entry.resolveType,
+                            meta,
+                            decofile,
+                          )
                     }
                     onSelect={() => onSelect(entry)}
                   />
