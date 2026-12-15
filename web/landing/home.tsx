@@ -2,6 +2,7 @@
 // organization" cards, then the recent sites and the orgs as cards (web/selector.tsx). And the first-run wizard for a person without an
 // organization (see wizard.tsx).
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@decocms/ui/components/command.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -160,7 +161,7 @@ function SearchDialog({ orgs, api, onOpenChange }: { orgs: HomeOrg[]; api: Landi
           <CommandGroup heading="Sites">
             {siteHits.map((h) => (
               <CommandItem key={`${h.org.slug}/${h.site.id}`} value={`site:${h.org.slug}/${h.site.id}`} onSelect={() => pick(() => api.openSite(h.org.slug, h.site))}>
-                <Avatar url={(h.site as HomeSite).icon ?? undefined} fallback={h.site.title} size="xs" className="shrink-0 rounded-md" />
+                <SiteAvatar icon={(h.site as HomeSite).icon} title={h.site.title} org={h.org as HomeOrg} size="xs" surface="popover" className="rounded-md" />
                 <span className="min-w-0 flex-1 truncate">{h.site.title}</span>
                 <span className="shrink-0 truncate text-xs text-muted-foreground">{h.org.name}</span>
               </CommandItem>

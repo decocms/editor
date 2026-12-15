@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
 import { hostThemeFollower } from "./theme";
-import { initialView, isStudioHost } from "./studio-host";
+import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
 import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
@@ -106,10 +106,10 @@ function Root() {
   if (opened.site === null) {
     // The list open_site_editor just gave is the freshest one.
     if (opened.org !== null) sitesCache.set(opened.org, Promise.resolve(opened.sites));
-    return <Selector state={opened} onOpen={set} />;
+    return <Selector state={opened} onOpen={set} studio={studio} />;
   }
   return (
-    <Selector state={opened} onOpen={set}>
+    <Selector state={opened} onOpen={set} studio={studio}>
       {!studio && !narrow && (
       <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
         {SECTIONS.map((s) => (
@@ -168,7 +168,7 @@ function useOrgs(state: State | null): Org[] | undefined {
   return orgs;
 }
 
-function Selector({ state, onOpen, children }: { state: Opened | Picking | PickingOrg; onOpen(s: State): void; children?: ReactNode }) {
+function Selector({ state, onOpen, studio, children }: { state: Opened | Picking | PickingOrg; onOpen(s: State): void; studio: boolean; children?: ReactNode }) {
   const orgs = useOrgs(state);
   const [creating, setCreating] = useState<string | null>(null);
   const open = async (args: Record<string, unknown>, what: string) => {
@@ -201,22 +201,29 @@ function Selector({ state, onOpen, children }: { state: Opened | Picking | Picki
   const site = "access" in state ? state.site : null;
   // The open site's title for the bar (the tool answers with its slug), and this browser's recent sites.
   const [title, setTitle] = useState<string | undefined>();
+  const [icon, setIcon] = useState<string | null | undefined>();
   useEffect(() => {
     if (!site || !state.org) return;
     const org = state.org;
     let live = true;
-    const remember = (t: string) => {
-      if (live) setTitle(t);
+    const remember = (t: string, i?: string | null) => {
+      if (live) {
+        setTitle(t);
+        setIcon(i);
+      }
       rememberRecent({ org, site, title: t, at: Date.now() });
     };
-    loadSites(org).then((all) => remember(all.find((s) => s.site === site)?.title ?? site), () => remember(site));
+    loadSites(org).then((all) => {
+      const s = all.find((x) => x.site === site);
+      remember(s?.title ?? site, s?.icon);
+    }, () => remember(site));
     return () => {
       live = false;
     };
   }, [state.org, site]);
   return (
     <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
-      <OrgSiteBar api={api} org={state.org} site={site} siteTitle={title} compact />
+      {showsSelector(studio) && <OrgSiteBar api={api} org={state.org} site={site} siteTitle={title} siteIcon={icon} compact />}
       {children ?? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {state.org === null ? <SelectorHome api={api} compact /> : <OrgSites api={api} org={state.org} compact />}
