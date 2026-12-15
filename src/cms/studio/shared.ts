@@ -15,6 +15,13 @@ export interface CmsDraftRow {
   createdBy: string;
   via: CmsVia;
   createdAt: string;
+  /**
+   * deco Editor addition (not in Studio): the address that previews this draft instead of the site's (a pull
+   * request's deploy preview), or null/absent for the site's.
+   */
+  previewServerUrl?: string | null;
+  /** deco Editor addition: the draft has its own schema (`deco schema push --draft`), read instead of the site's. */
+  ownSchema?: boolean;
 }
 
 /** packages/shared/src/site-slug.ts */

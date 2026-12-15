@@ -357,8 +357,10 @@ export interface DraftResource {
   etag: string | null;
   /** `?__draft=` pointer: `<host>/<key of the draft index>@<draftToken>`. */
   pointer: string | null;
-  /** The site's preview with the pointer; null without a preview server. */
+  /** The draft's preview with the pointer (its own address, else the site's); null without a preview server. */
   previewUrl: string | null;
+  /** deco Editor addition: the draft's own preview address; absent when it previews on the site's (Studio's shape). */
+  previewServerUrl?: string;
 }
 
 export function draftResource(
@@ -368,6 +370,8 @@ export function draftResource(
   previewOrigin: string | null,
 ): DraftResource {
   const bare = bareEtag(etag);
+  // deco Editor addition: a draft's own address (a pull request's deploy preview) wins over the site's.
+  const origin = row.previewServerUrl ?? previewOrigin;
   const pointer =
     bare && token ? `${draftPointerTarget(row.site, row.slug)}@${token}` : null;
   return {
@@ -379,9 +383,10 @@ export function draftResource(
     etag: bare,
     pointer,
     previewUrl:
-      pointer && previewOrigin
-        ? `${previewOrigin}/?__draft=${encodeURIComponent(pointer)}`
+      pointer && origin
+        ? `${origin}/?__draft=${encodeURIComponent(pointer)}`
         : null,
+    ...(row.previewServerUrl ? { previewServerUrl: row.previewServerUrl } : {}),
   };
 }
 

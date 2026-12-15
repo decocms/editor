@@ -14,7 +14,7 @@ import { AppTokenError, ORG_SLUG, PERMS, SITE_SLUG, type AppCredential, type Per
 import type { Env } from "../env";
 import { CMS_MAX_BODY, cmsCall, SCHEMA_MAX_BYTES, StudioError, type StudioAuth } from "../studio";
 import { LABEL_COLORS } from "./drafts-table";
-import { parseSettingsPatch } from "./settings";
+import { cleanSiteUrl, parseSettingsPatch } from "./settings";
 
 import { DRAFT_NAME, REVISION_ID } from "./names";
 
@@ -96,8 +96,8 @@ export const CMS_TOOLS = {
     request: (a) => ({ method: "POST", path: "drafts", body: { name: a.draft } }),
   }),
   update_draft: tool({
-    title: "Rename or recolor a draft",
-    description: `Change a draft's display name (\`label\`, 1-80 characters) and/or color (${LABEL_COLORS.join(", ")}). The draft's own name never changes.`,
+    title: "Rename, recolor or repoint a draft",
+    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The draft's own name never changes.`,
     perm: PERMS.draft,
     annotations: write(false, true),
     input: z
@@ -105,12 +105,22 @@ export const CMS_TOOLS = {
         draft,
         label: z.optional(z.string().check(z.maxLength(200), z.regex(/\S/))),
         color: z.optional(z.enum(LABEL_COLORS)),
+        previewServerUrl: siteUrl,
       })
       .check(
-        z.refine((a) => a.label !== undefined || a.color !== undefined, "Give a label and/or a color."),
+        z.refine((a) => a.label !== undefined || a.color !== undefined || a.previewServerUrl !== undefined, "Give a label, a color and/or a previewServerUrl."),
         z.refine((a) => a.label === undefined || a.label.trim().length <= 80, "A label has at most 80 characters."),
+        z.refine((a) => a.previewServerUrl === undefined || cleanSiteUrl(a.previewServerUrl) !== undefined, "previewServerUrl must be an http(s) address or null."),
       ),
-    request: (a) => ({ method: "PATCH", path: `drafts/${enc(a.draft)}`, body: { ...(a.label !== undefined ? { label: a.label.trim() } : {}), ...(a.color ? { color: a.color } : {}) } }),
+    request: (a) => ({
+      method: "PATCH",
+      path: `drafts/${enc(a.draft)}`,
+      body: {
+        ...(a.label !== undefined ? { label: a.label.trim() } : {}),
+        ...(a.color ? { color: a.color } : {}),
+        ...(a.previewServerUrl !== undefined ? { previewServerUrl: cleanSiteUrl(a.previewServerUrl) } : {}),
+      },
+    }),
   }),
   delete_draft: tool({
     title: "Delete a draft",
@@ -227,12 +237,12 @@ export const CMS_TOOLS = {
   push_schema: tool({
     title: "Push the site's block schema",
     description:
-      "Replace the site's block schema (`schema.json`, what `deco schema push` generates; `schema.get` reads it). `schema` is the JSON object. Answers `etag` (the new version) and `blocksMajor` (8 for a Blocks v8 schema, else null). No Studio switch is read.",
+      "Replace the site's block schema (`schema.json`, what `deco schema push` generates; `schema.get` reads it). `schema` is the JSON object. With `draft`, only that draft's schema: its `schema.get` reads it instead of the site's (a pull request's new sections), and the site and the other drafts do not change. Answers `etag` (the new version) and `blocksMajor` (8 for a Blocks v8 schema, else null). No Studio switch is read.",
     perm: PERMS.draft,
     annotations: write(true, true),
     maxBody: SCHEMA_MAX_BYTES,
-    input: z.strictObject({ schema: z.record(z.string(), z.unknown()) }),
-    request: (a) => ({ method: "PUT", path: "schema", body: a.schema }),
+    input: z.strictObject({ schema: z.record(z.string(), z.unknown()), draft: z.optional(draft) }),
+    request: (a) => ({ method: "PUT", path: a.draft !== undefined ? `drafts/${enc(a.draft)}/schema` : "schema", body: a.schema }),
   }),
   list_site_tokens: tool({
     title: "List site tokens",
@@ -385,7 +395,7 @@ export function restCall(method: string, path: string, search: string, body: unk
   const q = new URLSearchParams(search);
   const obj = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   if (method === "PUT" && path === "schema") return { name: "push_schema", args: { schema: body } };
-  const m = /^(drafts|releases|settings|site-tokens)(?:\/([^/]+)(?:\/(rpc|publish|rollback))?)?$/.exec(path);
+  const m = /^(drafts|releases|settings|site-tokens)(?:\/([^/]+)(?:\/(rpc|publish|rollback|schema))?)?$/.exec(path);
   if (!m) return null;
   const [, root, id, action] = m;
   const name = id === undefined ? null : seg(id);
@@ -412,6 +422,8 @@ export function restCall(method: string, path: string, search: string, body: unk
       });
       return { name: "content_rpc", args: { draft: name, calls }, single };
     }
+    case "PUT drafts/:id/schema":
+      return { name: "push_schema", args: { schema: body, draft: name } };
     case "POST drafts/:id/publish":
       return { name: "publish", args: { draft: name, ...(typeof obj.message === "string" ? { message: obj.message } : {}) } };
     case "GET releases":

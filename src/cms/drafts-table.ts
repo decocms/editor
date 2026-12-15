@@ -5,6 +5,7 @@
 // id>`, or `slug:<slug>` from before) that wrote first: a site that another organization claims later does not get these drafts, nor reads them
 // (src/cms/site-object.ts). `meta.settings` holds the site's settings, which this editor owns (imported once from the
 // Studio project; Gimenes, 2026-12-05).
+import { cleanSiteUrl } from "./settings";
 import type { CmsDraftRow, CmsVia, DraftStoragePort } from "./studio/shared";
 
 /** The part of `SqlStorage` this file uses (tests pass `bun:sqlite` through the same shape). Every statement is read to the end (`toArray`). */
@@ -12,35 +13,65 @@ export interface Sql {
   exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] };
 }
 
-/** A draft row with its display name and color (null when nobody named it). */
+/** A draft row with its display name and color (null when nobody named it), its own preview address and schema flag. */
 export interface DraftIndexRow extends CmsDraftRow {
   label: string | null;
   color: string | null;
+  previewServerUrl: string | null;
+  ownSchema: boolean;
+}
+
+/** A draft change (`PATCH drafts/:name`): label, color, and the draft's preview address (null: back to the site's). */
+export interface DraftPatch {
+  label?: string;
+  color?: string;
+  previewServerUrl?: string | null;
 }
 
 /** Studio's draft colors (the palette of its version switcher). */
 export const LABEL_COLORS = ["orange", "violet", "blue", "pink", "amber", "teal"] as const;
 
-/** A label change (`PATCH drafts/:name`), or null when the body is wrong. Unknown keys are refused. */
-export function parseLabelPatch(body: unknown): { label?: string; color?: string } | null {
+/**
+ * A draft change (`PATCH drafts/:name`), or null when the body is wrong. Unknown keys are refused. `previewServerUrl`
+ * is an http(s) address kept as its origin; null (or "") resets the draft to the site's preview address.
+ */
+export function parseLabelPatch(body: unknown): DraftPatch | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const out: { label?: string; color?: string } = {};
+  const out: DraftPatch = {};
   for (const [k, v] of Object.entries(body)) {
     if (k === "label" && typeof v === "string" && v.trim() && v.trim().length <= 80) out.label = v.trim();
     else if (k === "color" && typeof v === "string" && (LABEL_COLORS as readonly string[]).includes(v)) out.color = v;
-    else return null;
+    else if (k === "previewServerUrl") {
+      const url = cleanSiteUrl(v);
+      if (url === undefined) return null;
+      out.previewServerUrl = url;
+    } else return null;
   }
-  return out.label !== undefined || out.color !== undefined ? out : null;
+  return Object.keys(out).length ? out : null;
 }
 
 const VIAS: ReadonlySet<string> = new Set<CmsVia>(["studio", "cli", "token", "studio-agent", "editor"]);
 
-type Row = { name: string; slug: string; created_by: string; via: string; created_at: string; label: string | null; color: string | null };
+type Row = {
+  name: string;
+  slug: string;
+  created_by: string;
+  via: string;
+  created_at: string;
+  label: string | null;
+  color: string | null;
+  preview_url: string | null;
+  own_schema: number | null;
+};
 
 export interface DraftsTable extends DraftStoragePort {
   list(site: string): Promise<DraftIndexRow[]>;
-  /** Set a draft's label and/or color; null when there is no such draft. */
-  setLabel(site: string, name: string, patch: { label?: string; color?: string }): DraftIndexRow | null;
+  /** Set a draft's label, color and/or preview address; null when there is no such draft. */
+  setLabel(site: string, name: string, patch: DraftPatch): DraftIndexRow | null;
+  /** The hosts of the drafts' own preview addresses (trusted for `__draft`, as the site's preview server is). */
+  draftPreviewHosts(): string[];
+  /** Record that the draft has its own schema (`deco schema push --draft`); null when there is no such draft. */
+  markOwnSchema(site: string, name: string): DraftIndexRow | null;
   /**
    * Is `owner` (the token's organization) the one that owns this site's drafts? See `checkOwner` below. `write` claims
    * an unowned site and upgrades an owner recorded by slug.
@@ -94,6 +125,10 @@ export function migrate(sql: Sql) {
   sql.exec(
     `CREATE TABLE IF NOT EXISTS drafts (name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL, label TEXT, color TEXT)`,
   ).toArray();
+  // Added later: the draft's own preview address and schema flag. SQLite has no ADD COLUMN IF NOT EXISTS.
+  const cols = new Set(sql.exec<{ name: string }>(`PRAGMA table_info(drafts)`).toArray().map((c) => c.name));
+  if (!cols.has("preview_url")) sql.exec(`ALTER TABLE drafts ADD COLUMN preview_url TEXT`).toArray();
+  if (!cols.has("own_schema")) sql.exec(`ALTER TABLE drafts ADD COLUMN own_schema INTEGER NOT NULL DEFAULT 0`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS dismissed (slug TEXT PRIMARY KEY)`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).toArray();
 }
@@ -108,6 +143,8 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
     createdAt: r.created_at,
     label: r.label,
     color: r.color,
+    previewServerUrl: r.preview_url ?? null,
+    ownSchema: r.own_schema === 1,
   });
   const get = (site: string, name: string) => {
     const [r] = sql.exec<Row>(`SELECT * FROM drafts WHERE name = ?`, name).toArray();
@@ -161,14 +198,32 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       return sql.exec<{ slug: string }>(`SELECT slug FROM dismissed`).toArray().map((r) => r.slug);
     },
     setLabel(site, name, patch) {
+      // `previewServerUrl` null clears the draft's address: only a key that is present changes it.
+      const setPreview = patch.previewServerUrl !== undefined ? 1 : 0;
       const [r] = sql
         .exec<Row>(
-          `UPDATE drafts SET label = COALESCE(?, label), color = COALESCE(?, color) WHERE name = ? RETURNING *`,
+          `UPDATE drafts SET label = COALESCE(?, label), color = COALESCE(?, color), preview_url = CASE WHEN ? = 1 THEN ? ELSE preview_url END WHERE name = ? RETURNING *`,
           patch.label ?? null,
           patch.color ?? null,
+          setPreview,
+          patch.previewServerUrl ?? null,
           name,
         )
         .toArray();
+      return r ? toRow(site, r) : null;
+    },
+    draftPreviewHosts() {
+      const rows = sql.exec<{ preview_url: string }>(`SELECT DISTINCT preview_url FROM drafts WHERE preview_url IS NOT NULL`).toArray();
+      return rows.flatMap((r) => {
+        try {
+          return [new URL(r.preview_url).host];
+        } catch {
+          return [];
+        }
+      });
+    },
+    markOwnSchema(site, name) {
+      const [r] = sql.exec<Row>(`UPDATE drafts SET own_schema = 1 WHERE name = ? RETURNING *`, name).toArray();
       return r ? toRow(site, r) : null;
     },
     checkOwner(owner, write) {

@@ -273,12 +273,12 @@ export function DraftBar() {
           {currentRow && (
             <>
               <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Current draft</DropdownMenuLabel>
-              {row(currentRow, [draftNote(currentRow), view.slot === "saving" ? "Saving…" : null].filter(Boolean).join(" · "), view.chip)}
+              {row(currentRow, [draftNote(currentRow), previewHostOf(currentRow), view.slot === "saving" ? "Saving…" : null].filter(Boolean).join(" · "), view.chip)}
             </>
           )}
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? "Other drafts" : "Drafts"}</DropdownMenuLabel>
           {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
-          {others.map((d) => row(d, draftNote(d)))}
+          {others.map((d) => row(d, [draftNote(d), previewHostOf(d)].filter(Boolean).join(" · ")))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> New draft
@@ -335,6 +335,16 @@ function PillSlotIcon({ slot, lime }: { slot: PillSlot; lime: boolean }) {
 
 const BAR = "flex h-8 min-w-0 items-center gap-1.5";
 const SPLIT = "flex h-8 shrink-0 items-center overflow-hidden rounded-full text-xs font-semibold whitespace-nowrap";
+/** The host of a draft's own preview address (a pull request's deploy preview), shown muted in its row; null on the site's. */
+export function previewHostOf(d: Pick<DraftRow, "previewServerUrl">): string | null {
+  if (!d.previewServerUrl) return null;
+  try {
+    return new URL(d.previewServerUrl).host;
+  } catch {
+    return null;
+  }
+}
+
 const SEGMENT = "flex h-full items-center gap-1.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset disabled:cursor-default";
 /** A long draft name is cut with an ellipsis so the button keeps the top bar's layout. */
 const LABEL_MAX = "max-w-40";

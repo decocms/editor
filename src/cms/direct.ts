@@ -31,6 +31,7 @@ const ROUTES: Array<[string, RegExp, Perm]> = [
   ["GET", /^settings$/, PERMS.read],
   ["PATCH", /^settings$/, PERMS.settings],
   ["PUT", /^schema$/, PERMS.draft],
+  ["PUT", /^drafts\/[^/]+\/schema$/, PERMS.draft],
 ];
 export const permOf = (method: string, path: string): Perm | null => ROUTES.find(([m, re]) => m === method && re.test(path))?.[2] ?? null;
 

@@ -87,22 +87,29 @@ export function clearSchemaCache() {
   schemaCache.clear();
 }
 
-/** Reads the site's schema.json, revalidating the cached copy. */
+/**
+ * Reads the site's schema.json, or the draft's own (`draftSchemaSlug`, deco Editor addition) instead: one key, never
+ * both. Revalidates the cached copy (keyed by the object key).
+ */
 async function readSiteSchema(
   store: DeliveryStore,
   site: string,
+  draftSchemaSlug: string | null = null,
 ): Promise<{ text: string; etag: string } | null> {
-  const cached = schemaCache.get(site);
-  const read = await store.get(deliveryKeys.schema(site), {
+  const key = draftSchemaSlug
+    ? deliveryKeys.draftSchema(site, draftSchemaSlug)
+    : deliveryKeys.schema(site);
+  const cached = schemaCache.get(key);
+  const read = await store.get(key, {
     ifNoneMatch: cached?.etag ?? null,
   });
   if (!read) {
-    schemaCache.delete(site);
+    schemaCache.delete(key);
     return null;
   }
   if ("notModified" in read) return cached ?? null;
   const etag = read.etag ?? "";
-  if (etag) schemaCache.set(site, { etag, text: read.text });
+  if (etag) schemaCache.set(key, { etag, text: read.text });
   return { text: read.text, etag };
 }
 
@@ -293,6 +300,8 @@ export function createCmsStorage(options: {
    * draft files `writeSnapshot()` reads. All of them when absent.
    */
   applyNames?: readonly string[];
+  /** deco Editor addition: the draft has its own schema (`deco schema push --draft`); `schema.get` reads it, not the site's. */
+  ownSchema?: boolean;
   now?: () => number;
 }): CmsStorage {
   const { store, site, slug } = options;
@@ -591,7 +600,11 @@ export function createCmsStorage(options: {
     },
 
     async readSchema(): Promise<StoredSchema | null> {
-      const schema = await readSiteSchema(options.store, site).catch(
+      const schema = await readSiteSchema(
+        options.store,
+        site,
+        options.ownSchema ? slug : null,
+      ).catch(
         unavailableFrom,
       );
       return schema

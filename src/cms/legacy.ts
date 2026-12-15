@@ -522,11 +522,15 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
  */
 export async function legacyCmsCall(env: Env, org: string, site: string, auth: StudioAuth, method: string, path: string, search: string, body: string | null, ctx?: EditorContext): Promise<Response> {
   if (isDirectRoute(method, path)) return legacyDirectCall(env, org, site, auth, method, path, body, ctx);
+  // A draft's own schema lives in the editor's drafts index: sites on hold have none (Studio has no such route).
+  if (/^drafts\/[^/]+\/schema$/.test(path)) return fail(409, "site_not_on_editor", "A draft's own schema needs a site whose drafts the editor owns.");
   const name = /^drafts\/[^/]+$/.test(path) ? draftNameOf(path) : null;
   if (method === "PATCH") {
     if (!name) return fail(404, "draft_not_found", "Draft not found");
     const patch = parseLabelPatch(parseJson(body ?? ""));
     if (!patch) return fail(400, "invalid_body", "A label (1-80 characters) and/or a color.");
+    // A draft's own preview address lives in the editor's drafts index: sites on hold have none.
+    if (patch.previewServerUrl !== undefined) return fail(409, "site_not_on_editor", "A draft's preview address needs a site whose drafts the editor owns.");
     try {
       // CMS write first (the label is the draft's), as on an owned site.
       await studioChecks(env, org, site, auth).write(name);

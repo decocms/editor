@@ -26,7 +26,7 @@ import { createR2DeliveryStore } from "./r2-store";
 import { effectivePreviewAddresses, parseSettingsPatch, settingsHosts } from "./settings";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge, type DeliveryPurge } from "./studio/delivery-purge";
-import { deliveryKeys } from "./studio/delivery-store";
+import { bareEtag, CACHE_SCHEMA, deliveryKeys } from "./studio/delivery-store";
 import { createCmsRoutes, type CmsEnv, type CmsSite as CmsSiteContext } from "./studio/routes-cms";
 import type { CmsVia } from "./studio/shared";
 
@@ -191,12 +191,34 @@ export class CmsSite {
         return row ? c.json(row) : c.json({ error: "Not adopted", code: "not_adopted" }, 409);
       });
     }
-    // A draft's display name and color.
+    // A draft's display name, color and own preview address (null: back to the site's).
     app.patch("/:site/drafts/:name", async (c) => {
       const patch = parseLabelPatch(await c.req.json().catch(() => null));
-      if (!patch) return c.json({ error: "A label (1-80 characters) and/or a color (orange, violet, blue, pink, amber, teal).", code: "invalid_body" }, 400);
+      if (!patch) return c.json({ error: "A label (1-80 characters), a color (orange, violet, blue, pink, amber, teal) and/or a previewServerUrl (an http(s) address, or null).", code: "invalid_body" }, 400);
       const row = table.setLabel(c.req.param("site"), c.req.param("name"), patch);
+      if (row && patch.previewServerUrl !== undefined) console.log(JSON.stringify({ event: "cms.draft.preview", site: row.site, name: row.name, to: row.previewServerUrl, user: ctx.userId, org: ctx.owner.id }));
       return row ? c.json(row) : c.json({ error: "Draft not found", code: "draft_not_found" }, 404);
+    });
+    // `deco schema push --draft`: the draft's own schema, which its `schema.get` reads instead of the site's. The
+    // Worker checked the body (a JSON object, the size) and editor:draft.write.
+    app.put("/:site/drafts/:name/schema", async (c) => {
+      const site = c.req.param("site");
+      const name = c.req.param("name");
+      const row = await table.get(site, name);
+      if (!row) return c.json({ error: "Draft not found", code: "draft_not_found" }, 404);
+      const body = await c.req.text();
+      let schema: unknown;
+      try {
+        schema = JSON.parse(body);
+      } catch {
+        return c.json({ error: "The schema isn't JSON", code: "invalid_body" }, 400);
+      }
+      if (!schema || typeof schema !== "object" || Array.isArray(schema)) return c.json({ error: "The schema isn't a JSON object", code: "invalid_body" }, 400);
+      const { etag } = await store.putText(deliveryKeys.draftSchema(site, row.slug), body, CACHE_SCHEMA);
+      table.markOwnSchema(site, name);
+      console.log(JSON.stringify({ event: "cms.draft.schema", site, name, user: ctx.userId, org: ctx.owner.id }));
+      const blocksMajor = (schema as { blocksMajor?: unknown }).blocksMajor === 8 ? 8 : null;
+      return c.json({ etag: bareEtag(etag), blocksMajor, draft: name }, 200, { "cache-control": "no-store" });
     });
     app.route(
       "/",
@@ -215,7 +237,9 @@ export class CmsSite {
           // (changed or removed here), which a fallback must not bring back.
           const own = new Set(settingsHosts(settings));
           const fallback = settingsHosts(effectivePreviewAddresses(settings, ctx.seed)).filter((h) => own.has(h) || !retired.includes(h));
-          return trustedHosts(settings, [...fallback.filter((h) => !own.has(h)), ...(live?.latest.previewHosts ?? [])], retired);
+          // A draft's own preview address (a pull request's deploy) is trusted as the preview server is, from the next
+          // release on; the site's code can also trust it (createCMS `preview`) to show the draft before that.
+          return trustedHosts(settings, [...fallback.filter((h) => !own.has(h)), ...table.draftPreviewHosts(), ...(live?.latest.previewHosts ?? [])], retired);
         },
         gate: async (c): Promise<CmsSiteContext> => ({
           organizationId: ctx.owner.id,
