@@ -33,6 +33,8 @@ export interface SchemaProperty {
   description?: string;
   format?: string;
   enum?: unknown[];
+  /** Display labels for `enum`, by index (from schema `@options` value/label). */
+  enumNames?: string[];
   default?: unknown;
   properties?: Record<string, SchemaProperty>;
   /**
@@ -1431,6 +1433,10 @@ function buildSchema(
       enum: Array.isArray(resolved.enum)
         ? resolved.enum
         : (enumFromConsts ?? undefined),
+      enumNames:
+        Array.isArray(resolved.enum) && Array.isArray(resolved.enumNames)
+          ? (resolved.enumNames as string[])
+          : undefined,
       format:
         typeof v.format === "string"
           ? v.format
