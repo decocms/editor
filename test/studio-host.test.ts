@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { initialView, isStudioHost } from "../web/studio-host";
+import { initialView, isStudioHost, showsSelector } from "../web/studio-host";
 
 describe("isStudioHost", () => {
   test("Studio host name", () => {
@@ -18,4 +18,12 @@ describe("initialView", () => {
   const s = ["editor", "content"] as const;
   test("first valid hint wins", () => expect(initialView(s, undefined, "nope", "content")).toBe("content"));
   test("none", () => expect(initialView(s, 1, null)).toBeUndefined());
+});
+
+describe("showsSelector", () => {
+  test("hidden in Studio, which gives the org and the project", () => expect(showsSelector(isStudioHost({ name: "Studio" }))).toBe(false));
+  test("shown in deco.chat and other hosts", () => {
+    expect(showsSelector(isStudioHost({ name: "deco.chat" }))).toBe(true);
+    expect(showsSelector(isStudioHost(undefined))).toBe(true);
+  });
 });
