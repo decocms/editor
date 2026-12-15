@@ -36,6 +36,7 @@ Edited copies (keep these changes when you copy the files again):
 
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
 - `components/sections-editor/section-required-status.ts`: an index stub (a saved block that is not loaded) has no missing required field.
+- `components/sections-editor/{format-matcher.ts,matcher-picker.tsx,section-variant-list.tsx}`, `components/sections-editor/fields/multivariate-field-wrapper.tsx`: the `never` rule reads "Never" (not "Hidden"), and a renamed variant also shows what its rule does.
 
 - `shims/blocks-protocol.ts` (SHIM): `@decocms/blocks/protocol` (tsconfig path), only `Change` (ours) and `spellingKey`.
 - `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.
