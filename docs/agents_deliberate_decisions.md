@@ -489,3 +489,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-15 · feat/focus-tabbar · Focus mode with a tab bar in the narrow MCP app
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the iOS tab bar mockup (deco.chat room c2af50376859, message 725) and asked for a rocket "review & publish" item (message 727). The details below were the agent's.
+- Decision:
+  - Focus mode applies only in the MCP app, when its width is 640px or less, also inside Studio. The standalone app does not change.
+  - The labels are in English ("Draft", "Page", "Mobile", "Edit", "Publish"), like the rest of the UI. The mockup was in Portuguese.
+  - The fourth item is the section's own action, registered with `useFocusAction`: Edit (Preview), New (Content), Upload (Assets), New test / Campaign, New post, Save (Settings). Releases, Monitoring and Hosting have none, so it is dimmed.
+  - Publish is dimmed when the draft has nothing to publish (as the wide "Review" button). Page and device apply only in Preview.
+  - The drafts sheet selects a draft and makes a new one. Rename and delete stay in the wide draft menu.
+  - The device starts as Mobile in focus mode. The org / site bar stays at the top.
+- Other options: Portuguese labels; focus mode in the standalone app too; a full drafts menu with rename and delete in the sheet.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

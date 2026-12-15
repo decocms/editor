@@ -9,6 +9,7 @@ import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
+import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
 import { toast } from "sonner";
 import { CreateDialog } from "./create-dialog";
@@ -86,6 +87,8 @@ function Root() {
   const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>(pendingView ?? "editor");
   const [studio, setStudioState] = useState(inStudio);
+  // 640px or less: focus mode (a tab bar at the bottom, sections in the title), in Studio too.
+  const narrow = useNarrow();
   useEffect(() => {
     setOpened = set;
     setView = setSection;
@@ -107,7 +110,7 @@ function Root() {
   }
   return (
     <Selector state={opened} onOpen={set}>
-      {!studio && (
+      {!studio && !narrow && (
       <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
         {SECTIONS.map((s) => (
           <button
@@ -127,7 +130,11 @@ function Root() {
       )}
       <div className="flex min-h-0 flex-1 flex-col">
         <SiteEditor access={opened.access} host={host}>
-          <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+          <FocusProvider on={narrow}>
+            <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)}>
+              <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+            </FocusFrame>
+          </FocusProvider>
         </SiteEditor>
       </div>
     </Selector>

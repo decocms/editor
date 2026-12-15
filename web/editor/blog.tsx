@@ -8,6 +8,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowLeft, Plus, SearchMd, Trash01 } from "@untitledui/icons";
+import { useFocusAction } from "./focus";
 import { useEffect, useMemo, useState } from "react";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
@@ -62,6 +63,7 @@ export function BlogView() {
     ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
     setOpen(key);
   };
+  useFocusAction({ label: `New ${kindLabel}`, icon: Plus, run: create, disabled: !ready || !!open });
   const header = (
     <SectionHeader
       title={TITLE}

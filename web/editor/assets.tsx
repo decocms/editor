@@ -9,6 +9,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
+import { useFocusAction } from "./focus";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { AssetsGallery, MasonrySkeleton } from "./assets-gallery";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -96,6 +97,8 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
   };
 
   const pickFiles = () => input.current?.click();
+  // The section's Upload is focus mode's action item; the image picker (onPick) is not the section.
+  useFocusAction(onPick ? null : { label: "Upload", icon: UploadCloud02, run: pickFiles, disabled: uploading.length > 0 || list.page?.storage === null });
   const uploadButton = (
     <Button size="sm" onClick={pickFiles} disabled={uploading.length > 0}>
       <UploadCloud02 size={14} /> {uploading.length ? `Uploading ${uploading.length}…` : "Upload"}
