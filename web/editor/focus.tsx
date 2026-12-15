@@ -265,7 +265,7 @@ export function FocusSheetFrame({ open, title, onClose, bare, children }: { open
 
 /** An inset grouped list (iOS). */
 export function Group({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-background">{children}</div>;
+  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-xl bg-background">{children}</div>;
 }
 
 export function Row({ onClick, selected, children }: { onClick(): void; selected?: boolean; children: ReactNode }) {
