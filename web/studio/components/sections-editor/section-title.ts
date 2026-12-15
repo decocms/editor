@@ -12,27 +12,31 @@ import type { RawSection } from "./section-types";
 const RENDER_CONFIG = { escape: formatMustacheValue };
 
 /**
- * Read the `@title` template from the section's schema chain (mirror of
- * `resolveSectionImageTemplate`). Only returns a value when the title is a
- * Mustache template — a plain title carries no props and is already covered by
- * the resolve-type-derived label.
+ * Read the `@title` from the section's schema chain (mirror of
+ * `resolveSectionImageTemplate`). A Mustache template anywhere in the chain
+ * wins; otherwise the first plain title (the block's `@title`, e.g.
+ * "Prateleira de produtos") names the section instead of its file name.
  */
 export function resolveSectionTitleTemplate(
   resolveType: string,
   meta: LiveMeta,
 ): string | undefined {
+  let plain: string | undefined;
   for (const schema of sectionSchemaChain(resolveType, meta)) {
-    const title = typeof schema.title === "string" ? schema.title : undefined;
-    if (title?.includes("{{")) return title;
+    const title =
+      typeof schema.title === "string" ? schema.title.trim() : undefined;
+    if (!title) continue;
+    if (title.includes("{{")) return title;
+    plain ??= title;
   }
-  return undefined;
+  return plain;
 }
 
 /**
- * Resolve a section's display name from its component's `@title` Mustache
- * template, evaluated against the section's own props. Returns undefined when
- * there is no template, it renders empty, or rendering fails — callers fall
- * back to the resolve-type-derived label.
+ * Resolve a section's display name from its component's `@title`: a Mustache
+ * template is evaluated against the section's own props, a plain title is used
+ * as-is. Returns undefined when there is no title, it renders empty, or
+ * rendering fails — callers fall back to the resolve-type-derived label.
  */
 export function getSectionDisplayTitle(
   formData: RawSection,
