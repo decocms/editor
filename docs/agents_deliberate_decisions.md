@@ -534,3 +534,15 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-15 · fix/unloaded-block-warning · Index stubs only in the sections list's decofile
+
+- Agent: claude-fable-5-2
+- Context: The sections list showed "Missing a required field" on a shared block that was not loaded. A human asked for the fix and for the existing stub marker (`INDEX_STUB`).
+- Decision:
+  - `BlockEditor` gives the list its own decofile with stubs (`decofileWithStubs`, which `BlockForm` also uses). The other decofile has no marker, because detach, make reusable and the variant rules copy values from it into a save.
+  - `sectionHasMissingRequiredField` (vendored) returns `false` for a stub. `web/studio/README.md` lists the change.
+- Other options: put the marker in the one decofile and add a guard to each write; give the list only the loaded blocks, with no change to the vendored file.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

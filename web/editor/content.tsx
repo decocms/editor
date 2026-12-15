@@ -62,7 +62,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { blockLabel, pagesOf } from "./cms";
+import { blockLabel, decofileWithStubs, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
@@ -653,6 +653,9 @@ export function BlockEditor({
     for (const n of savedBlocks) out[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index?.entries[n]?.meta?.type };
     return out;
   }, [savedBlocks, ed.blocks, ed.index]);
+  // The list's copy marks the blocks that aren't loaded, so a row does not say their fields are empty. Only the list
+  // gets it: detach, make reusable and the variants copy values out of `decofile` into a save.
+  const listDecofile = useMemo(() => decofileWithStubs(savedBlocks, ed.blocks, ed.index), [savedBlocks, ed.blocks, ed.index]);
   const body = loaded && isObj(loaded.body) ? loaded.body : {};
   // A page with variants edits the list of the picked one.
   const pageMv = pageMultivariate(body.sections);
@@ -930,7 +933,7 @@ export function BlockEditor({
                 rawSections={raw}
                 sections={listed}
                 meta={meta}
-                decofile={decofile}
+                decofile={listDecofile}
                 selectedIndex={null}
                 onSelect={(index) => setScreen({ kind: "section", index })}
                 onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}

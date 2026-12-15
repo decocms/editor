@@ -1,3 +1,4 @@
+import { isIndexStub } from "@/cms/block-body";
 import { isV8Schema } from "@decocms/shared/blocks-major";
 import { arrayItemDisplayValue } from "./array-item-hidden";
 import { cachedResolveSchema } from "./fields/resolved-schema-cache";
@@ -91,8 +92,9 @@ export function hasMissingRequiredField(
 /**
  * Resolve a section row's real inner block (past saved/lazy/multivariate
  * wrappers) and report whether it has an empty required prop. `false` for
- * multivariate rows and anything that fails to resolve — the dot is an
- * accelerator, never a blocker.
+ * multivariate rows, a block whose body isn't loaded (its fields are unknown,
+ * not empty) and anything that fails to resolve — the dot is an accelerator,
+ * never a blocker.
  */
 export function sectionHasMissingRequiredField(
   raw: RawSection | undefined,
@@ -103,7 +105,7 @@ export function sectionHasMissingRequiredField(
   if (!raw || !parsed || !meta) return false;
   try {
     const unwrapped = unwrapSection(raw, parsed, decofile, isV8Schema(meta));
-    if (!unwrapped) return false;
+    if (!unwrapped || isIndexStub(unwrapped.data)) return false;
     const schema = cachedResolveSchema(unwrapped.resolveType, meta);
     return hasMissingRequiredField(schema, unwrapped.data);
   } catch {
