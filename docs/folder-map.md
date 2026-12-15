@@ -18,6 +18,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
+| `web/selector.tsx` | The org / site selector that both apps share: the bar, its switcher, the home and org page cards. |
 | `web/host-transport.ts` | The App SDK transport pinned to the Studio origin when the app runs at `/app`. |
 | `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), form (`schema-form.tsx`), Content view, draft bar, Releases timeline (`releases.tsx`). |
 | `web/editor/ui/` | The frame of every section: `SectionHeader` and `SectionBody` (`section.tsx`), `List`, `Row` and `ListSkeleton` (`list.tsx`). |

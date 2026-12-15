@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eachLimited, greeting, readOnboarding, readRecent, rememberRecent, RECENT_MAX, searchHits, SEARCH_MAX, withRecent, wizardStep, writeOnboarding } from "../web/landing/logic";
+import * as logic from "../web/landing/logic";
 
 const mem = () => {
   const m = new Map<string, string>();
@@ -90,4 +91,26 @@ test("onboarding round trip", () => {
 test("greeting", () => {
   expect(greeting("Lucas Silva", 9)).toBe("Good morning, Lucas");
   expect(greeting(null, 20)).toBe("Good evening");
+});
+
+describe("the org / site selector", () => {
+  const { splitSites, switcherOptions } = logic;
+  const site = (id: string, slug: string | null, title = id) => ({ id, title, site: slug });
+  test("splitSites: sites with a slug first, in order; projects with no slug apart", () => {
+    const out = splitSites([site("a", null), site("b", "b"), site("c", null), site("d", "d")]);
+    expect(out.sites.map((s) => s.id)).toEqual(["b", "d"]);
+    expect(out.more.map((s) => s.id)).toEqual(["a", "c"]);
+  });
+  test("switcherOptions: recents (known orgs, no query), then the org's sites (slug first), then orgs", () => {
+    const orgs = [{ slug: "acme", name: "Acme" }, { slug: "farm", name: "Farm Rio" }];
+    const recent = [
+      { org: "acme", site: "loja", title: "Loja", at: 2 },
+      { org: "gone", site: "x", title: "X", at: 1 },
+    ];
+    const all = switcherOptions("", { orgs, org: "acme", sites: [site("p", null, "Projeto"), site("l", "loja", "Loja")], recent });
+    expect(all.map((x) => x.key)).toEqual(["r:acme/loja", "s:acme/l", "s:acme/p", "o:acme", "o:farm"]);
+    const q = switcherOptions("farm", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent });
+    expect(q.map((x) => x.key)).toEqual(["o:farm"]);
+    expect(switcherOptions("loj", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent }).map((x) => x.key)).toEqual(["s:acme/l"]);
+  });
 });

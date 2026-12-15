@@ -460,3 +460,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-14 · feat/selector-v2 · One org / site selector for standalone and the MCP app
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the "v2" brainstorm (an org / site breadcrumb bar with a popover, a home with org and recent site cards, an org page where projects with no site slug go behind "Ver mais"). The labels, the layout details and the MCP app's behavior were the agent's.
+- Decision:
+  - One file, `web/selector.tsx`, with the bar, the popover, the cards and the two pages. Data and navigation come from a `SelectorApi` (fetch and the router in standalone, MCP calls in the app).
+  - The labels are in English ("Show more (N)", "Recent sites"), like the rest of the UI.
+  - The standalone rail shows only when a site is open. The switcher moved from the rail to the bar. ⌘K opens the bar's switcher on every page; the home's search over every org stays as a button.
+  - The MCP app shows the bar in every state, also inside Studio. "New organization" in the app shows a toast (create orgs in Studio).
+  - Recent sites stay in this browser's `localStorage` (`editor.recent`), also in the MCP app.
+- Other options: Portuguese labels as in the brainstorm; hide the bar inside Studio; keep the two-column switcher.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

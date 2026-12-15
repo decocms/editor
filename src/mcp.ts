@@ -18,7 +18,7 @@ import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
-import { organizations, projects, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { organizations, projects, siteAccess, StudioError, type Organization, type StudioAuth } from "./studio";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
@@ -64,7 +64,7 @@ const TOOLS = [
   },
   {
     name: "list_organizations",
-    description: "The deco organizations of the signed-in person (slug and name).",
+    description: "The deco organizations of the signed-in person (slug, name and logo URL or null).",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -182,6 +182,9 @@ function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], args: 
 
 const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
 
+/** An org as the tools give it: slug, name and logo (null when it has none), so the app can show its avatar. */
+const orgSummary = (o: Organization) => ({ slug: o.slug, name: o.name, logo: o.logo ?? null });
+
 async function callTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth) {
   const needStudio = (): StudioAuth => {
     if (!ta.studio) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
@@ -192,7 +195,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     return ta.cred;
   };
   const defaultOrg = defaultOrgOf(ta);
-  if (name === "list_organizations") return { organizations: await organizations(env, needStudio()) };
+  if (name === "list_organizations") return { organizations: (await organizations(env, needStudio())).map(orgSummary) };
   if (name === "list_sites") {
     const auth = needStudio();
     const org = String(args.org ?? defaultOrg ?? "");
@@ -219,7 +222,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     // Outside Studio with no org: open the person's only org, or hand the app the list to pick from (the picker then
     // calls this tool again with `org`).
     const orgs = await organizations(env, needStudio());
-    if (orgs.length !== 1) return { org: null, site: null, organizations: orgs.map((o) => ({ slug: o.slug, name: o.name })) };
+    if (orgs.length !== 1) return { org: null, site: null, organizations: orgs.map(orgSummary) };
     org = orgs[0]!.slug;
   }
   if (name === "open_site_editor" && (args.site === undefined || args.site === "") && SLUG.test(org)) {
