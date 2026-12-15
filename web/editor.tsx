@@ -56,7 +56,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
   return (
     <PromptSiteProvider value={promptSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>{children}</MonitorProvider>
           <OneToaster />

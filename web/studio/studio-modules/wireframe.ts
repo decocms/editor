@@ -4,9 +4,12 @@
  * panel edits the page (`wireframe:activate`), it outlines the editable
  * section under the pointer, colored by kind (normal, saved, with variants),
  * and reports the hovered and the clicked one by their index in the page's
- * sections array. The page doesn't navigate away meanwhile: only a real
- * navigation's default action is cancelled, never propagation, so in-page
- * controls keep working.
+ * sections array. A click on a link to another page is reported
+ * (`wireframe:link`) and not followed, so the editor opens that page in the
+ * panel and the preview together: only the navigation's default action is
+ * cancelled, never propagation, so in-page controls keep working. With the
+ * panel closed (`wireframe:deactivate`) links are still reported, and the rest
+ * of the page behaves as usual.
  *
  * The page's runtime renders framework sections (SEO, Theme, Analytics)
  * around and between the editable ones; Studio sends the keys each editable
@@ -120,6 +123,17 @@ function navigatesAway(a: HTMLAnchorElement | null): boolean {
     // An unparsable href: the browser decides.
   }
   return true;
+}
+
+/** The http(s) URL a click on `a` would open, or null (`mailto:`, a download). */
+function pageUrlOf(a: HTMLAnchorElement | null): string | null {
+  if (!a || a.hasAttribute("download") || !navigatesAway(a)) return null;
+  try {
+    const url = new URL(a.href, location.href);
+    return /^https?:$/.test(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
@@ -268,9 +282,20 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     const anchor = target.closest?.("a") ?? null;
     if (navigatesAway(anchor)) event.preventDefault();
     const at = sectionAt(target);
+    const href = pageUrlOf(anchor);
+    if (at) {
+      paint("active");
+      setTimeout(() => paint(), 400);
+    }
+    if (href) {
+      channel.send({
+        type: "wireframe:link",
+        href,
+        sectionIndex: at?.index ?? null,
+      });
+      return;
+    }
     if (!at) return;
-    paint("active");
-    setTimeout(() => paint(), 400);
     clickSeq++;
     channel.send({
       type: "wireframe:select",
@@ -278,6 +303,22 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       manifestKey: at.section.getAttribute("data-manifest-key") || "",
       clickSeq,
     });
+  };
+
+  /**
+   * The panel is closed: a plain click on a link of this site still goes
+   * through the editor, so the panel opens on the page the preview shows. A
+   * new-tab click and a link to another site stay the browser's.
+   */
+  const onBrowseClick = (event: MouseEvent) => {
+    if (active || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = (event.target as Element | null)?.closest?.("a") ?? null;
+    if (anchor?.target && anchor.target !== "_self") return;
+    const href = pageUrlOf(anchor);
+    if (!href || new URL(href).origin !== location.origin) return;
+    event.preventDefault();
+    channel.send({ type: "wireframe:link", href, sectionIndex: null });
   };
 
   const onSubmit = (event: Event) => event.preventDefault();
@@ -324,6 +365,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
 
   keepScroll();
   addEventListener(HTML_SWAP_EVENT, onSwap);
+  doc.addEventListener("click", onBrowseClick, true);
   channel.on((message) => {
     switch (message.type) {
       case "wireframe:activate":

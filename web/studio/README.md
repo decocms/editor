@@ -32,7 +32,10 @@ Studio app modules the form imports, replaced by small modules at the same path 
 | `components/agent-icon.tsx` | matcher icons only, instead of `import *` of all @untitledui/icons (~650 KB) |
 | `augment.d.ts` | the tiptap Highlight command types |
 
-No copied file was edited.
+Edited copies (keep these changes when you copy the files again):
+
+- `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
+
 - `shims/blocks-protocol.ts` (SHIM): `@decocms/blocks/protocol` (tsconfig path), only `Change` (ours) and `spellingKey`.
 - `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.
 - `components/settings/settings-section.tsx`, `components/sandbox/content/blog/save-status.tsx` (2026-12-07): the pieces of Studio's Settings page (`cms-settings-page.tsx`, ported to `web/editor/cms-settings-page.tsx`: same page, the editor's draft autosave instead of `useDebouncedSaveBlock`).

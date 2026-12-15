@@ -1,6 +1,6 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
-import { DOCS, Empty, EmptyWithPrompt, NoSchema } from "./empty";
+import { DOCS, Empty, EmptyWithPrompt, NoSchema, useOpenLink } from "./empty";
 import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
 import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
 import { studioModulesOrigin } from "../studio-modules-origin";
@@ -66,6 +66,7 @@ import { blockLabel, pagesOf } from "./cms";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
+import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
 import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
 
@@ -76,6 +77,7 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
  * block as forms only, with no preview (bulk content). */
 export function ContentView({ mode = "content" }: { mode?: "editor" | "content" }) {
   const ed = useEditor();
+  const openLink = useOpenLink();
   // The page the person picked; until then, the home page (derived, not set in an effect, so the first render with the
   // index already shows it instead of "Pick a page").
   const [chosen, setSelected] = useState<string | null>(null);
@@ -120,8 +122,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     };
     return { wire, raw, parsed };
   }, [pageBody, pageVariant, ed.index, ed.blocks, ed.meta]);
-  const open = (n: string) => {
+  // The address the preview shows for a page reached by a link: a real product for `/:slug/p`, or a search's query.
+  const [visited, setVisited] = useState<{ page: string; path: string } | null>(null);
+  const open = (n: string, path: string | null = null) => {
     setSelected(n);
+    setVisited(path ? { page: n, path } : null);
     setScreen({ kind: "list" });
   };
   const withPreview = mode === "editor";
@@ -144,9 +149,18 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
-  const previewPath = page?.path.includes(":") || page?.path.includes("*") ? "/" : (page?.path ?? "/");
+  const previewPath = visited && visited.page === page?.name ? visited.path : !page || isTemplatePath(page.path) ? "/" : page.path;
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
   const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
+  // A link followed in the preview: the panel opens the page that answers it, and the preview goes to the link's address.
+  const followLink = (href: string) => {
+    const path = sitePathOf(href, [ed.previewOf("/"), ed.productionUrl]);
+    const target = path ? pageAt(pages, path) : null;
+    if (path && target) return open(target.name, path);
+    toast.info(path ? `No page in the CMS at ${path}` : "This link goes to another site", {
+      action: { label: "Open", onClick: () => openLink(href) },
+    });
+  };
   const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
     const pathError = newPagePathError(path, pages);
     if (pathError) throw new Error(pathError);
@@ -171,7 +185,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       current={page?.name ?? null}
       label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : "Pick a page"}
       path={previewPath}
-      onPick={open}
+      onPick={(n) => open(n)}
       onAdd={() => setCreating(true)}
       anchor={pickerBar}
     />
@@ -313,6 +327,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             setScreen({ kind: "section", index });
             focus.setSheet("edit");
           }}
+          onLink={followLink}
         />
         <FocusSheetFrame open={focus.sheet === "edit"} title={title ?? "Edit"} bare>
           {pane}
@@ -373,6 +388,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
               setJson(false);
               setScreen({ kind: "section", index });
             }}
+            onLink={followLink}
           />
         </div>
       </div>
@@ -1123,6 +1139,7 @@ export function DraftPreview({
   focus = null,
   variants = NO_VARIANTS,
   onPick,
+  onLink,
 }: {
   path: string;
   /** Variants the preview shows whatever their rules (the ones the panel edits). */
@@ -1133,6 +1150,8 @@ export function DraftPreview({
   editing?: boolean;
   focus?: number | null;
   onPick?(index: number): void;
+  /** A link clicked in the page, to follow: the page itself stayed where it was. */
+  onLink?(href: string): void;
 }) {
   const ed = useEditor();
   const src = withForcedVariants(ed.previewOf(path), variants);
@@ -1141,8 +1160,8 @@ export function DraftPreview({
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
   const [reloads, setReloads] = useState(0);
-  const live = useRef({ src, sections, editing, onPick });
-  live.current = { src, sections, editing, onPick };
+  const live = useRef({ src, sections, editing, focus, onPick, onLink });
+  live.current = { src, sections, editing, focus, onPick, onLink };
   const hostRef = useRef<StudioChannelHost | null>(null);
   // An HTML swap asked for and not yet ended (or failed: the reload that follows takes over).
   const [swapping, setSwapping] = useState(false);
@@ -1166,7 +1185,13 @@ export function DraftPreview({
       // The newest document: a frame loading behind the shown one says deco:ready first, so its modules load.
       frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
       onWireframeReady: sync,
-      onWireframe: (m) => m.type === "wireframe:select" && live.current.onPick?.(m.sectionIndex),
+      onWireframe: (m) => {
+        const { focus: open, onPick: pick, onLink: follow } = live.current;
+        if (m.type === "wireframe:hover") return;
+        // Banners and cards are links as a whole: the first click selects their section, a click in the open one follows.
+        if (m.type === "wireframe:link" && (m.sectionIndex === null || m.sectionIndex === open)) follow?.(m.href);
+        else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
+      },
       onSwapEnd: () => setSwapping(false),
       onSwapFailed: () => {
         setSwapping(false);

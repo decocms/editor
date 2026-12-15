@@ -520,3 +520,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium
 - Undo: Revert this change. The two columns stay and are not read.
 - Status: open
+
+### 2026-12-15 · feat/preview-link-opens-page · A link in the preview opens its page
+
+- Agent: claude-opus-5-5
+- Context: Tavano asked that a click on a link in the preview navigates, finds the page of that path and opens it in the CMS (deco.chat room c99655054626, message 7586). The details below were the agent's.
+- Decision:
+  - The first click on a link in a section selects the section. A click on a link in the open section follows it. Banners and product cards are links as a whole, so a click that always navigates would leave no way to select them in the preview.
+  - A link outside every editable section, or with the pane closed, is followed on the first click.
+  - The page is found with `matchRoute` of `@decocms/blocks`, the function that the site uses, so a template page (`/:slug/p`) opens with the real address in the preview. It adds approximately 50 KB to the app (not compressed).
+  - Links to the production address are links to the site. A link with no page in the CMS, or to another site, does not move the preview: a toast offers "Open".
+- Other options: every click on a link navigates; only Cmd or Ctrl with a click; an Edit / Browse switch.
+- Risk: low
+- Undo: Revert this change.
+- Status: open
