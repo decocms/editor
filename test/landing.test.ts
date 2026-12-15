@@ -101,16 +101,18 @@ describe("the org / site selector", () => {
     expect(out.sites.map((s) => s.id)).toEqual(["b", "d"]);
     expect(out.more.map((s) => s.id)).toEqual(["a", "c"]);
   });
-  test("switcherOptions: recents (known orgs, no query), then the org's sites (slug first), then orgs", () => {
+  test("switcherOptions: recents (known orgs, no query), then the org's sites (only with a slug unless searching), then orgs", () => {
     const orgs = [{ slug: "acme", name: "Acme" }, { slug: "farm", name: "Farm Rio" }];
     const recent = [
       { org: "acme", site: "loja", title: "Loja", at: 2 },
       { org: "gone", site: "x", title: "X", at: 1 },
     ];
     const all = switcherOptions("", { orgs, org: "acme", sites: [site("p", null, "Projeto"), site("l", "loja", "Loja")], recent });
-    expect(all.map((x) => x.key)).toEqual(["r:acme/loja", "s:acme/l", "s:acme/p", "o:acme", "o:farm"]);
+    expect(all.map((x) => x.key)).toEqual(["r:acme/loja", "s:acme/l", "o:acme", "o:farm"]);
     const q = switcherOptions("farm", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent });
     expect(q.map((x) => x.key)).toEqual(["o:farm"]);
     expect(switcherOptions("loj", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent }).map((x) => x.key)).toEqual(["s:acme/l"]);
+    // A query also finds the projects with no site slug.
+    expect(switcherOptions("proj", { orgs, org: "acme", sites: [site("p", null, "Projeto"), site("l", "loja", "Loja")], recent }).map((x) => x.key)).toEqual(["s:acme/p"]);
   });
 });
