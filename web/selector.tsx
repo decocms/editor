@@ -216,7 +216,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
           return (
             <Fragment key={x.key}>
               {head && (
-                <p className="truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
+                <p className="shrink-0 truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                   {x.kind === "site" ? `Sites in ${orgName(x.org)}` : GROUP_LABEL[x.kind]}
                 </p>
               )}

@@ -475,3 +475,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-14 · fix/selector-in-sidebar · The standalone switcher goes back to the rail
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to put the org / site selector back in the sidebar, with the new popover, and to remove the breadcrumb bar from the main panel (no double top bar). The details below were the agent's.
+- Decision:
+  - The rail shows on every org and site page again, as before #163, with the site's (or org's) avatar on top. It opens `SwitcherPopover` from `web/selector.tsx` to the right. ⌘K toggles it on every page except `/`.
+  - The home at `/` keeps the bar from #163. The home has no rail, and before #163 it had its own top bar, so it still has one bar.
+  - The narrow-screen header with the menu button comes back from before #163.
+  - The popover's group headings get `shrink-0`. Before, a long list in the scroll container shrank them to zero height.
+- Other options: Remove the bar from the home too and move its account menu; keep the rail hidden with no site open.
+- Risk: low
+- Undo: Revert this change.
+- Status: open
