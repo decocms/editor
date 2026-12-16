@@ -68,14 +68,16 @@ The variables `EDITOR_SITE_DIR`, `EDITOR_PREVIEW_URL`, `EDITOR_PORT` and `EDITOR
 
 - The Editor: the page list, the sections of a page, the form of each section, and the preview of the page.
 - Content: the saved blocks of the site.
+- Blog: posts, authors and categories, when the site has the deco blog app. They are files in `.deco/blocks` too (`collections%2Fblog%2Fposts%2F<id>.json`).
 - Each edit goes to its file in `.deco/blocks` after a moment. There is no "Save" button.
-- "Review" shows the files that are different from the last commit. "Discard" puts a file back to the last commit.
+- "Review N changes" shows the files that are different from the last commit, with their code before and after. "Discard" puts a file back to the last commit.
 - The JSON view of a block.
 
 ## What is hidden or different
 
 - No sign-in, no organizations, no deco Studio.
-- No publish, releases, experiments, hosting or settings. The draft selector shows one draft: "Working tree".
+- No publish, releases, experiments, calendar, monitoring, hosting or settings. The draft selector shows one draft: "Working tree".
+- No site switcher: the rail shows the site with a "Local" mark.
 - No asset upload. Type or paste an address in an image field.
 - No button for a new page.
 

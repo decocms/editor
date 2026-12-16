@@ -1081,3 +1081,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Remove `src/local-cli.ts`, `scripts/build-local.ts`, the `build:local` script and `LocalConfig.assets`.
 - Status: open
+
+### 2026-12-16 · feat/local-backend · The local backend serves the CMS tools
+
+- Agent: claude-opus-5-5
+- Context: Viktor asked to rebase the local backend on main, where the app calls `POST /api/:org/:site/tools/:name` (typed CMS tools) instead of `/cms/drafts/*`, and to have the Blog in local mode. The shell on main is a rail with an org and site switcher.
+- Decision:
+  - `src/local.ts` serves the tools route with the tools' own input schemas and `view` from `src/cms/tools.ts`; the old `/cms/drafts/*` routes are removed (nothing calls them). Tools that have no meaning for a checkout (publish, rollback, releases, draft labels and deletes, settings, schema push, site tokens) answer 409 with a `local_*` code and what to do instead.
+  - The Blog section shows in local mode: its records are blocks, so it needs nothing new on the server.
+  - In local mode the rail shows the checkout's avatar with a "Local" mark instead of the switcher, every page without a site opens the one site, and the account menu has no sign-out.
+  - The Publish dialog in local mode compares code only (`changes.get`: `HEAD` and the working tree). A rendered "before" would be the dev server reading the same files, not `HEAD`.
+- Other options: a local switcher popover with one site (more UI for no choice); `list_releases` answering an empty page (a silent answer; the Releases section is hidden anyway).
+- Risk: low. The Worker path does not change; `src/local.ts` now imports `src/cms/tools.ts` (and, through it, Worker modules that run nothing at import).
+- Undo: revert the commits of this entry on `feat/local-backend`.
+- Status: open
