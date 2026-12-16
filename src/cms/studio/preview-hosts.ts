@@ -62,6 +62,15 @@ function hostOf(address: string | null | undefined): string | null {
   }
 }
 
+/**
+ * deco Editor addition: is `host` (a URL's `host`, with or without a port) one
+ * exact host? `new URL()` accepts `https://*.example.com`, which the site would
+ * read as a pattern for every host below it.
+ */
+export function isHostPattern(host: string): boolean {
+  return HOSTNAME_RE.test(host.replace(/:\d+$/, "").replace(/\.$/, ""));
+}
+
 /** Sorted, deduplicated hosts of `addresses`; anything unreadable is left out. */
 export function previewHostsOf(
   addresses: Iterable<string | null | undefined>,
@@ -78,23 +87,17 @@ export function previewHostsOf(
 export type SiteDomainsReader = (site: string) => Promise<string[]>;
 
 /**
- * The preview hosts of a project's site. Reading the deco.cx domains never
- * fails a Publish: when it can't be read, the list is the preview server's
- * host alone (logged), and the next Publish writes the whole list again.
+ * The preview hosts of a project's site. deco Editor: a failed read of the
+ * `domains` (the live list and the drafts' hosts, in the bucket and the object
+ * that the publish itself needs) fails the publish. Studio goes on with the
+ * preview server's host alone, which would remove every draft's host.
  */
 export async function sitePreviewHosts(input: {
   site: string;
   metadata: Record<string, unknown> | null | undefined;
   domains: SiteDomainsReader;
 }): Promise<string[]> {
-  const readDomains = input.domains;
-  const domains = await readDomains(input.site).catch((error: unknown) => {
-    console.error("hosted: reading the site's domains failed", {
-      site: input.site,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return [] as string[];
-  });
+  const domains = await input.domains(input.site);
   return previewHostsOf([
     ...LOOPBACK_PREVIEW_HOSTS,
     resolvePreviewServerUrl(

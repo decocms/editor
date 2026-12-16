@@ -435,3 +435,155 @@ describe("helpers", () => {
     expect(await table.delete("acme", "a")).toBe(false);
   });
 });
+
+describe("drafts' preview hosts in latest.json", () => {
+  const KEY = "sites/acme/latest.json";
+  const PR = "pr-1.acme.vercel.app";
+  const latest = (t: ReturnType<typeof site>) => JSON.parse(t.r2.objects.get(KEY)!.text);
+  const hosts = (t: ReturnType<typeof site>): string[] => latest(t).previewHosts;
+  const point = (t: ReturnType<typeof site>, draft: string, host: string | null) => t.call("PATCH", `drafts/${draft}`, { previewServerUrl: host && `https://${host}` });
+  const edit = (t: ReturnType<typeof site>, draft: string, v: number) => t.rpc(draft, "blocks.apply", { set: { [`b${v}`]: { t: v } }, ifMatch: { [`b${v}`]: null } });
+  /** A site with one release, a draft `pr` (the pull request's) and a draft `d`. */
+  async function live() {
+    const t = site();
+    for (const name of ["pr", "d"]) await t.call("POST", "drafts", { name });
+    await edit(t, "d", 1);
+    const first = (await t.call("POST", "drafts/d/publish", {})).body.revision as string;
+    purges = [];
+    return { ...t, first };
+  }
+  /** What another writer that does not know the drafts (Studio) leaves. */
+  const strip = (t: ReturnType<typeof site>) => t.r2.bucket.put(KEY, JSON.stringify({ ...latest(t), sequence: latest(t).sequence + 1, previewHosts: ["localhost", "preview.acme.com"] }));
+
+  test("a new address is in the list at once: same release, a higher sequence (the site ignores an equal one), purged", async () => {
+    const t = await live();
+    const before = latest(t);
+    const res = await point(t, "pr", PR);
+    expect(res.body).toMatchObject({ previewServerUrl: `https://${PR}`, previewHosts: { ok: true, state: "written" } });
+    expect(latest(t)).toEqual({ ...before, sequence: before.sequence + 1, previewHosts: [...before.previewHosts, PR].sort() });
+    expect(purges).toHaveLength(1);
+    expect((await t.call("GET", "releases")).body.revisions).toHaveLength(1);
+    // The next commit's address replaces it; null and a label change leave nothing behind.
+    await point(t, "pr", "pr-2.acme.vercel.app");
+    expect(hosts(t)).toContain("pr-2.acme.vercel.app");
+    expect(hosts(t)).not.toContain(PR);
+    const { sequence } = latest(t);
+    expect((await t.call("PATCH", "drafts/pr", { label: "PR" })).body.previewHosts).toBeUndefined();
+    expect(latest(t).sequence).toBe(sequence);
+    await point(t, "pr", null);
+    expect(hosts(t)).toEqual(before.previewHosts);
+  });
+
+  test("a publish and a rollback keep the hosts of active drafts, also when another writer removed them", async () => {
+    const t = await live();
+    await point(t, "pr", PR);
+    await edit(t, "d", 2);
+    await t.call("POST", "drafts/d/publish", {});
+    expect(hosts(t)).toContain(PR);
+    await strip(t);
+    expect((await t.call("POST", `releases/${t.first}/rollback`, {})).body.result).toBe("published");
+    expect(hosts(t)).toContain(PR);
+    await strip(t);
+    expect((await t.call("POST", "drafts/d/publish", {})).body.result).toBe("up-to-date");
+    expect(hosts(t)).toContain(PR);
+    await strip(t);
+    expect((await point(t, "pr", PR)).body.previewHosts).toEqual({ ok: true, state: "written" });
+    expect(hosts(t)).toContain(PR);
+  });
+
+  test("a deleted draft's host leaves the list; another draft's, the settings' and a host that was there before stay", async () => {
+    const t = await live();
+    await t.r2.bucket.put(KEY, JSON.stringify({ ...latest(t), previewHosts: [...hosts(t), "staging.acme.com"] }));
+    for (const name of ["pr2", "stg", "web"]) await t.call("POST", "drafts", { name });
+    await point(t, "pr", PR);
+    await point(t, "pr2", PR);
+    await point(t, "stg", "staging.acme.com");
+    await point(t, "web", "www.acme.com");
+    await t.call("DELETE", "drafts/pr");
+    expect(hosts(t)).toContain(PR);
+    for (const name of ["pr2", "stg", "web"]) await t.call("DELETE", `drafts/${name}`);
+    expect(hosts(t)).toEqual(["127.0.0.1", "[::1]", "localhost", "preview.acme.com", "staging.acme.com", "www.acme.com"]);
+    const { sequence } = latest(t);
+    await t.call("DELETE", "drafts/d");
+    expect(latest(t).sequence).toBe(sequence);
+  });
+
+  test("a draft on a host that the settings retired is still trusted", async () => {
+    const t = await live();
+    await t.call("PATCH", "settings", { productionUrl: "https://new.acme.com" });
+    await point(t, "pr", "www.acme.com");
+    await edit(t, "d", 2);
+    await t.call("POST", "drafts/d/publish", {});
+    expect(hosts(t)).toContain("www.acme.com");
+  });
+
+  test("an address from before this change is known: its host goes when the draft goes", async () => {
+    const t = await live();
+    t.db.query(`UPDATE drafts SET preview_url = ? WHERE name = 'pr'`).run(`https://${PR}`);
+    t.db.query(`DELETE FROM meta WHERE key = 'draft_hosts'`).run();
+    migrate(sqlOf(t.db));
+    await t.r2.bucket.put(KEY, JSON.stringify({ ...latest(t), previewHosts: [...hosts(t), PR] }));
+    await t.call("DELETE", "drafts/pr");
+    expect(hosts(t)).not.toContain(PR);
+  });
+
+  test("a publish between the read and the write: the release stays, the host is added to it", async () => {
+    const t = await live();
+    let raced = false;
+    t.r2.beforePut = async (key) => {
+      if (key !== KEY || raced) return;
+      raced = true;
+      await t.r2.bucket.put(KEY, JSON.stringify({ ...latest(t), sequence: latest(t).sequence + 1, blocks: { other: { version: "a".repeat(22) } } }));
+    };
+    const { sequence } = latest(t);
+    expect((await point(t, "pr", PR)).body.previewHosts.ok).toBe(true);
+    expect(latest(t)).toMatchObject({ sequence: sequence + 2, blocks: { other: {} } });
+    expect(hosts(t)).toContain(PR);
+  });
+
+  test("an address set while a publish runs is in the release that the publish writes", async () => {
+    const t = await live();
+    await edit(t, "d", 2);
+    let raced = false;
+    t.r2.beforePut = async (key) => {
+      if (!key.endsWith("/index.json") || !key.includes("/revisions/") || raced) return;
+      raced = true;
+      await point(t, "pr", PR);
+    };
+    expect((await t.call("POST", "drafts/d/publish", {})).body.result).toBe("published");
+    expect(raced).toBe(true);
+    expect(hosts(t)).toContain(PR);
+    expect(Object.keys(latest(t).blocks)).toEqual(["b1", "b2"]);
+  });
+
+  test("no release, or one with no list: every host previews, so nothing is written", async () => {
+    const t = site();
+    await t.call("POST", "drafts", { name: "pr" });
+    expect((await point(t, "pr", PR)).body.previewHosts).toEqual({ ok: true, state: "open" });
+    expect(t.r2.objects.has(KEY)).toBe(false);
+    const u = await live();
+    const { previewHosts: _, ...open } = latest(u);
+    await u.r2.bucket.put(KEY, JSON.stringify(open));
+    expect((await point(u, "pr", PR)).body.previewHosts).toEqual({ ok: true, state: "open" });
+    expect(latest(u)).toEqual(open);
+  });
+
+  test("no purge configured or a failed write: the address is saved and the answer says that the list is not", async () => {
+    const t = site({ purge: false });
+    await t.call("POST", "drafts", { name: "pr" });
+    expect((await point(t, "pr", PR)).body).toMatchObject({ previewServerUrl: `https://${PR}`, previewHosts: { ok: false } });
+    const u = await live();
+    purgeFails = true;
+    expect((await point(u, "pr", PR)).body.previewHosts.ok).toBe(false);
+    purgeFails = false;
+    expect((await point(u, "pr", PR)).body.previewHosts).toEqual({ ok: true, state: "unchanged" });
+  });
+
+  test("an address is one exact host: no wildcard", async () => {
+    const t = await live();
+    for (const host of ["*", "*.vercel.app", "pr-*.vercel.app", "*:443", "a..b"]) expect((await point(t, "pr", host)).status).toBe(400);
+    expect((await t.call("PATCH", "settings", { previewServerUrl: "https://*.acme.com" })).status).toBe(400);
+    expect((await point(t, "pr", "pr-3.acme.vercel.app:8443")).body.previewHosts.ok).toBe(true);
+    expect(hosts(t)).toContain("pr-3.acme.vercel.app:8443");
+  });
+});

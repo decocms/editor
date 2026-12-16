@@ -22,11 +22,12 @@ import type { SeedSettings } from "../app-token";
 import type { Env } from "../env";
 import { draftsTable, migrate, parseLabelPatch, type DraftsTable, type SiteSettingsRecord } from "./drafts-table";
 import { runRpcJob, type RpcJob } from "./legacy";
+import { type HostsSync, syncPreviewHosts, withDraftHosts } from "./preview-trust";
 import { createR2DeliveryStore } from "./r2-store";
 import { effectivePreviewAddresses, parseSettingsPatch, settingsHosts } from "./settings";
 import { readLatest } from "./studio/cms-release";
 import { createDeliveryPurge, type DeliveryPurge } from "./studio/delivery-purge";
-import { bareEtag, CACHE_SCHEMA, deliveryKeys } from "./studio/delivery-store";
+import { bareEtag, CACHE_SCHEMA, deliveryKeys, type DeliveryStore } from "./studio/delivery-store";
 import { createCmsRoutes, type CmsEnv, type CmsSite as CmsSiteContext } from "./studio/routes-cms";
 import type { CmsVia } from "./studio/shared";
 
@@ -158,6 +159,10 @@ export class CmsSite {
     const purge = recordingPurge(createDeliveryPurge({ zoneId: this.env.CF_DELIVERY_ZONE_ID, apiToken: this.env.CF_PURGE_API_TOKEN }));
     const table = this.table;
     const preview = effectivePreviewAddresses(settings, ctx.seed);
+    const previewHosts = (site: string) => this.syncDraftHosts(site, store, purge, settingsHosts(preview));
+    // A deleted draft's own address leaves latest.json with the draft (below).
+    const deleted = request.method === "DELETE" ? lockName("DELETE", path, null) : null;
+    const hadAddress = deleted !== null && !!(await table.get(decodeURIComponent(path.split("/")[1] ?? ""), deleted))?.previewServerUrl;
     const app = new Hono<CmsEnv>();
     // The site's settings (the Worker checked editor:settings.write before a PATCH). Who changed them last is shown only
     // to someone who may change them (`settingsWriter`, from the token).
@@ -191,13 +196,15 @@ export class CmsSite {
         return row ? c.json(row) : c.json({ error: "Not adopted", code: "not_adopted" }, 409);
       });
     }
-    // A draft's display name, color and own preview address (null: back to the site's).
+    // A draft's display name, color and own preview address (null: back to the site's). A new address is in latest.json
+    // before the answer (`previewHosts` says so when it is not); the address is saved anyway, and to set it again retries.
     app.patch("/:site/drafts/:name", async (c) => {
       const patch = parseLabelPatch(await c.req.json().catch(() => null));
       if (!patch) return c.json({ error: "A label (1-80 characters), a color (orange, violet, blue, pink, amber, teal) and/or a previewServerUrl (an http(s) address, or null).", code: "invalid_body" }, 400);
       const row = table.setLabel(c.req.param("site"), c.req.param("name"), patch);
-      if (row && patch.previewServerUrl !== undefined) console.log(JSON.stringify({ event: "cms.draft.preview", site: row.site, name: row.name, to: row.previewServerUrl, user: ctx.userId, org: ctx.owner.id }));
-      return row ? c.json(row) : c.json({ error: "Draft not found", code: "draft_not_found" }, 404);
+      const hosts = row && patch.previewServerUrl !== undefined ? await previewHosts(row.site) : null;
+      if (row && hosts) console.log(JSON.stringify({ event: "cms.draft.preview", site: row.site, name: row.name, to: row.previewServerUrl, hosts, user: ctx.userId, org: ctx.owner.id }));
+      return row ? c.json(hosts ? { ...row, previewHosts: hosts } : row) : c.json({ error: "Draft not found", code: "draft_not_found" }, 404);
     });
     // `deco schema push --draft`: the draft's own schema, which its `schema.get` reads instead of the site's. The
     // Worker checked the body (a JSON object, the size) and editor:draft.write.
@@ -237,9 +244,12 @@ export class CmsSite {
           // (changed or removed here), which a fallback must not bring back.
           const own = new Set(settingsHosts(settings));
           const fallback = settingsHosts(effectivePreviewAddresses(settings, ctx.seed)).filter((h) => own.has(h) || !retired.includes(h));
-          // A draft's own preview address (a pull request's deploy) is trusted as the preview server is, from the next
-          // release on; the site's code can also trust it (createCMS `preview`) to show the draft before that.
-          return trustedHosts(settings, [...fallback.filter((h) => !own.has(h)), ...table.draftPreviewHosts(), ...(live?.latest.previewHosts ?? [])], retired);
+          // A draft's own preview address (a pull request's deploy) is trusted as the preview server is, also when the
+          // settings retired that host; the host of a draft that is gone is not.
+          const current = live?.latest.previewHosts ?? [];
+          table.noteDraftHosts(current);
+          const trusted = trustedHosts(settings, [...fallback.filter((h) => !own.has(h)), ...current], retired);
+          return withDraftHosts(trusted, { current: table.draftPreviewHosts(), added: table.addedDraftHosts() }, [...own, ...fallback]);
         },
         gate: async (c): Promise<CmsSiteContext> => ({
           organizationId: ctx.owner.id,
@@ -254,20 +264,39 @@ export class CmsSite {
       }),
     );
     let res = await app.fetch(request);
-    if (release && res.ok) res = await this.afterRelease(res, path, purge);
+    if (release && res.ok) res = await this.afterRelease(res, path, purge, previewHosts);
+    if (hadAddress && res.ok) {
+      const site = decodeURIComponent(path.split("/")[1] ?? "");
+      console.log(JSON.stringify({ event: "cms.draft.preview", site, name: deleted, to: null, hosts: await previewHosts(site), user: ctx.userId, org: ctx.owner.id }));
+    }
     const out = new Response(res.body, res);
     out.headers.set("x-do-timing", `${ops.n} ops ${Math.round(ops.ms)}ms run ${Math.round(performance.now() - t)}ms`);
     return out;
   }
 
+  /** latest.json's `previewHosts` with the hosts of this site's drafts of now (./preview-trust.ts). */
+  private async syncDraftHosts(site: string, store: DeliveryStore, purge: DeliveryPurge, kept: string[]): Promise<HostsSync> {
+    if (!purgeConfigured(this.env)) return { ok: false, error: "hosted delivery not configured" };
+    const table = this.table;
+    return syncPreviewHosts({ store, purge, site }, (live) => {
+      table.noteDraftHosts(live);
+      return withDraftHosts(live, { current: table.draftPreviewHosts(), added: table.addedDraftHosts() }, kept);
+    });
+  }
+
   /**
    * After a publish or rollback: an `up-to-date` answer purges latest.json too (Studio's does not, so "publish again"
-   * is the retry of a purge that failed), and a failed purge is reported in the answer (`purge`).
+   * is the retry of a purge that failed) and puts back the drafts' hosts that another writer removed. A failed purge is
+   * reported in the answer (`purge`).
    */
-  private async afterRelease(res: Response, path: string, purge: ReturnType<typeof recordingPurge>): Promise<Response> {
+  private async afterRelease(res: Response, path: string, purge: ReturnType<typeof recordingPurge>, previewHosts: (site: string) => Promise<HostsSync>): Promise<Response> {
     const body = (await res.json()) as { result?: string; purge?: unknown } & Record<string, unknown>;
-    const site = path.split("/")[1] ?? "";
-    if (body.result === "up-to-date") await purge.purge(deliveryKeys.latest(site)).catch(() => {});
+    const site = decodeURIComponent(path.split("/")[1] ?? "");
+    if (body.result === "up-to-date") {
+      const hosts = await previewHosts(site);
+      // No list to write: the purge is still the retry of a failed one.
+      if (!hosts.ok || hosts.state === "open") await purge.purge(deliveryKeys.latest(site)).catch(() => {});
+    }
     console.log(JSON.stringify({ event: "cms.release", site, path, result: body.result, revision: body.revision ?? null, purge: purge.failure ?? "ok" }));
     if (purge.failure) body.purge = { ok: false, error: purge.failure };
     return Response.json(body, { status: res.status, headers: { "cache-control": "no-store" } });

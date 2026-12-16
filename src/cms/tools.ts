@@ -97,7 +97,7 @@ export const CMS_TOOLS = {
   }),
   update_draft: tool({
     title: "Rename, recolor or repoint a draft",
-    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The draft's own name never changes.`,
+    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The site accepts drafts on that address without a publish, in about a minute; \`previewHosts.ok: false\` means that it does not yet (set it again to retry). The draft's own name never changes.`,
     perm: PERMS.draft,
     annotations: write(false, true),
     input: z

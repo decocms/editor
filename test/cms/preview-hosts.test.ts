@@ -98,15 +98,15 @@ describe("sitePreviewHosts", () => {
     ).toEqual(LOCAL);
   });
 
-  it("never fails when the domains can't be read", async () => {
-    const hosts = await sitePreviewHosts({
+  it("fails when the domains can't be read (deco Editor: never a list without the drafts' hosts)", async () => {
+    const hosts = sitePreviewHosts({
       site: "acme",
       metadata: { previewServerUrl: "https://www.acme.com" },
       domains: async () => {
-        throw new Error("supabase down");
+        throw new Error("bucket down");
       },
     });
-    expect(hosts).toEqual([...LOCAL, "www.acme.com"]);
+    await expect(hosts).rejects.toThrow("bucket down");
   });
 
   it("always lists this machine on any port, for local editing's previews", async () => {

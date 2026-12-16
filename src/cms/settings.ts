@@ -2,6 +2,7 @@
 // (./site-object.ts, ./drafts-table.ts), imported once from the Studio project through the app token, and change only
 // here (Settings in the editor, `PATCH /api/:org/:site/settings`, the `update_site_settings` tool), with the permission
 // `editor:settings.write`.
+import { isHostPattern } from "./studio/preview-hosts";
 import { resolvePreviewServerUrl, sanitizeSiteUrl } from "./studio/shared";
 
 /** The site settings the editor shows and changes. */
@@ -25,6 +26,8 @@ export function cleanSiteUrl(value: unknown): string | null | undefined {
     const u = new URL(raw);
     if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
     if (u.username || u.password) return undefined;
+    // The host goes into a release's `previewHosts`, where `*` is a wildcard: only one exact host is an address.
+    if (!isHostPattern(u.host)) return undefined;
     return u.origin;
   } catch {
     return undefined;

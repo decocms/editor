@@ -70,6 +70,13 @@ export interface DraftsTable extends DraftStoragePort {
   setLabel(site: string, name: string, patch: DraftPatch): DraftIndexRow | null;
   /** The hosts of the drafts' own preview addresses (trusted for `__draft`, as the site's preview server is). */
   draftPreviewHosts(): string[];
+  /**
+   * The hosts that a draft's address added to latest.json, now or before. One that no draft has any more is removed
+   * from the list; a host that was in the list for another reason is never here.
+   */
+  addedDraftHosts(): string[];
+  /** Record the drafts' hosts that `live` (the live `previewHosts`) does not have yet. Call it before the write. */
+  noteDraftHosts(live: readonly string[]): void;
   /** Record that the draft has its own schema (`deco schema push --draft`); null when there is no such draft. */
   markOwnSchema(site: string, name: string): DraftIndexRow | null;
   /**
@@ -121,6 +128,18 @@ function parseOwner(raw: string): { kind: "id" | "slug" | "untyped"; value: stri
   return { kind: "untyped", value: raw };
 }
 
+/** The hosts of the drafts' own preview addresses. */
+function draftPreviewHosts(sql: Sql): string[] {
+  const rows = sql.exec<{ preview_url: string }>(`SELECT DISTINCT preview_url FROM drafts WHERE preview_url IS NOT NULL`).toArray();
+  return rows.flatMap((r) => {
+    try {
+      return [new URL(r.preview_url).host];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function migrate(sql: Sql) {
   sql.exec(
     `CREATE TABLE IF NOT EXISTS drafts (name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL, label TEXT, color TEXT)`,
@@ -131,7 +150,12 @@ export function migrate(sql: Sql) {
   if (!cols.has("own_schema")) sql.exec(`ALTER TABLE drafts ADD COLUMN own_schema INTEGER NOT NULL DEFAULT 0`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS dismissed (slug TEXT PRIMARY KEY)`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).toArray();
+  // Added later: the hosts that drafts added to latest.json. A publish may have added the ones of now already.
+  sql.exec(`INSERT INTO meta (key, value) VALUES ('draft_hosts', ?) ON CONFLICT(key) DO NOTHING`, JSON.stringify(draftPreviewHosts(sql))).toArray();
 }
+
+/** The most hosts `addedDraftHosts` keeps (each deploy of a pull request is one); the oldest go first. */
+const MAX_ADDED_HOSTS = 2000;
 
 export function draftsTable(sql: Sql, now: () => Date = () => new Date()): DraftsTable {
   const toRow = (site: string, r: Row): DraftIndexRow => ({
@@ -149,6 +173,16 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
   const get = (site: string, name: string) => {
     const [r] = sql.exec<Row>(`SELECT * FROM drafts WHERE name = ?`, name).toArray();
     return r ? toRow(site, r) : null;
+  };
+  /** The string list of a `meta` key; empty when there is none (or it is unreadable). */
+  const hostList = (key: string): string[] => {
+    const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = ?`, key).toArray();
+    try {
+      const v = r ? (JSON.parse(r.value) as unknown) : [];
+      return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
+    } catch {
+      return [];
+    }
   };
   return {
     async list(site) {
@@ -212,15 +246,13 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
         .toArray();
       return r ? toRow(site, r) : null;
     },
-    draftPreviewHosts() {
-      const rows = sql.exec<{ preview_url: string }>(`SELECT DISTINCT preview_url FROM drafts WHERE preview_url IS NOT NULL`).toArray();
-      return rows.flatMap((r) => {
-        try {
-          return [new URL(r.preview_url).host];
-        } catch {
-          return [];
-        }
-      });
+    draftPreviewHosts: () => draftPreviewHosts(sql),
+    addedDraftHosts: () => hostList("draft_hosts"),
+    noteDraftHosts(live) {
+      const kept = hostList("draft_hosts");
+      const added = draftPreviewHosts(sql).filter((h) => !kept.includes(h) && !live.includes(h));
+      if (!added.length) return;
+      sql.exec(`INSERT INTO meta (key, value) VALUES ('draft_hosts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, JSON.stringify([...kept, ...added].slice(-MAX_ADDED_HOSTS))).toArray();
     },
     markOwnSchema(site, name) {
       const [r] = sql.exec<Row>(`UPDATE drafts SET own_schema = 1 WHERE name = ? RETURNING *`, name).toArray();
@@ -266,15 +298,7 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'site'`).toArray();
       return r?.value === site;
     },
-    retiredHosts() {
-      const [r] = sql.exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'retired_hosts'`).toArray();
-      try {
-        const v = r ? (JSON.parse(r.value) as unknown) : [];
-        return Array.isArray(v) ? v.filter((h): h is string => typeof h === "string") : [];
-      } catch {
-        return [];
-      }
-    },
+    retiredHosts: () => hostList("retired_hosts"),
     saveRetiredHosts(hosts) {
       sql.exec(`INSERT INTO meta (key, value) VALUES ('retired_hosts', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, JSON.stringify([...new Set(hosts)].sort())).toArray();
     },
