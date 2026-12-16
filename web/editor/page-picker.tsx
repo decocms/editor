@@ -14,6 +14,7 @@ import { isLegacyPageResolveType } from "@/components/sections-editor/page-types
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { findNewPageResolveType } from "@/components/sections-editor/section-catalog";
 import { defaultPageSeoResolveType } from "@/components/sections-editor/seo-schema";
+import { AddressMatches, looksLikeAddress } from "./path-params";
 import type { SchemaStatus } from "./store";
 
 export interface PickerPage {
@@ -70,6 +71,7 @@ export function PagePicker({
   onAdd,
   anchor,
   fit = false,
+  onOpenAddress,
 }: {
   pages: PickerPage[];
   current: string | null;
@@ -81,6 +83,8 @@ export function PagePicker({
   anchor?: RefObject<HTMLElement | null>;
   /** Only as wide as the label: the address follows it in the bar, with its params editable (a template page). */
   fit?: boolean;
+  /** Opens a page at a pasted address: the search lists the pages whose path matches it (Gimenes, deco.chat 3404). */
+  onOpenAddress?(name: string, address: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -91,7 +95,8 @@ export function PagePicker({
       setActive(current ?? "");
     }
   }, [open, current]);
-  const { changed, rest } = useMemo(() => groupPages(pages, query), [pages, query]);
+  const address = looksLikeAddress(query);
+  const { changed, rest } = useMemo(() => (address ? { changed: [], rest: [] } : groupPages(pages, query)), [pages, query, address]);
   const row = (p: PickerPage) => (
     <CommandItem
       key={p.name}
@@ -133,9 +138,19 @@ export function PagePicker({
         className="w-[max(var(--radix-popover-trigger-width),28rem)] max-w-[calc(100vw-1rem)] min-w-(--radix-popover-trigger-width) p-0"
       >
         <Command shouldFilter={false} value={active} onValueChange={setActive} loop>
-          <CommandInput size="sm" placeholder="Search pages…" value={query} onValueChange={setQuery} autoFocus />
+          <CommandInput size="sm" placeholder="Search pages or paste a link…" value={query} onValueChange={setQuery} autoFocus />
           <CommandList className="max-h-[min(20.5rem,calc(var(--radix-popover-content-available-height)-5.5rem))]">
             <CommandEmpty>No pages found.</CommandEmpty>
+            {address && onOpenAddress && (
+              <AddressMatches
+                query={query}
+                pages={pages}
+                onOpen={(n, a) => {
+                  onOpenAddress(n, a);
+                  setOpen(false);
+                }}
+              />
+            )}
             {changed.length > 0 && <CommandGroup heading="Changed">{changed.map(row)}</CommandGroup>}
             {rest.length > 0 && <CommandGroup heading={changed.length ? `All pages · ${rest.length}` : "All pages"}>{rest.map(row)}</CommandGroup>}
           </CommandList>
