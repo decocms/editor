@@ -18,6 +18,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { DotsHorizontal, Trash01 } from "@untitledui/icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { tr } from "@/i18n/use-t.ts";
 import { blockLabel, CmsError, pagesOf, type Change, type ContentIndex } from "./cms";
 import { useEditor } from "./store";
 
@@ -62,7 +63,7 @@ export function PageMenu({ page, onDelete, className }: { page: PageToDelete; on
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`More for ${page.label}`} className={className}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("deletePage.moreFor", { name: page.label })} className={className}>
           <DotsHorizontal size={14} />
         </Button>
       </DropdownMenuTrigger>
@@ -70,8 +71,8 @@ export function PageMenu({ page, onDelete, className }: { page: PageToDelete; on
         <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(home && "items-start")}>
           <Trash01 size={14} className={cn(home && "mt-0.5")} />
           <span>
-            Delete
-            {home && <span className="block text-xs">The site needs a home page.</span>}
+            {tr("common.delete")}
+            {home && <span className="block text-xs">{tr("deletePage.needsHome")}</span>}
           </span>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -100,12 +101,12 @@ export function DeletePageDialog({ page, onClose, onDeleted }: { page: PageToDel
     setError(null);
     try {
       await ed.remove(page.name);
-      toast.success(`Deleted "${page.label}"`);
+      toast.success(tr("deletePage.deleted", { name: page.label }));
       onDeleted(page.name);
       onClose();
     } catch (e) {
       const conflict = e instanceof CmsError && e.code === -32002;
-      setError({ conflict, message: conflict ? "Someone else changed this page in the same draft. Delete it anyway?" : e instanceof Error ? e.message : String(e) });
+      setError({ conflict, message: conflict ? tr("deletePage.conflict") : e instanceof Error ? e.message : String(e) });
     } finally {
       setPending(false);
     }
@@ -115,15 +116,15 @@ export function DeletePageDialog({ page, onClose, onDeleted }: { page: PageToDel
     <AlertDialog open={!!page} onOpenChange={(open) => !open && !pending && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete page?</AlertDialogTitle>
+          <AlertDialogTitle>{tr("deletePage.title")}</AlertDialogTitle>
           <AlertDialogDescription>
-            "{shown?.label}" ({shown?.path}) will be removed from your draft.{" "}
+            {tr("deletePage.willBeRemoved", { name: shown?.label ?? "", path: shown?.path ?? "" })}{" "}
             {facts.neverPublished
-              ? "It was never published, so nothing changes on the live site, and once removed it can't be brought back."
-              : "Nothing goes live until you publish, and until then you can bring it back by discarding this change in Publish."}
-            {facts.unpublishedEdits && " Its unpublished edits are lost."}
-            {facts.hasVariants && " Its variants go with it; the campaigns and experiments they use stay."}
-            {used.length > 0 && ` It is used by ${used.slice(0, 3).join(", ")}${used.length > 3 ? ` and ${used.length - 3} more` : ""}.`}
+              ? tr("deletePage.neverPublished")
+              : tr("deletePage.untilPublish")}
+            {facts.unpublishedEdits && ` ${tr("deletePage.editsLost")}`}
+            {facts.hasVariants && ` ${tr("deletePage.variantsGo")}`}
+            {used.length > 0 && ` ${used.length > 3 ? tr("deletePage.usedByMore", { names: used.slice(0, 3).join(", "), count: used.length - 3 }) : tr("deletePage.usedBy", { names: used.join(", ") })}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (
@@ -132,7 +133,7 @@ export function DeletePageDialog({ page, onClose, onDeleted }: { page: PageToDel
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{tr("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={pending}
@@ -142,7 +143,7 @@ export function DeletePageDialog({ page, onClose, onDeleted }: { page: PageToDel
             }}
           >
             {pending && <Spinner className="size-3.5" />}
-            {pending ? "Deleting…" : error?.conflict ? "Delete anyway" : "Delete"}
+            {pending ? tr("deletePage.deleting") : error?.conflict ? tr("deletePage.deleteAnyway") : tr("common.delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

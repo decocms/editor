@@ -2,6 +2,7 @@
 // by Thais, #8531/#8543/#8562) on the editor's frame and design system. A masonry of the site's files with kind
 // filters and search, a details panel (preview, facts, URL to copy, open, replace, delete), an in-place replace that
 // keeps the URL (before/after, same format, proportion warning) and a floating upload bar that also takes drops.
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -36,14 +37,20 @@ import { limitLabel } from "../../src/asset-limits";
 
 type KindFilter = "all" | AssetKind;
 const KINDS: ReadonlyArray<{ id: KindFilter; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "image", label: "Images" },
-  { id: "video", label: "Videos" },
-  { id: "document", label: "Documents" },
+  { id: "all", get label() {
+      return tr("assets.all");
+    } },
+  { id: "image", get label() {
+      return tr("assets.images");
+    } },
+  { id: "video", get label() {
+      return tr("assets.videos");
+    } },
+  { id: "document", get label() {
+      return tr("assets.documents");
+    } },
 ];
 
-export const ASSETS_TITLE = "Assets";
-export const ASSETS_DESCRIPTION = "Images, videos and files of the site";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -77,7 +84,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
   // A failed refresh or "load more" keeps the files on screen and says so in a toast; the first load shows the error state.
   const hasPage = !!list.page;
   useEffect(() => {
-    if (list.error && hasPage) toast.error("Couldn't load files", { description: list.error });
+    if (list.error && hasPage) toast.error(tr("assets.couldntLoadFiles"), { description: list.error });
   }, [list.error, hasPage]);
 
   const handleFiles = async (files: FileList | File[] | null) => {
@@ -95,8 +102,8 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
     }
     setUploading(0);
     await list.load(null);
-    if (failures.length) toast.error(failures.length === arr.length ? "Could not upload the files" : `Could not upload ${failures.length} of ${arr.length} files`, { description: failures.join(" · ") });
-    else toast.success(arr.length === 1 ? "File uploaded" : `${arr.length} files uploaded`);
+    if (failures.length) toast.error(failures.length === arr.length ? tr("assets.couldNotUploadTheFiles") : tr("assets.couldNotUploadOfFiles", { failed: failures.length, total: arr.length }), { description: failures.join(" · ") });
+    else toast.success(arr.length === 1 ? tr("assets.fileUploaded") : tr("assets.filesUploaded", { count: arr.length }));
   };
 
   const items = list.page?.items ?? [];
@@ -109,8 +116,8 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
 
   const header = (
     <SectionHeader
-      title={ASSETS_TITLE}
-      description={storage ? `Storage: ${storage.name}` : ASSETS_DESCRIPTION}
+      title={tr("editor.assets")}
+      description={storage ? tr("assets.storage", { name: storage.name }) : tr("assets.description")}
       actions={
         storage !== null && (
           <>
@@ -119,7 +126,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
               variant="segmented"
               size="sm"
               value={kind}
-              aria-label="Filter by type"
+              aria-label={tr("assets.filterByType")}
               onValueChange={(v) => KINDS.some((k) => k.id === v) && setKind(v as KindFilter)}
             >
               {KINDS.map((k) => (
@@ -128,7 +135,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <SearchInput value={search} onChange={setSearch} isSearching={!!list.page && list.loading && !!search} placeholder="Search files" className="w-56 shrink-0" />
+            <SearchInput value={search} onChange={setSearch} isSearching={!!list.page && list.loading && !!search} placeholder={tr("assets.searchFiles")} className="w-56 shrink-0" />
           </>
         )
       }
@@ -139,19 +146,19 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
     return (
       <>
         {header}
-        <EmptyWithPrompt title="No asset storage" body="Link the project to its site in deco Studio to upload images." docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
+        <EmptyWithPrompt title={tr("assets.noAssetStorage")} body={tr("assets.linkTheProjectToItsSite")} docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
       </>
     );
 
   const empty =
     items.length === 0 ? (
       search.trim() ? (
-        <Empty kind="results" title="No file matches." body="Try another search or load more files." />
+        <Empty kind="results" title={tr("assets.noFileMatches")} body={tr("assets.tryAnotherSearchOrLoadMore")} />
       ) : (
-        <Empty kind="none" title="No files yet" body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: busy }]} />
+        <Empty kind="none" title={tr("assets.noFilesYet")} body={tr("assets.dropFilesHereOrUseUpload")} actions={[{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: busy }]} />
       )
     ) : visible.length === 0 ? (
-      <Empty kind="results" title="No files of this type" body="Pick another filter or load more files." />
+      <Empty kind="results" title={tr("assets.noFilesOfThisType")} body={tr("assets.pickAnotherFilterOrLoadMore")} />
     ) : (
       false
     );
@@ -181,7 +188,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
           <SectionBody
             className="px-4 pt-4 pb-24"
             error={!list.page && list.error}
-            errorTitle="Couldn't load files"
+            errorTitle={tr("assets.couldntLoadFiles")}
             onRetry={() => void list.load(null)}
             loading={!list.page}
             skeleton={<MasonrySkeleton />}
@@ -201,14 +208,14 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
               <div className="flex justify-center py-4">
                 <Button variant="outline" size="sm" disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
                   {list.loading && <Spinner className="size-3.5" />}
-                  {list.loading ? "Loading…" : "Load more"}
+                  {list.loading ? tr("common.loading") : tr("common.loadMore")}
                 </Button>
               </div>
             )}
           </SectionBody>
 
           {dragging && (
-            <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 text-sm font-medium text-primary">Drop to upload</div>
+            <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 text-sm font-medium text-primary">{tr("assets.dropToUpload")}</div>
           )}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
@@ -218,12 +225,12 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
                   <Plus size={16} />
                 </span>
                 <span className="truncate">
-                  Drag files here or click to upload<span className="text-muted-foreground/70"> · up to {limitLabel(api.maxBytes)}</span>
+                  {tr("assets.dragFilesHereOrClickTo")}<span className="text-muted-foreground/70"> {tr("assets.upTo", { size: limitLabel(api.maxBytes) })}</span>
                 </span>
               </button>
               <Button size="sm" disabled={busy} onClick={pickFiles}>
                 {busy ? <Spinner className="size-3.5" /> : <Upload01 size={14} />}
-                {busy ? `Uploading ${uploading}…` : "Upload"}
+                {busy ? tr("assets.uploading", { uploading }) : tr("assets.upload")}
               </Button>
             </div>
           </div>
@@ -326,7 +333,7 @@ function AssetTile({ item, selected, onSelect }: { item: Asset; selected: boolea
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      aria-label={`Show details for ${name}`}
+      aria-label={tr("assets.showDetailsFor", { name })}
       title={name}
       className={cn(
         "group relative block w-full overflow-hidden rounded-xl bg-muted text-left outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-ring",
@@ -351,7 +358,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
   const [dimensions, setDimensions] = useState<Dimensions | null>(null);
   const [copied, setCopied] = useState(false);
   const name = displayName(item.key);
-  const uploaded = item.lastModified ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(item.lastModified)) : null;
+  const uploaded = item.lastModified ? new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium" }).format(new Date(item.lastModified)) : null;
 
   const copyUrl = async () => {
     try {
@@ -359,7 +366,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      toast.error("Could not copy the URL");
+      toast.error(tr("assets.couldNotCopyTheUrl"));
     }
   };
 
@@ -369,7 +376,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
         <p className="min-w-0 flex-1 truncate text-sm font-medium" title={name}>
           {name}
         </p>
-        <Button variant="ghost" size="icon-sm" aria-label="Close details" onClick={onClose}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("assets.closeDetails")} onClick={onClose}>
           <XClose size={16} />
         </Button>
       </div>
@@ -377,10 +384,10 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
         <AssetPreview item={item} controls onDimensions={setDimensions} />
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-        <Fact label="Type">{extensionTag(item.key).toUpperCase()}</Fact>
-        <Fact label="Size">{formatSize(item.size)}</Fact>
-        {dimensions && <Fact label="Dimensions">{`${dimensions.width} × ${dimensions.height}`}</Fact>}
-        {uploaded && <Fact label="Uploaded">{uploaded}</Fact>}
+        <Fact label={tr("assets.type")}>{extensionTag(item.key).toUpperCase()}</Fact>
+        <Fact label={tr("assets.size")}>{formatSize(item.size)}</Fact>
+        {dimensions && <Fact label={tr("assets.dimensions")}>{`${dimensions.width} × ${dimensions.height}`}</Fact>}
+        {uploaded && <Fact label={tr("assets.uploaded")}>{uploaded}</Fact>}
       </dl>
       <div className="flex flex-col gap-1.5">
         <p className="text-xs text-muted-foreground">URL</p>
@@ -388,21 +395,21 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
           <Input readOnly value={item.publicUrl} aria-label="URL" className="h-8 min-w-0 flex-1 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
           <Button variant="outline" size="sm" onClick={() => void copyUrl()}>
             {copied ? <Check size={14} /> : <Copy01 size={14} />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? tr("common.copied") : tr("common.copy")}
           </Button>
         </div>
       </div>
       <div className="mt-auto flex items-center gap-2 pt-2">
         <Button variant="outline" size="sm" onClick={onReplace}>
-          <RefreshCcw01 size={14} /> Replace
+          <RefreshCcw01 size={14} /> {tr("assets.replace")}
         </Button>
         <Button variant="outline" size="sm" asChild>
           <a href={item.publicUrl} target="_blank" rel="noreferrer">
-            <LinkExternal01 size={14} /> Open
+            <LinkExternal01 size={14} /> {tr("common.open")}
           </a>
         </Button>
         <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:text-destructive" onClick={onDelete}>
-          <Trash01 size={14} /> Delete
+          <Trash01 size={14} /> {tr("common.delete")}
         </Button>
       </div>
     </aside>
@@ -477,14 +484,14 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
     setPending(true);
     try {
       await api.upload(file, item.key);
-      toast.success("File replaced");
+      toast.success(tr("assets.fileReplaced"));
       onReplaced();
       setPending(false);
       if (fileUrl) URL.revokeObjectURL(fileUrl);
       onClose();
     } catch (e) {
       setPending(false);
-      toast.error("Could not replace the file", { description: errText(e) });
+      toast.error(tr("assets.couldNotReplaceTheFile"), { description: errText(e) });
     }
   };
 
@@ -493,12 +500,12 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
       <SheetContent side="bottom" container={container} className="gap-0 rounded-t-2xl border-0">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-border" />
         <SheetHeader className="px-6 pt-3 pb-2">
-          <SheetTitle>Replace {name}</SheetTitle>
-          <SheetDescription>The URL stays the same: wherever this file appears, the new one appears instead.</SheetDescription>
+          <SheetTitle>{tr("assets.replace2", { name })}</SheetTitle>
+          <SheetDescription>{tr("assets.theUrlStaysTheSameWherever")}</SheetDescription>
         </SheetHeader>
         <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4 px-6 py-4">
           <div className="flex min-w-0 flex-col gap-2">
-            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Before</p>
+            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("common.before")}</p>
             <div className="flex h-[min(45vh,28rem)] items-center justify-center">
               <ComparePreview src={previewUrl(item.publicUrl, item.lastModified)} kind={assetKind(item.key)} alt={name} onDimensions={setBefore} />
             </div>
@@ -509,7 +516,7 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
           </div>
           <ChevronRight size={18} className="self-center text-muted-foreground" aria-hidden />
           <div className="flex min-w-0 flex-col gap-2">
-            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">After</p>
+            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("common.after")}</p>
             <div
               className="flex h-[min(45vh,28rem)] items-center justify-center"
               onDragOver={(e) => {
@@ -532,9 +539,9 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
                   style={{ width: before ? compareCardWidth(before) : "100%", aspectRatio: before ? `${before.width} / ${before.height}` : "16 / 9" }}
                 >
                   <Upload01 size={20} />
-                  Drag the new file here
+                  {tr("assets.dragTheNewFileHere")}
                   <Button variant="outline" size="sm" onClick={() => input.current?.click()}>
-                    Choose file
+                    {tr("assets.chooseFile")}
                   </Button>
                 </div>
               )}
@@ -547,36 +554,36 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
                     <p className="text-muted-foreground">{[formatSize(file.size), dimsText(after)].filter(Boolean).join(" · ")}</p>
                   </div>
                   <Button variant="outline" size="sm" disabled={pending} onClick={() => input.current?.click()}>
-                    Choose another
+                    {tr("assets.chooseAnother")}
                   </Button>
                 </div>
               ) : (
                 <>
-                  <p className="font-medium text-muted-foreground">No file yet</p>
-                  <p className="text-muted-foreground">Use the same format ({format}) and proportion</p>
+                  <p className="font-medium text-muted-foreground">{tr("assets.noFileYet")}</p>
+                  <p className="text-muted-foreground">{tr("assets.useTheSameFormatAndProportion", { format })}</p>
                 </>
               )}
               {!formatOk && (
                 <p className="mt-1 flex items-center gap-1 text-destructive">
-                  <AlertTriangle size={12} className="shrink-0" /> Choose a {format} file to keep the same format.
+                  <AlertTriangle size={12} className="shrink-0" /> {tr("assets.chooseAFileToKeepThe", { format })}
                 </p>
               )}
               {ratioChanged && (
                 <p className="mt-1 flex items-center gap-1 text-warning">
-                  <AlertTriangle size={12} className="shrink-0" /> Different proportion: it may look cropped or stretched where it appears.
+                  <AlertTriangle size={12} className="shrink-0" /> {tr("assets.differentProportionItMayLookCropped")}
                 </p>
               )}
             </div>
           </div>
         </div>
         <SheetFooter className="flex-row items-center gap-2 px-6 pt-1 pb-5">
-          <p className="min-w-0 flex-1 text-xs text-muted-foreground">{file ? "Pages may show the old file until their cache expires." : "Choose the new file to compare."}</p>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">{file ? tr("assets.pagesMayShowTheOldFile") : tr("assets.chooseTheNewFileToCompare")}</p>
           <Button variant="ghost" size="sm" disabled={pending} onClick={close}>
-            Cancel
+            {tr("common.cancel")}
           </Button>
           <Button size="sm" disabled={!file || !formatOk || pending} onClick={() => void confirm()}>
             {pending && <Spinner className="size-3.5" />}
-            {pending ? "Replacing…" : "Replace"}
+            {pending ? tr("assets.replacing") : tr("assets.replace")}
           </Button>
         </SheetFooter>
         <input
@@ -602,11 +609,11 @@ function DeleteAssetDialog({ api, item, onClose, onDeleted }: { api: AssetsApi; 
     setPending(true);
     try {
       await api.remove(item.key);
-      toast.success("File deleted");
+      toast.success(tr("assets.fileDeleted"));
       onDeleted(item.key);
       onClose();
     } catch (e) {
-      toast.error("Could not delete the file", { description: errText(e) });
+      toast.error(tr("assets.couldNotDeleteTheFile"), { description: errText(e) });
     } finally {
       setPending(false);
     }
@@ -615,11 +622,11 @@ function DeleteAssetDialog({ api, item, onClose, onDeleted }: { api: AssetsApi; 
     <AlertDialog open={!!item} onOpenChange={(open) => !open && !pending && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete {item ? displayName(item.key) : "file"}?</AlertDialogTitle>
-          <AlertDialogDescription>The file is removed from storage right away, also from the live site. Pages that use its URL show a broken image. This can't be undone.</AlertDialogDescription>
+          <AlertDialogTitle>{tr("assets.delete", { name: item ? displayName(item.key) : tr("assets.file") })}</AlertDialogTitle>
+          <AlertDialogDescription>{tr("assets.theFileIsRemovedFromStorage")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{tr("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={pending}
@@ -629,7 +636,7 @@ function DeleteAssetDialog({ api, item, onClose, onDeleted }: { api: AssetsApi; 
             }}
           >
             {pending && <Spinner className="size-3.5" />}
-            Delete
+            {tr("common.delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

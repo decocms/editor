@@ -1,5 +1,6 @@
 "use client";
 
+import { tr } from "@/i18n/use-t.ts";
 import { Check, ChevronSelectorVertical } from "@untitledui/icons";
 import { ComponentProps, ReactNode, useState } from "react";
 
@@ -51,14 +52,14 @@ export function Combobox({
   options,
   value,
   onChange,
-  placeholder = "Select...",
+  placeholder = tr("ui.select"),
   triggerClassName,
   contentClassName,
   width = "w-[200px]",
   renderTrigger,
   renderItem,
-  emptyMessage = "No results found.",
-  searchPlaceholder = "Search...",
+  emptyMessage = tr("ui.noResults"),
+  searchPlaceholder = tr("ui.search"),
   filter,
   renderSearchAction,
   onSearchChange,

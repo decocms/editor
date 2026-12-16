@@ -1,5 +1,6 @@
 // The editor of one site, shared by the standalone app and the MCP app. Only the transport differs (see Host).
 // Built with deco Studio's design system (web/ui, imported as @decocms/ui like in Studio).
+import { tr } from "@/i18n/use-t.ts";
 import { Empty, NoSchema, PromptSiteProvider } from "./editor/empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -70,16 +71,36 @@ type Icon = ComponentType<{ size?: number; className?: string }>;
 
 // The sections of a site: CMS (editor, content, assets, releases, experiments, calendar, blog), Monitoring, Hosting, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
-  { id: "editor", label: "Preview", icon: LayoutAlt01, ready: true },
-  { id: "content", label: "Content", icon: File06, ready: true },
-  { id: "assets", label: "Assets", icon: Image01, ready: true },
-  { id: "releases", label: "Releases", icon: Rocket01, ready: true },
-  { id: "experiments", label: "Experiments", icon: Beaker02, ready: true },
-  { id: "calendar", label: "Calendar", icon: Calendar, ready: true },
-  { id: "blog", label: "Blog", icon: Edit05, ready: true },
-  { id: "monitoring", label: "Monitoring", icon: Activity, ready: true },
-  { id: "hosting", label: "Hosting", icon: Server01, ready: true },
-  { id: "settings", label: "Settings", icon: Settings01, ready: true },
+  { id: "editor", get label() {
+      return tr("common.preview");
+    }, icon: LayoutAlt01, ready: true },
+  { id: "content", get label() {
+      return tr("common.content");
+    }, icon: File06, ready: true },
+  { id: "assets", get label() {
+      return tr("editor.assets");
+    }, icon: Image01, ready: true },
+  { id: "releases", get label() {
+      return tr("editor.releases");
+    }, icon: Rocket01, ready: true },
+  { id: "experiments", get label() {
+      return tr("common.experiments");
+    }, icon: Beaker02, ready: true },
+  { id: "calendar", get label() {
+      return tr("common.calendar");
+    }, icon: Calendar, ready: true },
+  { id: "blog", get label() {
+      return tr("editor.blog");
+    }, icon: Edit05, ready: true },
+  { id: "monitoring", get label() {
+      return tr("common.monitoring");
+    }, icon: Activity, ready: true },
+  { id: "hosting", get label() {
+      return tr("editor.hosting");
+    }, icon: Server01, ready: true },
+  { id: "settings", get label() {
+      return tr("common.settings");
+    }, icon: Settings01, ready: true },
 ] as const;
 export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
@@ -142,8 +163,8 @@ export function SectionView({
     );
   return (
     <>
-      <SectionHeader title={meta.label} description="This part is still in deco Studio for now." />
-      <Empty kind="soon" title={`${meta.label} is coming`} body="This part is still in deco Studio for now." />
+      <SectionHeader title={meta.label} description={tr("editor.thisPartIsStillInDeco")} />
+      <Empty kind="soon" title={tr("editor.isComing", { label: meta.label })} body={tr("editor.thisPartIsStillInDeco")} />
     </>
   );
 }
@@ -169,7 +190,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
   // Focus mode's action item is Save; `save` and `dirty` are defined below, after the early return.
   const saveNow = useRef<(() => void) | null>(null);
-  useFocusAction(initial ? { label: "Save", icon: Save01, run: () => saveNow.current?.(), disabled: !canEdit || status.kind === "saving" } : null);
+  useFocusAction(initial ? { label: tr("common.save"), icon: Save01, run: () => saveNow.current?.(), disabled: !canEdit || status.kind === "saving" } : null);
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -181,8 +202,8 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   if (!initial)
     return (
       <>
-        <SectionHeader title="Settings" description="Preview server and facts of the site" />
-        <Empty kind="error" title="Couldn't load settings" body="The settings of this site could not be read." actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />
+        <SectionHeader title={tr("common.settings")} description={tr("editor.previewServerAndFactsOfThe")} />
+        <Empty kind="error" title={tr("editor.couldntLoadSettings")} body={tr("editor.theSettingsOfThisSiteCould")} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />
       </>
     );
   const dirty = url.trim() !== (initial.previewServerUrl ?? "") || production.trim() !== (initial.productionUrl ?? "") || inPlace !== initial.fastPreviewInPlace;
@@ -206,26 +227,26 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   saveNow.current = dirty ? save : null;
   const saveActions = (
     <>
-      {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">Saved</span>}
+      {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}
       {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
       <Button size="sm" disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
-        {status.kind === "saving" ? "Saving…" : "Save"}
+        {status.kind === "saving" ? tr("common.saving") : tr("common.save")}
       </Button>
     </>
   );
   return (
     <>
-      <SectionHeader title="Settings" description={SETTINGS_DESCRIPTION} actions={<DraftBar />} />
+      <SectionHeader title={tr("common.settings")} description={tr("editor.settingsDescription")} actions={<DraftBar />} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection
-            title="Preview"
-            description="Kept by deco Editor for this site (first copied from its deco Studio project)."
+            title={tr("common.preview")}
+            description={tr("editor.keptByDecoEditorForThis")}
             actions={<div className="flex items-center gap-2">{saveActions}</div>}
           >
             <StudioCard>
               <div className="flex flex-col gap-2 p-4">
-                <Label htmlFor={PREVIEW_URL_FIELD}>Preview server</Label>
+                <Label htmlFor={PREVIEW_URL_FIELD}>{tr("editor.previewServer")}</Label>
                 <Input
                   id={PREVIEW_URL_FIELD}
                   inputMode="url"
@@ -236,18 +257,18 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
                   onChange={(e) => setUrl(e.target.value)}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.
+                  {tr("editor.yourSitesAddressWhereTheEditor")}
                 </p>
               </div>
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
-                  <Label htmlFor="in-place">Instant preview (experimental)</Label>
-                  <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
+                  <Label htmlFor="in-place">{tr("editor.instantPreviewExperimental")}</Label>
+                  <p className="text-xs text-muted-foreground">{tr("editor.refreshEditsInPlaceWithoutWaiting")}</p>
                 </div>
                 <Switch id="in-place" checked={inPlace} disabled={!canEdit} onCheckedChange={setInPlace} />
               </div>
               <div className="flex flex-col gap-2 p-4">
-                <Label htmlFor="production-url">Production address</Label>
+                <Label htmlFor="production-url">{tr("editor.productionAddress")}</Label>
                 <Input
                   id="production-url"
                   inputMode="url"
@@ -257,24 +278,24 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
                   disabled={!canEdit}
                   onChange={(e) => setProduction(e.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">Where drafts preview when no preview server is set.</p>
+                <p className="text-xs text-muted-foreground">{tr("editor.whereDraftsPreviewWhenNoPreview")}</p>
               </div>
             </StudioCard>
           </SettingsSection>
           <CmsSettings />
-          <SettingsSection title="Site">
+          <SettingsSection title={tr("common.site")}>
             <StudioCard>
-              <Fact label="Site">
+              <Fact label={tr("common.site")}>
                 <code className="font-mono text-xs">{access.site}</code>
               </Fact>
               {access.studioSettingsUrl && (
                 <div className="flex items-start justify-between gap-4 p-4">
                   <div className="flex flex-col gap-1">
-                    <span className="text-sm font-medium">Project settings in deco Studio</span>
-                    <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
+                    <span className="text-sm font-medium">{tr("editor.projectSettingsInDecoStudio")}</span>
+                    <p className="text-xs text-muted-foreground">{tr("editor.otherSettingsCanBeChangedIn")}</p>
                   </div>
                   <Button size="sm" variant="outline" className="shrink-0" onClick={() => host.openLink(access.studioSettingsUrl!)}>
-                    Open
+                    {tr("common.open")}
                   </Button>
                 </div>
               )}
@@ -295,7 +316,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const SETTINGS_DESCRIPTION = "Preview, telemetry and analytics of the site";
 
 /**
  * A section before the site opens (its access is read first): the section's own loading layout, with the header,
@@ -337,42 +357,42 @@ function SettingsSkeleton() {
   );
   return (
     <>
-      <SectionHeader title="Settings" description={SETTINGS_DESCRIPTION} actions={<DraftBarSkeleton />} />
+      <SectionHeader title={tr("common.settings")} description={tr("editor.settingsDescription")} actions={<DraftBarSkeleton />} />
       <div className="min-h-0 flex-1 overflow-auto" aria-busy>
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection
-            title="Preview"
-            description="Kept by deco Editor for this site (first copied from its deco Studio project)."
+            title={tr("common.preview")}
+            description={tr("editor.keptByDecoEditorForThis")}
             actions={
               <Button size="sm" disabled>
-                Save
+                {tr("common.save")}
               </Button>
             }
           >
             <StudioCard>
-              {field("Preview server", "Your site's address, where the editor previews drafts. A new address shows drafts after the next publish.")}
+              {field(tr("editor.previewServer"), tr("editor.yourSitesAddressWhereTheEditor"))}
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
-                  <Label>Instant preview (experimental)</Label>
-                  <p className="text-xs text-muted-foreground">Refresh edits in place, without waiting for a save. Needs the site's /live/previews route.</p>
+                  <Label>{tr("editor.instantPreviewExperimental")}</Label>
+                  <p className="text-xs text-muted-foreground">{tr("editor.refreshEditsInPlaceWithoutWaiting")}</p>
                 </div>
                 <Switch disabled />
               </div>
-              {field("Production address", "Where drafts preview when no preview server is set.")}
+              {field(tr("editor.productionAddress"), tr("editor.whereDraftsPreviewWhenNoPreview"))}
             </StudioCard>
           </SettingsSection>
-          <SettingsSection title="Site">
+          <SettingsSection title={tr("common.site")}>
             <StudioCard>
-              <Fact label="Site">
+              <Fact label={tr("common.site")}>
                 <Skeleton className="inline-block h-3 w-16 align-middle" />
               </Fact>
               <div className="flex items-start justify-between gap-4 p-4">
                 <div className="flex flex-col gap-1">
-                  <span className="text-sm font-medium">Project settings in deco Studio</span>
-                  <p className="text-xs text-muted-foreground">Other settings can be changed in deco Studio.</p>
+                  <span className="text-sm font-medium">{tr("editor.projectSettingsInDecoStudio")}</span>
+                  <p className="text-xs text-muted-foreground">{tr("editor.otherSettingsCanBeChangedIn")}</p>
                 </div>
                 <Button size="sm" variant="outline" className="shrink-0" disabled>
-                  Open
+                  {tr("common.open")}
                 </Button>
               </div>
             </StudioCard>

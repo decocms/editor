@@ -1,4 +1,5 @@
 // One Toaster for the editor, however many places mount it (the site editor and every open schema form).
+import { tr } from "@/i18n/use-t.ts";
 import { Toaster } from "@decocms/ui/components/sonner.tsx";
 import { useEffect, useState } from "react";
 
@@ -12,5 +13,5 @@ export function OneToaster() {
       toasters--;
     };
   }, []);
-  return first ? <Toaster position="bottom-right" /> : null;
+  return first ? <Toaster position="bottom-right" containerAriaLabel={tr("ui.notifications")} /> : null;
 }

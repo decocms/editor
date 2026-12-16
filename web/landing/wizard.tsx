@@ -1,5 +1,6 @@
 // First run, for a person without an organization: a full-screen wizard, one step at a time (org → site → connect
 // the repo → open the editor). The step comes from what exists (wizardStep), so leaving and coming back resumes it.
+import { tr } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Progress } from "@decocms/ui/components/progress.tsx";
@@ -43,7 +44,7 @@ export function Wizard({
       (s) => live && setSites(s),
       (e: Error) => {
         if (!live) return;
-        toast.error("Couldn't load the sites", { description: e.message });
+        toast.error(tr("standalone.couldntLoadTheSites"), { description: e.message });
         setSites([]);
       },
     );
@@ -66,13 +67,13 @@ export function Wizard({
     <div className="flex h-dvh flex-col bg-background text-foreground">
       <TopBar account={account}>
         <span className="text-xs text-muted-foreground">
-          Step {step} of {WIZARD_STEPS.length}
+          {tr("wizard.stepOf", { step, total: WIZARD_STEPS.length })}
         </span>
       </TopBar>
-      <Progress value={(step - 1) * (100 / (WIZARD_STEPS.length - 1))} className="h-1 rounded-none" aria-label={`Step ${step} of ${WIZARD_STEPS.length}`} />
+      <Progress value={(step - 1) * (100 / (WIZARD_STEPS.length - 1))} className="h-1 rounded-none" aria-label={tr("wizard.stepOf", { step, total: WIZARD_STEPS.length })} />
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-lg flex-col gap-8 px-4 py-10 md:py-20">
-          <ol className="flex items-center justify-between gap-1 text-xs" aria-label="Steps">
+          <ol className="flex items-center justify-between gap-1 text-xs" aria-label={tr("wizard.steps")}>
             {WIZARD_STEPS.map((label, i) => {
               const n = i + 1;
               const done = n < step;
@@ -86,13 +87,13 @@ export function Wizard({
                   >
                     {done ? <Check size={11} /> : n}
                   </span>
-                  <span className={cn("truncate", n !== step && "hidden sm:inline")}>{label}</span>
+                  <span className={cn("truncate", n !== step && "hidden sm:inline")}>{tr(label)}</span>
                 </li>
               );
             })}
           </ol>
           {loading ? (
-            <div className="flex flex-col gap-3" aria-label="Loading">
+            <div className="flex flex-col gap-3" aria-label={tr("ui.loading")}>
               <Skeleton className="h-7 w-2/3" />
               <Skeleton className="h-4 w-full" />
               <Skeleton className="h-9 w-full" />
@@ -100,9 +101,9 @@ export function Wizard({
           ) : step === 1 ? (
             <NameStep
               key="org"
-              title="Create your organization"
-              body="An organization holds your sites and team in deco Studio. You become its owner."
-              label="Organization name"
+              title={tr("wizard.createOrganization")}
+              body={tr("wizard.organizationHolds")}
+              label={tr("wizard.organizationName")}
               placeholder="Acme"
               max={ORG_SLUG_MAX}
               prefix="editor.decocms.com/"
@@ -114,9 +115,9 @@ export function Wizard({
           ) : step === 2 ? (
             <NameStep
               key="site"
-              title="Create your first site"
-              body={`A new project in ${org?.name ?? "your organization"}. Next you connect its repository.`}
-              label="Site name"
+              title={tr("wizard.createFirstSite")}
+              body={tr("wizard.newProjectIn", { name: org?.name ?? tr("wizard.yourOrganization") })}
+              label={tr("wizard.siteName")}
               placeholder="Acme Store"
               max={SITE_SLUG_MAX}
               prefix={`editor.decocms.com/${org?.slug ?? ""}/`}
@@ -130,13 +131,13 @@ export function Wizard({
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
-                <h1 className="text-2xl font-semibold tracking-tight">You're all set</h1>
+                <h1 className="text-2xl font-semibold tracking-tight">{tr("wizard.allSet")}</h1>
                 <p className="text-sm text-muted-foreground">
-                  Open <span className="font-medium text-foreground">{site}</span> in the editor to preview and edit its pages.
+                  {tr("wizard.openInEditor", { site: site ?? "" })}
                 </p>
               </div>
               <Button size="lg" onClick={finish} className="self-start">
-                Open the editor <ArrowRight size={16} />
+                {tr("wizard.openTheEditor")} <ArrowRight size={16} />
               </Button>
             </div>
           )}
@@ -173,7 +174,7 @@ function NameStep({
     try {
       await submit(name.trim());
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Something went wrong.");
+      toast.error(err instanceof Error ? err.message : tr("wizard.wentWrong"));
       setPending(false);
     }
   };
@@ -196,11 +197,11 @@ function NameStep({
       <Button type="submit" size="lg" disabled={!name.trim() || pending} className="self-start">
         {pending ? (
           <>
-            <Spinner className="size-3.5" /> Creating…
+            <Spinner className="size-3.5" /> {tr("common.creating")}
           </>
         ) : (
           <>
-            Continue <ArrowRight size={16} />
+            {tr("wizard.continue")} <ArrowRight size={16} />
           </>
         )}
       </Button>
@@ -214,29 +215,29 @@ function ConnectStep({ org, site, onDone, onSkip }: { org: string; site: string;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-2xl font-semibold tracking-tight">Connect your repository</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{tr("wizard.connectRepository")}</h1>
         <p className="text-sm text-muted-foreground">
-          Paste this into Claude Code, Cursor or any coding agent running in your storefront's repository. It installs <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">@decocms/blocks</code>, sets{" "}
-          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">DECO_SITE={site}</code> and runs <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code>.
+          {tr("wizard.pasteThis")} {tr("wizard.itInstalls")} <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">@decocms/blocks</code>, {tr("wizard.sets")}{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">DECO_SITE={site}</code> {tr("wizard.andRuns")} <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code>.
         </p>
       </div>
       <div className="relative rounded-xl border border-border bg-muted/40">
         <pre className="max-h-64 overflow-auto p-4 pr-24 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{prompt}</pre>
-        <Button size="sm" variant="outline" className="absolute top-2 right-2" onClick={() => void handleCopy(prompt).catch(() => toast.error("Couldn't copy the prompt."))}>
-          {copied ? <Check size={14} /> : <Copy01 size={14} />} {copied ? "Copied" : "Copy"}
+        <Button size="sm" variant="outline" className="absolute top-2 right-2" onClick={() => void handleCopy(prompt).catch(() => toast.error(tr("wizard.couldntCopy")))}>
+          {copied ? <Check size={14} /> : <Copy01 size={14} />} {copied ? tr("common.copied") : tr("common.copy")}
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="lg" onClick={onDone}>
-          I pushed the schema <ArrowRight size={16} />
+          {tr("wizard.pushedTheSchema")} <ArrowRight size={16} />
         </Button>
         <Button size="lg" variant="ghost" asChild>
           <a href={`${SCHEMA_DOCS_URL}#publishing-the-schema`} target="_blank" rel="noreferrer">
-            Read the docs <LinkExternal01 size={14} />
+            {tr("empty.readTheDocs")} <LinkExternal01 size={14} />
           </a>
         </Button>
         <button type="button" onClick={onSkip} className="ml-auto text-sm text-muted-foreground underline-offset-2 hover:underline">
-          Skip for now
+          {tr("wizard.skip")}
         </button>
       </div>
     </div>

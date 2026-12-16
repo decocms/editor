@@ -1,6 +1,7 @@
 // Pure helpers of the Assets gallery, ported from Studio (apps/web/src/components/file-picker/asset-utils.ts and
 // apps/web/src/layouts/main-panel-tabs/asset-columns.ts): file kinds, names, sizes, the masonry columns and the
 // checks of an in-place replace.
+import { decimal, tr } from "@/i18n/use-t.ts";
 
 import { limitLabel } from "../../src/asset-limits";
 
@@ -61,13 +62,13 @@ export function aspectRatioDiffers(a: Dimensions, b: Dimensions): boolean {
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024) return `${decimal(bytes / 1024, 1)} KB`;
+  return `${decimal(bytes / (1024 * 1024), 1)} MB`;
 }
 
 /** Throws when the file is over the limit of the transport; `hint` says what else the person can do. */
 export function checkSize(file: Pick<File, "size">, max: number, hint = ""): void {
-  if (file.size > max) throw new Error(`It is ${formatSize(file.size)}; the limit here is ${limitLabel(max)}.${hint && ` ${hint}`}`);
+  if (file.size > max) throw new Error(tr("assets.tooLarge", { size: formatSize(file.size), max: limitLabel(max) }) + (hint && ` ${hint}`));
 }
 
 /** Masonry column count from the measured grid width (`-1`: not measured yet). */

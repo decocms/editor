@@ -2,6 +2,7 @@
 // of one block against the schema of its `__resolveType`. This file only gives it what Studio's editor gives it: the
 // saved blocks (the decofile, with index stubs until loaded), the drill-down breadcrumb, a query client and toasts.
 import { BlocksSiteEditorProvider } from "@/components/sections-editor/blocks-site-editor";
+import { tr } from "@/i18n/use-t.ts";
 import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import type { ObjectFieldExpansionStore } from "@/components/sections-editor/object-field-expansion";
@@ -105,7 +106,7 @@ export function BlockForm({
       <FormHostProvider value={host}>
         <OneToaster />
         <div className="flex min-w-0 flex-col gap-3">
-          {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label="Form breadcrumb" backTitle="Back to the top" />}
+          {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label={tr("schemaForm.formBreadcrumb")} backTitle={tr("schemaForm.backToTheTop")} />}
           {/* The Editor edits Blocks v8 sites only: without this the fields read a hidden list item as v7 does, so it shows
               as open with no image and an empty required field, and the eye wraps it again (variant-pill.tsx does the same). */}
           <BlocksSiteEditorProvider value>
@@ -138,7 +139,7 @@ function JsonField({ value, onChange }: { value: unknown; onChange(v: unknown): 
   const [bad, setBad] = useState(false);
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-xs text-muted-foreground">{bad ? "Not valid JSON yet." : "No schema for this block's type; edit its JSON."}</p>
+      <p className="text-xs text-muted-foreground">{bad ? tr("schemaForm.notValidJsonYet") : tr("schemaForm.noSchemaForThisBlocksType")}</p>
       <Textarea
         className={cn("font-mono text-xs", bad && "border-destructive")}
         rows={Math.min(24, text.split("\n").length + 1)}

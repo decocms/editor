@@ -1,6 +1,8 @@
 // Hosting: the site's domains, deployments and environment, from the same Studio routes as Studio's Hosting tab (a BFF
 // over the deco control-plane). Every member reads; Studio lets only org owners and admins change anything, and the
 // write actions are shown only to them (GET access → canWrite).
+import { useLocale } from "../i18n/locale-store";
+import { tr, trn } from "@/i18n/use-t.ts";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
@@ -149,7 +151,9 @@ export function HostingView({ call }: { call: HostingTransport }) {
     setLoading(false);
   }, [get]);
 
-  useEffect(() => void load(), [load]);
+  // The labels of the history are made from the language of the moment: read again when it changes.
+  const locale = useLocale();
+  useEffect(() => void load(), [load, locale]);
 
   /** A write; on success the section reloads and `done` closes what asked for it. */
   const write = async (method: "PUT" | "POST" | "DELETE", path: string, body: unknown, ok: string) => {
@@ -175,19 +179,19 @@ export function HostingView({ call }: { call: HostingTransport }) {
     data.env.data.codeVars.length === 0 &&
     data.secrets.data.length === 0;
 
-  const redeploy = () => write("POST", "deploy", { mode: "current" }, "Redeploy started.").catch((e: Error) => setNote(e.message));
+  const redeploy = () => write("POST", "deploy", { mode: "current" }, tr("hosting.redeployStarted")).catch((e: Error) => setNote(e.message));
   const addDomainButton = canWrite && (
     <Button size="sm" onClick={() => setDialog({ kind: "add-domain" })}>
       <Plus size={14} />
-      Add domain
+      {tr("hosting.addDomain")}
     </Button>
   );
 
   return (
     <>
       <SectionHeader
-        title={TITLE}
-        description={DESCRIPTION}
+        title={tr("editor.hosting")}
+        description={tr("hosting.description")}
         actions={
           <>
             {note && <span className="max-w-xs truncate text-xs text-muted-foreground">{note}</span>}
@@ -203,55 +207,55 @@ export function HostingView({ call }: { call: HostingTransport }) {
       />
       <SectionBody
         error={firstError}
-        errorTitle="Couldn't load hosting"
+        errorTitle={tr("hosting.couldntLoadHosting")}
         onRetry={() => void load()}
         loading={loading && !data}
         empty={
           nothing && (
             <EmptyWithPrompt
-              title="Nothing hosted yet"
-              body="This site has no deployments, domains or variables on deco hosting. Read how to host it, or copy a prompt for your coding agent."
+              title={tr("hosting.nothingHostedYet")}
+              body={tr("hosting.thisSiteHasNoDeploymentsDomains")}
               docs={HOSTING_DOCS}
               task={HOSTING_TASK}
-              actions={canWrite ? [{ label: "Deploy", primary: true, onClick: () => void redeploy() }] : []}
+              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => void redeploy() }] : []}
             />
           )
         }
       >
         {data && (
           <div className="pb-6">
-            <Group label="Domains">
+            <Group label={tr("hosting.domains")}>
               {data.domains.error ? (
-                <Empty kind="error" size="inline" title="Couldn't load domains" body={data.domains.error} />
+                <Empty kind="error" size="inline" title={tr("hosting.couldntLoadDomains")} body={data.domains.error} />
               ) : data.domains.data.length === 0 ? (
                 <Empty
                   kind="none"
                   size="inline"
-                  title="No custom domains"
-                  body={canWrite ? undefined : "An org admin can add one."}
-                  actions={canWrite ? [{ label: "Add domain", onClick: () => setDialog({ kind: "add-domain" }) }] : []}
+                  title={tr("hosting.noCustomDomains")}
+                  body={canWrite ? undefined : tr("hosting.anOrgAdminCanAddOne")}
+                  actions={canWrite ? [{ label: tr("hosting.addDomain"), onClick: () => setDialog({ kind: "add-domain" }) }] : []}
                 />
               ) : (
-                <List label="Domains">
+                <List label={tr("hosting.domains")}>
                   {data.domains.data.map((d) => (
                     <Row
                       key={d.host}
                       title={d.host}
                       pill={<Pill tone={DOMAIN_STATUS[d.status].tone}>{DOMAIN_STATUS[d.status].label}</Pill>}
-                      meta={meta(d.canonical && "Canonical", d.detail && d.detail.replace(/-/g, " "), d.status !== "active" && d.dns.length > 0 && `${d.dns.length} DNS record${d.dns.length > 1 ? "s" : ""} to set`)}
+                      meta={meta(d.canonical && tr("hosting.canonical"), d.detail && d.detail.replace(/-/g, " "), d.status !== "active" && d.dns.length > 0 && trn("hosting.dnsToSet", d.dns.length))}
                       end={
-                        <More label={`Actions for ${d.host}`}>
+                        <More label={tr("hosting.actionsFor", { host: d.host })}>
                           <DropdownMenuItem asChild>
                             <a href={`https://${d.host}`} target="_blank" rel="noreferrer">
-                              Open
+                              {tr("common.open")}
                             </a>
                           </DropdownMenuItem>
-                          {d.dns.length > 0 && <DropdownMenuItem onSelect={() => setDialog({ kind: "dns", domain: d })}>DNS records</DropdownMenuItem>}
+                          {d.dns.length > 0 && <DropdownMenuItem onSelect={() => setDialog({ kind: "dns", domain: d })}>{tr("hosting.dnsRecords")}</DropdownMenuItem>}
                           {canWrite && (
                             <>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ kind: "remove-domain", host: d.host })}>
-                                Remove
+                                {tr("hosting.remove")}
                               </DropdownMenuItem>
                             </>
                           )}
@@ -263,20 +267,20 @@ export function HostingView({ call }: { call: HostingTransport }) {
               )}
             </Group>
 
-            <Group label="Deployments">
+            <Group label={tr("hosting.deployments")}>
               {data.deployments.error ? (
-                <Empty kind="error" size="inline" title="Couldn't load deployments" body={data.deployments.error} />
+                <Empty kind="error" size="inline" title={tr("hosting.couldntLoadDeployments")} body={data.deployments.error} />
               ) : data.deployments.data.length === 0 ? (
                 <EmptyWithPrompt
                   size="inline"
-                  title="Nothing live"
-                  body="The site has no deployment serving traffic."
+                  title={tr("hosting.nothingLive")}
+                  body={tr("hosting.theSiteHasNoDeploymentServing")}
                   docs={HOSTING_DOCS}
                   task={HOSTING_TASK}
-                  actions={canWrite ? [{ label: "Deploy", onClick: () => void redeploy() }] : []}
+                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: () => void redeploy() }] : []}
                 />
               ) : (
-                <List label="Deployments">
+                <List label={tr("hosting.deployments")}>
                   {data.deployments.data.map((d) => {
                     const s = deploymentStatus(d);
                     return (
@@ -286,22 +290,22 @@ export function HostingView({ call }: { call: HostingTransport }) {
                         pill={
                           <>
                             <Pill tone={s.tone}>{s.label}</Pill>
-                            {d.production && <Pill tone="secondary">Production</Pill>}
+                            {d.production && <Pill tone="secondary">{tr("common.production")}</Pill>}
                           </>
                         }
-                        meta={meta(d.env !== "production" && d.env, d.framework, fmtDuration(d.durationMs) && `built in ${fmtDuration(d.durationMs)}`, timeAgo(d.at))}
+                        meta={meta(d.env !== "production" && d.env, d.framework, fmtDuration(d.durationMs) && tr("hosting.builtIn", { duration: fmtDuration(d.durationMs)! }), timeAgo(d.at))}
                         end={
                           (d.url || d.commit || (d.up && canWrite)) && (
-                            <More label={`Actions for deployment ${d.shortCommit ?? d.id}`}>
+                            <More label={tr("hosting.actionsForDeployment", { deployment: d.shortCommit ?? d.id })}>
                               {d.url && (
                                 <DropdownMenuItem asChild>
                                   <a href={d.url} target="_blank" rel="noreferrer">
-                                    Open
+                                    {tr("common.open")}
                                   </a>
                                 </DropdownMenuItem>
                               )}
-                              {d.commit && <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: d.commit!, env: d.env })}>Build logs</DropdownMenuItem>}
-                              {d.up && canWrite && <DropdownMenuItem onSelect={() => void redeploy()}>Redeploy</DropdownMenuItem>}
+                              {d.commit && <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: d.commit!, env: d.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>}
+                              {d.up && canWrite && <DropdownMenuItem onSelect={() => void redeploy()}>{tr("hosting.redeploy")}</DropdownMenuItem>}
                             </More>
                           )
                         }
@@ -313,11 +317,11 @@ export function HostingView({ call }: { call: HostingTransport }) {
             </Group>
 
             {(data.history.error || data.history.data.length > 0) && (
-              <Group label="Deploy history">
+              <Group label={tr("hosting.deployHistory")}>
                 {data.history.error ? (
-                  <Empty kind="error" size="inline" title="Couldn't load the history" body={data.history.error} />
+                  <Empty kind="error" size="inline" title={tr("hosting.couldntLoadTheHistory")} body={data.history.error} />
                 ) : (
-                  <List label="Deploy history">
+                  <List label={tr("hosting.deployHistory")}>
                     {(historyAll ? data.history.data : data.history.data.slice(0, HISTORY_PAGE)).map((e) => {
                       const s = EVENT_STATUS[e.status];
                       return (
@@ -331,14 +335,14 @@ export function HostingView({ call }: { call: HostingTransport }) {
                           pill={
                             <>
                               {s && <Pill tone={s.tone}>{s.label}</Pill>}
-                              {e.env !== "production" && <Pill tone="secondary">{e.env === "preview" ? "Preview" : e.env}</Pill>}
+                              {e.env !== "production" && <Pill tone="secondary">{e.env === "preview" ? tr("common.preview") : e.env}</Pill>}
                             </>
                           }
                           meta={meta(e.actor, timeAgo(e.at))}
                           end={
                             e.commit && (
-                              <More label={`Actions for ${e.label} ${e.commit.slice(0, 7)}`}>
-                                <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: e.commit!, env: e.env })}>Build logs</DropdownMenuItem>
+                              <More label={tr("hosting.actionsFor2", { label: e.label, commit: e.commit.slice(0, 7) })}>
+                                <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: e.commit!, env: e.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>
                               </More>
                             )
                           }
@@ -350,7 +354,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                 {!historyAll && data.history.data.length > HISTORY_PAGE && (
                   <div className="px-4 pt-2">
                     <Button variant="ghost" size="sm" onClick={() => setHistoryAll(true)}>
-                      Show {data.history.data.length - HISTORY_PAGE} more
+                      {tr("hosting.showMore", { count: data.history.data.length - HISTORY_PAGE })}
                     </Button>
                   </div>
                 )}
@@ -358,23 +362,23 @@ export function HostingView({ call }: { call: HostingTransport }) {
             )}
 
             <Group
-              label="Environment variables"
+              label={tr("hosting.environmentVariables")}
               action={
                 canWrite &&
                 !data.env.error && (
                   <Button variant="ghost" size="sm" className="h-7" onClick={() => setDialog({ kind: "var" })}>
                     <Plus size={14} />
-                    Add variable
+                    {tr("hosting.addVariable")}
                   </Button>
                 )
               }
             >
               {data.env.error ? (
-                <Empty kind="error" size="inline" title="Couldn't load variables" body={data.env.error} />
+                <Empty kind="error" size="inline" title={tr("hosting.couldntLoadVariables")} body={data.env.error} />
               ) : data.env.data.vars.length === 0 && data.env.data.codeVars.length === 0 ? (
-                <Empty kind="none" size="inline" title="No variables" body="Variables reach the site at build or run time." />
+                <Empty kind="none" size="inline" title={tr("hosting.noVariables")} body={tr("hosting.variablesReachTheSiteAtBuild")} />
               ) : (
-                <List label="Environment variables">
+                <List label={tr("hosting.environmentVariables")}>
                   {data.env.data.vars.map((v) => {
                     const key = `${v.scope}:${v.name}`;
                     const shown = revealed.has(key);
@@ -382,10 +386,10 @@ export function HostingView({ call }: { call: HostingTransport }) {
                       <Row
                         key={key}
                         title={<span className="font-mono text-[13px]">{v.name}</span>}
-                        pill={v.scope === "build" && <Pill tone="secondary">Build</Pill>}
-                        meta={<span className="font-mono">{shown ? v.value || "(empty)" : "••••••••"}</span>}
+                        pill={v.scope === "build" && <Pill tone="secondary">{tr("hosting.build")}</Pill>}
+                        meta={<span className="font-mono">{shown ? v.value || tr("hosting.empty") : "••••••••"}</span>}
                         end={
-                          <More label={`Actions for ${v.name}`}>
+                          <More label={tr("hosting.actionsFor3", { name: v.name })}>
                             <DropdownMenuItem
                               onSelect={() =>
                                 setRevealed((r) => {
@@ -396,14 +400,14 @@ export function HostingView({ call }: { call: HostingTransport }) {
                                 })
                               }
                             >
-                              {shown ? "Hide value" : "Show value"}
+                              {shown ? tr("hosting.hideValue") : tr("hosting.showValue")}
                             </DropdownMenuItem>
                             {canWrite && (
                               <>
-                                <DropdownMenuItem onSelect={() => setDialog({ kind: "var", was: v })}>Edit</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setDialog({ kind: "var", was: v })}>{tr("common.edit")}</DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ kind: "remove-var", v })}>
-                                  Delete
+                                  {tr("common.delete")}
                                 </DropdownMenuItem>
                               </>
                             )}
@@ -418,11 +422,11 @@ export function HostingView({ call }: { call: HostingTransport }) {
                       title={<span className="font-mono text-[13px]">{v.name}</span>}
                       pill={
                         <>
-                          <Pill tone="secondary">From code</Pill>
-                          {v.scope === "build" && <Pill tone="secondary">Build</Pill>}
+                          <Pill tone="secondary">{tr("hosting.fromCode")}</Pill>
+                          {v.scope === "build" && <Pill tone="secondary">{tr("hosting.build")}</Pill>}
                         </>
                       }
-                      meta={<span className="font-mono">{v.value || "(empty)"}</span>}
+                      meta={<span className="font-mono">{v.value || tr("hosting.empty")}</span>}
                     />
                   ))}
                 </List>
@@ -430,22 +434,22 @@ export function HostingView({ call }: { call: HostingTransport }) {
             </Group>
 
             {(data.secrets.error || data.secrets.data.length > 0) && (
-              <Group label="Secrets">
+              <Group label={tr("hosting.secrets")}>
                 {data.secrets.error ? (
-                  <Empty kind="error" size="inline" title="Couldn't load secrets" body={data.secrets.error} />
+                  <Empty kind="error" size="inline" title={tr("hosting.couldntLoadSecrets")} body={data.secrets.error} />
                 ) : (
-                  <List label="Secrets">
+                  <List label={tr("hosting.secrets")}>
                     {data.secrets.data.map((s) => (
                       <Row
                         key={`${s.scope}:${s.name}`}
                         title={<span className="font-mono text-[13px]">{s.name}</span>}
                         pill={
                           <>
-                            {s.missing && <Pill tone="warning">Not on the site yet</Pill>}
-                            {s.scope === "build" && <Pill tone="secondary">Build</Pill>}
+                            {s.missing && <Pill tone="warning">{tr("hosting.notOnTheSiteYet")}</Pill>}
+                            {s.scope === "build" && <Pill tone="secondary">{tr("hosting.build")}</Pill>}
                           </>
                         }
-                        meta={meta("Value hidden", s.origin === "worker" && "Set on the worker")}
+                        meta={meta(tr("hosting.valueHidden"), s.origin === "worker" && tr("hosting.setOnTheWorker"))}
                       />
                     ))}
                   </List>
@@ -460,19 +464,19 @@ export function HostingView({ call }: { call: HostingTransport }) {
         <AddDomainDialog
           onClose={() => setDialog(null)}
           onSave={async (host) => {
-            await write("PUT", "domains", { host }, `${host} added. Set its DNS records to finish.`);
+            await write("PUT", "domains", { host }, tr("hosting.addedSetItsDnsRecordsTo", { host }));
             setDialog(null);
           }}
         />
       )}
       {dialog?.kind === "remove-domain" && (
         <ConfirmDialog
-          title={`Remove ${dialog.host}?`}
-          body="The site stops answering on this domain. You can add it again later."
-          action="Remove"
+          title={tr("hosting.remove2", { host: dialog.host })}
+          body={tr("hosting.theSiteStopsAnsweringOnThis")}
+          action={tr("hosting.remove")}
           onClose={() => setDialog(null)}
           onConfirm={async () => {
-            await write("DELETE", `domains/${encodeURIComponent(dialog.host)}`, undefined, `${dialog.host} removed.`);
+            await write("DELETE", `domains/${encodeURIComponent(dialog.host)}`, undefined, tr("hosting.removed", { host: dialog.host }));
             setDialog(null);
           }}
         />
@@ -484,19 +488,19 @@ export function HostingView({ call }: { call: HostingTransport }) {
           was={dialog.was}
           onClose={() => setDialog(null)}
           onSave={async (vars, name) => {
-            await write("PUT", "env", { vars }, `${name} saved. It applies on the next deploy.`);
+            await write("PUT", "env", { vars }, tr("hosting.savedItAppliesOnTheNext", { name }));
             setDialog(null);
           }}
         />
       )}
       {dialog?.kind === "remove-var" && data && (
         <ConfirmDialog
-          title={`Delete ${dialog.v.name}?`}
-          body={`The ${dialog.v.scope} variable is removed from the site on the next deploy.`}
-          action="Delete"
+          title={tr("hosting.delete", { name: dialog.v.name })}
+          body={tr("hosting.theVariableIsRemovedFromThe", { scope: dialog.v.scope })}
+          action={tr("common.delete")}
           onClose={() => setDialog(null)}
           onConfirm={async () => {
-            await write("PUT", "env", { vars: removeVar(data.env.data.vars, dialog.v) }, `${dialog.v.name} deleted.`);
+            await write("PUT", "env", { vars: removeVar(data.env.data.vars, dialog.v) }, tr("hosting.deleted", { name: dialog.v.name }));
             setDialog(null);
           }}
         />
@@ -536,8 +540,8 @@ function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: st
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add domain</DialogTitle>
-          <DialogDescription>Point a domain you own at this site. Studio shows the DNS records to set at your registrar.</DialogDescription>
+          <DialogTitle>{tr("hosting.addDomain")}</DialogTitle>
+          <DialogDescription>{tr("hosting.pointADomainYouOwnAt")}</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-1.5"
@@ -546,16 +550,16 @@ function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: st
             submit();
           }}
         >
-          <Label htmlFor="hosting-domain">Domain</Label>
+          <Label htmlFor="hosting-domain">{tr("hosting.domain")}</Label>
           <Input id="hosting-domain" autoFocus placeholder="www.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {tr("common.cancel")}
           </Button>
           <Button disabled={s.busy} onClick={submit}>
-            {s.busy ? "Adding…" : "Add domain"}
+            {s.busy ? tr("hosting.adding") : tr("hosting.addDomain")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -575,7 +579,7 @@ function ConfirmDialog({ title, body, action, onClose, onConfirm }: { title: str
         {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {tr("common.cancel")}
           </Button>
           <Button variant="destructive" disabled={s.busy} onClick={() => void s.run(onConfirm)}>
             {action}
@@ -601,8 +605,8 @@ function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVa
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{was ? `Edit ${was.name}` : "Add variable"}</DialogTitle>
-          <DialogDescription>Saved in Studio; the site gets it on the next deploy.</DialogDescription>
+          <DialogTitle>{was ? tr("hosting.edit", { name: was.name }) : tr("hosting.addVariable")}</DialogTitle>
+          <DialogDescription>{tr("hosting.savedInStudioTheSiteGets")}</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-3"
@@ -612,15 +616,15 @@ function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVa
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="hosting-var-name">Name</Label>
+            <Label htmlFor="hosting-var-name">{tr("common.name")}</Label>
             <Input id="hosting-var-name" className="font-mono" autoFocus={!was} disabled={!!was} placeholder="API_URL" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="hosting-var-value">Value</Label>
+            <Label htmlFor="hosting-var-value">{tr("hosting.value")}</Label>
             <Input id="hosting-var-value" className="font-mono" autoFocus={!!was} value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>Used at</Label>
+            <Label>{tr("hosting.usedAt")}</Label>
             <div role="radiogroup" className="flex gap-1">
               {(["runtime", "build"] as const).map((sc) => (
                 <Button
@@ -634,7 +638,7 @@ function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVa
                   onClick={() => setScope(sc)}
                   className={cn(scope === sc && "font-medium")}
                 >
-                  {sc === "runtime" ? "Run time" : "Build time"}
+                  {sc === "runtime" ? tr("hosting.runTime") : tr("hosting.buildTime")}
                 </Button>
               ))}
             </div>
@@ -643,10 +647,10 @@ function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVa
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
-            Cancel
+            {tr("common.cancel")}
           </Button>
           <Button disabled={s.busy} onClick={submit}>
-            {s.busy ? "Saving…" : "Save"}
+            {s.busy ? tr("common.saving") : tr("common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -659,10 +663,10 @@ function DnsDialog({ domain, onClose }: { domain: Domain; onClose(): void }) {
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>DNS records for {domain.host}</DialogTitle>
-          <DialogDescription>Create these records at your domain's registrar. The domain turns active once they resolve.</DialogDescription>
+          <DialogTitle>{tr("hosting.dnsRecordsFor", { host: domain.host })}</DialogTitle>
+          <DialogDescription>{tr("hosting.createTheseRecordsAtYourDomains")}</DialogDescription>
         </DialogHeader>
-        <List label="DNS records" className="-mx-6 border-y border-border">
+        <List label={tr("hosting.dnsRecords")} className="-mx-6 border-y border-border">
           {domain.dns.map((r, i) => (
             <Row key={i} title={<span className="font-mono text-[13px]">{r.name}</span>} pill={<Pill tone="secondary">{r.type}</Pill>} meta={<span className="font-mono break-all">{r.value}</span>} />
           ))}
@@ -683,7 +687,7 @@ function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Recor
           text: o.text ?? null,
           url: o.url ?? null,
           truncated: o.truncated === true,
-          reason: o.configured === false || o.available === false ? (o.reason ?? "No build logs for this deployment.") : null,
+          reason: o.configured === false || o.available === false ? (o.reason ?? tr("hosting.noBuildLogsForThisDeployment")) : null,
         });
       },
       (e: Error) => setState({ loading: false, error: e.message }),
@@ -693,7 +697,7 @@ function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Recor
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Build logs</DialogTitle>
+          <DialogTitle>{tr("hosting.buildLogs")}</DialogTitle>
           <DialogDescription className="font-mono">
             {commit.slice(0, 7)} · {env}
           </DialogDescription>
@@ -701,33 +705,30 @@ function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Recor
         {state.loading ? (
           <ListSkeleton rows={3} />
         ) : state.error ? (
-          <Empty kind="error" size="inline" title="Couldn't load the logs" body={state.error} />
+          <Empty kind="error" size="inline" title={tr("hosting.couldntLoadTheLogs")} body={state.error} />
         ) : state.text ? (
           <div className="flex flex-col gap-2">
             <pre className="max-h-[60vh] overflow-auto rounded-md bg-muted/40 p-3 font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap">{state.text}</pre>
-            {state.truncated && <p className="text-xs text-warning">Showing the end of the log only.</p>}
+            {state.truncated && <p className="text-xs text-warning">{tr("hosting.showingTheEndOfTheLog")}</p>}
             {state.url && (
               <a href={state.url} target="_blank" rel="noreferrer" className="text-xs text-foreground underline-offset-2 hover:underline">
-                Download the full log
+                {tr("hosting.downloadTheFullLog")}
               </a>
             )}
           </div>
         ) : (
-          <Empty kind="none" size="inline" title="No build logs" body={state.reason ?? "No logs for this deployment."} />
+          <Empty kind="none" size="inline" title={tr("hosting.noBuildLogs")} body={state.reason ?? tr("hosting.noLogsForThisDeployment")} />
         )}
       </DialogContent>
     </Dialog>
   );
 }
 
-const TITLE = "Hosting";
-const DESCRIPTION = "Domains, deployments and environment of the site";
-
 /** Hosting before the site opens: its header over the loading list. */
 export function HostingSkeleton() {
   return (
     <>
-      <SectionHeader title={TITLE} description={DESCRIPTION} />
+      <SectionHeader title={tr("editor.hosting")} description={tr("hosting.description")} />
       <SectionBody loading />
     </>
   );

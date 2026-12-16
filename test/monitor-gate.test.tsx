@@ -78,14 +78,14 @@ describe("monitoring availability", () => {
     expect(html).toContain('data-skeleton="audience"');
     expect(html).toContain("No telemetry yet");
     expect(html).toContain("Copy prompt");
-    expect(html).toContain("Tráfego");
-    expect(html).not.toContain("Requests &amp; erros");
+    expect(html).toContain("Traffic");
+    expect(html).not.toContain("Requests &amp; errors");
   });
 
   test("while the check runs: header and Overview skeletons, every control inert, no spinner", () => {
     const html = renderToStaticMarkup(<MonitorTabs pending />);
     expect(html).toContain("Monitoring");
-    for (const t of ["Requests &amp; erros", "Pages", "Runtime", "Overview", "Logs", "Tráfego"]) expect(html).toContain(t);
+    for (const t of ["Requests &amp; errors", "Pages", "Runtime", "Overview", "Logs", "Traffic"]) expect(html).toContain(t);
     for (const t of ["Traffic &amp; releases", "Errors by section / loader", ">Errors<"]) expect(html).not.toContain(t);
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain("animate-spin");

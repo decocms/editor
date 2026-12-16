@@ -1,5 +1,6 @@
 "use client";
 
+import { tr } from "@/i18n/use-t.ts";
 import type * as React from "react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { X } from "@untitledui/icons";
@@ -86,7 +87,7 @@ function SheetContent({
         {!hideCloseButton && (
           <SheetPrimitive.Close className="data-[state=open]:bg-secondary absolute top-4 right-4 opacity-70 transition-opacity hover:opacity-100 focus-ring disabled:pointer-events-none rounded-lg">
             <X className="size-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{tr("common.close")}</span>
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Content>

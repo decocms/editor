@@ -1,5 +1,6 @@
 // The Editor's page picker: a search field, the pages changed in this draft first, then every page, and "Add page",
 // which opens Studio's create-page dialog (name, path, template) and saves the new page into the draft.
+import { tr } from "@/i18n/use-t.ts";
 import { useEffect, useMemo, useState, type FormEvent, type RefObject } from "react";
 import { Check, ChevronDown, ChevronSelectorVertical, LayoutAlt01, Plus } from "@untitledui/icons";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -42,18 +43,16 @@ export function newPagePathError(path: string, pages: Array<{ path: string }>): 
   const invalid = validatePagePath(path);
   if (invalid) return invalid;
   const p = path.trim();
-  if (pages.some((x) => normalizePagePath(x.path) === normalizePagePath(p))) return `A page with path "${p}" already exists.`;
+  if (pages.some((x) => normalizePagePath(x.path) === normalizePagePath(p))) return tr("pagePicker.aPageWithPathAlreadyExists", { path: p });
   return null;
 }
-
-export const SCHEMA_NOT_READY = "The site is still loading. Try again in a moment.";
 
 /** An empty new page typed from the site's schema, as Studio builds it for a Blocks site: the schema's page type and
  * its SEO type; with no schema published yet, Blocks' built-in `page` and no SEO. Throws while the schema is unread. */
 export function emptyPageBody(name: string, path: string, meta: LiveMeta | null, schema: SchemaStatus): Record<string, unknown> {
   if (!meta) {
     if (schema === "missing") return { name, path, sections: [], __resolveType: "page" };
-    throw new Error(SCHEMA_NOT_READY);
+    throw new Error(tr("pagePicker.stillLoading"));
   }
   const type = findNewPageResolveType(meta);
   if (isLegacyPageResolveType(type)) {
@@ -106,14 +105,14 @@ function PickerList({
     >
       <span className="min-w-8 shrink truncate font-medium">{p.label}</span>
       <span className="min-w-0 flex-1 shrink-[2] truncate text-muted-foreground">{p.path}</span>
-      {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+      {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={tr("common.changedInThisDraft")} />}
     </CommandItem>
   );
   return (
     <Command shouldFilter={false} value={active} onValueChange={setActive} loop>
-      <CommandInput size="sm" placeholder="Search pages or paste a link…" value={query} onValueChange={setQuery} autoFocus />
+      <CommandInput size="sm" placeholder={tr("pagePicker.searchPagesOrPasteALink")} value={query} onValueChange={setQuery} autoFocus />
       <CommandList onScroll={onScroll} className="max-h-[min(20.5rem,calc(var(--radix-popover-content-available-height)-5.5rem))]">
-        <CommandEmpty>No pages found.</CommandEmpty>
+        <CommandEmpty>{tr("pagePicker.noPagesFound")}</CommandEmpty>
         {address && onOpenAddress && (
           <AddressMatches
             query={query}
@@ -124,8 +123,8 @@ function PickerList({
             }}
           />
         )}
-        {changed.length > 0 && <CommandGroup heading="Changed">{changed.slice(0, count).map(row)}</CommandGroup>}
-        {rest.length > 0 && count > changed.length && <CommandGroup heading={changed.length ? `All pages · ${rest.length}` : "All pages"}>{rest.slice(0, Math.max(0, count - changed.length)).map(row)}</CommandGroup>}
+        {changed.length > 0 && <CommandGroup heading={tr("common.changed")}>{changed.slice(0, count).map(row)}</CommandGroup>}
+        {rest.length > 0 && count > changed.length && <CommandGroup heading={changed.length ? tr("pagePicker.allPages", { count: rest.length }) : tr("pagePicker.allPages2")}>{rest.slice(0, Math.max(0, count - changed.length)).map(row)}</CommandGroup>}
       </CommandList>
       <CommandSeparator alwaysRender />
       <div className="p-1">
@@ -138,7 +137,7 @@ function PickerList({
           }}
         >
           <Plus className="size-4 text-muted-foreground" />
-          Add page
+          {tr("pagePicker.addPage")}
         </button>
       </div>
     </Command>
@@ -175,7 +174,7 @@ export function PagePicker({
           type="button"
           role="combobox"
           aria-expanded={open}
-          aria-label="Page"
+          aria-label={tr("common.page")}
           className="focus-ring flex h-7 min-w-0 flex-1 items-center justify-start gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-sm whitespace-nowrap outline-none transition-[color,background-color] hover:bg-secondary-hover"
         >
           <LayoutAlt01 size={14} className="shrink-0 text-muted-foreground" />
@@ -214,14 +213,14 @@ export function CreatePageDialog({
   /** Resolves when created; rejects with the message to show. */
   onSubmit(values: { name: string; path: string; templateKey: string | null }): Promise<void>;
 }) {
-  const [name, setName] = useState("My New Page");
+  const [name, setName] = useState(tr("pagePicker.myNewPage"));
   const [path, setPath] = useState("/example-path");
   const [templateKey, setTemplateKey] = useState(BLANK_TEMPLATE);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setName("My New Page");
+    setName(tr("pagePicker.myNewPage"));
     setPath(initialPath ?? "/example-path");
     setTemplateKey(BLANK_TEMPLATE);
     setError(null);
@@ -239,7 +238,7 @@ export function CreatePageDialog({
     try {
       await onSubmit({ name: n, path: p, templateKey: templateKey === BLANK_TEMPLATE ? null : templateKey });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create page");
+      setError(err instanceof Error ? err.message : tr("pagePicker.failedToCreatePage"));
     } finally {
       setPending(false);
     }
@@ -250,25 +249,25 @@ export function CreatePageDialog({
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>Create new page</DialogTitle>
+            <DialogTitle>{tr("pagePicker.createNewPage")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-1.5">
               <label htmlFor="new-page-name" className="text-xs font-medium text-muted-foreground">
-                Name
+                {tr("common.name")}
               </label>
-              <Input id="new-page-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="My New Page" autoFocus disabled={pending} />
+              <Input id="new-page-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("pagePicker.myNewPage")} autoFocus disabled={pending} />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="new-page-path" className="text-xs font-medium text-muted-foreground">
-                Path
+                {tr("pagePicker.path")}
               </label>
               <Input id="new-page-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/example-path" disabled={pending} />
             </div>
             {templates.length > 0 && (
               <div className="space-y-1.5">
                 <label htmlFor="new-page-template" className="text-xs font-medium text-muted-foreground">
-                  Template
+                  {tr("pagePicker.template")}
                 </label>
                 <TemplateSelect id="new-page-template" value={templateKey} onChange={setTemplateKey} templates={templates} disabled={pending} />
               </div>
@@ -277,16 +276,16 @@ export function CreatePageDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
-              Cancel
+              {tr("common.cancel")}
             </Button>
             <Button type="submit" disabled={!name.trim() || !path.trim() || pending}>
               {pending ? (
                 <>
                   <Spinner className="size-3.5" />
-                  Creating…
+                  {tr("common.creating")}
                 </>
               ) : (
-                "Create"
+                tr("common.create")
               )}
             </Button>
           </DialogFooter>
@@ -328,7 +327,7 @@ function TemplateSelect({
       <PopoverTrigger asChild>
         <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="w-full justify-between font-normal contain-inline-size">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="max-w-full shrink-0 truncate">{selected?.label ?? "Blank page"}</span>
+            <span className="max-w-full shrink-0 truncate">{selected?.label ?? tr("pagePicker.blankPage")}</span>
             {selected?.path ? <span className="truncate text-muted-foreground">{selected.path}</span> : null}
           </span>
           <ChevronSelectorVertical className="shrink-0 opacity-50" />
@@ -336,7 +335,7 @@ function TemplateSelect({
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) p-0">
         <Command shouldFilter={false}>
-          <CommandInput placeholder="Search pages…" className="h-9" value={query} onValueChange={setQuery} />
+          <CommandInput placeholder={tr("pagePicker.searchPages")} className="h-9" value={query} onValueChange={setQuery} />
           <CommandList
             onScroll={onScroll}
             // Portalled outside the Dialog, whose scroll lock eats the wheel: scroll the list here.
@@ -344,9 +343,9 @@ function TemplateSelect({
               e.currentTarget.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
             }}
           >
-            <CommandEmpty>No pages found.</CommandEmpty>
+            <CommandEmpty>{tr("pagePicker.noPagesFound")}</CommandEmpty>
             <CommandGroup>
-              {"blank page".includes(q) && (
+              {tr("pagePicker.blankPage").toLowerCase().includes(q) && (
                 <CommandItem
                   value="Blank page"
                   onSelect={() => {
@@ -355,7 +354,7 @@ function TemplateSelect({
                     setQuery("");
                   }}
                 >
-                  Blank page
+                  {tr("pagePicker.blankPage")}
                   <Check className={cn("ml-auto", value === BLANK_TEMPLATE ? "opacity-100" : "opacity-0")} />
                 </CommandItem>
               )}

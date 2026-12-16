@@ -715,3 +715,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: remove `isLastHome` from `PageMenu` in `web/editor/delete-page.tsx`.
 - Status: open
+
+### 2026-12-16 · feat/pt-br · The interface in Brazilian Portuguese, and what stays in English
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for pt-br in the editor (deco.chat room c520c345ecef, message 3579). The details below were the agent's.
+- Decision:
+  - The texts use the i18n of the Studio code that was already here (keys and `{value}`), with the words of Studio's Portuguese. No library was added.
+  - In deco Studio the editor follows Studio's language. The standalone app has a language choice in the account menu; the first time, it uses the browser's language. Thus, a person with a browser in Portuguese sees the standalone app in Portuguese after this change, without a choice.
+  - "Teste A/B" in Studio's Portuguese reads "experimento" here, because this editor's screens say "Experiments".
+  - Three labels of Monitoring were in Portuguese in the English interface ("Tráfego", "Requests & erros", "Erros agrupados"). They are now in English there.
+  - The navigation rail of the standalone app is 84 px wide in Portuguese (72 px in English), or "Configurações" and "Monitoramento" would be cut.
+  - These stay in English: prompts for coding agents, the messages that the server writes, the default draft name "Draft N" (it is saved data, and Studio does the same), and the map field's note for developers, and the screen reader's text for drag and drop, which comes from the library.
+- Other options: translate the server's messages by their code (the server would keep a code for every message; a separate change).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

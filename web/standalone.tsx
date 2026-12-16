@@ -1,9 +1,11 @@
 // editor.decocms.com: sign in with deco Studio. The layout: a nav rail (the org + site switcher on top, with the
 // popover of web/selector.tsx; the site's sections as icons with small labels; the account menu below) and the main
 // panel. URL: /:org/:site/:section.
+import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
 import { storedDraft } from "./editor/store";
+import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
 import { applyTheme, followSystemTheme, type Theme } from "./theme";
 // The theme picked in the sidebar, else the system's.
 const THEME_KEY = "editor.theme";
@@ -27,6 +29,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
@@ -81,11 +85,11 @@ interface SiteItem {
 async function openSite(org: string, s: Pick<SiteItem, "id" | "title" | "site">, go: (path: string) => void, section: string = "editor") {
   if (s.site) return go(`/${org}/${s.site}/${section}`);
   try {
-    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/projects/${encodeURIComponent(s.id)}/site`, {}, "open this site");
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/projects/${encodeURIComponent(s.id)}/site`, {}, tr("standalone.openThisSite"));
     addSite(org, site);
     go(`/${org}/${site.site}/${section}`);
   } catch (e) {
-    toast.error(`Couldn't open ${s.title}`, { description: e instanceof Error ? e.message : String(e) });
+    toast.error(tr("standalone.couldntOpen", { title: s.title }), { description: e instanceof Error ? e.message : String(e) });
   }
 }
 
@@ -94,11 +98,11 @@ async function postJson<T>(path: string, body: unknown, what: string): Promise<T
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (r.status === 401) {
     login();
-    throw new Error("Your session expired.");
+    throw new Error(tr("standalone.yourSessionExpired"));
   }
   if (!r.ok) {
     const b = (await r.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(b?.message || (r.status === 403 ? `You do not have permission to ${what}.` : `Could not ${what} (HTTP ${r.status}).`));
+    throw new Error(b?.message || (r.status === 403 ? tr("standalone.youDoNotHavePermissionTo", { what }) : tr("standalone.couldNotHttp", { what, status: r.status })));
   }
   return (await r.json()) as T;
 }
@@ -106,14 +110,14 @@ async function postJson<T>(path: string, body: unknown, what: string): Promise<T
 /** A fetch answer as an Error with a person-readable message. */
 async function failure(r: Response, what: string): Promise<Error> {
   if (r.status === 401) return new Error("unauthenticated");
-  if (r.status === 403) return new Error(`You do not have permission to ${what}.`);
-  if (r.status === 404) return new Error("Site not found in this organization.");
+  if (r.status === 403) return new Error(tr("standalone.youDoNotHavePermissionTo", { what }));
+  if (r.status === 404) return new Error(tr("standalone.siteNotFoundInThisOrganization"));
   const body = (await r.json().catch(() => null)) as {
     message?: string;
     /** A tool's error (`POST /api/:org/:site/tools/:name`). */
     structuredContent?: { error?: string };
   } | null;
-  return new Error(body?.message || body?.structuredContent?.error || `Could not ${what} (HTTP ${r.status}).`);
+  return new Error(body?.message || body?.structuredContent?.error || tr("standalone.couldNotHttp", { what, status: r.status }));
 }
 
 const base = (org: string, site: string) => `/api/${encodeURIComponent(org)}/${encodeURIComponent(site)}`;
@@ -160,12 +164,12 @@ const host: Host = {
   kind: "standalone",
   async access(org, site) {
     const r = await getOnce(`${base(org, site)}/access`);
-    if (!r.ok) throw await failure(r, "open this site");
+    if (!r.ok) throw await failure(r, tr("standalone.openThisSite"));
     return r.json();
   },
   async saveSettings(org, site, patch) {
     const r = await postTool(org, site, "update_site_settings", patch);
-    if (!r.ok) throw await failure(r, "change the settings of this site");
+    if (!r.ok) throw await failure(r, tr("standalone.changeTheSettingsOfThisSite"));
     return ((await r.json()) as { structuredContent: { settings: SiteSettings } }).structuredContent.settings;
   },
   cms: (org, site) => async (tool, args) => {
@@ -257,6 +261,7 @@ function useRoute(): [Route, (path: string) => void] {
 }
 
 function App() {
+  useLocale();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [route, go] = useRoute();
   useEffect(() => {
@@ -285,10 +290,10 @@ function SignIn() {
         <div className="flex flex-col gap-1">
           <h1 className="text-lg font-semibold text-foreground">deco Editor</h1>
           <p className="text-sm text-muted-foreground">O cara que te ajuda a fazer sites na deco.</p>
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CMS + Monitoring</p>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CMS + {tr("common.monitoring")}</p>
         </div>
         <Button className="w-full" onClick={login}>
-          Sign in with deco Studio
+          {tr("standalone.signInWithDecoStudio")}
         </Button>
       </div>
     </div>
@@ -307,15 +312,15 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     setCreating({ kind, org: org ?? null });
   };
   const createOrg = async (name: string) => {
-    const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, "create an organization");
+    const { organization } = await postJson<{ organization: Org }>("/api/orgs", { name }, tr("standalone.createAnOrganization"));
     onOrg(organization);
-    toast.success(`Created ${organization.name}`);
+    toast.success(tr("standalone.created", { name: organization.name }));
     return organization;
   };
   const createSite = async (org: string, name: string) => {
-    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, "create a site");
+    const { site } = await postJson<{ site: SiteItem }>(`/api/${encodeURIComponent(org)}/sites`, { name }, tr("standalone.createASite"));
     addSite(org, site);
-    toast.success(`Created ${site.title}`);
+    toast.success(tr("common.created", { title: site.title }));
     return site;
   };
   const createIt = async (name: string) => {
@@ -325,16 +330,17 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
       return;
     }
     const org = creating?.org;
-    if (!org) throw new Error("Pick an organization first.");
+    if (!org) throw new Error(tr("standalone.pickAnOrganizationFirst"));
     const site = await createSite(org, name);
     go(`/${org}/${site.site}/editor`);
   };
   const sites = useSites(route.org);
   const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
   const siteName = sites.items?.find((s) => s.site === route.site)?.title;
+  const locale = useLocale();
   useEffect(() => {
     document.title = pageTitle(route, { org: orgName, site: siteName });
-  }, [route.org, route.site, route.section, orgName, siteName]);
+  }, [route.org, route.site, route.section, orgName, siteName, locale]);
   // The home's "Recent": the sites opened in this browser.
   useEffect(() => {
     if (route.org && route.site) rememberRecent({ org: route.org, site: route.site, title: siteName ?? route.site, at: Date.now() });
@@ -391,7 +397,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
       </div>
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label="Open the menu" onClick={() => setMenuOpen(true)}>
+          <Button variant="ghost" size="icon-sm" aria-label={tr("standalone.openTheMenu")} onClick={() => setMenuOpen(true)}>
             <Menu01 size={18} />
           </Button>
           <span className="truncate text-sm font-medium">{siteName ?? "deco Editor"}</span>
@@ -409,9 +415,9 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
           ) : me.organizations.length === 0 ? (
             <Empty
               kind="none"
-              title="No organizations"
-              body="You are not in any organization in deco Studio yet. Create one to start a site."
-              actions={[{ label: "New organization", primary: true, onClick: () => onCreate("org") }]}
+              title={tr("standalone.noOrganizations")}
+              body={tr("standalone.youAreNotInAnyOrganization")}
+              actions={[{ label: tr("common.newOrganization"), primary: true, onClick: () => onCreate("org") }]}
             />
           ) : (
             <OrgHome me={me} org={route.org} sites={sites} go={go} onSwitch={() => setSwitcherOpen(true)} onCreate={onCreate} />
@@ -429,9 +435,9 @@ const ago = (iso: string): string | null => {
   if (Number.isNaN(t)) return null;
   const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [["year", 31536e6], ["month", 2592e6], ["day", 864e5], ["hour", 36e5], ["minute", 6e4]];
   const d = t - Date.now();
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(localeTag(), { numeric: "auto" });
   for (const [u, ms] of units) if (Math.abs(d) >= ms) return rtf.format(Math.round(d / ms), u);
-  return "just now";
+  return tr("standalone.justNow");
 };
 
 /** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
@@ -444,15 +450,15 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
     return (
       <Empty
         kind="none"
-        title={`No sites in ${name}`}
-        body="This organization has no site yet. Create one, or pick another organization."
+        title={tr("standalone.noSitesIn", { name: name ?? "" })}
+        body={tr("standalone.thisOrganizationHasNoSiteYet")}
         actions={[
-          { label: "New site", primary: true, onClick: () => onCreate("site", org) },
-          { label: "Switch organization", onClick: onSwitch },
+          { label: tr("common.newSite"), primary: true, onClick: () => onCreate("site", org) },
+          { label: tr("standalone.switchOrganization"), onClick: onSwitch },
         ]}
       />
     );
-  if (sites.error) return <Empty kind="error" title="Couldn't load the sites" body={sites.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
+  if (sites.error) return <Empty kind="error" title={tr("standalone.couldntLoadTheSites")} body={sites.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />;
   const q = query.trim().toLowerCase();
   const siteCount = (sites.items ?? []).filter((s) => !!s.site).length;
   // Most recent activity first (the publish or the newest draft; Studio's update time until the status answers).
@@ -469,7 +475,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
             <div className="flex flex-col">
               <h1 className="text-xl font-semibold text-foreground">{name}</h1>
               <p className="text-sm text-muted-foreground">
-                {sites.items ? `${siteCount} ${siteCount === 1 ? "site" : "sites"} · pick one to preview and edit` : "Loading sites…"}
+                {sites.items ? trn("standalone.sitesPickOne", siteCount) : tr("common.loadingSites")}
               </p>
             </div>
           </div>
@@ -479,8 +485,8 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search sites"
-                aria-label="Search sites"
+                placeholder={tr("common.searchSites")}
+                aria-label={tr("common.searchSites")}
                 className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
             </label>
@@ -488,7 +494,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
         </div>
         <NewProjectBar orgName={name ?? ""} onClick={() => onCreate("site", org)} />
         {sites.items && list.length === 0 ? (
-          <p className="py-12 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
+          <p className="py-12 text-center text-sm text-muted-foreground">{tr("common.noSitesMatch", { query })}</p>
         ) : !sites.items ? (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((i) => (
@@ -519,12 +525,12 @@ function NewProjectBar({ orgName, onClick }: { orgName: string; onClick(): void 
         <Plus size={18} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-medium text-foreground">New project</span>
-        <span className="truncate text-xs text-muted-foreground">A new site in {orgName}: name it, then connect its repository.</span>
+        <span className="text-sm font-medium text-foreground">{tr("standalone.newProject")}</span>
+        <span className="truncate text-xs text-muted-foreground">{tr("standalone.aNewSiteInNameIt", { orgName })}</span>
       </span>
       <span className="hidden shrink-0 sm:block">
         <Button size="sm" asChild>
-          <span>Create</span>
+          <span>{tr("common.create")}</span>
         </Button>
       </span>
     </button>
@@ -585,10 +591,10 @@ const who = (p: Person) => p.name ?? p.email ?? "";
 const when = (iso: string) => {
   const d = new Date(iso);
   const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  if (days === 0) return `today ${time}`;
-  if (days === 1) return `tomorrow ${time}`;
-  return d.toLocaleString(undefined, { weekday: days < 7 ? "short" : undefined, day: days < 7 ? undefined : "numeric", month: days < 7 ? undefined : "short", hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
+  if (days === 0) return tr("standalone.today", { time });
+  if (days === 1) return tr("standalone.tomorrow", { time });
+  return d.toLocaleString(localeTag(), { weekday: days < 7 ? "short" : undefined, day: days < 7 ? undefined : "numeric", month: days < 7 ? undefined : "short", hour: "2-digit", minute: "2-digit" });
 };
 const HEALTH_DOT = { ok: "bg-success", warn: "bg-warning", bad: "bg-destructive animate-pulse" } as const;
 
@@ -665,7 +671,7 @@ function SiteCard({
               {h && (
                 <span
                   className={cn("size-2 shrink-0 rounded-full", HEALTH_DOT[h.level])}
-                  title={`${(h.availability * 100).toFixed(2)}% without 5xx${h.p95Ms != null ? ` · p95 ${Math.round(h.p95Ms)} ms` : ""} (24 h)`}
+                  title={`${tr("standalone.without5xx", { percent: decimal(h.availability * 100, 2) })}${h.p95Ms != null ? ` · p95 ${Math.round(h.p95Ms)} ms` : ""} (24 h)`}
                 />
               )}
             </span>
@@ -683,36 +689,36 @@ function SiteCard({
               {status?.draft && status.draft.changes > 0 && (
                 <Chip icon={<Edit03 size={13} />} className="text-foreground">
                   <span className="shrink-0 rounded bg-warning/15 px-1.5 py-1 font-medium text-warning-foreground dark:text-warning">
-                    {status.draft.changes} unpublished {status.draft.changes === 1 ? "change" : "changes"}
+                    {trn("standalone.unpublishedChanges", status.draft.changes)}
                   </span>
                   {status.draft.by.length > 0 && <span className="min-w-0 truncate text-muted-foreground">· {status.draft.by.map(who).join(", ")}</span>}
                 </Chip>
               )}
               {status?.published?.at ? (
                 <Chip icon={<UploadCloud01 size={13} />}>
-                  <span className="shrink-0">Published {ago(status.published.at)}</span>
+                  <span className="shrink-0">{tr("standalone.published", { when: ago(status.published.at) ?? "" })}</span>
                   {status.published.by && (
                     <>
-                      <span className="shrink-0">by</span>
+                      <span className="shrink-0">{tr("standalone.by")}</span>
                       <Avatar shape="circle" url={status.published.by.image ?? undefined} fallback={who(status.published.by)} size="2xs" className="shrink-0" />
                       <span className="min-w-0 truncate">{who(status.published.by)}</span>
                     </>
                   )}
                 </Chip>
               ) : (
-                status && <Chip icon={<UploadCloud01 size={13} />}>Not published yet</Chip>
+                status && <Chip icon={<UploadCloud01 size={13} />}>{tr("standalone.notPublishedYet")}</Chip>
               )}
               {h && (
                 <Chip icon={<span className={cn("size-2 rounded-full", HEALTH_DOT[h.level])} />}>
                   <span className="truncate">
-                    {(h.availability * 100).toFixed(h.availability >= 0.9995 ? 2 : 1)}% ok{h.p95Ms != null && ` · p95 ${Math.round(h.p95Ms)} ms`} · 24 h
+                    {decimal(h.availability * 100, h.availability >= 0.9995 ? 2 : 1)}% ok{h.p95Ms != null && ` · p95 ${Math.round(h.p95Ms)} ms`} · 24 h
                   </span>
                 </Chip>
               )}
               {status?.next && (
                 <Chip icon={<Calendar size={13} />}>
                   <span className="truncate">
-                    Next: {when(status.next.at)} · {status.next.name}
+                    {tr("standalone.next", { when: when(status.next.at), name: status.next.name })}
                   </span>
                 </Chip>
               )}
@@ -774,13 +780,15 @@ function Rail({
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
 }) {
+  // The longest labels in Portuguese ("Configurações", "Monitoramento") need a wider rail.
+  const locale = useLocale();
   return (
-    <aside className="flex w-[72px] shrink-0 flex-col items-center">
+    <aside className={cn("flex shrink-0 flex-col items-center", locale === "pt-BR" ? "w-[84px]" : "w-[72px]")}>
       <div className="flex shrink-0 justify-center pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} selector={selector} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
       <nav
-        aria-label={route.site ? "Site" : "Sites"}
+        aria-label={route.site ? tr("common.site") : tr("common.sites")}
         className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {route.site
@@ -805,8 +813,9 @@ function Rail({
   );
 }
 
-/** The account menu: who is signed in, the theme, sign out. */
+/** The account menu: who is signed in, the theme, the language, sign out. */
 function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
+  const locale = useLocale();
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
   const flipTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -818,7 +827,7 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label="Account">
+            <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label={tr("standalone.account")}>
               <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
             </button>
           </DropdownMenuTrigger>
@@ -837,10 +846,17 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
             flipTheme();
           }}
         >
-          {theme === "dark" ? <Sun size={16} /> : <Moon01 size={16} />} {theme === "dark" ? "Light theme" : "Dark theme"}
+          {theme === "dark" ? <Sun size={16} /> : <Moon01 size={16} />} {theme === "dark" ? tr("standalone.lightTheme") : tr("standalone.darkTheme")}
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("standalone.language")}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={locale} onValueChange={(v) => chooseLocale(v === "pt-BR" ? "pt-BR" : "en")}>
+          <DropdownMenuRadioItem value="en">English</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="pt-BR">Português (Brasil)</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={logout}>
-          <LogOut01 size={16} /> Sign out
+          <LogOut01 size={16} /> {tr("standalone.signOut")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -854,10 +870,10 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
 function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route: Route; sites: Sites; selector: SelectorApi; open: boolean; onOpen(open: boolean): void }) {
   const org = me.organizations.find((o) => o.slug === route.org);
   const current = route.site ? sites.items?.find((s) => s.site === route.site) : undefined;
-  const orgName = org?.name ?? route.org ?? "Organization";
-  const siteName = current?.title ?? (route.site || "Select a site");
+  const orgName = org?.name ?? route.org ?? tr("common.organization");
+  const siteName = current?.title ?? (route.site || tr("common.selectASite"));
   // On "/" no org is open: a neutral icon, and the popover lists the recent sites and the orgs.
-  const label = route.org ? `${orgName} / ${siteName}` : "Organizations and sites";
+  const label = route.org ? `${orgName} / ${siteName}` : tr("common.organizationsAndSites");
   return (
     <Popover open={open} onOpenChange={onOpen}>
       <Tooltip>
@@ -865,7 +881,7 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label={`${label}, switch organization or site`}
+              aria-label={tr("standalone.switchOrganizationOrSite", { label })}
               className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
@@ -914,9 +930,9 @@ async function loadSites(org: string): Promise<SiteItem[]> {
   const r = await fetch(`/api/${encodeURIComponent(org)}/sites`);
   if (r.status === 401) {
     login();
-    throw new Error("Your session expired.");
+    throw new Error(tr("standalone.yourSessionExpired"));
   }
-  if (!r.ok) throw new Error(r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`);
+  if (!r.ok) throw new Error(r.status === 403 ? tr("standalone.youCannotListTheProjectsOf") : tr("standalone.couldNotLoadTheSitesHttp", { status: r.status }));
   const { sites } = (await r.json()) as { sites: SiteItem[] };
   if (!sitesCache.get(org)?.items) sitesCache.set(org, { org, items: sites });
   return sitesCache.get(org)!.items!;
@@ -945,12 +961,12 @@ function useSites(org: string | null): Sites {
         if (!r.ok)
           return done({
             org,
-            error: r.status === 403 ? "You cannot list the projects of this organization." : `Could not load the sites (HTTP ${r.status}).`,
+            error: r.status === 403 ? tr("standalone.youCannotListTheProjectsOf") : tr("standalone.couldNotLoadTheSitesHttp", { status: r.status }),
           });
         const out = (await r.json()) as { sites: SiteItem[] };
         done({ org, items: out.sites });
       },
-      () => done({ org, error: "Could not load the sites." }),
+      () => done({ org, error: tr("standalone.couldNotLoadTheSites") }),
     );
     return () => {
       live = false;
@@ -968,7 +984,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
       (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
     );
   }, [org, site]);
-  if (state.error) return <Empty kind="error" title="Couldn't open this site" body={state.error} actions={[{ label: "Retry", primary: true, onClick: () => location.reload() }]} />;
+  if (state.error) return <Empty kind="error" title={tr("standalone.couldntOpenThisSite")} body={state.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
     return <SectionSkeleton section={section} />;
   return (
@@ -986,4 +1002,5 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
 
 if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
+startBrowserLocale();
 createRoot(document.getElementById("root")!).render(<App />);

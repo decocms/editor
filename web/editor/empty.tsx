@@ -1,3 +1,4 @@
+import { tr } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { useCopy } from "@decocms/ui/hooks/use-copy.ts";
 import { EmptyState } from "@decocms/ui/components/empty-state.tsx";
@@ -167,8 +168,8 @@ export function EmptyWithPrompt({
       className={className}
       actions={[
         ...actions,
-        { label: "Read the docs", primary: actions.length === 0, ...(openLink ? { onClick: () => openLink(url) } : { href: url }) },
-        { label: copied ? "Copied" : "Copy prompt", onClick: () => void handleCopy(agentPrompt({ task, docs, org, site })).catch(() => {}) },
+        { label: tr("empty.readTheDocs"), primary: actions.length === 0, ...(openLink ? { onClick: () => openLink(url) } : { href: url }) },
+        { label: copied ? tr("common.copied") : tr("empty.copyPrompt"), onClick: () => void handleCopy(agentPrompt({ task, docs, org, site })).catch(() => {}) },
       ]}
     />
   );
@@ -179,10 +180,10 @@ export function EmptyWithPrompt({
 export function NoSchema() {
   return (
     <EmptyWithPrompt
-      title="This site has no schema yet"
+      title={tr("empty.thisSiteHasNoSchemaYet")}
       body={
         <>
-          The editor needs the site's schema to show its pages and content. Run <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> in the site's repository, then reload this page. Or copy a prompt for your coding agent.
+          {tr("empty.theEditorNeedsTheSitesSchema")} <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">deco schema push</code> {tr("empty.inTheSitesRepositoryThenReload")}
         </>
       }
       docs={[`${SCHEMA_DOCS_URL}#publishing-the-schema`, CLI_DOCS_URL]}

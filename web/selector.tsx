@@ -2,6 +2,7 @@
 // with its popover (search, recent sites, the org's sites, the orgs; ↑/↓, Enter, Esc; ⌘K opens it), the home with no
 // org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
 // "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
+import { tr, trn } from "@/i18n/use-t.ts";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
@@ -108,31 +109,31 @@ export function OrgSiteBar({
     return () => removeEventListener("keydown", on);
   }, []);
   const o = api.orgs?.find((x) => x.slug === org);
-  const orgName = o?.name ?? org ?? "Organization";
+  const orgName = o?.name ?? org ?? tr("common.organization");
   const crumb = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition-colors hover:bg-accent focus-ring";
   return (
     <Popover open={open !== null} onOpenChange={(v) => !v && setOpen(null)}>
       <PopoverAnchor asChild>
         <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)}>
           {leading}
-          <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={`${org ? orgName : "Pick an organization"}, switch organization`}>
+          <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={tr("selector.switchOrganization", { name: org ? orgName : tr("selector.pickAnOrganization") })}>
             {org ? <Avatar url={o?.logo ?? undefined} fallback={orgName} size="2xs" className="shrink-0 rounded" /> : null}
-            <span className={cn("truncate", !org && "text-muted-foreground")}>{org ? orgName : "Organizations"}</span>
+            <span className={cn("truncate", !org && "text-muted-foreground")}>{org ? orgName : tr("selector.organizations")}</span>
             <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
           </button>
           {org && (
             <>
               <span className="shrink-0 text-muted-foreground/50">/</span>
-              <button type="button" className={cn(crumb, open === "site" && "bg-accent", compact ? "max-w-[45%]" : "max-w-72")} onClick={() => setOpen("site")} aria-label={`${site ? (siteTitle ?? site) : "Pick a site"}, switch site`}>
+              <button type="button" className={cn(crumb, open === "site" && "bg-accent", compact ? "max-w-[45%]" : "max-w-72")} onClick={() => setOpen("site")} aria-label={tr("selector.switchSite", { name: site ? (siteTitle ?? site) : tr("selector.pickASite") })}>
                 {site && <SiteAvatar icon={siteIcon} title={siteTitle ?? site} org={o ?? { name: orgName }} size="xs" className="rounded-md" />}
-                <span className={cn("truncate", !site && "text-muted-foreground")}>{site ? (siteTitle ?? site) : "Select a site"}</span>
+                <span className={cn("truncate", !site && "text-muted-foreground")}>{site ? (siteTitle ?? site) : tr("common.selectASite")}</span>
                 <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
               </button>
             </>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {!compact && (
-              <button type="button" onClick={() => setOpen("site")} className="hidden items-center sm:flex" aria-label="Open the switcher">
+              <button type="button" onClick={() => setOpen("site")} className="hidden items-center sm:flex" aria-label={tr("selector.openTheSwitcher")}>
                 <Kbd>⌘K</Kbd>
               </button>
             )}
@@ -151,7 +152,13 @@ export const Kbd = ({ children }: { children: ReactNode }) => (
   <kbd className="inline-flex h-5 items-center rounded border border-b-2 border-border bg-background px-1.5 font-mono text-2xs text-muted-foreground">{children}</kbd>
 );
 
-const GROUP_LABEL: Record<SwitcherOption<SelectorOrg, SelectorSite>["kind"], string> = { recent: "Recent", site: "Sites", org: "Organizations" };
+const GROUP_LABEL: Record<SwitcherOption<SelectorOrg, SelectorSite>["kind"], string> = { get recent() {
+      return tr("selector.recent");
+    }, get site() {
+      return tr("common.sites");
+    }, get org() {
+      return tr("selector.organizations");
+    } };
 
 /**
  * The switcher: one list with a search. From the org crumb (`scope` "org") only the orgs; else the recent sites, the
@@ -198,8 +205,8 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={scope === "org" ? "Find an organization…" : "Find a site or organization…"}
-          aria-label="Find an organization or site"
+          placeholder={scope === "org" ? tr("selector.findAnOrganization") : tr("selector.findASiteOrOrganization")}
+          aria-label={tr("selector.findAnOrganizationOrSite")}
           role="combobox"
           aria-expanded
           aria-controls="switcher-list"
@@ -207,7 +214,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
           className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
       </div>
-      <div ref={listRef} id="switcher-list" role="listbox" aria-label="Organizations and sites" className="flex max-h-[min(360px,60dvh)] flex-col overflow-y-auto p-1.5">
+      <div ref={listRef} id="switcher-list" role="listbox" aria-label={tr("common.organizationsAndSites")} className="flex max-h-[min(360px,60dvh)] flex-col overflow-y-auto p-1.5">
         {all.map((x, i) => {
           const head = i === 0 || all[i - 1]!.kind !== x.kind;
           const current = x.kind === "org" ? x.org.slug === org : x.kind === "site" ? x.org === org && !!site && x.site.site === site : false;
@@ -215,7 +222,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
             <Fragment key={x.key}>
               {head && (
                 <p className="shrink-0 truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-                  {x.kind === "site" ? `Sites in ${orgName(x.org)}` : GROUP_LABEL[x.kind]}
+                  {x.kind === "site" ? tr("selector.sitesIn", { org: orgName(x.org) }) : GROUP_LABEL[x.kind]}
                 </p>
               )}
               <button
@@ -236,7 +243,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
                 )}
                 <span className="min-w-0 flex-1 truncate">{x.kind === "org" ? x.org.name : x.kind === "site" ? x.site.title : x.recent.title}</span>
                 {x.kind === "recent" && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{orgName(x.recent.org)}</span>}
-                {x.kind === "site" && !x.site.site && <span className="shrink-0 text-xs text-muted-foreground">no site yet</span>}
+                {x.kind === "site" && !x.site.site && <span className="shrink-0 text-xs text-muted-foreground">{tr("selector.noSiteYet")}</span>}
                 {current && <Check size={14} className="shrink-0" />}
               </button>
             </Fragment>
@@ -245,24 +252,24 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
         {loadingSites && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-5" />)}
         {!api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className="mx-2 my-1.5 h-5" />)}
         {sites.error && <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>}
-        {!loadingSites && api.orgs && all.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nothing matches “{query}”.</p>}
+        {!loadingSites && api.orgs && all.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">{tr("selector.nothingMatches", { query })}</p>}
       </div>
       {api.onCreate && (
         <div className="flex gap-1 border-t border-border p-1.5">
           {scope === "site" && org && (
             <button type="button" onClick={() => (close(), api.onCreate!("site", org))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
-              <Plus size={14} /> New site
+              <Plus size={14} /> {tr("common.newSite")}
             </button>
           )}
           <button type="button" onClick={() => (close(), api.onCreate!("org"))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
-            <Plus size={14} /> New organization
+            <Plus size={14} /> {tr("common.newOrganization")}
           </button>
         </div>
       )}
       <div className="flex gap-3 border-t border-border bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
-        <span>↑↓ move</span>
-        <span>Enter open</span>
-        <span>Esc close</span>
+        <span>{tr("selector.move")}</span>
+        <span>{tr("selector.enterOpen")}</span>
+        <span>{tr("selector.escClose")}</span>
       </div>
     </div>
   );
@@ -297,7 +304,7 @@ export function SiteCard({ site: s, org, sub, href, onOpen, compact }: { site: S
           <span className="truncate font-medium text-foreground">{s.title}</span>
           <span className="truncate text-xs text-muted-foreground">{sub ?? (s.url ? host_(s.url) : (s.site ?? ""))}</span>
         </span>
-        {!s.site && <span className="shrink-0 rounded-md border border-warning/40 bg-warning/10 px-1.5 text-2xs text-warning-foreground dark:text-warning">no site yet</span>}
+        {!s.site && <span className="shrink-0 rounded-md border border-warning/40 bg-warning/10 px-1.5 text-2xs text-warning-foreground dark:text-warning">{tr("selector.noSiteYet")}</span>}
       </span>
     </a>
   );
@@ -332,7 +339,7 @@ export function SiteGrid<T extends { id: string; site: string | null }>({ items,
           aria-expanded={more}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring"
         >
-          {more ? "Show less" : `Show more (${rest.length})`}
+          {more ? tr("selector.showLess") : tr("selector.showMore", { count: rest.length })}
           <ChevronDown size={14} className={cn("transition-transform", more && "rotate-180")} />
         </button>
       )}
@@ -355,7 +362,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
       {before}
       {shown.length > 0 && (
         <section className="flex flex-col gap-2.5">
-          <SectionTitle>Recent sites</SectionTitle>
+          <SectionTitle>{tr("selector.recentSites")}</SectionTitle>
           <div className={cardGrid(compact)}>
             {shown.map((r) => (
               <SiteCard key={`${r.org}/${r.site}`} site={recentSite(r)} org={orgs?.find((o) => o.slug === r.org) ?? { name: orgName(r.org) }} sub={orgName(r.org)} href={`/${r.org}/${r.site}/editor`} onOpen={() => api.openSite(r.org, recentSite(r))} compact={compact} />
@@ -364,7 +371,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
         </section>
       )}
       <section className="flex flex-col gap-2.5">
-        <SectionTitle>Organizations</SectionTitle>
+        <SectionTitle>{tr("selector.organizations")}</SectionTitle>
         {!orgs ? (
           <div className={cardGrid(compact)}>
             {[0, 1, 2].map((i) => (
@@ -372,7 +379,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
             ))}
           </div>
         ) : orgs.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">You are not in an organization yet.</p>
+          <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">{tr("selector.youAreNotInAnOrganization")}</p>
         ) : (
           <div className={cardGrid(compact)}>
             {orgs.map((o) => (
@@ -384,7 +391,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
                 onClick={() => api.onCreate!("org")}
                 className={cn("flex items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 text-sm text-muted-foreground transition-colors hover:bg-accent focus-ring", compact ? "py-2.5" : "min-h-[74px]")}
               >
-                <Plus size={14} /> New organization
+                <Plus size={14} /> {tr("common.newOrganization")}
               </button>
             )}
           </div>
@@ -409,19 +416,19 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
           <Avatar url={o?.logo ?? undefined} fallback={name} size={compact ? "sm" : "md"} className="shrink-0 rounded-lg" />
           <div className="flex min-w-0 flex-col">
             <h1 className="truncate font-semibold text-foreground">{name}</h1>
-            <p className="text-xs text-muted-foreground">{sites.items ? `${splitSites(sites.items).sites.length} sites` : "Loading sites…"}</p>
+            <p className="text-xs text-muted-foreground">{sites.items ? trn("selector.sites", splitSites(sites.items).sites.length) : tr("common.loadingSites")}</p>
           </div>
         </div>
         {api.onCreate && (
           <button type="button" onClick={() => api.onCreate!("site", org)} className="flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm hover:bg-accent focus-ring">
-            <Plus size={14} /> New site
+            <Plus size={14} /> {tr("common.newSite")}
           </button>
         )}
       </div>
       {(sites.items?.length ?? 0) > 6 && (
         <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:ring-2 focus-within:ring-ring/30">
           <SearchSm size={16} className="shrink-0 text-muted-foreground" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search sites" aria-label="Search sites" className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("common.searchSites")} aria-label={tr("common.searchSites")} className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
         </label>
       )}
       {sites.error ? (
@@ -433,9 +440,9 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
           ))}
         </div>
       ) : sites.items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">This organization has no site yet.</p>
+        <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">{tr("selector.thisOrganizationHasNoSiteYet")}</p>
       ) : list.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">No sites match “{query}”.</p>
+        <p className="py-8 text-center text-sm text-muted-foreground">{tr("common.noSitesMatch", { query })}</p>
       ) : (
         <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} org={o ?? { name }} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
       )}

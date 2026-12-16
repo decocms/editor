@@ -1,9 +1,14 @@
 // The month grid of the Calendar page, ported from Studio's Variant Calendar
 // (apps/web/src/components/sandbox/content/variant-calendar/date-utils.ts): weeks of a month, and each campaign
 // placed as a bar in a week with hour precision, packed in lanes. Pure, in the browser's clock.
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import type { CampaignWindow } from "@/components/sections-editor/named-rules";
 
-export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+/** The weekdays' short names, Sunday first (Jan 1, 2023 was a Sunday). */
+export function weekdays(): string[] {
+  const fmt = new Intl.DateTimeFormat(localeTag(), { weekday: "short" });
+  return [1, 2, 3, 4, 5, 6, 7].map((d) => fmt.format(new Date(2023, 0, d)));
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Open bounds: the extremes of Date, so they clip to any week without special cases.
@@ -106,9 +111,15 @@ export function campaignColors(names: Iterable<string>): Map<string, string> {
 /** The groups of the Calendar's list, in order: live now, then scheduled, then ended (and windows that can't run). */
 export type CampaignGroup = "live" | "scheduled" | "ended";
 export const CAMPAIGN_GROUPS: ReadonlyArray<{ id: CampaignGroup; label: string; open: boolean }> = [
-  { id: "live", label: "Live now", open: true },
-  { id: "scheduled", label: "Scheduled", open: true },
-  { id: "ended", label: "Ended", open: false },
+  { id: "live", get label() {
+      return tr("calendar.liveNow");
+    }, open: true },
+  { id: "scheduled", get label() {
+      return tr("common.scheduled");
+    }, open: true },
+  { id: "ended", get label() {
+      return tr("common.ended");
+    }, open: false },
 ];
 
 const time = (iso?: string) => {

@@ -1,6 +1,7 @@
 // The JSON of the open block in a Monaco editor, in place of the form (the Form | JSON switch). Valid edits go into the
 // draft with the form's autosave. Monaco is self-hosted under /monaco/vs (scripts/build.ts);
 // where it can't load (the MCP app's sandboxed frame), the panel falls back to a plain text area.
+import { tr } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { Check, Copy01 } from "@untitledui/icons";
@@ -51,7 +52,7 @@ export function JsonPanel({
     try {
       parsed = JSON.parse(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Not valid JSON");
+      setError(e instanceof Error ? e.message : tr("jsonPanel.notValidJson"));
       return;
     }
     setError(null);
@@ -61,12 +62,12 @@ export function JsonPanel({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
         <span className={error ? "min-w-0 flex-1 truncate text-destructive" : "min-w-0 flex-1 truncate text-muted-foreground"} title={error ?? undefined}>
-          {error ? `Not saved: ${error}` : onSave ? "Changes save automatically" : "Read only"}
+          {error ? tr("jsonPanel.notSaved", { error }) : onSave ? tr("jsonPanel.changesSaveAutomatically") : tr("jsonPanel.readOnly")}
         </span>
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Copy"
+          aria-label={tr("common.copy")}
           onClick={() => {
             void navigator.clipboard.writeText(text);
             setCopied(true);

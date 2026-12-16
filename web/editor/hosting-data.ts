@@ -1,5 +1,6 @@
 // The data of the Hosting section: Studio's Hosting routes (a BFF over the deco control-plane) answer loose JSON; these
 // functions turn it into what the rows show. Pure, so they are tested without a browser (test/hosting.test.ts).
+import { decimal, localeTag, tr } from "@/i18n/use-t.ts";
 
 export type Tone = "success" | "warning" | "destructive" | "secondary";
 
@@ -88,10 +89,18 @@ export function toDomains(data: unknown): Domain[] {
 }
 
 export const DOMAIN_STATUS: Record<Domain["status"], { label: string; tone: Tone }> = {
-  active: { label: "Active", tone: "success" },
-  pending: { label: "Pending", tone: "warning" },
-  "action-required": { label: "Action required", tone: "destructive" },
-  unknown: { label: "Unknown", tone: "secondary" },
+  active: { get label() {
+      return tr("hosting.active");
+    }, tone: "success" },
+  pending: { get label() {
+      return tr("hosting.pending");
+    }, tone: "warning" },
+  "action-required": { get label() {
+      return tr("hosting.actionRequired");
+    }, tone: "destructive" },
+  unknown: { get label() {
+      return tr("hosting.unknown");
+    }, tone: "secondary" },
 };
 
 /** Studio never shows the substrate, only the framework. */
@@ -134,23 +143,23 @@ export const liveDeployment = (ds: Deployment[]) => ds.find((d) => d.up) ?? null
 
 /** A deployment's state as a pill. */
 export function deploymentStatus(d: Deployment): { label: string; tone: Tone } {
-  if (d.up) return { label: "Live", tone: "success" };
+  if (d.up) return { label: tr("common.live"), tone: "success" };
   const p = (d.phase ?? "").toLowerCase();
-  if (/fail|error/.test(p)) return { label: "Failed", tone: "destructive" };
-  if (/build|pend|progress|queue/.test(p)) return { label: "Building", tone: "warning" };
-  if (/ready|success|active/.test(p)) return { label: "Ready", tone: "secondary" };
-  return { label: d.phase ?? "Unknown", tone: "secondary" };
+  if (/fail|error/.test(p)) return { label: tr("hosting.failed"), tone: "destructive" };
+  if (/build|pend|progress|queue/.test(p)) return { label: tr("hosting.building"), tone: "warning" };
+  if (/ready|success|active/.test(p)) return { label: tr("hosting.ready"), tone: "secondary" };
+  return { label: d.phase ?? tr("hosting.unknown"), tone: "secondary" };
 }
 
 function eventLabel(e: Record<string, unknown>): string {
   const type = (str(e.type) ?? "").toLowerCase();
-  if (type === "build") return "Build";
-  if (type === "fast-deploy") return "Fast deploy";
-  if (type === "deploy") return "Deploy";
+  if (type === "build") return tr("hosting.build");
+  if (type === "fast-deploy") return tr("hosting.fastDeploy");
+  if (type === "deploy") return tr("hosting.deploy");
   const action = (str(e.action) ?? "").toLowerCase();
-  if (action.includes("rollback")) return "Rollback";
-  if (action.includes("redeploy")) return "Redeploy";
-  return "Deploy";
+  if (action.includes("rollback")) return tr("hosting.rollback");
+  if (action.includes("redeploy")) return tr("hosting.redeploy");
+  return tr("hosting.deploy");
 }
 
 /** GET deployments/history → the deploy timeline as Studio reads it: an event of the serving commit is "live". */
@@ -167,10 +176,18 @@ export function toDeployEvents(data: unknown, servingCommit: string | null): Dep
 }
 
 export const EVENT_STATUS: Record<EventStatus, { label: string; tone: Tone } | null> = {
-  live: { label: "Live", tone: "success" },
-  ready: { label: "Ready", tone: "secondary" },
-  failed: { label: "Failed", tone: "destructive" },
-  pending: { label: "In progress", tone: "warning" },
+  live: { get label() {
+      return tr("common.live");
+    }, tone: "success" },
+  ready: { get label() {
+      return tr("hosting.ready");
+    }, tone: "secondary" },
+  failed: { get label() {
+      return tr("hosting.failed");
+    }, tone: "destructive" },
+  pending: { get label() {
+      return tr("hosting.inProgress");
+    }, tone: "warning" },
   unknown: null,
 };
 
@@ -202,24 +219,24 @@ export const removeVar = (vars: EnvVar[], target: { name: string; scope: EnvScop
 
 /** Why a variable can't be saved, or null. */
 export function varError(vars: EnvVar[], next: EnvVar, was?: { name: string; scope: EnvScope }): string | null {
-  if (!next.name.trim()) return "Give the variable a name.";
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(next.name.trim())) return "Use letters, digits and _, not starting with a digit.";
-  if (vars.some((v) => sameVar(v, next) && !(was && sameVar(v, was)))) return `${next.name} already exists in ${next.scope}.`;
+  if (!next.name.trim()) return tr("hosting.giveTheVariableAName");
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(next.name.trim())) return tr("hosting.useLettersDigitsAndNotStarting");
+  if (vars.some((v) => sameVar(v, next) && !(was && sameVar(v, was)))) return tr("hosting.alreadyExistsIn", { name: next.name, scope: next.scope });
   return null;
 }
 
 /** Why a host can't be attached, or null (Studio's own check; Studio verifies DNS and the rest). */
 export function hostError(input: string): string | null {
   const host = input.trim().toLowerCase();
-  if (!host) return "Type a domain, like www.example.com.";
+  if (!host) return tr("hosting.typeADomainLikeWwwExample");
   const labels = (host.endsWith(".") ? host.slice(0, -1) : host).split(".");
-  if (labels.length < 2) return "The domain needs a TLD, like example.com.";
-  if (host.length > 253) return "The domain is too long (253 characters at most).";
+  if (labels.length < 2) return tr("hosting.theDomainNeedsATldLike");
+  if (host.length > 253) return tr("hosting.theDomainIsTooLong253");
   for (const l of labels) {
-    if (l.length > 63) return `"${l}" is too long (63 characters at most).`;
-    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l)) return `"${l}" has characters a domain can't have.`;
+    if (l.length > 63) return tr("hosting.isTooLong63CharactersAt", { label: l });
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l)) return tr("hosting.hasCharactersADomainCantHave", { label: l });
   }
-  if (/^[0-9]+$/.test(labels.at(-1)!)) return "The TLD can't be a number.";
+  if (/^[0-9]+$/.test(labels.at(-1)!)) return tr("hosting.theTldCantBeANumber");
   return null;
 }
 
@@ -227,7 +244,7 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   const ms = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(ms)) return "—";
   const secs = Math.round((now - ms) / 1000);
-  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(localeTag(), { numeric: "auto" });
   for (const [unit, size] of [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]] as const)
     if (Math.abs(secs) >= size) return rtf.format(-Math.round(secs / size), unit);
   return rtf.format(-secs, "second");
@@ -237,15 +254,15 @@ export function fmtDuration(ms: number | null | undefined): string | null {
   if (ms == null || !Number.isFinite(ms)) return null;
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const secs = ms / 1000;
-  if (secs < 60) return `${secs.toFixed(secs >= 10 ? 0 : 1)}s`;
+  if (secs < 60) return `${decimal(secs, secs >= 10 ? 0 : 1)}s`;
   const total = Math.round(secs);
   return `${Math.floor(total / 60)}m ${total % 60}s`;
 }
 
 /** Studio's answer as a message: its `{ error }`, else the status. 403 on a write means owners and admins only. */
 export function failureText(status: number, body: unknown, write = false): string {
-  if (write && status === 403) return "Only org owners and admins can change hosting.";
+  if (write && status === 403) return tr("hosting.onlyOrgOwnersAndAdminsCan");
   const e = obj(body).error ?? obj(body).message;
-  if (status === 503) return "Hosting isn't set up on this Studio.";
-  return typeof e === "string" && e && e !== "studio" ? e : `Request failed (HTTP ${status}).`;
+  if (status === 503) return tr("hosting.hostingIsntSetUpOnThis");
+  return typeof e === "string" && e && e !== "studio" ? e : tr("hosting.requestFailedHttp", { status });
 }

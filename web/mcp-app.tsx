@@ -1,10 +1,12 @@
 // The same editor as an MCP app inside deco Studio. Studio renders this page in a sandboxed iframe and proxies every
 // tool call with the user's identity, so the page never holds a token or the Worker URL.
+import { tr } from "@/i18n/use-t.ts";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
+import { followHostLocale, useLocale } from "./i18n/locale-store";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
@@ -35,7 +37,7 @@ type State = Opened | Picking | PickingOrg | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>, options?: { timeout?: number; signal?: AbortSignal }): Promise<T> {
   const r = await app.callServerTool({ name, arguments: args }, options);
-  if (r.isError) throw new Error((r.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? `${name} failed`);
+  if (r.isError) throw new Error((r.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.failed", { name }));
   return r.structuredContent as T;
 }
 
@@ -54,13 +56,13 @@ const host: Host = {
     maxBytes: MCP_ASSET_MAX_BYTES,
     list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
     upload: async (file, replace, signal) => {
-      checkSize(file, MCP_ASSET_MAX_BYTES, "Upload larger files in editor.decocms.com.");
+      checkSize(file, MCP_ASSET_MAX_BYTES, tr("mcpApp.uploadLargerFilesIn"));
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) }, { timeout: UPLOAD_TIMEOUT, signal }).catch((e: unknown) => {
         // deco Studio gives each call one minute, so a slow connection can't send a large file here.
-        if (/timed out/i.test(String(e))) throw new Error("It took too long to send. Try again on a faster connection, or upload it in editor.decocms.com.");
+        if (/timed out/i.test(String(e))) throw new Error(tr("mcpApp.uploadTookTooLong"));
         throw e;
       }) as Promise<{ key: string; publicUrl: string }>;
     },
@@ -81,7 +83,7 @@ const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() a
 
 app.ontoolresult = (result) => {
   const value = result.isError
-    ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? "Could not open the site." }
+    ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.couldNotOpenTheSite") }
     : (result.structuredContent as Opened | Picking | PickingOrg);
   pending = value;
   setOpened(value);
@@ -91,9 +93,14 @@ app.ontoolresult = (result) => {
     setView(view);
   }
 };
-app.onhostcontextchanged = followHostTheme;
+const followHost = (ctx: ReturnType<typeof app.getHostContext>) => {
+  followHostTheme(ctx);
+  followHostLocale(ctx);
+};
+app.onhostcontextchanged = followHost;
 
 function Root() {
+  useLocale();
   const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>(pendingView ?? "editor");
   const [studio, setStudioState] = useState(inStudio);
@@ -110,7 +117,7 @@ function Root() {
         <ContentSkeleton mode="editor" />
       </div>
     ) : (
-      <p className="p-6 text-sm text-muted-foreground">Opening the site…</p>
+      <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>
     );
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
   if (opened.site === null) {
@@ -121,7 +128,7 @@ function Root() {
   return (
     <Selector state={opened} onOpen={set} studio={studio}>
       {!studio && !narrow && (
-      <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label="Site sections">
+      <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label={tr("mcpApp.siteSections")}>
         {SECTIONS.map((s) => (
           <button
             key={s.id}
@@ -186,7 +193,7 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
       const out = await call<Opened | Picking | PickingOrg>("open_site_editor", args);
       onOpen(out);
     } catch (e) {
-      toast.error(`Couldn't open ${what}: ${e instanceof Error ? e.message : String(e)}`);
+      toast.error(tr("mcpApp.couldntOpen", { what, error: e instanceof Error ? e.message : String(e) }));
     }
   };
   const api: SelectorApi = {
@@ -194,18 +201,18 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
     loadSites,
     recent: () => readRecent(),
     goHome: () => onOpen({ org: null, site: null, organizations: orgs ?? [] }),
-    openOrg: (org) => void open({ org }, "this organization"),
+    openOrg: (org) => void open({ org }, tr("mcpApp.thisOrganization")),
     // A project with no site slug yet is opened by id: open_site_editor gives it a slug first (and fails when it can't).
     openSite: (org, s) => {
       void open(s.site ? { org, site: s.site } : { org, project: s.id }, s.title);
     },
-    onCreate: (kind, org) => (kind === "site" && org ? setCreating(org) : toast.info("Create organizations in deco Studio.")),
+    onCreate: (kind, org) => (kind === "site" && org ? setCreating(org) : toast.info(tr("mcpApp.createOrganizationsInDecoStudio"))),
   };
   const create = async (name: string) => {
     const org = creating!;
     const { site } = await call<{ site: { id: string; site: string; title: string } }>("create_site", { org, name });
     sitesCache.delete(org);
-    toast.success(`Created ${site.title}`);
+    toast.success(tr("common.created", { title: site.title }));
     api.openSite(org, site);
   };
   const site = "access" in state ? state.site : null;
@@ -247,6 +254,6 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
 
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
-  followHostTheme(app.getHostContext());
+  followHost(app.getHostContext());
   setStudio(inStudio());
 });

@@ -2,6 +2,7 @@
 // whose type is the app's loader (`blog/loaders/Blogpost.ts`…) with the payload in `post` / `author` / `category`.
 // Edited in the draft like any block, with the loader's schema form. Only for sites whose schema has the blog app.
 // Studio's planning states (draft, generating, review) and AI helpers are not here.
+import { tr } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -26,14 +27,14 @@ const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)),
 
 function emptyPayload(kind: Kind): Obj {
   if (kind === "posts")
-    return { title: "Untitled post", excerpt: "", slug: `untitled-${hex(4)}`, date: new Date().toISOString().slice(0, 10), image: "", alt: "", authors: [], categories: [], content: "" };
-  if (kind === "authors") return { name: "New author", email: "", avatar: "" };
-  return { name: "New category", slug: `category-${hex(3)}` };
+    return { title: tr("blog.untitledPost"), excerpt: "", slug: `untitled-${hex(4)}`, date: new Date().toISOString().slice(0, 10), image: "", alt: "", authors: [], categories: [], content: "" };
+  if (kind === "authors") return { name: tr("blog.newAuthor"), email: "", avatar: "" };
+  return { name: tr("blog.newCategory"), slug: `category-${hex(3)}` };
 }
 
 function titleOf(kind: Kind, body: unknown): string {
   const p = isObj(body) && isObj(body[WRAP[kind]]) ? (body[WRAP[kind]] as Obj) : {};
-  return String(p.title ?? p.name ?? "") || "Untitled";
+  return String(p.title ?? p.name ?? "") || tr("blog.untitled");
 }
 
 export function BlogView() {
@@ -56,24 +57,24 @@ export function BlogView() {
 
   const status = ed.draftStatus;
   const loading = status === "loading" || status === "creating" || (status === "ready" && (!ed.index || !ed.meta));
-  const kindLabel = kind === "posts" ? "post" : kind === "authors" ? "author" : "category";
+  const newLabel = tr(kind === "posts" ? "blog.newPost" : kind === "authors" ? "blog.newAuthor" : "blog.newCategory");
   const ready = !ed.error && !loading && status === "ready" && hasBlog;
   const create = () => {
     const key = `collections/blog/${kind}/${hex(8)}`;
     ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
     setOpen(key);
   };
-  useFocusAction({ label: `New ${kindLabel}`, icon: Plus, run: create, disabled: !ready || !!open });
+  useFocusAction({ label: newLabel, icon: Plus, run: create, disabled: !ready || !!open });
   const header = (
     <SectionHeader
-      title={TITLE}
-      description={DESCRIPTION}
+      title={tr("editor.blog")}
+      description={tr("blog.description")}
       actions={
         <>
           <DraftBar />
           {ready && !open && (
             <Button size="sm" onClick={create}>
-              <Plus size={14} /> New {kindLabel}
+              <Plus size={14} /> {newLabel}
             </Button>
           )}
         </>
@@ -90,9 +91,9 @@ export function BlogView() {
           skeleton={BODY_SKELETON}
           empty={
             status === "none" ? (
-              <Empty kind="none" title="No draft yet" body="Changes are made in a draft, then published." actions={[{ label: "Start a draft", primary: true, onClick: () => void ed.ensureDraft() }]} />
+              <Empty kind="none" title={tr("blog.noDraftYet")} body={tr("blog.changesAreMadeInADraft")} actions={[{ label: tr("blog.startADraft"), primary: true, onClick: () => void ed.ensureDraft() }]} />
             ) : (
-              <EmptyWithPrompt title="No blog on this site" body="Add the deco blog app to the site to write posts here." docs={[DOCS.blog]} task="Install and set up the deco blog app for {site} in this repository" />
+              <EmptyWithPrompt title={tr("blog.noBlogOnThisSite")} body={tr("blog.addTheDecoBlogAppTo")} docs={[DOCS.blog]} task="Install and set up the deco blog app for {site} in this repository" />
             )
           }
         />
@@ -104,11 +105,11 @@ export function BlogView() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {header}
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">          <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={() => setOpen(null)}>
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">          <Button variant="ghost" size="icon-sm" aria-label={tr("common.back")} onClick={() => setOpen(null)}>
             <ArrowLeft size={16} />
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{titleOf(kind, body)}</span>
-          {ed.changes?.[open] && <Badge size="sm" variant="warning">Changed</Badge>}
+          {ed.changes?.[open] && <Badge size="sm" variant="warning">{tr("common.changed")}</Badge>}
           <Button
             variant="ghost"
             size="sm"
@@ -117,7 +118,7 @@ export function BlogView() {
               setOpen(null);
             }}
           >
-            <Trash01 size={14} /> Delete
+            <Trash01 size={14} /> {tr("common.delete")}
           </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
@@ -150,23 +151,23 @@ export function BlogView() {
       <div className="flex items-center gap-2 border-b border-border px-4 py-2">
         <div className="flex rounded-lg bg-muted p-0.5 text-sm">
           {KINDS.map((k) => (
-            <button key={k} className={cn("rounded-md px-3 py-1 capitalize", kind === k ? "bg-background font-medium shadow-xs" : "text-muted-foreground")} onClick={() => setKind(k)}>
-              {k}
+            <button key={k} className={cn("rounded-md px-3 py-1", kind === k ? "bg-background font-medium shadow-xs" : "text-muted-foreground")} onClick={() => setKind(k)}>
+              {tr(`blog.kind.${k}`)}
             </button>
           ))}
         </div>
         <div className="relative flex-1">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="h-8 pl-8" placeholder={tr("common.search")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
       <SectionBody
         empty={
           rows.length === 0 &&
           (q ? (
-            <Empty kind="results" title="Nothing matches your search." />
+            <Empty kind="results" title={tr("common.nothingMatchesYourSearch")} />
           ) : (
-            <Empty kind="none" title="Nothing here yet" actions={[{ label: `New ${kindLabel}`, primary: true, onClick: create }]} />
+            <Empty kind="none" title={tr("blog.nothingHereYet")} actions={[{ label: newLabel, primary: true, onClick: create }]} />
           ))
         }
       >
@@ -180,8 +181,8 @@ export function BlogView() {
                 onClick={() => setOpen(r.n)}
                 disabled={!r.body}
                 thumb={img ? <img src={img} alt="" className="size-full object-cover" /> : <span />}
-                title={r.body ? r.title : "Loading…"}
-                pill={ed.changes?.[r.n] && <Badge size="sm" variant="warning">Changed</Badge>}
+                title={r.body ? r.title : tr("common.loading")}
+                pill={ed.changes?.[r.n] && <Badge size="sm" variant="warning">{tr("common.changed")}</Badge>}
                 meta={[p.date, p.slug].filter(Boolean).join(" · ") || undefined}
               />
             );
@@ -192,15 +193,13 @@ export function BlogView() {
   );
 }
 
-const TITLE = "Blog";
-const DESCRIPTION = "Posts, authors and categories";
 const BODY_SKELETON = <ListSkeleton thumb rows={5} />;
 
 /** Blog before the site opens: its header (draft pill) over the loading list. */
 export function BlogSkeleton() {
   return (
     <>
-      <SectionHeader title={TITLE} description={DESCRIPTION} actions={<DraftBarSkeleton />} />
+      <SectionHeader title={tr("editor.blog")} description={tr("blog.description")} actions={<DraftBarSkeleton />} />
       <SectionBody loading skeleton={BODY_SKELETON} />
     </>
   );

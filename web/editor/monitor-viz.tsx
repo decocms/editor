@@ -1,6 +1,7 @@
 // The Monitoring section's charts (Monitor v2, "hero numbers"): count-up numbers, delta chips, sparklines, Core Web
 // Vitals gauges and the timeline with release flags. Plain SVG, animated with `motion`. Every animation is skipped
 // when the person asks for reduced motion (and on the server, so a static render shows the final values).
+import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -84,9 +85,9 @@ const CHIP = { good: "success", bad: "destructive", flat: "secondary" } as const
 export function deltaOf(now: number | null, before: number | null, kind: "rel" | "pts", invert = false): { tone: Tone; text: string } | null {
   if (now == null || before == null || (kind === "rel" && before === 0)) return null;
   const d = kind === "rel" ? (now - before) / before : now - before;
-  if (Math.abs(d) < 0.005) return { tone: "flat", text: "same" };
+  if (Math.abs(d) < 0.005) return { tone: "flat", text: tr("monitor.same") };
   const good = invert ? d < 0 : d > 0;
-  return { tone: good ? "good" : "bad", text: `${d > 0 ? "▲" : "▼"} ${kind === "rel" ? `${Math.abs(d * 100).toFixed(d < 0.1 && d > -0.1 ? 1 : 0)}%` : `${Math.abs(d * 100).toFixed(2)} pts`}` };
+  return { tone: good ? "good" : "bad", text: `${d > 0 ? "▲" : "▼"} ${kind === "rel" ? `${decimal(Math.abs(d * 100), d < 0.1 && d > -0.1 ? 1 : 0)}%` : tr("monitor.pts", { points: decimal(Math.abs(d * 100), 2) })}` };
 }
 
 export function DeltaChip({ now, before, kind, invert, className }: { now: number | null; before: number | null; kind: "rel" | "pts"; invert?: boolean; className?: string }) {
@@ -208,6 +209,8 @@ export function Sparkline({ values, color = "var(--brand-soft)", className }: { 
 
 export type Band = "good" | "needs work" | "poor";
 export const bandOf = (v: number, good: number, poor: number): Band => (v <= good ? "good" : v <= poor ? "needs work" : "poor");
+/** The band in the interface's language. */
+export const bandLabel = (b: Band): string => tr(b === "good" ? "monitor.bandGood" : b === "poor" ? "monitor.poor" : "monitor.needsWork");
 export const BAND_CHIP: Record<Band, string> = { good: "bg-success/15 text-success", "needs work": "bg-warning/15 text-warning", poor: "bg-destructive/15 text-destructive" };
 
 /** A bar that grows from 0 to `pct` of its track. */
@@ -323,7 +326,7 @@ function FlagMarker({ f, active, onActive, className, ...motionProps }: { f: Fla
       onPointerLeave={() => onActive(null)}
       onFocus={() => onActive(f.id)}
       onBlur={() => onActive(null)}
-      aria-label={`Release: ${f.label}${f.author ? ` by ${f.author}` : ""}${f.changes != null ? `, ${f.changes} changes` : ""}`}
+      aria-label={[`${tr("monitor.releaseFlag", { label: f.label })}${f.author ? ` ${tr("monitor.releaseBy", { author: f.author })}` : ""}`, f.changes != null && trn("monitor.changeCount", f.changes)].filter(Boolean).join(", ")}
       {...motionProps}
     >
       <FlagFace f={f} />
@@ -391,7 +394,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
   return (
     <div className="relative select-none">
       <div ref={plot} className="relative" onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label="Requests and errors over time">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label={tr("monitor.requestsAndErrorsOverTime")}>
           <defs>
             <Fade id={"area" + uid} color="var(--brand-soft)" top={0.35} />
           </defs>
@@ -470,7 +473,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(null);
               }}
             >
-              <button type="button" aria-expanded={isOpen} aria-label={`${group.length} releases: ${group.map((f) => f.label).join("; ")}`} className="flex items-center rounded-full border border-border bg-card p-0.5 pr-1.5 text-[11px] font-medium text-foreground tabular-nums shadow-xs">
+              <button type="button" aria-expanded={isOpen} aria-label={tr("monitor.releases", { count: group.length, labels: group.map((f) => f.label).join("; ") })} className="flex items-center rounded-full border border-border bg-card p-0.5 pr-1.5 text-[11px] font-medium text-foreground tabular-nums shadow-xs">
                 <FlagFace f={first} />
                 <FlagFace f={group[1]!} className="-ml-2 ring-2 ring-card" />
                 <span className="ml-1">+{group.length - 1}</span>
@@ -491,10 +494,10 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
           <div className="pointer-events-none absolute top-2 z-20 min-w-40 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md" style={xr(hp.t) > 0.6 ? { right: `${(1 - xr(hp.t)) * 100 + 1}%` } : { left: `${xr(hp.t + step) * 100 + 1}%` }}>
             <p className="font-medium">{time(hp.t)}</p>
             <p>
-              Requests <b className="font-medium tabular-nums">{fmtN(hp.requests)}</b>
+              {tr("monitor.requests")} <b className="font-medium tabular-nums">{fmtN(hp.requests)}</b>
             </p>
             <p>
-              2xx <b className="font-medium tabular-nums">{hp.requests ? ((hp["2xx"] / hp.requests) * 100).toFixed(1) : "–"}%</b>
+              2xx <b className="font-medium tabular-nums">{hp.requests ? decimal((hp["2xx"] / hp.requests) * 100, 1) : "–"}%</b>
             </p>
             {shownKinds.map((k) => (
               <p key={k.key}>
@@ -502,7 +505,7 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
               </p>
             ))}
             <p>
-              Latency p95 <b className="font-medium tabular-nums">{fmtMs(hp.p95Ms)}</b>
+              {tr("monitor.latencyP95")} <b className="font-medium tabular-nums">{fmtMs(hp.p95Ms)}</b>
             </p>
           </div>
         )}
@@ -527,7 +530,7 @@ function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNod
     <div className={TIMELINE.legend}>
       <span>{start}</span>
       <span className="flex flex-wrap items-center gap-3">
-        <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">Requests</Legend>
+        <Legend swatch="h-0.5 w-3 rounded-full bg-brand-soft">{tr("monitor.requests")}</Legend>
         {kinds.map((k) => (
           <button key={k.key} type="button" aria-pressed={k.on} onClick={k.toggle} className={cn("flex items-center gap-1 rounded px-1 hover:bg-accent", !k.on && "opacity-40")}>
             <span className="inline-block size-2.5 rounded-xs" style={{ background: k.color }} />
@@ -582,7 +585,7 @@ export function MiniCombo({ requests, errors, className }: { requests: number[];
     em = Math.max(1, ...errors);
   const line = monotonePath(requests.map((v, i) => [(i + 0.5) * bw, H - (v / mx) * H * 0.95] as const));
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn("h-20 w-full", className)} role="img" aria-label="Requests and 5xx over time">
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn("h-20 w-full", className)} role="img" aria-label={tr("monitor.requestsAnd5xxOverTime")}>
       <defs>
         <Reveal id={"mc" + uid} entered={entered} w={W} h={H} />
       </defs>
@@ -647,8 +650,8 @@ export function timeTicks(t0: number, t1: number, max = 8): number[] {
   return out;
 }
 
-const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const day = (t: number) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+const hm = (t: number) => new Date(t).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
+const day = (t: number) => new Date(t).toLocaleDateString(localeTag(), { month: "short", day: "numeric" });
 
 /** A tick's label: the local time, with the date at midnight (and on every tick of a multi-day window). */
 export function tickLabel(t: number, spanMs: number): string {
@@ -682,7 +685,7 @@ export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly L
   const peak = bars.reduce((m, b) => (b.total > m.total ? b : m), bars[0]!);
   return (
     <div className="relative">
-      <div className="flex h-24 items-end gap-px" role="img" aria-label={`Events over time: ${fmtN(sum)} total${peak.total ? `, peak ${fmtN(peak.total)} at ${bucketRange(peak.t, step)}` : ""}`} onPointerLeave={() => setHover(null)}>
+      <div className="flex h-24 items-end gap-px" role="img" aria-label={[tr("monitor.eventsOverTime", { total: fmtN(sum) }), peak.total > 0 && tr("monitor.eventsPeak", { count: fmtN(peak.total), when: bucketRange(peak.t, step) })].filter(Boolean).join(", ")} onPointerLeave={() => setHover(null)}>
         {bars.map((b, i) => (
           <motion.div key={b.t} className={cn("flex flex-1 flex-col-reverse", hover === i && "opacity-80")} style={{ height: "100%", originY: 1 }} initial={false} animate={{ scaleY: entered ? 1 : 0 }} transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: Math.min(i * 0.008, 0.4) }} onPointerEnter={() => setHover(i)}>
             {b.counts.map((c) => c.n > 0 && <div key={c.level} className={LEVEL_BG[c.level]} style={{ height: `${(c.n / max) * 100}%` }} />)}
@@ -711,7 +714,7 @@ export function LogsHistogram({ hist, levels, stepMs, fmtN }: { hist: readonly L
           ))}
           {hb.counts.length > 1 && (
             <p className="mt-1 flex justify-between gap-3 border-t border-border pt-1">
-              Total <b className="font-medium tabular-nums">{fmtN(hb.total)}</b>
+              {tr("monitor.total")} <b className="font-medium tabular-nums">{fmtN(hb.total)}</b>
             </p>
           )}
         </div>

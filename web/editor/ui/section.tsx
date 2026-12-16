@@ -1,6 +1,7 @@
 // The frame of every section of the editor: a header (title, one description, actions on the right) and a body that
 // always decides in the same order: error, then loading (a skeleton), then empty, then the content. The empty state
 // shows only after the data arrived and there is nothing in it.
+import { tr } from "@/i18n/use-t.ts";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import type { ReactNode } from "react";
 import { Empty } from "../empty";
@@ -39,7 +40,7 @@ export function sectionPhase({ error, loading, empty }: { error?: unknown; loadi
  * to show when the data is there and has nothing, else `false`. `skeleton`: the shape of what loads (a list by default). */
 export function SectionBody({
   error,
-  errorTitle = "Couldn't load this",
+  errorTitle = tr("ui.couldntLoadThis"),
   onRetry,
   loading,
   empty,
@@ -61,7 +62,7 @@ export function SectionBody({
     <div data-phase={phase} className={cn("flex min-h-0 flex-1 flex-col overflow-auto", className)}>
       {phase === "error" ? (
         typeof error === "string" ? (
-          <Empty kind="error" title={errorTitle} body={error} actions={onRetry ? [{ label: "Retry", primary: true, onClick: onRetry }] : []} />
+          <Empty kind="error" title={errorTitle} body={error} actions={onRetry ? [{ label: tr("common.retry"), primary: true, onClick: onRetry }] : []} />
         ) : (
           error
         )

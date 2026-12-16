@@ -1,6 +1,7 @@
 // The client of the hosted CMS (Blocks v8), through this app's backend (Host.cms): the typed CMS tools
 // (src/cms/tools.ts), the same ones agents call. Drafts, the content JSON-RPC (cms.index, cms.blocks, blocks.apply,
 // changes.*, schema.get), publish, releases, rollback. See docs/architecture.md, "Editor".
+import { tr } from "@/i18n/use-t.ts";
 import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
@@ -19,7 +20,7 @@ export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; 
   const body = (r.structuredContent ?? null) as { status?: unknown; error?: unknown } | null;
   if (!r.isError) return { status: 200, body };
   const text = r.content?.find((c) => c.type === "text")?.text;
-  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? "The call failed.", ...(body ?? {}) } };
+  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) } };
 }
 
 export interface DraftRow {
@@ -190,7 +191,7 @@ export class CmsClient {
     });
     return calls.map((_, i) => {
       const a = results?.[i];
-      if (!a) return new CmsError("No answer", 502);
+      if (!a) return new CmsError(tr("cms.noAnswer"), 502);
       if (a.error) return new CmsError(a.error.message, 200, a.error.code, a.error.data);
       return a.result;
     });

@@ -21,6 +21,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/selector.tsx` | The org / site selector that both apps share: the bar, its switcher, the home and org page cards. |
 | `web/host-transport.ts` | The App SDK transport pinned to the Studio origin when the app runs at `/app`. |
 | `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), form (`schema-form.tsx`), Content view, draft bar, Releases timeline (`releases.tsx`). |
+| `web/i18n/` | The interface's language (`locale-store.ts`) and the editor's texts in English (`en.ts`) and Brazilian Portuguese (`pt-br.ts`). |
 | `web/editor/ui/` | The frame of every section: `SectionHeader` and `SectionBody` (`section.tsx`), `List`, `Row` and `ListSkeleton` (`list.tsx`). |
 | `web/studio/` | Studio's schema logic, copied unchanged (see its README); imported as `@/...` and `@decocms/shared/...`. |
 | `web/ui/` | deco Studio's UI kit, vendored (components, tokens, fonts). Do not edit; copy again from Studio to update. |

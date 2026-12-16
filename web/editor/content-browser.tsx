@@ -2,6 +2,7 @@
 // ContentTypesSidebar and buildContentTypes: Pages, Redirects, collections, singletons like Header and Footer); 2) the
 // entries of the chosen type, with search and their draft status; 3) the entry's editor (the same panel as the Editor's
 // left column: a page's SEO row and sections, or a block's form), with View JSON beside it. No preview here.
+import { tr } from "@/i18n/use-t.ts";
 import { Empty } from "./empty";
 import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsOf, summaryValue, type ContentEntry, type ContentType } from "@/components/sandbox/content/content-types";
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
@@ -37,10 +38,18 @@ const STATUS_DOT: Record<ContentEntry["status"], string | null> = {
   deleted: "bg-destructive",
 };
 const STATUS_TEXT: Record<ContentEntry["status"], string> = {
-  published: "Published",
-  changed: "Changed in draft",
-  new: "New in draft",
-  deleted: "Deleted in draft",
+  get published() {
+      return tr("common.published");
+    },
+  get changed() {
+      return tr("content.changedInDraft");
+    },
+  get new() {
+      return tr("content.newInDraft");
+    },
+  get deleted() {
+      return tr("content.deletedInDraft");
+    },
 };
 
 export function ContentBrowser() {
@@ -94,7 +103,7 @@ export function ContentBrowser() {
   const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
   // Focus mode's action item: the list's "New …" (set below, once the type is known).
   const createNow = useRef<(() => void) | null>(null);
-  useFocusAction({ label: "New", icon: Plus, run: () => createNow.current?.(), disabled: view.kind !== "type" || !type });
+  useFocusAction({ label: tr("common.new"), icon: Plus, run: () => createNow.current?.(), disabled: view.kind !== "type" || !type });
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!tree) return <ContentSkeleton />;
@@ -130,16 +139,16 @@ export function ContentBrowser() {
     const pathError = newPagePathError(path, pageTemplates);
     if (pathError) throw new Error(pathError);
     const draftName = ed.draft?.name;
-    if (!draftName) throw new Error("No draft open");
+    if (!draftName) throw new Error(tr("common.noDraftOpen"));
     let body: Record<string, unknown>;
     if (templateKey) {
       const template = ed.blocks[templateKey]?.body ?? (await ed.client.blocks(draftName, [templateKey])).blocks[templateKey];
-      if (!template || typeof template !== "object" || Array.isArray(template)) throw new Error("Selected template no longer exists.");
+      if (!template || typeof template !== "object" || Array.isArray(template)) throw new Error(tr("content.selectedTemplateNoLongerExists"));
       body = { ...(template as Record<string, unknown>), name, path };
     } else body = emptyPageBody(name, path, ed.meta, ed.schemaStatus);
     const key = newPageKey(name);
     await ed.create(key, body);
-    toast.success(`Page "${name}" created`);
+    toast.success(tr("content.pageCreated", { name }));
     created(key);
   };
   const createBlock = async (name: string) => {
@@ -149,15 +158,15 @@ export function ContentBrowser() {
     const body = applySchemaDefaults(resolveSchema(type.id, ed.meta), { __resolveType: type.id }, ed.meta);
     try {
       await ed.create(name, body);
-      toast.success(`"${name}" created`);
+      toast.success(tr("content.created", { name }));
       created(name);
     } catch (e) {
-      toast.error(`Could not create "${name}"`, { description: e instanceof Error ? e.message : String(e) });
+      toast.error(tr("content.couldNotCreate", { name }), { description: e instanceof Error ? e.message : String(e) });
     }
   };
-  const listTitle = view.kind === "changes" ? "Changes in draft" : view.kind === "seo" ? "SEO" : type ? label(type) : "";
-  const newLabel = createKind === "page" ? "New page" : `New ${listTitle || "entry"}`;
-  createNow.current = createKind ? () => (ed.draft ? setCreating(createKind) : toast.error("No draft open")) : null;
+  const listTitle = view.kind === "changes" ? tr("content.changesInDraft") : view.kind === "seo" ? tr("content.seo") : type ? label(type) : "";
+  const newLabel = createKind === "page" ? tr("common.newPage") : listTitle ? tr("content.newIn", { type: listTitle }) : tr("content.newEntry");
+  createNow.current = createKind ? () => (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen"))) : null;
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
@@ -168,13 +177,13 @@ export function ContentBrowser() {
             <button
               type="button"
               onClick={() => setScreen({ kind: "list" })}
-              aria-label="Back"
+              aria-label={tr("common.back")}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             >
               <ChevronLeft className="size-4" />
             </button>
           )}
-          <span className={cn("truncate", openKey ? "text-muted-foreground" : "font-semibold")}>{listTitle || "Content"}</span>
+          <span className={cn("truncate", openKey ? "text-muted-foreground" : "font-semibold")}>{listTitle || tr("common.content")}</span>
           {entryTitle && (
             <>
               <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
@@ -213,7 +222,7 @@ export function ContentBrowser() {
         />
         <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5">
-            <span className="truncate text-sm font-semibold">{listTitle || "Content"}</span>
+            <span className="truncate text-sm font-semibold">{listTitle || tr("common.content")}</span>
             {createKind && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -222,7 +231,7 @@ export function ContentBrowser() {
                     variant="outline"
                     size="icon"
                     aria-label={newLabel}
-                    onClick={() => (ed.draft ? setCreating(createKind) : toast.error("No draft open"))}
+                    onClick={() => (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")))}
                     className="shrink-0"
                   >
                     <Plus size={16} />
@@ -238,8 +247,8 @@ export function ContentBrowser() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={listTitle ? `Search ${listTitle.toLowerCase()}` : "Search"}
-              aria-label="Search entries"
+              placeholder={listTitle ? tr("content.search", { listTitle: listTitle.toLowerCase() }) : tr("common.search")}
+              aria-label={tr("content.searchEntries")}
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
@@ -281,12 +290,12 @@ export function ContentBrowser() {
             })}
             {total > shown.length && (
               <li className="px-2.5 py-2 text-xs text-muted-foreground">
-                +{total - shown.length} more — search to find
+                {tr("content.moreSearchToFind", { count: total - shown.length })}
               </li>
             )}
             {shown.length === 0 && (
               <li>
-                <Empty size="inline" kind={q ? "results" : "none"} title={q ? "Nothing matches your search." : "Nothing here yet."} />
+                <Empty size="inline" kind={q ? "results" : "none"} title={q ? tr("common.nothingMatchesYourSearch") : tr("content.nothingHereYet")} />
               </li>
             )}
           </ul>
@@ -295,7 +304,7 @@ export function ContentBrowser() {
           <div className="flex min-w-0 flex-1 flex-col">
             {openKey && <PaneTabs json={json} onChange={setJson} />}
             {!openKey ? (
-              <Empty kind="pick" title="Pick an entry" body="Choose an entry in the list to edit it." />
+              <Empty kind="pick" title={tr("content.pickAnEntry")} body={tr("content.chooseAnEntryInTheList")} />
             ) : json ? (
               (() => {
                 // A global section's JSON is its saved block (its own file), not the page's.
@@ -318,9 +327,9 @@ export function ContentBrowser() {
       <MakeReusableModal
         open={creating === "block"}
         onOpenChange={(o) => !o && setCreating(null)}
-        title={`New ${listTitle || "entry"}`}
-        description="Name the new entry. It is saved to the draft and opens in its editor."
-        submitLabel="Create"
+        title={newLabel}
+        description={tr("content.nameTheNewEntryItIs")}
+        submitLabel={tr("common.create")}
         onSubmit={createBlock}
       />
     </div>

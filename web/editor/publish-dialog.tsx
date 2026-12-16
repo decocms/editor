@@ -1,6 +1,7 @@
 // The Publish dialog, as Studio's (apps/web/src/components/thread/repository/publish-dialog.tsx and
 // cms-publish-{frame,change-card,compare}.tsx): the selected change compared live vs draft on the left (side by side,
 // before, after, code), the change list with discards, the release note and Publish on the right.
+import { localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Button, buttonVariants } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import {
@@ -25,7 +26,7 @@ import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { blockLabel, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
-import { PURGE_WARNING, useEditor } from "./store";
+import { useEditor } from "./store";
 
 /** Studio's MAX_TITLE_LENGTH for the release note. */
 const MAX_NOTE = 200;
@@ -64,10 +65,10 @@ export function publishChanges(changes: Record<string, Change>, index: ContentIn
 
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return tr("publishDialog.and", { first: names.slice(0, -1).join(", "), last: names[names.length - 1] });
 }
 function listNames(names: string[]): string {
-  return names.length <= 3 ? joinNames(names) : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+  return names.length <= 3 ? joinNames(names) : tr("publishDialog.andMore", { names: names.slice(0, 3).join(", "), count: names.length - 3 });
 }
 
 /** Studio's buildAutoNote: "Updated Home, added the Sale page and changed Footer". */
@@ -77,10 +78,10 @@ export function autoNote({ pages, blocks }: { pages: PublishChange[]; blocks: Pu
   const edited = by("edited");
   const added = by("new");
   const removed = by("removed");
-  if (edited.length) seg.push(`updated ${listNames(edited)}`);
-  if (added.length) seg.push(`added the ${listNames(added)} ${added.length === 1 ? "page" : "pages"}`);
-  if (removed.length) seg.push(`removed the ${listNames(removed)} ${removed.length === 1 ? "page" : "pages"}`);
-  if (blocks.length) seg.push(`changed ${listNames(blocks.map((b) => b.label))}`);
+  if (edited.length) seg.push(tr("publishDialog.updated", { names: listNames(edited) }));
+  if (added.length) seg.push(trn("publishDialog.addedPages", added.length, { names: listNames(added) }));
+  if (removed.length) seg.push(trn("publishDialog.removedPages", removed.length, { names: listNames(removed) }));
+  if (blocks.length) seg.push(tr("publishDialog.changed", { names: listNames(blocks.map((b) => b.label)) }));
   if (!seg.length) return "";
   const note = joinNames(seg);
   return (note.charAt(0).toUpperCase() + note.slice(1)).slice(0, MAX_NOTE);
@@ -96,7 +97,7 @@ export function changeDigest(change: PublishChange, sides: Sides | undefined): s
   const sectionsOf = (b: Record<string, unknown>) => (Array.isArray(b.sections) ? (b.sections as unknown[]) : null);
   if (change.status === "new" && change.kind === "page") {
     const n = sectionsOf(after)?.length ?? 0;
-    return [n === 1 ? "New page with 1 section" : `New page with ${n} sections`];
+    return [n === 1 ? tr("publishDialog.newPageWith1Section") : tr("publishDialog.newPageWithSections", { count: n })];
   }
   if (change.status !== "edited") return [];
   const lines: string[] = [];
@@ -107,7 +108,7 @@ export function changeDigest(change: PublishChange, sides: Sides | undefined): s
     const b = bs ?? [];
     let n = 0;
     for (let i = 0; i < Math.max(a.length, b.length); i++) if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) n++;
-    if (n) lines.push(n === 1 ? "1 section changed" : `${n} sections changed`);
+    if (n) lines.push(n === 1 ? tr("publishDialog.1SectionChanged") : tr("publishDialog.sectionsChanged", { count: n }));
   }
   let fields = 0;
   let settings = false;
@@ -116,8 +117,8 @@ export function changeDigest(change: PublishChange, sides: Sides | undefined): s
     if (change.kind === "page") settings = true;
     else fields++;
   }
-  if (fields) lines.push(fields === 1 ? "1 field changed" : `${fields} fields changed`);
-  if (settings) lines.push("Page settings changed");
+  if (fields) lines.push(fields === 1 ? tr("publishDialog.1FieldChanged") : tr("publishDialog.fieldsChanged", { count: fields }));
+  if (settings) lines.push(tr("publishDialog.pageSettingsChanged"));
   return lines;
 }
 
@@ -140,7 +141,7 @@ export function PublishDialog({ open, onOpenChange, sheet }: { open: boolean; on
         )}
         closeButtonClassName="top-3.5 right-3.5"
       >
-        <DialogTitle className="sr-only">Publish</DialogTitle>
+        <DialogTitle className="sr-only">{tr("common.publish")}</DialogTitle>
         {open && <PublishBody lock={lock} onOpenChange={onOpenChange} />}
       </DialogContent>
     </Dialog>
@@ -217,8 +218,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     lock.current = true;
     setError(null);
     try {
-      const { revision, purgeFailed } = await ed.publish(note.trim() || autoNote(summary) || "Publish");
-      setDone(`${revision ? `Published release ${revision.slice(0, 10)}.` : "Nothing new to publish."}${purgeFailed ? ` ${PURGE_WARNING}` : ""}`);
+      const { revision, purgeFailed } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
+      setDone(`${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -227,9 +228,9 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     }
   };
 
-  const title = count === 0 ? "Publish" : count === 1 ? "Publish 1 change" : `Publish ${count} changes`;
+  const title = count === 0 ? tr("common.publish") : count === 1 ? tr("publishDialog.publish1Change") : tr("publishDialog.publishChanges", { count });
   const lastBy = lastPublished ? authorLabel(lastPublished.author, people) : null;
-  const subLine = lastPublished ? `Last published ${lastPublished.when}${lastBy ? ` by ${lastBy}` : ""}` : null;
+  const subLine = lastPublished ? (lastBy ? tr("publishDialog.lastPublishedBy", { when: lastPublished.when, name: lastBy }) : tr("publishDialog.lastPublished", { when: lastPublished.when })) : null;
   const busy = publishing || discarding;
 
   const group = (label: string, list: PublishChange[]) =>
@@ -256,19 +257,19 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   const body = done ? (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
       <CheckCircle className="mb-1 size-5 text-success" />
-      <p className="text-sm font-medium">Published</p>
+      <p className="text-sm font-medium">{tr("common.published")}</p>
       <p className="text-xs text-muted-foreground">{done}</p>
     </div>
   ) : count === 0 ? (
     <div className="flex flex-col items-center gap-1 py-10 text-center">
       <CheckCircle className="mb-1 size-5 text-success" />
-      <p className="text-sm font-medium">Everything is published</p>
-      <p className="text-xs text-muted-foreground">Your latest changes are already live.</p>
+      <p className="text-sm font-medium">{tr("publishDialog.everythingIsPublished")}</p>
+      <p className="text-xs text-muted-foreground">{tr("publishDialog.yourLatestChangesAreAlreadyLive")}</p>
     </div>
   ) : (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-2 [scrollbar-width:thin]">
-      {group("Pages", summary.pages)}
-      {group("Blocks", summary.blocks)}
+      {group(tr("publishDialog.pages"), summary.pages)}
+      {group(tr("publishDialog.blocks"), summary.blocks)}
     </div>
   );
 
@@ -298,7 +299,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
                   onClick={() => setDiscardAll(true)}
                   disabled={busy}
                 >
-                  Discard all
+                  {tr("publishDialog.discardAll")}
                 </button>
               )}
             </div>
@@ -309,11 +310,11 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
             {body}
             {count > 0 && !done && (
               <div className="space-y-1.5 border-t px-4 py-3">
-                <span className="text-sm font-medium">Release note</span>
+                <span className="text-sm font-medium">{tr("publishDialog.releaseNote")}</span>
                 <Textarea
                   value={note}
                   onChange={(e) => setEditedNote(e.target.value)}
-                  placeholder="Describe this update…"
+                  placeholder={tr("publishDialog.describeThisUpdate")}
                   rows={2}
                   maxLength={MAX_NOTE}
                   className="resize-none text-sm"
@@ -327,16 +328,16 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
             <div className="flex gap-2">
               <Button type="button" variant="outline" onClick={() => ed.draft?.previewUrl && window.open(ed.draft.previewUrl, "_blank", "noopener,noreferrer")} disabled={!ed.draft?.previewUrl}>
                 <Eye className="size-4" />
-                Preview
+                {tr("publishDialog.openPreview")}
               </Button>
               {done ? (
                 <Button type="button" variant="outline" className="flex-1" onClick={() => onOpenChange(false)}>
-                  Close
+                  {tr("common.close")}
                 </Button>
               ) : (
                 <Button type="button" variant="brand" className="flex-1" onClick={() => void publish()} disabled={busy || count === 0}>
                   {publishing && <Spinner className="size-4 motion-reduce:animate-none" />}
-                  {publishing ? "Publishing…" : title}
+                  {publishing ? tr("publishDialog.publishing") : title}
                 </Button>
               )}
             </div>
@@ -347,13 +348,13 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
       <AlertDialog open={discardAll} onOpenChange={setDiscardAll}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard all changes?</AlertDialogTitle>
-            <AlertDialogDescription>This can't be undone.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("publishDialog.discardAllChanges")}</AlertDialogTitle>
+            <AlertDialogDescription>{tr("publishDialog.thisCantBeUndone")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void discard(changes.map((c) => c.name))} disabled={discarding} className={cn(buttonVariants({ variant: "destructive" }))}>
-              Discard all
+              {tr("publishDialog.discardAll")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -365,14 +366,20 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
 function relativeTime(iso: string): string {
   const s = (Date.now() - Date.parse(iso)) / 1000;
   if (Number.isNaN(s)) return "";
-  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(localeTag(), { numeric: "auto" });
   if (s < 60) return rtf.format(-Math.round(s), "second");
   if (s < 3600) return rtf.format(-Math.round(s / 60), "minute");
   if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
   return rtf.format(-Math.round(s / 86400), "day");
 }
 
-const STATUS_LABEL: Record<ChangeStatus, string> = { new: "New", edited: "Edited", removed: "Removed" };
+const STATUS_LABEL: Record<ChangeStatus, string> = { get new() {
+      return tr("common.new");
+    }, get edited() {
+      return tr("publishDialog.edited");
+    }, get removed() {
+      return tr("publishDialog.removed");
+    } };
 
 function ChangeCard({
   change,
@@ -396,7 +403,7 @@ function ChangeCard({
   busy: boolean;
 }) {
   const Icon = change.kind === "block" ? LayoutAlt01 : File06;
-  const detail = change.kind === "page" ? change.pagePath : "Global section";
+  const detail = change.kind === "page" ? change.pagePath : tr("publishDialog.globalSection");
   return (
     <div
       className={cn("cursor-pointer rounded-lg border bg-card px-3 py-2.5 transition-colors hover:bg-accent", selected && "border-foreground/30 bg-accent")}
@@ -421,7 +428,7 @@ function ChangeCard({
                 onConfirmingChange(false);
               }}
             >
-              Cancel
+              {tr("common.cancel")}
             </button>
             <button
               type="button"
@@ -433,7 +440,7 @@ function ChangeCard({
                 onDiscard();
               }}
             >
-              Discard
+              {tr("publishDialog.discard")}
             </button>
           </div>
         ) : (
@@ -444,7 +451,7 @@ function ChangeCard({
                   type="button"
                   variant="ghost-destructive"
                   size="icon-xs"
-                  aria-label="Discard"
+                  aria-label={tr("publishDialog.discard")}
                   className="shrink-0 disabled:pointer-events-auto"
                   disabled={busy}
                   onClick={(e) => {
@@ -455,7 +462,7 @@ function ChangeCard({
                   <Trash01 className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Discard</TooltipContent>
+              <TooltipContent>{tr("publishDialog.discard")}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         )}
@@ -506,11 +513,11 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
   const { before, after } = compareUrls(ed.previewOf, path, device);
   const hint =
     change.kind !== "page"
-      ? "Global sections can appear on many pages. Type another address to check it there."
+      ? tr("publishDialog.globalSectionsCanAppearOnMany")
       : change.pagePath && /(^|\/):/.test(change.pagePath)
-        ? `${change.pagePath} is a dynamic page. Type a real address to compare it.`
+        ? tr("publishDialog.isADynamicPageTypeA", { pagePath: change.pagePath })
         : null;
-  const missing = "Type a page address to compare.";
+  const missing = tr("publishDialog.typeAPageAddressToCompare");
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
       <div className="flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2.5 max-md:pr-12">
@@ -519,18 +526,18 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
             {canRender && (
               <>
                 <TabsTrigger value="split" className="px-3 text-xs">
-                  Side by side
+                  {tr("publishDialog.sideBySide")}
                 </TabsTrigger>
                 <TabsTrigger value="before" className="px-3 text-xs">
-                  Before
+                  {tr("common.before")}
                 </TabsTrigger>
                 <TabsTrigger value="after" className="px-3 text-xs">
-                  After
+                  {tr("common.after")}
                 </TabsTrigger>
               </>
             )}
             <TabsTrigger value="code" className="px-3 text-xs">
-              Code
+              {tr("publishDialog.code")}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -539,20 +546,20 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
             {change.kind === "page" && change.pagePath && !/(^|\/):/.test(change.pagePath) ? (
               <span className="max-w-56 truncate px-1 font-mono text-xs text-muted-foreground">{path}</span>
             ) : (
-              <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder={change.pagePath ?? "/"} aria-label="Page address" className="h-8 w-56 font-mono text-xs" />
+              <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder={change.pagePath ?? "/"} aria-label={tr("publishDialog.pageAddress")} className="h-8 w-56 font-mono text-xs" />
             )}
             <div className="flex items-center rounded-lg border p-0.5">
-              <DeviceButton active={device === "desktop"} label="Desktop" onClick={() => setDevice("desktop")}>
+              <DeviceButton active={device === "desktop"} label={tr("common.desktop")} onClick={() => setDevice("desktop")}>
                 <Monitor01 className="size-3.5" />
               </DeviceButton>
-              <DeviceButton active={device === "mobile"} label="Mobile" onClick={() => setDevice("mobile")}>
+              <DeviceButton active={device === "mobile"} label={tr("common.mobile")} onClick={() => setDevice("mobile")}>
                 <Phone01 className="size-3.5" />
               </DeviceButton>
             </div>
             {after && (
               <a href={after} target="_blank" rel="noopener noreferrer" className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
                 <LinkExternal01 className="size-3.5" />
-                Open in new tab
+                {tr("publishDialog.openInNewTab")}
               </a>
             )}
           </>
@@ -566,25 +573,25 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
           ) : sidesPending ? (
             <div className="m-4 h-64 animate-pulse rounded bg-muted motion-reduce:animate-none" />
           ) : (
-            <p className="px-4 py-6 text-xs text-muted-foreground">The details of this change can't be shown here.</p>
+            <p className="px-4 py-6 text-xs text-muted-foreground">{tr("publishDialog.theDetailsOfThisChangeCant")}</p>
           )}
         </div>
       )}
       {canRender && (
         // Hidden, never unmounted: switching tabs must not reload the frames.
         <div className={cn("flex min-h-0 flex-1 gap-3 p-3", view === "code" && "hidden")}>
-          <ComparePane label="Before" hidden={view === "after"}>
+          <ComparePane label={tr("common.before")} hidden={view === "after"}>
             {change.status === "new" ? (
-              <Placeholder icon={<Plus className="size-5 text-brand" />} title={change.kind === "page" ? "New page" : "New block"} description="It isn't on the live site yet." />
+              <Placeholder icon={<Plus className="size-5 text-brand" />} title={change.kind === "page" ? tr("common.newPage") : tr("publishDialog.newBlock")} description={tr("publishDialog.itIsntOnTheLiveSite")} />
             ) : (
-              <CompareFrame url={before} device={device} title="Before" missing={missing} />
+              <CompareFrame url={before} device={device} title={tr("common.before")} missing={missing} />
             )}
           </ComparePane>
-          <ComparePane label="After" highlight hidden={view === "before"}>
+          <ComparePane label={tr("common.after")} highlight hidden={view === "before"}>
             {change.status === "removed" ? (
-              <Placeholder icon={<Trash01 className="size-5 text-destructive" />} title={change.kind === "page" ? "Page removed" : "Block removed"} description="Publishing takes it off the live site." />
+              <Placeholder icon={<Trash01 className="size-5 text-destructive" />} title={change.kind === "page" ? tr("publishDialog.pageRemoved") : tr("publishDialog.blockRemoved")} description={tr("publishDialog.publishingTakesItOffTheLive")} />
             ) : (
-              <CompareFrame url={after} device={device} title="After" missing={missing} />
+              <CompareFrame url={after} device={device} title={tr("common.after")} missing={missing} />
             )}
           </ComparePane>
         </div>
@@ -751,7 +758,7 @@ function JsonDiff({ before, after }: { before: unknown; after: unknown }) {
             onClick={() => setOpened((s) => new Set(s).add(k))}
             className="my-0.5 block w-full rounded bg-muted px-2 text-left font-sans text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            {part.rows.length} unchanged lines
+            {tr("publishDialog.unchangedLines", { count: part.rows.length })}
           </button>
         ),
       )}
