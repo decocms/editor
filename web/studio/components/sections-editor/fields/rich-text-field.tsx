@@ -59,6 +59,8 @@ export function RichTextField({
     content: strValue || "",
     editorProps: {
       attributes: {
+        // deco Editor: the field's id (its label's `htmlFor`), so the form gives it back the focus after a merge.
+        id: path,
         class: cn(
           "min-h-[80px] px-3 py-2 text-foreground focus:outline-none",
           EDITOR_BLOCK_CLASS,
