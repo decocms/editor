@@ -705,3 +705,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Two uploads of 20 MB at the same time in one isolate can pass 128 MB.
 - Undo: lower `MCP_ASSET_MAX_BYTES` in `src/asset-limits.ts`.
 - Status: open
+
+### 2026-12-16 · feat/remove-page · The only page at `/` can't be deleted
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for a way to remove pages. The v7 editor in deco Studio offers Delete on every page, also on the home page.
+- Decision: Delete is disabled on a page when it is the only page at `/`. With a second page at `/`, each of them can be deleted. This is a rule of the interface: the CMS tools still accept the delete.
+- Other options: as v7, allow it with the same confirmation; refuse it in the server too (an agent that replaces the home page in two steps would fail).
+- Risk: low
+- Undo: remove `isLastHome` from `PageMenu` in `web/editor/delete-page.tsx`.
+- Status: open

@@ -61,6 +61,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
@@ -105,6 +106,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<PageToDelete | null>(null);
   const [dock, setDock] = useState(true);
   // The variant the panel edits and the preview shows, per page (`variantKey`); missing is the first.
   const [variantSel, setVariantSel] = useState<VariantSel>({});
@@ -247,6 +249,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
+      {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} />}
     </header>
   );
   const topbar = (
@@ -307,6 +310,17 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const jsonKey = (screen.kind === "section" && trail.key && ed.blocks[trail.key] ? trail.key : selected) ?? "";
   const pane = (
     <HeaderSlotProvider>
+    <DeletePageDialog
+      page={deleting}
+      onClose={() => setDeleting(null)}
+      onDeleted={(name) => {
+        // Back to the home page when the open page is the one deleted.
+        if (name !== selected) return;
+        setSelected(null);
+        setVisited(null);
+        setScreen({ kind: "list" });
+      }}
+    />
     <section className={focused ? "flex min-h-0 min-w-0 flex-1 flex-col" : withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
       {paneHeader}
       <FormCrumbs.Provider value={formCrumbs}>

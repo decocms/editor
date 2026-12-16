@@ -40,6 +40,8 @@ export function schemaStatusOf({ read, meta }: { read: boolean; meta: unknown })
 
 export interface EditorState {
   client: CmsClient;
+  /** The person may change the site's drafts (the server checks it too). */
+  canWrite: boolean;
   drafts: DraftRow[] | null;
   /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
   prefix: string;
@@ -70,7 +72,8 @@ export interface EditorState {
   load(names: string[]): Promise<void>;
   /** Change a block body locally; it is saved into the draft after a pause. */
   edit(name: string, body: unknown): void;
-  /** Delete a saved block in the draft. */
+  /** Delete a saved block in the draft, after the edits that wait are saved. A conflict (someone else changed it in the
+   * same draft) throws, with the draft read again: a second call deletes what is there now. */
   remove(name: string): Promise<void>;
   /** Save a new block (a new page) into the draft at once, guarded to not exist yet, and reread the index. */
   create(name: string, body: unknown): Promise<void>;
@@ -152,6 +155,7 @@ export function EditorProvider({
   person,
   previewFromSettings = false,
   productionUrl = null,
+  canWrite = true,
   children,
 }: {
   org: string;
@@ -160,6 +164,7 @@ export function EditorProvider({
   person?: string | null;
   previewFromSettings?: boolean;
   productionUrl?: string | null;
+  canWrite?: boolean;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
@@ -416,6 +421,7 @@ export function EditorProvider({
   const value = useMemo<EditorState>(
     () => ({
       client,
+      canWrite,
       drafts,
       prefix,
       draft,
@@ -496,11 +502,35 @@ export function EditorProvider({
       load,
       edit,
       async remove(name) {
+        // Saved first, so a delete that fails loses no edit.
+        if (timer.current) clearTimeout(timer.current);
+        await flush();
         const d = draftRef.current;
-        if (!d) return;
-        const ifMatch = { [name]: indexRef.current?.draft[name]?.version ?? null };
-        await client.apply(d, { delete: [name], ifMatch });
+        if (!d) throw new Error("No draft open");
+        const ifMatch = { [name]: written.current.get(name) ?? indexRef.current?.draft[name]?.version ?? null };
+        try {
+          await client.apply(d, { delete: [name], ifMatch });
+        } catch (e) {
+          if (e instanceof CmsError && e.code === -32002) await refresh().catch(() => {});
+          throw e;
+        }
+        written.current.delete(name);
+        // Retry must not bring the block back with the edits of a save that failed.
+        pending.current.delete(name);
+        if (failed.current && name in failed.current.set) {
+          delete failed.current.set[name];
+          if (Object.keys(failed.current.set).length === 0) {
+            failed.current = null;
+            setSave({ kind: "idle" });
+          }
+        }
+        setBlocks((b) => {
+          const next = { ...b };
+          delete next[name];
+          return next;
+        });
         await refresh();
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       async create(name, body) {
         await flush();
@@ -568,7 +598,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
