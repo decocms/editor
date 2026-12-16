@@ -591,3 +591,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · feat/campaigns-view-toggle · Calendar | List toggle on Campaigns; section views in one place in the header
+
+- Agent: claude-opus-5-5
+- Context: Gimenes chose option A of the brainstorm app (a Calendar | List toggle next to "New campaign", list with search, grouped by what is live first) and asked to unify it with Monitoring: the tabs in the same place, with the same component (deco.chat room c520c345ecef, message 3475). The details below were the agent's.
+- Decision:
+  - `SectionHeader` has a `views` slot: a section's views go first on the right of the header, before the actions. Monitoring's tabs (Overview, Logs, Tráfego) moved from the row under the header into it. Both pages use `Segmented` (`web/editor/ui/segmented.tsx`).
+  - The view is kept in `localStorage` (`deco-editor:campaigns-view`), through `safeStorage`, which ignores storage that is off. List is the default. `V` switches the view outside a field.
+  - The groups are Live now (running, or no start and no end), Scheduled, and Ended (also an end before its start). Ended starts closed. A search opens every group with a match. The status comes from the current draft's values, as the rows did before; the list makes no request for the published values, so there is no separate "draft only" group.
+  - The calendar view shows only the month; the list view shows only the list (before, the month was over the list).
+- Other options: tabs in a row under the header on both pages (option A put the toggle in the header); a "draft only" group (needs the published block, one more request).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

@@ -102,3 +102,44 @@ export function campaignColors(names: Iterable<string>): Map<string, string> {
   [...new Set(names)].sort().forEach((n, i) => map.set(n, `oklch(0.62 0.14 ${(i * 137.508) % 360})`));
   return map;
 }
+
+/** The groups of the Calendar's list, in order: live now, then scheduled, then ended (and windows that can't run). */
+export type CampaignGroup = "live" | "scheduled" | "ended";
+export const CAMPAIGN_GROUPS: ReadonlyArray<{ id: CampaignGroup; label: string; open: boolean }> = [
+  { id: "live", label: "Live now", open: true },
+  { id: "scheduled", label: "Scheduled", open: true },
+  { id: "ended", label: "Ended", open: false },
+];
+
+const time = (iso?: string) => {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(t) ? null : t;
+};
+
+/** The group of a window at `now`. No start and no end is live (always). An end before its start can never run. */
+export function campaignGroup(w: CampaignWindow, now = Date.now()): CampaignGroup {
+  const s = time(w.start);
+  const e = time(w.end);
+  if (s !== null && e !== null && e <= s) return "ended";
+  if (e !== null && now >= e) return "ended";
+  if (s !== null && now < s) return "scheduled";
+  return "live";
+}
+
+/** Lowercase, without accents: "Promoção" matches "promocao". */
+export const foldText = (s: string): string => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** The campaigns whose name contains `query` (accents and case ignored), grouped and sorted: live by the nearest end
+ * (no end last), scheduled by the nearest start, ended by the latest end first. Empty groups are left out. */
+export function groupCampaigns(values: Record<string, CampaignWindow>, query = "", now = Date.now()): Array<{ id: CampaignGroup; names: string[] }> {
+  const q = foldText(query.trim());
+  const by: Record<CampaignGroup, string[]> = { live: [], scheduled: [], ended: [] };
+  for (const [name, w] of Object.entries(values)) if (!q || foldText(name).includes(q)) by[campaignGroup(w ?? {}, now)].push(name);
+  const end = (n: string) => time(values[n]?.end) ?? Infinity;
+  const start = (n: string) => time(values[n]?.start) ?? -Infinity;
+  const tie = (a: string, b: string) => a.localeCompare(b);
+  by.live.sort((a, b) => end(a) - end(b) || tie(a, b));
+  by.scheduled.sort((a, b) => start(a) - start(b) || tie(a, b));
+  by.ended.sort((a, b) => (time(values[b]?.end) ?? -Infinity) - (time(values[a]?.end) ?? -Infinity) || tie(a, b));
+  return CAMPAIGN_GROUPS.map(({ id }) => ({ id, names: by[id] })).filter((g) => g.names.length > 0);
+}
