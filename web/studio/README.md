@@ -55,3 +55,7 @@ Edited copies (keep these changes when you copy the files again):
 - `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.
 - `components/settings/settings-section.tsx`, `components/sandbox/content/blog/save-status.tsx` (2026-12-07): the pieces of Studio's Settings page (`cms-settings-page.tsx`, ported to `web/editor/cms-settings-page.tsx`: same page, the editor's draft autosave instead of `useDebouncedSaveBlock`).
 - `i18n/en/cms-settings.ts` (SHIM): Studio's English strings for the Settings page and the save status.
+
+Studio code used outside `web/studio`:
+
+- `web/editor/conflict-preview.ts`: the value previews and the word diff of Studio's `form-conflict.ts`, unchanged. `web/editor/conflict-dialog.tsx` adapts `form-conflict-dialog.tsx` (decocms/studio#7918, #8074, #8252).

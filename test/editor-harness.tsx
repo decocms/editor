@@ -2,7 +2,7 @@
 // else. Import "./dom" before this file.
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { CmsClient } from "../web/editor/cms";
+import { CmsError, type CmsClient } from "../web/editor/cms";
 import { ContentView } from "../web/editor/content";
 import { EditorProvider, useEditor, type EditorState } from "../web/editor/store";
 
@@ -87,7 +87,12 @@ export class FakeCms {
       },
       save: async (_: string, { set, ifMatch }: { set: Record<string, Obj>; ifMatch: Record<string, string | null> }) => {
         await later();
-        for (const k of Object.keys(set)) if (this.versions[k] !== ifMatch[k]) throw Object.assign(new Error("Conflict"), { code: -32002 });
+        const refused = Object.keys(set).filter((k) => (this.versions[k] ?? null) !== ifMatch[k]);
+        if (refused.length)
+          throw new CmsError("a precondition failed", 200, -32002, {
+            entries: Object.fromEntries(refused.map((k) => [k, { expected: ifMatch[k], actual: this.versions[k] ?? null }])),
+            draft: Object.fromEntries(refused.map((k) => [k, this.blocks[k] ? { block: structuredClone(this.blocks[k]), version: this.versions[k], editor: null } : null])),
+          });
         this.saves.push(structuredClone(set));
         for (const [k, b] of Object.entries(set)) this.saveAsOther(k, b);
         return { revision: `r${this.n}`, versions: Object.fromEntries(Object.keys(set).map((k) => [k, this.versions[k]!])), changes: {}, draft };

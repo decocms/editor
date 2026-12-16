@@ -34,7 +34,8 @@ export function useHeldBlock(name: string): HeldBlock {
     // A failed read shows the loading state, not an old body that nobody can edit.
     if (!loaded) void ed.load([name]).catch(() => setFailed(true));
   }, [name, !loaded]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { block: h.reading && failed ? undefined : h.block, reading: h.reading, reads: h.reads };
+  // A merge with someone else's change moves `rev`: the form starts again from the merged body too.
+  return { block: h.reading && failed ? undefined : h.block, reading: h.reading, reads: h.reads + (h.block?.rev ?? 0) };
 }
 
 /** The scroll area around a form. Key it by what the form edits; `reads` makes only the form again. */
@@ -54,6 +55,23 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
   /** Where each outer level of the trail was when a deeper one opened. */
   const outer = useRef<number[]>([]);
   const last = useRef({ depth, reads });
+  // The field with the focus when the form starts again: it gets it back, with its caret (no key typed is lost).
+  const focused = useRef<{ id: string; start: number | null; end: number | null } | null>(null);
+  if (last.current.reads !== reads && typeof document !== "undefined") {
+    const el = document.activeElement as HTMLInputElement | null;
+    focused.current = el?.id && viewport.current?.contains(el) ? { id: el.id, start: el.selectionStart ?? null, end: el.selectionEnd ?? null } : null;
+  }
+  useLayoutEffect(() => {
+    const f = focused.current;
+    focused.current = null;
+    if (!f) return;
+    const el = document.getElementById(f.id) as HTMLInputElement | null;
+    if (!el || !viewport.current?.contains(el)) return;
+    el.focus();
+    try {
+      if (f.start !== null) el.setSelectionRange(f.start, f.end ?? f.start);
+    } catch {}
+  }, [reads]);
   useLayoutEffect(() => {
     const from = last.current;
     if (from.depth === depth && from.reads === reads) return;

@@ -171,6 +171,10 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   const note = editedNote ?? autoNote(summary);
   const selected = changes.find((c) => c.name === activeId) ?? changes[0] ?? null;
   const namesKey = changes.map((c) => `${c.name}@${ed.changes?.[c.name]?.version}`).join("|");
+  // The changes as the draft has them now (also other people's): nothing reads them on a timer.
+  useEffect(() => {
+    void ed.refresh().catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Both sides of every change (changes.get, 20 names a call), for the sub-lines and the Code tab.
   useEffect(() => {

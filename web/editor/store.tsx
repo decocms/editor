@@ -1,15 +1,23 @@
 // The editing state of one site: the current draft, the schema, the content index and the loaded blocks. Edits are
-// saved into the draft after a short pause (like Studio's autosave), with the draft's version as the guard.
+// saved into the draft after a short pause (like Studio's autosave). Each save is conditional: it names the version of
+// the draft that the edit started from, and the server refuses it when someone changed the block since. Then the store
+// reads their version, merges the two when only one answer is possible, and else asks the person (conflict-dialog.tsx).
+// Nothing reads the draft again on a timer: other people's changes show on a save, on a reload, or when the page opens.
 import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
+import { mergeBlock, sameValue, type Choices, type Merge } from "./conflict";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
 export const AUTOSAVE_MS = 300;
-const POLL_MS = 30_000;
+/** The JSON-RPC codes of a refused save (someone changed the block) and of a save that wrote only some blocks. */
+const CONFLICT = -32002;
+const UNAVAILABLE = -32008;
+/** Conflicts solved in a row without the person (their version moved again each time) before the save stops. */
+const MAX_REBASES = 5;
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
 
@@ -17,6 +25,26 @@ export interface Loaded {
   body: unknown;
   /** The version the body was read or saved at. */
   version: string;
+  /** Moves when the body changed under the form (a merge with someone else's change): the form starts again from it. */
+  rev?: number;
+}
+
+/** A guard of a conditional save: the draft's version, null (the draft does not hold the block) or "tombstone". */
+export type Guard = string | null;
+
+/** Someone else changed a block that this tab also changed, and the two can't be merged without the person. */
+export interface BlockConflict {
+  name: string;
+  /** This tab's version, not saved. */
+  mine: unknown;
+  /** Theirs, as the draft holds it now; undefined when they deleted the block. */
+  theirs: unknown;
+  /** Both, merged where only one answer is possible; `clashes` are the questions. */
+  merge: Merge;
+  /** Who saved theirs and when (unix seconds), when the server says. */
+  editor: { userId: string; at: number } | null;
+  /** Their version changed again since a first question about this block. */
+  again: boolean;
 }
 
 /** Where the person's draft is: still being picked, being created, none yet, or open. "creating" is never "none": a
@@ -86,6 +114,15 @@ export interface EditorState {
   retrySave(): Promise<void>;
   /** After a conflict: drop local edits and reread the draft as it is now. */
   reloadDraft(): Promise<void>;
+  /** The blocks whose save waits for the person to choose between their version and someone else's. */
+  conflicts: BlockConflict[];
+  /** Saves the choices for a conflict (`conflict.merge.resolve(choices)`), with a new conditional save. */
+  resolveConflict(name: string, choices: Choices): Promise<void>;
+  /** Edits not saved yet, in this tab (waiting, in flight, failed or in a conflict). */
+  unsaved: boolean;
+  /** Someone else's change was merged into an edit of this tab (shown once, then cleared). */
+  merged: { name: string; editor: { userId: string; at: number } | null } | null;
+  clearMerged(): void;
   /** Moves after every publish or rollback, so the releases list refetches. */
   releasesTick: number;
   /** A release was made or rolled back to: lists of releases reload. */
@@ -189,14 +226,27 @@ export function EditorProvider({
   const draftStatus = draftStatusOf({ picked, creating, draft });
 
   const draftName = draft?.name ?? null;
-  const pending = useRef(new Map<string, unknown>()); // name → body waiting to be saved
-  /** The edits of the last save when it failed (not a conflict), for Retry. */
-  const failed = useRef<{ name: string; set: Record<string, unknown> } | null>(null);
+  /** name → this tab's body waiting to be saved (a failed save puts its bodies back here). */
+  const pending = useRef(new Map<string, unknown>());
+  /** name → body of the save in flight. */
+  const sending = useRef(new Map<string, unknown>());
+  /**
+   * name → the body this tab last read or saved, and the guard of the next save: the draft's version of that body. An
+   * edit is a change from this body; only a save of this tab or a choice of the person moves it, never a read of the
+   * index (that was the bug that lost someone else's change: the guard moved to their version under a waiting edit).
+   */
+  const held = useRef(new Map<string, { body: unknown; guard: Guard }>());
+  const [conflicts, setConflicts] = useState<Record<string, BlockConflict>>({});
+  const conflictsRef = useRef(conflicts);
+  conflictsRef.current = conflicts;
+  const [merged, setMerged] = useState<EditorState["merged"]>(null);
+  /** Blocks this tab already asked about: a new question about one says their version changed again. */
+  const asked = useRef(new Set<string>());
+  /** The last save failed (not a conflict): Retry sends what waits. */
+  const failed = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** The save in flight: the next one waits for it, so its ifMatch carries the versions this one wrote. */
+  /** The save in flight: the next one waits for it, so its guards are the versions this one wrote. */
   const inflight = useRef<Promise<void> | null>(null);
-  /** Versions this tab wrote since the index was last read (the index state lags a render behind). */
-  const written = useRef(new Map<string, string>());
   const draftSeq = useRef(0);
   const [releasesTick, setReleasesTick] = useState(0);
   const releasesChanged = useCallback(() => setReleasesTick((n) => n + 1), []);
@@ -204,6 +254,10 @@ export function EditorProvider({
   indexRef.current = index;
   const draftRef = useRef<string | null>(null);
   draftRef.current = draftName;
+  const [unsavedTick, setUnsavedTick] = useState(0);
+  const hasUnsaved = () => pending.current.size > 0 || sending.current.size > 0 || Object.keys(conflictsRef.current).length > 0;
+  const unsaved = pending.current.size > 0 || sending.current.size > 0 || Object.keys(conflicts).length > 0;
+  const touch = () => setUnsavedTick((n) => n + 1);
 
   // Pick the draft: the one used last on this site, else the person's newest. Never someone else's by default.
   useEffect(() => {
@@ -243,16 +297,18 @@ export function EditorProvider({
   const readIndex = useCallback((name: string) => client.indexAndChanges(name), [client]);
   const apply = useCallback((name: string, idx: ContentIndex, ch: { changes: Record<string, Change> }) => {
     if (draftRef.current !== name) return false;
-    if (!inflight.current) written.current.clear();
     setIndex(idx);
     setChanges(ch.changes);
-    // Drop loaded bodies that moved (someone else saved them); they reload on demand.
+    // Drop loaded bodies that moved (someone else saved them); they reload on demand. A body with an edit of this tab
+    // stays, with its guard: its save finds their change and merges or asks.
     setBlocks((b) => {
       let changed = false;
       const next = { ...b };
       for (const [k, v] of Object.entries(b)) {
-        if (!pending.current.has(k) && idx.entries[k] && idx.entries[k].version !== v.version) {
+        if (pending.current.has(k) || sending.current.has(k) || conflictsRef.current[k]) continue;
+        if (idx.entries[k] && idx.entries[k].version !== v.version) {
           delete next[k];
+          held.current.delete(k);
           changed = true;
         }
       }
@@ -274,6 +330,8 @@ export function EditorProvider({
     setBlocks({});
     setChanges(null);
     setError(null);
+    setConflicts({});
+    held.current.clear();
     writeStored(storeKey(org, site), draftName);
     // One request: the schema, the index and the changes (revalidated against this browser's copies).
     client.boot(draftName).then(
@@ -283,17 +341,29 @@ export function EditorProvider({
         setMeta(schema);
         setSchemaRead(true);
         apply(draftName, idx, ch);
+        // Edits that a closed tab could not save: back as edits of this tab, with the guard they had.
+        const kept = readJournal(org, site, draftName);
+        if (kept.length) {
+          for (const j of kept) {
+            held.current.set(j.name, { body: j.base, guard: j.guard });
+            pending.current.set(j.name, j.body);
+          }
+          setBlocks((b) => ({ ...b, ...Object.fromEntries(kept.map((j) => [j.name, { body: j.body, version: "" }])) }));
+          void flushRef.current();
+        }
       },
       (e) => live && setError(e instanceof Error ? e.message : String(e)),
     );
-    const t = setInterval(() => {
-      if (pending.current.size === 0) refresh().catch(() => {});
-    }, POLL_MS);
     return () => {
       live = false;
-      clearInterval(t);
     };
-  }, [client, draftName, org, site, refresh, apply]);
+  }, [client, draftName, org, site, apply]);
+
+  /** The guard of a block this tab never read: the index's mark of it in the draft. */
+  const indexGuard = (name: string): Guard => {
+    const d = indexRef.current?.draft[name];
+    return d ? (d.operation === "delete" ? "tombstone" : d.version) : null;
+  };
 
   const load = useCallback(
     async (names: string[]) => {
@@ -302,40 +372,72 @@ export function EditorProvider({
       if (!name || want.length === 0) return;
       const r = await client.blocks(name, want);
       if (draftRef.current !== name) return;
+      const idx = indexRef.current;
       setBlocks((b) => {
         const next = { ...b };
-        for (const [k, body] of Object.entries(r.blocks)) if (!(k in next)) next[k] = { body, version: r.versions[k] ?? "" };
+        for (const [k, body] of Object.entries(r.blocks)) {
+          if (k in next) continue;
+          const version = r.versions[k] ?? "";
+          next[k] = { body, version };
+          // The read gives the draft's copy when there is one. Not in the draft (by the index, and the version is the
+          // index's): null, else the version read.
+          const inDraft = !!idx?.draft[k] || idx?.entries[k]?.version !== version;
+          if (!pending.current.has(k)) held.current.set(k, { body, guard: inDraft ? version : null });
+        }
         return next;
       });
     },
     [client, blocks],
   );
 
+  const flushRef = useRef<() => Promise<void>>(async () => {});
   const flush = useCallback(async (): Promise<void> => {
     // One save at a time: a second one sent before the first answers would guard on the old versions (a conflict).
-    while (inflight.current) await inflight.current;
-    const name = draftRef.current;
-    if (!name || pending.current.size === 0) return;
-    const run = saveNow(name);
-    inflight.current = run;
-    try {
-      await run;
-    } finally {
-      inflight.current = null;
+    for (let round = 0; ; round++) {
+      while (inflight.current) await inflight.current;
+      const name = draftRef.current;
+      const ready = [...pending.current.keys()].filter((k) => !conflictsRef.current[k]);
+      if (!name || ready.length === 0) return;
+      const run = saveNow(name, ready, round >= MAX_REBASES);
+      inflight.current = run.then(() => {});
+      let again = false;
+      try {
+        again = await run;
+      } finally {
+        inflight.current = null;
+      }
+      if (!again) return;
     }
   }, [client]); // saveNow reads refs, setters and client only
+  flushRef.current = flush;
 
-  async function saveNow(name: string) {
-    const set = Object.fromEntries(pending.current);
-    pending.current.clear();
-    const idx = indexRef.current;
-    const ifMatch = Object.fromEntries(Object.keys(set).map((k) => [k, written.current.get(k) ?? idx?.draft[k]?.version ?? null]));
+  /** Puts a block's body on screen; `remount`: the form starts again from it (it changed under the form). */
+  const show = (k: string, body: unknown, version: string | undefined, remount: boolean) =>
+    setBlocks((b) => ({ ...b, [k]: { body, version: version ?? b[k]?.version ?? "", rev: (b[k]?.rev ?? 0) + (remount ? 1 : 0) } }));
+
+  /** Saves `names` (their waiting bodies). True when a conflict was solved without the person: save again. */
+  async function saveNow(name: string, names: string[], noMoreRebases: boolean): Promise<boolean> {
+    const set: Record<string, unknown> = {};
+    const ifMatch: Record<string, Guard> = {};
+    for (const k of names) {
+      set[k] = pending.current.get(k);
+      pending.current.delete(k);
+      sending.current.set(k, set[k]);
+      ifMatch[k] = held.current.has(k) ? held.current.get(k)!.guard : indexGuard(k);
+    }
     setSave({ kind: "saving" });
-    failed.current = null;
+    failed.current = false;
+    const back = (k: string) => {
+      // A newer edit made while this save was out wins over the body it sent.
+      if (!pending.current.has(k)) pending.current.set(k, set[k]);
+    };
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch });
-      for (const [k, v] of Object.entries(r.versions)) written.current.set(k, v);
+      for (const k of names) {
+        sending.current.delete(k);
+        held.current.set(k, { body: set[k], guard: r.versions[k] ?? null });
+      }
       setIndex((cur) => {
         if (!cur) return cur;
         const entries = { ...cur.entries };
@@ -352,45 +454,165 @@ export function EditorProvider({
         return next;
       });
       setSave({ kind: "saved", at: Date.now() });
+      if (!hasUnsaved()) clearJournal(org, site, name);
+      touch();
       // The preview follows the draft's new token. Skipped while more edits wait (their save fetches it), and an older
       // answer never replaces a newer one.
       if (pending.current.size === 0) {
         const seq = ++draftSeq.current;
-        const show = (d: DraftResource) => draftRef.current === name && seq === draftSeq.current && setDraft(d);
+        const showDraft = (d: DraftResource) => draftRef.current === name && seq === draftSeq.current && setDraft(d);
         // A Studio without cms.draft: read the draft on its own, as before.
-        if (r.draft) show(r.draft);
-        else client.getDraft(name).then(show, () => {});
+        if (r.draft) showDraft(r.draft);
+        else client.getDraft(name).then(showDraft, () => {});
       }
       if (r.changes) {
         if (draftRef.current === name) setChanges(r.changes);
       } else client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
+      return false;
     } catch (e) {
-      const conflict = e instanceof CmsError && e.code === -32002;
-      // Retry sends a failed save's edits again (in the same draft only).
-      failed.current = conflict ? null : { name, set };
-      setSave({
-        kind: "error",
-        conflict,
-        message: conflict ? tr("store.someoneElseChangedThisInThe") : e instanceof Error ? e.message : String(e),
-      });
+      for (const k of names) sending.current.delete(k);
+      const code = e instanceof CmsError ? e.code : (e as { code?: unknown } | null)?.code;
+      const data = (e as { data?: unknown } | null)?.data as ConflictData | undefined;
+      if (code === CONFLICT && data?.entries && draftRef.current === name) {
+        let again = false;
+        for (const k of names) {
+          const entry = data.entries[k];
+          if (!entry) {
+            back(k);
+            again = true;
+            continue;
+          }
+          const mine = pending.current.get(k) ?? set[k];
+          pending.current.delete(k);
+          const res = await reconcile(name, k, mine, entry.actual, data.draft?.[k], noMoreRebases);
+          again ||= res;
+        }
+        touch();
+        if (Object.keys(conflictsRef.current).length || !again) setSave({ kind: "idle" });
+        writeJournal();
+        return again;
+      }
+      // Unavailable after a partial save: the blocks that landed are saved; their versions come with the index.
+      const landed = code === UNAVAILABLE && Array.isArray((data as { landed?: unknown } | undefined)?.landed) ? ((data as { landed: string[] }).landed) : [];
+      for (const k of names) {
+        if (landed.includes(k)) held.current.set(k, { body: set[k], guard: held.current.get(k)?.guard ?? null });
+        else back(k);
+      }
+      if (landed.length) {
+        await refresh().catch(() => {});
+        for (const k of landed) held.current.set(k, { body: set[k], guard: indexGuard(k) });
+      }
+      failed.current = true;
+      touch();
+      writeJournal();
+      setSave({ kind: "error", conflict: code === CONFLICT, message: e instanceof Error ? e.message : String(e) });
+      return false;
     }
+  }
+
+  /**
+   * A refused save of `k`: someone else's version (`actual` guard; `block` from the refusal, else read) against `mine`.
+   * True when it is solved without the person (save again); else the conflict waits for their choice.
+   */
+  async function reconcile(name: string, k: string, mine: unknown, actual: Guard, block: ConflictBlock | null | undefined, noMoreRebases: boolean): Promise<boolean> {
+    let theirs: unknown = block?.block ?? undefined;
+    if (actual !== "tombstone" && block?.block == null) {
+      // The draft does not hold it (or the refusal did not carry it): the body as the draft reads now.
+      try {
+        theirs = (await client.blocks(name, [k])).blocks[k];
+      } catch {
+        theirs = undefined;
+      }
+    }
+    if (actual === "tombstone") theirs = undefined;
+    const editor = block?.editor ? { userId: block.editor.userId, at: Number(block.editor.at) } : null;
+    const base = held.current.get(k);
+    held.current.set(k, { body: theirs, guard: actual });
+    if (sameValue(mine, theirs)) {
+      // Theirs is this edit already (a save whose answer was lost, or the same change).
+      show(k, theirs, block?.version, false);
+      return false;
+    }
+    const merge = mergeBlock(base?.body, mine, theirs);
+    const known = base !== undefined && base.body !== undefined;
+    if (known && !noMoreRebases && merge.clashes.length === 0) {
+      const body = merge.resolve();
+      pending.current.set(k, body);
+      // Only the guard moved (theirs is what this edit started from): nothing to show.
+      const theirsChanged = !sameValue(base.body, theirs);
+      if (theirsChanged) {
+        show(k, body, block?.version, true);
+        setMerged({ name: k, editor });
+      }
+      return true;
+    }
+    const entry: BlockConflict = { name: k, mine, theirs, merge, editor, again: asked.current.has(k) || noMoreRebases };
+    asked.current.add(k);
+    conflictsRef.current = { ...conflictsRef.current, [k]: entry };
+    setConflicts(conflictsRef.current);
+    return false;
   }
 
   const edit = useCallback(
     (name: string, body: unknown) => {
-      setBlocks((b) => ({ ...b, [name]: { body, version: b[name]?.version ?? "" } }));
+      setBlocks((b) => ({ ...b, [name]: { ...b[name], body, version: b[name]?.version ?? "" } }));
       pending.current.set(name, body);
+      touch();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
     },
     [flush],
   );
 
-  // Save what is pending before the page goes away.
+  /** The edits this tab has not saved, kept in this browser until they are (a closed tab, a lost network). */
+  const writeJournal = () => {
+    const d = draftRef.current;
+    if (!d) return;
+    const names = new Set([...pending.current.keys(), ...sending.current.keys(), ...Object.keys(conflictsRef.current)]);
+    const rows = [...names].map((n) => ({
+      name: n,
+      body: pending.current.get(n) ?? sending.current.get(n) ?? conflictsRef.current[n]?.mine,
+      base: held.current.get(n)?.body,
+      guard: conflictsRef.current[n] ? null : (held.current.get(n)?.guard ?? indexGuard(n)),
+    }));
+    // A conflict comes back as an edit with no known start: its save is refused again and asks again.
+    if (rows.length) saveJournal(org, site, d, rows);
+    else clearJournal(org, site, d);
+  };
+
+  // Before the page goes away: what is not saved stays in this browser, the save is tried, and the browser asks first.
   useEffect(() => {
-    const on = () => void flush();
-    addEventListener("pagehide", on);
-    return () => removeEventListener("pagehide", on);
+    const hide = () => {
+      if (!hasUnsaved()) return;
+      writeJournal();
+      void flush();
+    };
+    const ask = (e: BeforeUnloadEvent) => {
+      if (!hasUnsaved()) return;
+      writeJournal();
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    // Back online: the saves that failed go again.
+    const online = () => {
+      if (failed.current) void flush();
+    };
+    addEventListener("pagehide", hide);
+    addEventListener("beforeunload", ask);
+    addEventListener("online", online);
+    return () => {
+      removeEventListener("pagehide", hide);
+      removeEventListener("beforeunload", ask);
+      removeEventListener("online", online);
+    };
+  }, [flush]);
+
+  /** Saves what waits; throws when an edit is still not saved (a failed save, a conflict), so nothing goes without it. */
+  const settle = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    await flush();
+    if (Object.keys(conflictsRef.current).length) throw new Error(tr("conflict.chooseFirst"));
+    if (pending.current.size || sending.current.size) throw new Error(tr("conflict.notSavedYetTryAgain"));
   }, [flush]);
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
@@ -434,7 +656,11 @@ export function EditorProvider({
       setPreviewCycle,
       error,
       selectDraft(name) {
-        void flush().then(() => client.getDraft(name).then(setDraft, (e) => setError(String(e))));
+        // Another draft only once this one's edits are saved: they would be lost, or saved into the other draft.
+        void settle().then(
+          () => client.getDraft(name).then(setDraft, (e) => setError(String(e))),
+          (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+        );
       },
       async ensureDraft() {
         if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
@@ -448,7 +674,7 @@ export function EditorProvider({
         });
       },
       async newDraft() {
-        await flush();
+        await settle();
         const list = drafts ?? [];
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
@@ -477,7 +703,10 @@ export function EditorProvider({
         const open = draftRef.current === name;
         if (open) {
           pending.current.clear();
+          conflictsRef.current = {};
+          setConflicts({});
           if (timer.current) clearTimeout(timer.current);
+          clearJournal(org, site, name);
         }
         await client.deleteDraft(name);
         const list = (drafts ?? []).filter((d) => d.name !== name);
@@ -505,23 +734,30 @@ export function EditorProvider({
         await flush();
         const d = draftRef.current;
         if (!d) throw new Error(tr("deletePage.noDraft"));
-        const ifMatch = { [name]: written.current.get(name) ?? indexRef.current?.draft[name]?.version ?? null };
+        const ifMatch = { [name]: held.current.has(name) ? held.current.get(name)!.guard : indexGuard(name) };
         try {
           await client.apply(d, { delete: [name], ifMatch });
         } catch (e) {
-          if (e instanceof CmsError && e.code === -32002) await refresh().catch(() => {});
+          if (e instanceof CmsError && e.code === CONFLICT) {
+            // A second call deletes what is there now (the index's version).
+            held.current.delete(name);
+            await refresh().catch(() => {});
+          }
           throw e;
         }
-        written.current.delete(name);
+        held.current.delete(name);
         // Retry must not bring the block back with the edits of a save that failed.
         pending.current.delete(name);
-        if (failed.current && name in failed.current.set) {
-          delete failed.current.set[name];
-          if (Object.keys(failed.current.set).length === 0) {
-            failed.current = null;
-            setSave({ kind: "idle" });
-          }
+        if (conflictsRef.current[name]) {
+          const { [name]: _, ...rest } = conflictsRef.current;
+          conflictsRef.current = rest;
+          setConflicts(rest);
         }
+        if (failed.current && pending.current.size === 0) {
+          failed.current = false;
+          setSave({ kind: "idle" });
+        }
+        writeJournal();
         setBlocks((b) => {
           const next = { ...b };
           delete next[name];
@@ -535,6 +771,7 @@ export function EditorProvider({
         const d = draftRef.current;
         if (!d) throw new Error(tr("common.noDraftOpen"));
         const r = await client.apply(d, { set: { [name]: body }, ifMatch: { [name]: null } });
+        held.current.set(name, { body, guard: r.versions[name] ?? null });
         setBlocks((b) => ({ ...b, [name]: { body, version: r.versions[name] ?? "" } }));
         await refresh();
         client.getDraft(d).then(setDraft, () => {});
@@ -542,7 +779,8 @@ export function EditorProvider({
       async publish(message) {
         const d = draftRef.current;
         if (!d) return { revision: null, purgeFailed: false };
-        await flush();
+        // Never a publish without the edits on screen: they are saved first, or it stops.
+        await settle();
         let r: Awaited<ReturnType<CmsClient["publish"]>>;
         try {
           r = await client.publish(d, message);
@@ -559,7 +797,24 @@ export function EditorProvider({
       async discardChanges(names) {
         const d = draftRef.current;
         if (!d) return;
-        await client.discard(d, names);
+        // Only the versions the person saw: a change someone made since stays (a conflict, and the list reads again).
+        const idx = indexRef.current;
+        const ifMatch = Object.fromEntries(names.map((n) => [n, changes?.[n]?.version ?? indexGuard(n)]));
+        try {
+          await client.discard(d, names, idx ? ifMatch : undefined);
+        } catch (e) {
+          if (e instanceof CmsError && e.code === CONFLICT) await refresh().catch(() => {});
+          throw e;
+        }
+        for (const n of names) {
+          pending.current.delete(n);
+          held.current.delete(n);
+        }
+        if (names.some((n) => conflictsRef.current[n])) {
+          conflictsRef.current = Object.fromEntries(Object.entries(conflictsRef.current).filter(([n]) => !names.includes(n)));
+          setConflicts(conflictsRef.current);
+        }
+        writeJournal();
         setBlocks((b) => {
           const next = { ...b };
           for (const n of names) delete next[n];
@@ -570,20 +825,55 @@ export function EditorProvider({
       },
       refresh,
       async retrySave() {
-        const f = failed.current;
-        if (f && f.name === draftRef.current) for (const [k, v] of Object.entries(f.set)) if (!pending.current.has(k)) pending.current.set(k, v);
-        failed.current = null;
         if (pending.current.size === 0) setSave({ kind: "idle" });
         else await flush();
       },
       async reloadDraft() {
         pending.current.clear();
-        failed.current = null;
-        written.current.clear();
+        failed.current = false;
+        held.current.clear();
+        conflictsRef.current = {};
+        setConflicts({});
+        writeJournal();
         setBlocks({});
         setSave({ kind: "idle" });
         await refresh();
       },
+      conflicts: Object.values(conflicts),
+      async resolveConflict(name, choices) {
+        const c = conflictsRef.current[name];
+        if (!c) return;
+        const { [name]: _, ...rest } = conflictsRef.current;
+        conflictsRef.current = rest;
+        setConflicts(rest);
+        const body = c.merge.resolve(choices);
+        const h = held.current.get(name);
+        if (body === undefined) {
+          // Kept deleted, as they left it: nothing to save.
+          held.current.delete(name);
+          setBlocks((b) => {
+            const next = { ...b };
+            delete next[name];
+            return next;
+          });
+          writeJournal();
+          await refresh().catch(() => {});
+          return;
+        }
+        // Their version as it is: the form shows it, with nothing to save.
+        if (h && sameValue(body, h.body)) {
+          show(name, body, undefined, true);
+          writeJournal();
+          return;
+        }
+        show(name, body, undefined, true);
+        pending.current.set(name, body);
+        writeJournal();
+        await flush();
+      },
+      unsaved,
+      merged,
+      clearMerged: () => setMerged(null),
       releasesTick,
       releasesChanged,
       previewOf(path) {
@@ -596,7 +886,43 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, merged, unsavedTick],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** What a refused save (`-32002`) carries: each refused block's expected and actual guard, and the draft's copy. */
+interface ConflictBlock {
+  block: unknown;
+  version: string;
+  editor?: { userId: string; at: number | string } | null;
+}
+interface ConflictData {
+  entries?: Record<string, { expected: Guard; actual: Guard }>;
+  draft?: Record<string, ConflictBlock | null>;
+}
+
+type JournalRow = { name: string; body: unknown; base: unknown; guard: Guard };
+const journalKey = (org: string, site: string, draft: string) => `editor:unsaved:${org}/${site}/${draft}`;
+function saveJournal(org: string, site: string, draft: string, rows: JournalRow[]) {
+  try {
+    localStorage.setItem(journalKey(org, site, draft), JSON.stringify(rows));
+  } catch {}
+}
+function clearJournal(org: string, site: string, draft: string) {
+  try {
+    localStorage.removeItem(journalKey(org, site, draft));
+  } catch {}
+}
+/** The edits a closed tab left for this draft (then forgotten here: they are edits of this tab now). */
+function readJournal(org: string, site: string, draft: string): JournalRow[] {
+  try {
+    const raw = localStorage.getItem(journalKey(org, site, draft));
+    if (!raw) return [];
+    localStorage.removeItem(journalKey(org, site, draft));
+    const rows = JSON.parse(raw) as unknown;
+    return Array.isArray(rows) ? rows.filter((r): r is JournalRow => !!r && typeof r === "object" && typeof (r as JournalRow).name === "string") : [];
+  } catch {
+    return [];
+  }
 }

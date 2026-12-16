@@ -67,6 +67,7 @@ import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
+import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
 import { useListBlocks } from "./list-blocks";
 import { FormPanel, useHeldBlock, type HeldBlock } from "./form-panel";
@@ -270,7 +271,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
           <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
-          <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label={tr("content.reloadThePreview")} onClick={() => setNonce(nonce + 1)} disabled={!src}>
+          <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label={tr("content.reloadThePreview")} onClick={() => {
+            setNonce(nonce + 1);
+            // Nothing reads the draft on a timer: this is where other people's changes show without a save.
+            void ed.refresh().catch(() => {});
+          }} disabled={!src}>
             <RefreshCw01 size={14} />
           </Button>
           <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label={tr("content.openInANewTab")} asChild disabled={!src}>
@@ -734,6 +739,16 @@ function BlockPanel({
               : tr("common.settings")
             : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
+  // Someone else's sections were merged in (added, moved, removed): the open section is followed to its new place.
+  const lastRaw = useRef({ rev: loaded?.rev ?? 0, raw });
+  useEffect(() => {
+    const was = lastRaw.current;
+    lastRaw.current = { rev: loaded?.rev ?? 0, raw };
+    if (was.rev === (loaded?.rev ?? 0) || screen.kind !== "section" || !was.raw || !raw) return;
+    const to = followItem(was.raw, raw, screen.index);
+    if (to === null) setScreen({ kind: "list" });
+    else if (to !== screen.index) setScreen({ ...screen, index: to });
+  }, [loaded?.rev, raw]); // eslint-disable-line react-hooks/exhaustive-deps
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;
