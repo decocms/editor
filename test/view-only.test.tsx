@@ -6,6 +6,9 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { CmsClient } from "../web/editor/cms";
 import { DraftBar } from "../web/editor/draft-bar";
+import { ContentBrowser } from "../web/editor/content-browser";
+import { SectionList } from "@/components/sections-editor/section-list";
+import { TooltipProvider } from "@decocms/ui/components/tooltip.tsx";
 import { FormPanel } from "../web/editor/form-panel";
 import { EditorProvider, useEditor, type EditorState } from "../web/editor/store";
 
@@ -13,8 +16,8 @@ useDom();
 
 const row = (name: string, createdBy: string, createdAt: string) => ({ name, slug: name, createdBy, via: "web", createdAt, previewUrl: null, etag: null, pointer: null });
 
-function fakeClient(log: string[]) {
-  const rows = [row("bob-1", "bob", "2026-01-01T00:00:00Z"), row("carla-1", "carla", "2026-02-01T00:00:00Z")];
+function fakeClient(log: string[], none = false) {
+  const rows = none ? [] : [row("bob-1", "bob", "2026-01-01T00:00:00Z"), row("carla-1", "carla", "2026-02-01T00:00:00Z")];
   return {
     listDrafts: async () => rows,
     getDraft: async (name: string) => (log.push(`get ${name}`), rows.find((r) => r.name === name)!),
@@ -40,7 +43,7 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-async function mount(canWrite: boolean, ui: () => React.ReactNode = () => null) {
+async function mount(canWrite: boolean, ui: () => React.ReactNode = () => null, none = false) {
   const log: string[] = [];
   const ref: { ed: EditorState | null } = { ed: null };
   const Grab = () => {
@@ -50,7 +53,7 @@ async function mount(canWrite: boolean, ui: () => React.ReactNode = () => null) 
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={fakeClient(log)} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={fakeClient(log, none)} person="ana@example.com" canWrite={canWrite}>
         <Grab />
       </EditorProvider>,
     ),
@@ -98,5 +101,47 @@ describe("an editor (editor:draft.write)", () => {
     expect(document.querySelector("[data-testid=view-only]")).toBeNull();
     await act(async () => ed().ensureDraft());
     expect(ed().draft?.name).toMatch(/^ana-/);
+  });
+});
+
+describe("view only: the section rows and a site with no draft", () => {
+  const rows = (readOnly: boolean) => (
+    <TooltipProvider>
+      <SectionList
+        listKey="p"
+        rawSections={[{ __resolveType: "site/sections/Hero.tsx" }] as never}
+        sections={[{ index: 0, resolveType: "site/sections/Hero.tsx", label: "Hero" }] as never}
+        meta={null}
+        decofile={{}}
+        selectedIndex={null}
+        onSelect={() => {}}
+        onDelete={() => {}}
+        onDuplicate={() => {}}
+        onMakeReusable={() => {}}
+        onToggleHidden={() => {}}
+        onAddVariant={() => {}}
+        onDetach={() => {}}
+        onAddSection={() => {}}
+        readOnly={readOnly}
+      />
+    </TooltipProvider>
+  );
+
+  test("a reader's section rows have no hide button and no actions menu; an editor's have both", async () => {
+    await mount(false, () => rows(true));
+    const labels = () => [...document.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? "");
+    expect(document.body.textContent).toContain("Hero");
+    expect(labels().some((l) => /hide section|section actions/i.test(l))).toBe(false);
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    await mount(true, () => rows(false));
+    expect(labels().some((l) => /hide section/i.test(l))).toBe(true);
+    expect(labels().some((l) => /section actions/i.test(l))).toBe(true);
+  });
+
+  test("a reader on a site with no draft sees why, not an endless skeleton, and no draft is created", async () => {
+    const { log } = await mount(false, () => <ContentBrowser />, true);
+    expect(document.body.textContent).toContain("No draft to view yet");
+    expect(log.filter((l) => l.startsWith("create"))).toEqual([]);
   });
 });

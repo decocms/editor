@@ -16,7 +16,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
-import { DraftBar, DraftBarSkeleton, ViewOnlyNotice } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
@@ -168,7 +168,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!ed.index) return <ContentSkeleton mode={mode} />;
+  if (!ed.index) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton mode={mode} />;
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
@@ -1039,6 +1039,7 @@ function BlockPanel({
                   replace(index, (x.p.isLazy ? { ...x.r, section: inline } : inline) as RawSection);
                 }}
                 onAddSection={() => setAdding(true)}
+                readOnly={!ed.canWrite}
               />
             </div>
           </div>

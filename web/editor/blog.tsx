@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowLeft, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useFocusAction } from "./focus";
 import { useEffect, useMemo, useState } from "react";
-import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
 import { List, ListSkeleton, Row } from "./ui/list";
@@ -90,7 +90,9 @@ export function BlogView() {
           loading={loading}
           skeleton={BODY_SKELETON}
           empty={
-            status === "none" ? (
+            status === "none" && !ed.canWrite ? (
+              <ViewOnlyNoDraft />
+            ) : status === "none" ? (
               <Empty kind="none" title={tr("blog.noDraftYet")} body={tr("blog.changesAreMadeInADraft")} actions={[{ label: tr("blog.startADraft"), primary: true, onClick: () => void ed.ensureDraft() }]} />
             ) : (
               <EmptyWithPrompt title={tr("blog.noBlogOnThisSite")} body={tr("blog.addTheDecoBlogAppTo")} docs={[DOCS.blog]} task="Install and set up the deco blog app for {site} in this repository" />

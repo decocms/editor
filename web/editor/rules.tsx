@@ -26,7 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/
 import { Calendar, ChevronDown, ChevronRight, DotsHorizontal, List as ListIcon, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useFocusAction } from "./focus";
 import { useCallback, useEffect, useState } from "react";
-import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
 import { List, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
@@ -192,7 +192,9 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
         error={ed.error ?? failed}
         loading={loading || queued !== null}
         empty={
-          status === "none" ? (
+          status === "none" && !ed.canWrite ? (
+            <ViewOnlyNoDraft />
+          ) : status === "none" ? (
             <EmptyRules kind={kind} />
           ) : support === "missing" ? (
             <EmptyWithPrompt title={copy.missingTitle} body={copy.missing} docs={[DOCS.builtInBlocks]} task={`Enable the built-in ${kind === "experiments" ? "experiments (split-traffic)" : "calendar (campaigns)"} blocks for {site}: update @decocms/blocks and run deco schema push`} />
