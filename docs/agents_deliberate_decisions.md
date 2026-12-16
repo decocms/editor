@@ -635,6 +635,22 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-16 · fix/drop-opens-media-dialog · Dropped files upload in the picker dialog
+
+- Agent: claude-opus-5-5
+- Context: Before, a file dropped on an image or file field wrote the form as it was at the drop, and edits made during the upload were lost. Gimenes decided the behaviour: a drop always opens the picker dialog and uploads there; one file is applied and the dialog closes; of several files the person selects one; closing during an upload asks to cancel it or to wait; "Try again" sends only the failed files. The details below were the agent's.
+- Decision:
+  - While files upload, the URL, the search and the files of the dialog are disabled.
+  - A retry of one file of a group of several does not apply it: the person still selects.
+  - After several files, the list shows "New" and a border on the files of the last upload, and the dialog asks to select one. The list is newest first, so they are at the top.
+  - "Cancel upload" aborts the request. A file that the storage already received completely can stay there.
+  - The field has the upload's state (`useAssetUpload`), so the drop starts the upload. The dialog applies the URL in an effect, not in `onSuccess`: an upload that ends after the form is gone does not change the form.
+  - New dev dependency `@happy-dom/global-registrator`: a DOM for the tests of the dialog. Only a test file that imports `test/dom.ts` has it.
+- Other options: start the upload in an effect of the dialog (it can run two times); test only in Playwright (it does not run on pull requests, and the form needs a session).
+- Risk: low
+- Undo: Revert this change.
+- Status: open
+
 ### 2026-12-16 · fix/form-keep-place · Keep the form's place on a re-read
 
 - Agent: claude-opus-5-5
@@ -643,7 +659,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The store still drops a block that someone else changed, and reads it again. The panel keeps the last body on screen (`useHeldBlock`) and takes no edits until the new body is there. It is not a cache: nothing else reads it, and it goes away with the panel.
   - The form is made again with the new body, because the rich text and map fields keep a value of their own. The scroll area, the open groups and the trail stay around it (`web/editor/form-panel.tsx`). The focus and the open rows inside a list are lost, as before.
   - If the read fails, the panel shows its loading state.
-  - The tests use `@happy-dom/global-registrator` and `test/dom.ts`, the same as in pull request 185.
+  - The tests of the panel are in `test/isolated`, and `test/isolated.test.ts` runs each file in a process of its own. In the same process, they made tests of `test/media-drop.test.tsx` fail: React and Radix keep state for the DOM they first load with. Bun has `--isolate`, but not as a setting in `bunfig.toml`, and the CI workflow runs `bun test`.
 - Other options: change the body in the store only when the new one is there (then a field with its own value saves the old text over the new one); Playwright.
 - Risk: medium
 - Undo: Revert this change.

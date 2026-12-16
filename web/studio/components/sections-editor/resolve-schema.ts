@@ -1347,11 +1347,19 @@ function buildSchema(
       type = "object";
     }
 
+    // `T | null` whose `T` re-enters an ancestor: `collectProps` drops the seen `$ref`, so expand it on demand instead of emitting an empty object.
+    const cyclicLeafRef =
+      type === "object" &&
+      typeof unionLeaf?.$ref === "string" &&
+      unionSeen.has(unionLeaf.$ref.split("/").pop() ?? "")
+        ? unionLeaf.$ref
+        : undefined;
+
     // Nested properties for object types (see MAX_STRUCTURE_DEPTH).
     let nestedProperties: Record<string, SchemaProperty> | undefined;
     let requiredKeys: string[] | undefined;
     let lazyBlock = false;
-    if (depth < MAX_STRUCTURE_DEPTH && !cyclicRef) {
+    if (depth < MAX_STRUCTURE_DEPTH && !cyclicRef && !cyclicLeafRef) {
       // A union's `$ref` branches are merged into these fields: they are entered as much as `v`'s own `$ref`. Without
       // this, a def reached only through such a merge re-enters forever (zeedog's `globalTexts.ts` loader is a branch
       // of every nested field of its own return type, `texts`): exponential, and the tab runs out of memory.
@@ -1456,7 +1464,7 @@ function buildSchema(
         typeof v.$ref === "string" &&
         (type === "object" || type === "array" || resolved.type === "array")
           ? v.$ref
-          : undefined,
+          : cyclicLeafRef,
       hidden: isSchemaHidden(resolved) || isSchemaHidden(v) ? true : undefined,
       titleBy:
         typeof resolved.titleBy === "string"

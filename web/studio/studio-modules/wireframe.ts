@@ -65,13 +65,102 @@ const COLORS: Record<
   },
 };
 
+/** A saved offset older than this belongs to an earlier visit, not to the document being replaced. */
+const SCROLL_MAX_AGE_MS = 10_000;
+/** How often a document says it's still on screen, so an edit long after the last scroll keeps the offset. */
+const SCROLL_HEARTBEAT_MS = 3_000;
+/** How long an offset is held once the new content is in: hydration and lazy sections still move the page. */
+const SCROLL_SETTLE_MS = 1_000;
+/** What a person does to scroll the page, and how long the scrolling that follows is theirs (momentum, smooth keys). */
+const USER_INPUT = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+const USER_SCROLL_MS = 400;
+
+export interface ScrollHold {
+  /** More content is coming: keep holding. False once released. */
+  renew(): boolean;
+  /** The new content is in: let go once it settles. */
+  settle(): void;
+  release(): void;
+}
+
+/**
+ * Keeps the window at `x`, `y` while its content is replaced; a person's own
+ * scroll moves the offset held. A page's router can jump to the top as it
+ * re-renders (Next.js does, even with `scroll: false`), and a page still short
+ * clamps the offset. The scroll event comes before the paint, so the jump is
+ * undone unseen.
+ */
+export function holdScroll(x: number, y: number): ScrollHold {
+  let frame = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let held = true;
+  let userUntil = 0;
+  const onInput = () => {
+    userUntil = performance.now() + USER_SCROLL_MS;
+  };
+  const apply = () => {
+    if (scrollX === x && scrollY === y) return;
+    if (performance.now() < userUntil) {
+      x = scrollX;
+      y = scrollY;
+      return;
+    }
+    scrollTo({ left: x, top: y, behavior: "instant" });
+  };
+  // Also every frame: a page that grows back after a clamp fires no scroll event.
+  const tick = () => {
+    apply();
+    frame = requestAnimationFrame(tick);
+  };
+  const release = () => {
+    held = false;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    removeEventListener("scroll", apply);
+    for (const type of USER_INPUT) removeEventListener(type, onInput, true);
+  };
+  addEventListener("scroll", apply, { passive: true });
+  for (const type of USER_INPUT) {
+    addEventListener(type, onInput, { capture: true, passive: true });
+  }
+  tick();
+  return {
+    release,
+    renew: () => {
+      clearTimeout(timer);
+      return held;
+    },
+    settle: () => {
+      clearTimeout(timer);
+      if (held) timer = setTimeout(release, SCROLL_SETTLE_MS);
+    },
+  };
+}
+
 /**
  * The page's scroll offset survives the loads the editor makes (a variant
- * picked navigates the frame): kept per path in sessionStorage, restored on
- * the next load for a moment so it outlasts hydration and lazy sections.
+ * picked navigates the frame, a save the page can't swap in reloads it): kept
+ * per path in sessionStorage while the page is open, held on the next load
+ * for a moment. Returns that hold, if any.
  */
-function keepScroll(): void {
+export function keepScroll(): ScrollHold | null {
   const key = `__cms_preview_scroll:${location.pathname}`;
+  let saved: { x?: number; y?: number; t?: number } | null = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
+  } catch {
+    // Storage off, or not ours: nothing to restore.
+  }
+  const save = () => {
+    try {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ x: scrollX, y: scrollY, t: Date.now() }),
+      );
+    } catch {
+      // Storage off: nothing to keep.
+    }
+  };
   let pending = false;
   addEventListener(
     "scroll",
@@ -80,34 +169,18 @@ function keepScroll(): void {
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
-        try {
-          sessionStorage.setItem(
-            key,
-            JSON.stringify({ x: scrollX, y: scrollY, t: Date.now() }),
-          );
-        } catch {
-          // Storage off: nothing to keep.
-        }
+        save();
       });
     },
     { passive: true },
   );
-  let saved: { x?: number; y?: number; t?: number } | null = null;
-  try {
-    saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
-  } catch {
-    return;
-  }
-  if (!saved || Date.now() - (saved.t ?? 0) > 10_000) return;
-  if (!saved.x && !saved.y) return;
+  setInterval(save, SCROLL_HEARTBEAT_MS);
+  if (!saved || Date.now() - (saved.t ?? 0) > SCROLL_MAX_AGE_MS) return null;
   const { x = 0, y = 0 } = saved;
-  let attempts = 0;
-  const apply = () => {
-    attempts++;
-    scrollTo(x, y);
-    if (attempts < 8) setTimeout(apply, 120);
-  };
-  apply();
+  if (!x && !y) return null;
+  const hold = holdScroll(x, y);
+  hold.settle();
+  return hold;
 }
 
 /** A link that leaves the page (not a fragment, not `javascript:`). */
@@ -328,10 +401,13 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     if (phase === "start") {
       swapping = true;
       hide();
+      // A refresh that supersedes another keeps the offset already held.
+      if (!scrollHold?.renew()) scrollHold = holdScroll(scrollX, scrollY);
       return;
     }
     if (phase !== "end") return;
     swapping = false;
+    scrollHold?.settle();
     // The old body went with the old document.
     if (active) doc.body.append(outline, badge);
     hover(null);
@@ -363,7 +439,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     removeEventListener("resize", onReflow);
   };
 
-  keepScroll();
+  let scrollHold = keepScroll();
   addEventListener(HTML_SWAP_EVENT, onSwap);
   doc.addEventListener("click", onBrowseClick, true);
   channel.on((message) => {
@@ -379,6 +455,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         return;
       case "wireframe:scroll-to": {
         if (!Number.isInteger(message.sectionIndex)) return;
+        scrollHold?.release();
         editableSections()[message.sectionIndex]?.scrollIntoView({
           behavior: "smooth",
           block: "start",
