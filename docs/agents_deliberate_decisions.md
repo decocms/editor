@@ -745,6 +745,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-16 · feat/page-settings-menu-seo-inherit · Page settings in the "⋯" menu, and inherited SEO values
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to move "Page settings" to the page's "⋯" menu, keep SEO outside it, and remove the "Sections" label as Studio does (deco.chat room c520c345ecef, messages 3780 and 3782). He also agreed that an empty SEO field shows what it inherits. The details below were the agent's.
+- Decision:
+  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of osklenbr-faststore's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
+  - Title and description go through the block's templates (`%s`), as the site renders them. The share image is the block's OpenGraph image, else its image. Canonical and "noindex" are inherited only when the block has them.
+  - A text field shows the value as its placeholder, with "Inherited from global SEO" under it. An image field shows a thumbnail with the same note. An unset switch shows the inherited state, with the state in the note. Nothing is written to the page until the person edits the field.
+  - The hint is a React context read by Studio's vendored string and boolean fields and by the form's field wrapper. No other form gives the context, so other forms do not change.
+  - The SEO row shows the page's own title, else the inherited one.
+  - "Page settings" is the first item of the page's "⋯" menu. A person who can't write sees the menu with only that item. A block that is not a page keeps its "Settings" row and the "Sections" label.
+- Other options: Studio's "Use default" switch on each field (it writes the global value into the page when it is turned off); a hint only in the SEO row.
+- Risk: low. The names `globalSEO` and `Site SEO` come from the v7 convention; a site that names its global SEO block differently shows no hint.
+- Undo: Revert this change.
+
 ### 2026-12-16 · fix/publish-guard · A publish does not overwrite a block that another draft published
 
 - Agent: claude-opus-5-5

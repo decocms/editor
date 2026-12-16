@@ -223,7 +223,7 @@ export function ContentBrowser() {
         <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5">
             <span className="truncate text-sm font-semibold">{listTitle || tr("common.content")}</span>
-            {createKind && (
+            {createKind && ed.canWrite && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
