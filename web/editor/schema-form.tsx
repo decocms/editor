@@ -13,7 +13,10 @@ import { useStableCallback } from "@/hooks/use-stable-callback";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FieldLinkProvider } from "@/components/sections-editor/content-link";
+import { fieldDeepLinkTarget, revealField } from "@/components/sections-editor/field-deep-link";
+import { useContentLink, useLinkScope, usePendingField } from "./content-link";
 import { useDecofile } from "./decofile";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { NamedRuleSupport } from "./named-rules";
@@ -103,6 +106,22 @@ export function BlockForm({
   const setCrumbs = (shared ?? place)?.setCrumbs ?? setOwnCrumbs;
   const change = useCallback((v: unknown) => isObj(v) && onChange(v), [onChange]);
   const saveReferenced = useCallback((key: string, data: Obj) => ed.edit(key, data), [ed.edit]);
+  // A content link's field (./content-link.tsx): the trail and open groups that show it, taken on the first draw.
+  const pending = usePendingField();
+  const [target] = useState(() => (pending && schema?.properties ? fieldDeepLinkTarget(pending.path, schema, value, meta) : null));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!pending || !target) return;
+    setCrumbs(target.crumbs);
+    const ex = place?.expansion;
+    if (ex) for (const p of target.expandedPaths) if (!ex.isExpanded(p)) ex.toggle(p);
+    revealField(() => box.current, pending.path);
+    pending.done();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Each field's gutter button copies a link to it, where a link can open this form.
+  const scope = useLinkScope();
+  const linkOf = useContentLink();
+  const fieldLink = useMemo(() => (scope && linkOf ? (field: string) => linkOf({ ...scope, field }) : null), [scope?.block, scope?.section, !!linkOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const inheritedValue = useMemo(() => (inherited && Object.keys(inherited).length ? { values: inherited } : null), [inherited]);
 
   if (!schema || !schema.properties) return <JsonField value={value} onChange={change} />;
@@ -110,13 +129,14 @@ export function BlockForm({
     <QueryClientProvider client={queryClient}>
       <FormHostProvider value={host}>
         <OneToaster />
-        <div className="flex min-w-0 flex-col gap-3">
+        <div ref={box} className="flex min-w-0 flex-col gap-3">
           {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label={tr("schemaForm.formBreadcrumb")} backTitle={tr("schemaForm.backToTheTop")} />}
           {/* The Editor edits Blocks v8 sites only: without this the fields read a hidden list item as v7 does, so it shows
               as open with no image and an empty required field, and the eye wraps it again (variant-pill.tsx does the same). */}
           <BlocksSiteEditorProvider value>
           <NamedRuleSupport meta={meta}>
           <InheritedValuesContext.Provider value={inheritedValue}>
+          <FieldLinkProvider value={fieldLink}>
           <SchemaForm
             schema={schema}
             value={value}
@@ -130,7 +150,9 @@ export function BlockForm({
             onSaveReferencedBlock={saveReferenced}
             previewBaseUrl={assetBase}
             expansion={place?.expansion}
+            initialExpandedPaths={place?.expansion ? undefined : target?.expandedPaths}
           />
+          </FieldLinkProvider>
           </InheritedValuesContext.Provider>
           </NamedRuleSupport>
           </BlocksSiteEditorProvider>

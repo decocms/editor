@@ -183,6 +183,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "cmsSettings.cmsSettingsUnavailable": "Configurações do CMS indisponíveis",
 
   // content
+  "contentLink.copyLink": "Copiar link",
   "content.breadcrumb": "Navegação",
   "content.changedInDraft": "Alterado no rascunho",
   "content.changesInDraft": "Alterações no rascunho",

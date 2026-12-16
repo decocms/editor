@@ -12,7 +12,7 @@ export const auth = new Hono<{ Bindings: Env }>();
 // Only same-site relative paths after login.
 // Same-site relative paths only; /authorize?… is the MCP consent page (src/connect.ts), reached through login.
 export const safeNext = (next: string | undefined) =>
-  next && (/^\/[A-Za-z0-9._~\-/]*$/.test(next) || /^\/authorize\?[^\\\s]*$/.test(next)) && !next.startsWith("//") ? next : "/";
+  next && (/^\/[A-Za-z0-9._~\-/]*$/.test(next) || /^\/[A-Za-z0-9._~\-/]*\?[A-Za-z0-9._~\-%&=+]*$/.test(next) || /^\/authorize\?[^\\\s]*$/.test(next)) && !next.startsWith("//") ? next : "/";
 
 const sha256 = async (s: string) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 

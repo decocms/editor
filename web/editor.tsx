@@ -25,6 +25,7 @@ import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./ed
 import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
+import { LinkSiteProvider } from "./editor/content-link";
 import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
@@ -56,8 +57,10 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
+  const linkSite = useMemo(() => ({ org: access.org.slug, site: access.site }), [access.org.slug, access.site]);
   return (
     <PromptSiteProvider value={promptSite}>
+      <LinkSiteProvider value={linkSite}>
       <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
@@ -67,6 +70,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
           <OneToaster />
         </AssetsProvider>
       </EditorProvider>
+      </LinkSiteProvider>
     </PromptSiteProvider>
   );
 }

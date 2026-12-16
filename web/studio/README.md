@@ -15,6 +15,8 @@ Newer copies than the date above:
 Parts of newer Studio changes:
 
 - `components/sections-editor/object-field-expansion.tsx` and the `expansion` prop of `schema-form.tsx`: decocms/studio#8719.
+- `components/sections-editor/field-deep-link.ts` (unchanged), `content-link.tsx` (without Studio's router-based `useContentLink`: links are built in `web/editor/content-link.tsx`), the `data-field-path` wrapper and gutter link button in `schema-form.tsx`, `initialExpanded` in `object-field-expansion.tsx` and `onCopyLink` in `section-list.tsx`: decocms/studio#8721 and #8724.
+- `readOnly` in `section-list.tsx` is ours (deco Editor's view-only mode).
 - `hooks/use-stable-callback.ts`, and `SchemaFormFields` and `SchemaFormField` in `schema-form.tsx`: decocms/studio#8882. Here `SchemaFormField` has an explicit `memo`, because this repository has no React Compiler.
 
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.

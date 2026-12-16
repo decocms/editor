@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   LayoutAlt01,
+  Link01,
   Plus,
   Trash01,
   Zap,
@@ -292,6 +293,7 @@ function SortableSectionItem({
   onToggleLazy,
   onAddVariant,
   onDetach,
+  onCopyLink,
 }: {
   section: ParsedSection;
   raw: RawSection | undefined;
@@ -308,6 +310,8 @@ function SortableSectionItem({
   onToggleLazy?: () => void;
   onAddVariant: () => void;
   onDetach: () => void;
+  /** Unset where the editor can't link to its sections. */
+  onCopyLink?: () => void;
 }) {
   const t = useT();
   const compact = useNewBlocksEditor();
@@ -485,6 +489,17 @@ function SortableSectionItem({
             <Copy01 className="h-4 w-4" />
             {t("sectionsEditor.sectionList.duplicateMenuItem")}
           </DropdownMenuItem>
+          {onCopyLink && (
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopyLink();
+              }}
+            >
+              <Link01 className="h-4 w-4" />
+              {t("sectionsEditor.contentLink.copySectionLink")}
+            </DropdownMenuItem>
+          )}
           {enableAddVariant && (
             <DropdownMenuItem
               className={cn(!compact && VARIANT_MENU_ITEM_CLASS)}
@@ -592,6 +607,7 @@ export function SectionList({
   onToggleLazy,
   onAddVariant,
   onDetach,
+  onCopyLink,
   onAddSection,
   canAddSection = true,
 }: {
@@ -611,6 +627,7 @@ export function SectionList({
   onToggleLazy?: (index: number) => void;
   onAddVariant: (index: number) => void;
   onDetach: (index: number) => void;
+  onCopyLink?: (index: number) => void;
   /** Classic only: compact pins the add button to the panel's foot instead. */
   onAddSection: () => void;
   canAddSection?: boolean;
@@ -741,6 +758,9 @@ export function SectionList({
                   }
                   onAddVariant={() => onAddVariant(entry.index)}
                   onDetach={() => onDetach(entry.index)}
+                  onCopyLink={
+                    onCopyLink ? () => onCopyLink(entry.index) : undefined
+                  }
                 />
               );
             })}
