@@ -11,6 +11,8 @@ import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAc
 import { ContentSkeleton } from "./editor/content";
 import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
+import { checkSize } from "./editor/asset-utils";
+import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
 import { toast } from "sonner";
 import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
@@ -31,11 +33,14 @@ type Org = { slug: string; name: string; logo?: string | null };
 type PickingOrg = { org: null; site: null; organizations: Org[] };
 type State = Opened | Picking | PickingOrg | { error: string };
 
-async function call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const r = await app.callServerTool({ name, arguments: args }, { signal });
+async function call<T>(name: string, args: Record<string, unknown>, options?: { timeout?: number; signal?: AbortSignal }): Promise<T> {
+  const r = await app.callServerTool({ name, arguments: args }, options);
   if (r.isError) throw new Error((r.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? `${name} failed`);
   return r.structuredContent as T;
 }
+
+/** Longer than the MCP default (1 minute): the host decides how long an upload may take. */
+const UPLOAD_TIMEOUT = 5 * 60_000;
 
 const host: Host = {
   kind: "mcp",
@@ -46,13 +51,18 @@ const host: Host = {
   hosting: (org, site) => (method, path, body, query) =>
     call<{ status: number; body: unknown }>("hosting_call", { org, site, method, path, ...(query ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
   assets: (org, site) => ({
+    maxBytes: MCP_ASSET_MAX_BYTES,
     list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
     upload: async (file, replace, signal) => {
-      if (file.size > 4 * 1024 * 1024) throw new Error("Files over 4 MB: upload them in editor.decocms.com.");
+      checkSize(file, MCP_ASSET_MAX_BYTES, "Upload larger files in editor.decocms.com.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) }, signal);
+      return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) }, { timeout: UPLOAD_TIMEOUT, signal }).catch((e: unknown) => {
+        // deco Studio gives each call one minute, so a slow connection can't send a large file here.
+        if (/timed out/i.test(String(e))) throw new Error("It took too long to send. Try again on a faster connection, or upload it in editor.decocms.com.");
+        throw e;
+      }) as Promise<{ key: string; publicUrl: string }>;
     },
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),

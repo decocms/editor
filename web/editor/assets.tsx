@@ -39,6 +39,8 @@ export interface AssetPage {
 
 /** How the app reaches the site's assets (the Host gives one per transport). */
 export interface AssetsApi {
+  /** The largest file this transport takes; `upload` refuses a larger one. */
+  maxBytes: number;
   list(opts: { cursor?: string | null; search?: string | null }): Promise<AssetPage>;
   upload(file: File, replace?: string | null, signal?: AbortSignal): Promise<{ key: string; publicUrl: string }>;
   remove(key: string): Promise<void>;
