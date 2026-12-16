@@ -96,6 +96,21 @@ export function defaultVariantRule(meta?: SiteMeta): Record<string, unknown> {
 }
 
 /**
+ * A block definition's own `@title`, trimmed. The v8 schema generator fills a
+ * missing `@title` with the block's key (`site/sections/Hero.tsx`, `hero`):
+ * that is an identifier, not a name, so it counts as no title and the caller
+ * falls back to {@link labelFromResolveType}.
+ */
+export function authoredBlockTitle(
+  title: unknown,
+  resolveType: string,
+): string | undefined {
+  if (typeof title !== "string") return undefined;
+  const trimmed = title.trim();
+  return trimmed && trimmed !== resolveType ? trimmed : undefined;
+}
+
+/**
  * Human label from a resolve type path or block id. Template-based sections
  * (e.g. `vendor/sections/banner_carousel.html`) drop their extension too.
  */

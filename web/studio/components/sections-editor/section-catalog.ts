@@ -5,6 +5,7 @@ import {
   isSavedBlockResolveType,
 } from "./block-type-utils";
 import { isLazyResolveType } from "./section-lazy";
+import { sectionTypeTitle } from "./section-schema";
 import {
   isLegacyPageResolveType,
   LEGACY_PAGE_RESOLVE_TYPES,
@@ -134,7 +135,7 @@ function listManifestSections(meta: LiveMeta): SectionCatalogEntry[] {
       const metadata = resolveBlockSchemaMetadata(resolveType, meta);
       entries.push({
         resolveType,
-        title: metadata.title ?? labelFromResolveType(resolveType),
+        title: sectionTypeTitle(resolveType, meta),
         description: metadata.description,
         previewBlock: resolveType,
         isSavedBlock: false,
@@ -339,8 +340,29 @@ export function extractSectionCatalog(
     addEntry(entry);
   }
 
-  return [...byResolveType.values()].sort((a, b) =>
+  return withPathOnSharedTitles([...byResolveType.values()]).sort((a, b) =>
     a.title.localeCompare(b.title),
+  );
+}
+
+/**
+ * Two section files can share a name (`Home/Hero.tsx`, `Blog/Hero.tsx`). Those
+ * show their resolve type as the card's second line, unless they describe
+ * themselves. Saved blocks already stand apart by their globe.
+ */
+function withPathOnSharedTitles(
+  entries: SectionCatalogEntry[],
+): SectionCatalogEntry[] {
+  const count = new Map<string, number>();
+  for (const { title, isSavedBlock } of entries) {
+    if (!isSavedBlock) count.set(title, (count.get(title) ?? 0) + 1);
+  }
+  return entries.map((entry) =>
+    !entry.isSavedBlock &&
+    !entry.description &&
+    (count.get(entry.title) ?? 0) > 1
+      ? { ...entry, description: entry.resolveType }
+      : entry,
   );
 }
 

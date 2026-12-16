@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseSections } from "../web/studio/components/sections-editor/parse-sections";
+import { resolveBlockSchemaMetadata, resolveSchema } from "../web/studio/components/sections-editor/resolve-schema";
+import { collectAnyOfRefsFromSchema, extractSectionCatalog } from "../web/studio/components/sections-editor/section-catalog";
 import { sectionTypeTitle } from "../web/studio/components/sections-editor/section-schema";
 import { getSectionDisplayTitle, sectionDisplayLabel } from "../web/studio/components/sections-editor/section-title";
 
@@ -65,5 +67,100 @@ describe("one section name for tree, header and breadcrumb", () => {
     expect(
       sectionDisplayLabel({ index: 0, resolveType: FAQ, label: "X · 2 variants", isMultivariate: true }, raw, meta as never),
     ).toBe("X · 2 variants");
+  });
+});
+
+// The v8 generator (`@decocms/blocks`, `deco generate`) writes a block's key as its title when it has no `@title`.
+describe("a generated title (the block's own key) is not a name", () => {
+  const HERO = "site/sections/HeroSlideshow.tsx";
+  const names: Array<[key: string, label: string]> = [
+    [HERO, "HeroSlideshow"],
+    ["site/sections/Home/Banner/BannerGrid.tsx", "BannerGrid"],
+    ["site/sections/VideoBanner.jsx", "VideoBanner"],
+    ["site/sections/TeamShowcase.ts", "TeamShowcase"],
+    ["deco-vtex/sections/Analytics.tsx", "Analytics"],
+    ["@acme/kit/sections/NewsletterStrip.tsx", "NewsletterStrip"],
+    ["HeroSlideshow", "HeroSlideshow"],
+    ["promo-banner", "Promo Banner"],
+  ];
+  const ref = (key: string) => ({ $ref: `#/definitions/${btoa(key)}` });
+  const generated = (key: string, title = key) => ({
+    title,
+    type: "object",
+    allOf: [{ $ref: `#/definitions/${btoa(key)}@Props` }],
+    required: ["__resolveType"],
+    properties: { __resolveType: { type: "string", enum: [key], default: key } },
+  });
+  const site = (titles: Array<[key: string, title?: string]>) => ({
+    blocksMajor: 8,
+    manifest: {
+      blocks: {
+        sections: Object.fromEntries(titles.map(([key]) => [key, ref(key)])),
+        pages: { page: ref("page") },
+      },
+    },
+    schema: {
+      definitions: {
+        ...Object.fromEntries(
+          titles.flatMap(([key, title]) => [
+            [btoa(key), generated(key, title)],
+            [`${btoa(key)}@Props`, { type: "object", properties: {} }],
+          ]),
+        ),
+        [btoa("page")]: {
+          title: "Page",
+          type: "object",
+          properties: {
+            __resolveType: { type: "string", enum: ["page"], default: "page" },
+            sections: { type: "array", items: { anyOf: titles.map(([key]) => ref(key)) } },
+          },
+        },
+      },
+    },
+  });
+  const v8 = site(names.map(([key]) => [key])) as never;
+
+  test.each(names)("%s reads %s in the tree, the header, variants and the picker", (key, label) => {
+    const raw = { __resolveType: key };
+    const [row, variants, hidden] = parseSections(
+      [
+        raw,
+        { __resolveType: "multivariate", variants: [{ value: raw }] },
+        { __resolveType: "multivariate", variants: [{ value: raw, rule: { __resolveType: "never" } }] },
+      ],
+      {},
+      true,
+      v8,
+    );
+    expect(sectionDisplayLabel(row!, raw, v8)).toBe(label);
+    expect(variants?.label).toBe(`Variants of ${label}`);
+    expect(hidden?.label).toBe(label);
+    const entry = extractSectionCatalog(v8, {}).find((e) => e.resolveType === key);
+    expect(entry?.title).toBe(label);
+    expect(resolveBlockSchemaMetadata(key, v8).title).toBeUndefined();
+    // Only the label changes: the saved type is still the whole key.
+    expect(row?.resolveType).toBe(key);
+  });
+
+  test("a section field's options drop the key too", () => {
+    const refs = collectAnyOfRefsFromSchema(resolveSchema("page", v8)?.properties?.sections);
+    expect(refs.map((r) => [r.resolveType, r.title])).toEqual(names);
+  });
+
+  test("an authored @title still wins everywhere", () => {
+    const titled = site([[HERO, "Carrossel principal"]]) as never;
+    const raw = { __resolveType: HERO };
+    expect(sectionDisplayLabel(parseSections([raw], {}, true, titled)[0]!, raw, titled)).toBe("Carrossel principal");
+    expect(extractSectionCatalog(titled, {})[0]?.title).toBe("Carrossel principal");
+  });
+
+  test("the picker tells two files with one name apart by their path", () => {
+    const keys = ["site/sections/Home/Hero.tsx", "site/sections/Blog/Hero.tsx", HERO];
+    const entries = extractSectionCatalog(site(keys.map((key) => [key])) as never, {});
+    expect(Object.fromEntries(entries.map((e) => [e.resolveType, [e.title, e.description]]))).toEqual({
+      [keys[0]!]: ["Hero", keys[0]],
+      [keys[1]!]: ["Hero", keys[1]],
+      [HERO]: ["HeroSlideshow", undefined],
+    });
   });
 });
