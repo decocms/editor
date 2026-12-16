@@ -2,6 +2,7 @@
 // when the draft has changes; with none it shows the draft's name, neutral, and opens the drafts menu; a spinner while the draft loads or saves. The ▾ segment
 // opens the drafts menu. Save errors and conflicts are not shown here: they go to a toast (draft-bar.tsx). Words ("Saving…")
 // go in the tooltip and aria-label, never in the button.
+import { tr, trn } from "@/i18n/use-t.ts";
 
 /** The status slot on the left of the button. */
 export type PillSlot = "loading" | "creating" | "saving" | "none";
@@ -32,24 +33,22 @@ export interface PillView {
   showsDraft: boolean;
 }
 
-const changes = (n: number) => `${n} unpublished ${n === 1 ? "change" : "changes"}`;
-
 export function pillView(p: PillInput): PillView {
   if (p.status === "loading" || p.status === "creating" || !p.label) {
     const creating = p.status === "creating";
-    return { slot: creating ? "creating" : "loading", text: "Review changes", lime: false, chip: null, tipTitle: creating ? "Creating draft…" : "Loading draft…", tipDetail: null, canPublish: false, showsDraft: false };
+    return { slot: creating ? "creating" : "loading", text: tr("common.reviewChanges"), lime: false, chip: null, tipTitle: creating ? tr("draftPill.creatingDraft") : tr("draftPill.loadingDraft"), tipDetail: null, canPublish: false, showsDraft: false };
   }
   const chip = p.count > 0 ? p.count : null;
-  const text = chip ? `Review ${chip} ${chip === 1 ? "change" : "changes"}` : p.label;
+  const text = chip ? trn("draftPill.reviewChanges", chip) : p.label;
   const showsDraft = !chip;
-  if (p.saving) return { slot: "saving", text, lime: !!chip, chip, tipTitle: p.label, tipDetail: "Saving…", canPublish: false, showsDraft };
+  if (p.saving) return { slot: "saving", text, lime: !!chip, chip, tipTitle: p.label, tipDetail: tr("common.saving"), canPublish: false, showsDraft };
   return {
     slot: "none",
     text,
     lime: !!chip,
     chip,
     tipTitle: p.label,
-    tipDetail: `${p.count > 0 ? changes(p.count) : "No changes vs. production"} · ${p.count > 0 ? "saved" : "autosaved"}`,
+    tipDetail: `${p.count > 0 ? trn("draftPill.unpublishedChanges", p.count) : tr("draftPill.noChangesVsProduction")} · ${p.count > 0 ? tr("draftPill.saved") : tr("draftPill.autosaved")}`,
     canPublish: !!chip,
     showsDraft,
   };

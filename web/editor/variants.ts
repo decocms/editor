@@ -2,6 +2,7 @@
 // into it, and the preview link that shows that variant. Pure; the panel (content.tsx) and the pill (variant-pill.tsx)
 // use it. The shapes are Studio's (page-variants.ts, section-variants.ts): a page's `sections` can be a `multivariate`
 // whose variants each hold a list of sections; a section can be a `multivariate` whose variants each hold a section.
+import { tr, trn } from "@/i18n/use-t.ts";
 import { isMultivariateArrayWrapper } from "@/components/sections-editor/page-variants";
 import type { ParsedSection } from "@/components/sections-editor/parse-sections";
 import { isLazyWrapper } from "@/components/sections-editor/lazy-value";
@@ -74,7 +75,7 @@ export function sectionListLabel(parsed: ParsedSection, raw: RawSection): string
   const mv = sectionMultivariate(raw, parsed);
   if (!mv) return parsed.label;
   const n = mv.variants.length;
-  return `${parsed.variantOf ?? parsed.label} · ${n} variant${n === 1 ? "" : "s"}`;
+  return trn("variants.count", n, { name: parsed.variantOf ?? parsed.label });
 }
 
 /** Where a section's variants block sits in the page's saved JSON, as a `__variant` path walks it. */
@@ -117,7 +118,7 @@ export type VariantEntry = { label: string; rule: string; live: boolean };
 
 export function variantEntries(mv: Multivariate, decofile: Obj, meta?: LiveMeta | null): VariantEntry[] {
   const fmt = matcherFormatter(true);
-  const labels = numberRepeatedLabels(mv.variants.map((v, i) => resolveVariantRuleLabel(isObj(v.rule) ? v.rule : undefined, decofile, fmt, meta) || `Variant ${i + 1}`));
+  const labels = numberRepeatedLabels(mv.variants.map((v, i) => resolveVariantRuleLabel(isObj(v.rule) ? v.rule : undefined, decofile, fmt, meta) || tr("variants.variant", { count: i + 1 })));
   return mv.variants.map((v, i) => {
     const label = labels[i]!;
     // A renamed variant points at a saved rule: what that rule does decides its summary and whether it can show.

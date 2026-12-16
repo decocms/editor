@@ -1,6 +1,7 @@
 // Experiments and Calendar: the two well-known blocks of a v8 site (`experiments`, type `split-traffic`: test name →
 // share of visitors; `campaigns`, type `calendar`: campaign name → { start, end }). Edits go into the current draft like
 // any other block and go live with Publish. Variants that use them are edited on the sections (`multivariate`).
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import {
   experimentStatus,
@@ -33,24 +34,56 @@ import { Segmented, useKey, useStoredChoice, type SegmentedOption } from "./ui/s
 
 const COPY = {
   experiments: {
-    title: "Experiments",
-    description: "Experiments: share of visitors per experiment",
-    newLabel: "New experiment",
-    emptyTitle: "No experiments yet",
-    emptyBody: "An experiment splits visitors: the share you set sees the variants that use it.",
-    missingTitle: "No experiments on this site",
-    placeholder: "New experiment name",
-    missing: "This site's schema has no built-in experiments (split-traffic). Update @decocms/blocks and run deco schema.",
+    get title() {
+      return tr("common.experiments");
+    },
+    get description() {
+      return tr("rules.experimentsShareOfVisitorsPerExperiment");
+    },
+    get newLabel() {
+      return tr("rules.newExperiment");
+    },
+    get emptyTitle() {
+      return tr("rules.noExperimentsYet");
+    },
+    get emptyBody() {
+      return tr("rules.anExperimentSplitsVisitorsTheShare");
+    },
+    get missingTitle() {
+      return tr("rules.noExperimentsOnThisSite");
+    },
+    get placeholder() {
+      return tr("rules.newExperimentName");
+    },
+    get missing() {
+      return tr("rules.thisSitesSchemaHasNoBuilt");
+    },
   },
   campaigns: {
-    title: "Calendar",
-    description: "Campaigns: time windows for scheduled content",
-    newLabel: "New campaign",
-    emptyTitle: "No campaigns yet",
-    emptyBody: "A campaign is a time window; variants that use it show only inside the window.",
-    missingTitle: "No campaigns on this site",
-    placeholder: "New campaign name",
-    missing: "This site's schema has no built-in calendar (calendar and campaign). Update @decocms/blocks and run deco schema.",
+    get title() {
+      return tr("common.calendar");
+    },
+    get description() {
+      return tr("rules.campaignsTimeWindowsForScheduledContent");
+    },
+    get newLabel() {
+      return tr("rules.newCampaign");
+    },
+    get emptyTitle() {
+      return tr("rules.noCampaignsYet");
+    },
+    get emptyBody() {
+      return tr("rules.aCampaignIsATimeWindow");
+    },
+    get missingTitle() {
+      return tr("rules.noCampaignsOnThisSite");
+    },
+    get placeholder() {
+      return tr("rules.newCampaignName");
+    },
+    get missing() {
+      return tr("rules.thisSitesSchemaHasNoBuilt2");
+    },
   },
 } as const;
 
@@ -67,25 +100,25 @@ type CampaignView = "calendar" | "list";
 const CAMPAIGN_VIEWS = ["calendar", "list"] as const;
 /** Kept in this browser, so each person keeps their own view. */
 const CAMPAIGN_VIEW_KEY = "deco-editor:campaigns-view";
-const CAMPAIGN_VIEW_OPTIONS: Array<SegmentedOption<CampaignView>> = [
+const campaignViewOptions = (): Array<SegmentedOption<CampaignView>> => [
   [
     "calendar",
     <>
-      <Calendar size={14} /> Calendar
+      <Calendar size={14} /> {tr("common.calendar")}
     </>,
   ],
   [
     "list",
     <>
-      <ListIcon size={14} /> List
+      <ListIcon size={14} /> {tr("rules.list")}
     </>,
   ],
 ];
 
 function CampaignViews({ value, onChange, disabled }: { value: CampaignView; onChange(v: CampaignView): void; disabled?: boolean }) {
   return (
-    <span title="Switch view (V)">
-      <Segmented<CampaignView> label="Campaign views" disabled={disabled} value={value} onChange={onChange} options={CAMPAIGN_VIEW_OPTIONS} />
+    <span title={tr("rules.switchViewV")}>
+      <Segmented<CampaignView> label={tr("rules.campaignViews")} disabled={disabled} value={value} onChange={onChange} options={campaignViewOptions()} />
     </span>
   );
 }
@@ -137,7 +170,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
     }
   };
   const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
-  useFocusAction({ label: kind === "experiments" ? "New test" : "Campaign", icon: Plus, run: () => setAdding(true), disabled: !canAdd || queued !== null });
+  useFocusAction({ label: kind === "experiments" ? tr("rules.newTest") : tr("rules.campaign"), icon: Plus, run: () => setAdding(true), disabled: !canAdd || queued !== null });
   const [view, setView] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
   const toggleView = useCallback(() => setView(view === "list" ? "calendar" : "list"), [view]);
   useKey("v", toggleView, kind === "campaigns" && !adding);
@@ -164,7 +197,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
           ) : support === "missing" ? (
             <EmptyWithPrompt title={copy.missingTitle} body={copy.missing} docs={[DOCS.builtInBlocks]} task={`Enable the built-in ${kind === "experiments" ? "experiments (split-traffic)" : "calendar (campaigns)"} blocks for {site}: update @decocms/blocks and run deco schema push`} />
           ) : read?.kind === "conflict" ? (
-            <Empty kind="error" title="Unexpected block type" body={`The block “${key}” has the type “${read.resolveType}”, not ${info.resolveType}. It is left as it is.`} />
+            <Empty kind="error" title={tr("rules.unexpectedBlockType")} body={tr("rules.theBlockHasTheTypeNot", { key, resolveType: read.resolveType, expected: info.resolveType })} />
           ) : (
             names.length === 0 && <EmptyRules kind={kind} />
           )
@@ -174,7 +207,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
           <>
             {support === "replaced" && (
               <p className="border-b border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
-                This site defines {info.resolveType} or {info.matcher} itself, so its code decides what these values mean.
+                {tr("rules.thisSiteDefinesOrItselfSo", { resolveType: info.resolveType, matcher: info.matcher })}
               </p>
             )}
             {kind === "campaigns" && names.length > 0 && view === "calendar" && (
@@ -201,10 +234,10 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
             )}
             {values.invalid.length > 0 && (
               <p className="px-4 py-3 text-xs text-muted-foreground">
-                Not shown, the saved value can't be read: {values.invalid.join(", ")}. Fix them in Content → Blocks → {key}.
+                {tr("rules.notShownTheSavedValueCant", { invalid: values.invalid.join(", "), key })}
               </p>
             )}
-            {ed.changes?.[key] && <p className="px-4 py-3 text-xs text-muted-foreground">Changed in this draft. Publish to make it live.</p>}
+            {ed.changes?.[key] && <p className="px-4 py-3 text-xs text-muted-foreground">{tr("rules.changedInThisDraftPublishTo")}</p>}
           </>
         )}
       </SectionBody>
@@ -240,13 +273,13 @@ function NewNameDialog({ open, onOpenChange, kind, taken, onAdd }: { open: boole
             <DialogDescription>{COPY[kind].emptyBody}</DialogDescription>
           </DialogHeader>
           <Input autoFocus placeholder={COPY[kind].placeholder} aria-label={COPY[kind].placeholder} value={name} onChange={(e) => setName(e.target.value)} />
-          {n && taken(n) && <p className="text-xs text-destructive">That name is already used.</p>}
+          {n && taken(n) && <p className="text-xs text-destructive">{tr("rules.thatNameIsAlreadyUsed")}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
+              {tr("common.cancel")}
             </Button>
             <Button type="submit" disabled={bad}>
-              <Plus size={14} /> Add
+              <Plus size={14} /> {tr("rules.add")}
             </Button>
           </DialogFooter>
         </form>
@@ -259,13 +292,13 @@ function RowMenu({ name, onDelete }: { name: string; onDelete(): void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`More for ${name}`}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("rules.moreFor", { name })}>
           <DotsHorizontal size={14} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-          <Trash01 size={14} /> Delete
+          <Trash01 size={14} /> {tr("common.delete")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -279,13 +312,13 @@ function ExperimentRow({ name, share, onChange, onDelete }: { name: string; shar
       title={name}
       pill={
         <Badge size="sm" variant={status === "running" ? "success" : status === "everyone" ? "info" : "secondary"}>
-          {status === "running" ? "Running" : status === "everyone" ? "Everyone" : "Off"}
+          {status === "running" ? tr("rules.running") : status === "everyone" ? tr("rules.everyone") : tr("rules.off")}
         </Badge>
       }
-      meta={`${share}% of visitors`}
+      meta={tr("rules.ofVisitors", { share })}
       end={
         <>
-          <input type="range" min={0} max={100} step={1} value={share} onChange={(e) => onChange(Number(e.target.value))} className="w-28 accent-primary sm:w-36" aria-label={`Share of visitors for ${name}`} />
+          <input type="range" min={0} max={100} step={1} value={share} onChange={(e) => onChange(Number(e.target.value))} className="w-28 accent-primary sm:w-36" aria-label={tr("rules.shareOfVisitorsFor", { name })} />
           <span className="w-10 text-right font-mono text-xs text-muted-foreground tabular-nums">{share}%</span>
           <RowMenu name={name} onDelete={onDelete} />
         </>
@@ -294,7 +327,7 @@ function ExperimentRow({ name, share, onChange, onDelete }: { name: string; shar
   );
 }
 
-const fmtWhen = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null);
+const fmtWhen = (iso?: string) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" }) : null);
 
 function CampaignRow({ name, window: w, onChange, onDelete }: { name: string; window: CampaignWindow; onChange(v: CampaignWindow): void; onDelete(): void }) {
   const status = campaignStatus(w);
@@ -306,16 +339,16 @@ function CampaignRow({ name, window: w, onChange, onDelete }: { name: string; wi
       title={name}
       pill={
         <Badge size="sm" variant={bad ? "destructive" : status === "running" ? "success" : status === "scheduled" ? "info" : "secondary"}>
-          {bad ? "Ends before it starts" : status === "running" ? "Running" : status === "scheduled" ? "Scheduled" : status === "ended" ? "Ended" : "Always"}
+          {bad ? tr("rules.endsBeforeItStarts") : status === "running" ? tr("rules.running") : status === "scheduled" ? tr("common.scheduled") : status === "ended" ? tr("common.ended") : tr("common.always")}
         </Badge>
       }
-      meta={start || end ? `${start ?? "…"} → ${end ?? "…"}` : "No start or end"}
+      meta={start || end ? `${start ?? "…"} → ${end ?? "…"}` : tr("rules.noStartOrEnd")}
       end={
         <>
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="outline" size="xs">
-                Edit dates
+                {tr("rules.editDates")}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-auto">
@@ -341,10 +374,10 @@ function CampaignList({ label, values, onChange, onDelete }: { label: string; va
       <div className="border-b border-border px-4 py-2">
         <div className="relative max-w-sm">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" className="h-8 pl-8" placeholder="Search campaigns" aria-label="Search campaigns" maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input type="search" className="h-8 pl-8" placeholder={tr("rules.searchCampaigns")} aria-label={tr("rules.searchCampaigns")} maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
-      {groups.length === 0 && <Empty kind="none" title="No campaign matches" body={`No campaign name contains “${query.trim()}”.`} />}
+      {groups.length === 0 && <Empty kind="none" title={tr("rules.noCampaignMatches")} body={tr("rules.noCampaignNameContains", { query: query.trim() })} />}
       {groups.map(({ id, names }) => {
         const shown = searching || open[id];
         const title = CAMPAIGN_GROUPS.find((g) => g.id === id)!.label;
@@ -385,14 +418,14 @@ function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChang
   return (
     <div className="flex w-64 flex-col gap-2">
       <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-        <span>Start</span>
-        <DateTimePicker withTime size="sm" aria-label="Start" value={isoToLocalInput(w.start)} onChange={(v) => set("start", v)} />
+        <span>{tr("rules.start")}</span>
+        <DateTimePicker withTime size="sm" aria-label={tr("rules.start")} value={isoToLocalInput(w.start)} onChange={(v) => set("start", v)} />
       </div>
       <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-        <span>End</span>
-        <DateTimePicker withTime size="sm" aria-label="End" invalid={bad} value={isoToLocalInput(w.end)} onChange={(v) => set("end", v)} />
+        <span>{tr("rules.end")}</span>
+        <DateTimePicker withTime size="sm" aria-label={tr("rules.end")} invalid={bad} value={isoToLocalInput(w.end)} onChange={(v) => set("end", v)} />
       </div>
-      {bad && <p className="text-xs text-destructive">The end must be after the start.</p>}
+      {bad && <p className="text-xs text-destructive">{tr("rules.theEndMustBeAfterThe")}</p>}
     </div>
   );
 }

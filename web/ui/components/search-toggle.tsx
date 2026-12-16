@@ -1,5 +1,6 @@
 "use client";
 
+import { tr } from "@/i18n/use-t.ts";
 import { useState } from "react";
 import { SearchMd, X } from "@untitledui/icons";
 
@@ -33,9 +34,9 @@ interface SearchToggleProps {
 function SearchToggle({
   value,
   onChange,
-  label = "Search",
-  placeholder = "Search…",
-  clearLabel = "Clear search",
+  label = tr("common.search"),
+  placeholder = tr("ui.search"),
+  clearLabel = tr("ui.clearSearch"),
   expanded,
   className,
 }: SearchToggleProps) {

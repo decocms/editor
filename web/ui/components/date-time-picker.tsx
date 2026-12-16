@@ -1,5 +1,6 @@
 "use client";
 
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import { useState } from "react";
 import { Calendar as CalendarIcon, XClose } from "@untitledui/icons";
 import { Button } from "./button.tsx";
@@ -49,10 +50,10 @@ export function DateTimePicker({
 }: DateTimePickerProps) {
   const [open, setOpen] = useState(false);
   const parsed = parsePickerValue(value);
-  const shown = pickerLabel(value, withTime);
+  const shown = pickerLabel(value, withTime, localeTag());
   const label = shown
     ? [shown.date, shown.time].filter(Boolean).join(", ")
-    : (placeholder ?? (withTime ? "Pick a date and time" : "Pick a date"));
+    : (placeholder ?? (withTime ? tr("ui.pickADateAndTime") : tr("ui.pickADate")));
   return (
     <div data-slot="date-time-picker" className={cn("flex min-w-0 items-center gap-1", className)}>
       <Popover open={open} onOpenChange={setOpen}>
@@ -62,7 +63,7 @@ export function DateTimePicker({
             type="button"
             variant="outline"
             disabled={disabled}
-            aria-label={ariaLabel ? `${ariaLabel}: ${parsed ? label : "not set"}` : undefined}
+            aria-label={ariaLabel ? `${ariaLabel}: ${parsed ? label : tr("ui.notSet")}` : undefined}
             aria-invalid={invalid || undefined}
             title={shown ? label : undefined}
             className={cn(
@@ -99,7 +100,7 @@ export function DateTimePicker({
           {withTime && (
             <div className="flex items-center gap-2 border-t border-border p-3">
               <label htmlFor={id ? `${id}-time` : undefined} className="text-xs text-muted-foreground">
-                Time
+                {tr("ui.time")}
               </label>
               <Input
                 id={id ? `${id}-time` : undefined}
@@ -110,14 +111,14 @@ export function DateTimePicker({
                 onChange={(e) => onChange(pickTime(value, e.target.value))}
               />
               <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>
-                Done
+                {tr("common.done")}
               </Button>
             </div>
           )}
         </PopoverContent>
       </Popover>
       {clearable && parsed && !disabled && (
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear date" onClick={() => onChange("")}>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("ui.clearDate")} onClick={() => onChange("")}>
           <XClose className="size-3.5" />
         </Button>
       )}

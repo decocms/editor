@@ -1,3 +1,4 @@
+import { tr } from "@/i18n/use-t.ts";
 import { createContext, useContext, type ReactNode } from "react";
 import { Empty } from "./empty";
 
@@ -31,10 +32,10 @@ export function NoPreviewUrl() {
   return (
     <Empty
       kind="setup"
-      title="No preview URL set"
-      body="Set your site's preview URL to see pages here."
+      title={tr("settingsLink.noPreviewUrlSet")}
+      body={tr("settingsLink.setYourSitesPreviewUrlTo")}
       className="h-full"
-      actions={open ? [{ label: "Open Settings", primary: true, onClick: () => open(PREVIEW_URL_FIELD) }] : []}
+      actions={open ? [{ label: tr("settingsLink.openSettings"), primary: true, onClick: () => open(PREVIEW_URL_FIELD) }] : []}
     />
   );
 }

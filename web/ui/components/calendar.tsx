@@ -4,8 +4,12 @@ import type * as React from "react";
 import { ChevronLeft, ChevronRight } from "@untitledui/icons";
 import { DayPicker } from "react-day-picker";
 
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import { cn } from "../lib/utils.ts";
 import { buttonVariants } from "./button.tsx";
+
+/** The month, weekday and day names in the interface's language (the library has only English without date-fns locales). */
+const dateText = (date: Date, options: Intl.DateTimeFormatOptions) => date.toLocaleDateString(localeTag(), options);
 
 function Calendar({
   className,
@@ -16,6 +20,16 @@ function Calendar({
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
+      formatters={{
+        formatCaption: (month) => dateText(month, { month: "long", year: "numeric" }),
+        formatWeekdayName: (day) => dateText(day, { weekday: "short" }).slice(0, 3),
+      }}
+      labels={{
+        labelDay: (day) => dateText(day, { weekday: "long", day: "numeric", month: "long" }),
+        labelWeekday: (day) => dateText(day, { weekday: "long" }),
+        labelPrevious: () => tr("ui.previousMonth"),
+        labelNext: () => tr("ui.nextMonth"),
+      }}
       className={cn("p-3", className)}
       classNames={{
         months: "flex flex-col sm:flex-row gap-2",

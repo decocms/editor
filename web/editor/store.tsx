@@ -1,5 +1,6 @@
 // The editing state of one site: the current draft, the schema, the content index and the loaded blocks. Edits are
 // saved into the draft after a short pause (like Studio's autosave), with the draft's version as the guard.
+import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
@@ -138,9 +139,6 @@ export function draftPrefix(person: string | null | undefined): string {
   const local = (person ?? "").split("@")[0]!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return local || "sites";
 }
-
-/** What the person reads after a publish or rollback whose CDN purge failed. */
-export const PURGE_WARNING = "The CDN may show the previous version for up to 1 hour. Publish again to try the purge again.";
 
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
 function nextDraftName(prefix: string): string {
@@ -373,7 +371,7 @@ export function EditorProvider({
       setSave({
         kind: "error",
         conflict,
-        message: conflict ? "Someone else changed this in the same draft. Reload to see their version." : e instanceof Error ? e.message : String(e),
+        message: conflict ? tr("store.someoneElseChangedThisInThe") : e instanceof Error ? e.message : String(e),
       });
     }
   }
@@ -506,7 +504,7 @@ export function EditorProvider({
         if (timer.current) clearTimeout(timer.current);
         await flush();
         const d = draftRef.current;
-        if (!d) throw new Error("No draft open");
+        if (!d) throw new Error(tr("deletePage.noDraft"));
         const ifMatch = { [name]: written.current.get(name) ?? indexRef.current?.draft[name]?.version ?? null };
         try {
           await client.apply(d, { delete: [name], ifMatch });
@@ -535,7 +533,7 @@ export function EditorProvider({
       async create(name, body) {
         await flush();
         const d = draftRef.current;
-        if (!d) throw new Error("No draft open");
+        if (!d) throw new Error(tr("common.noDraftOpen"));
         const r = await client.apply(d, { set: { [name]: body }, ifMatch: { [name]: null } });
         setBlocks((b) => ({ ...b, [name]: { body, version: r.versions[name] ?? "" } }));
         await refresh();

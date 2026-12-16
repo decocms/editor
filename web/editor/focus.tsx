@@ -2,6 +2,7 @@
 // five fixed items (Draft · Page · Device · the section's action · Publish) and the section's name as a title at the
 // top that opens the list of sections. Every sheet opens an existing part of the editor: the drafts of the store, the
 // page list and block form of ContentView, the publish dialog. Wide widths and the standalone app do not use it.
+import { tr, trn } from "@/i18n/use-t.ts";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -91,7 +92,7 @@ export function FocusFrame({
         <button
           type="button"
           onClick={() => f.setSheet("sections")}
-          aria-label={`Section: ${label}. Change section`}
+          aria-label={tr("focus.sectionChangeSection", { label })}
           className="flex h-11 shrink-0 items-center justify-center gap-1 border-b border-border text-[17px] font-semibold"
         >
           {label}
@@ -101,7 +102,7 @@ export function FocusFrame({
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {f.on && <TabBar section={section} />}
       {f.on && (
-        <FocusSheetFrame open={f.sheet === "sections"} title="Sections">
+        <FocusSheetFrame open={f.sheet === "sections"} title={tr("common.sections")}>
           <Group>
             {sections.map((s) => (
               <Row
@@ -139,24 +140,24 @@ function TabBar({ section }: { section: string }) {
         aria-label="Editor"
         className="flex shrink-0 bg-background/80 pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)] backdrop-blur-xl backdrop-saturate-150"
       >
-        <Tab label={slots.draft && current ? shortDraftName(current.label) : "Draft"} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? `Draft: ${current.label}` : "Draft"} onClick={() => f.setSheet("drafts")}>
+        <Tab label={slots.draft && current ? shortDraftName(current.label) : tr("focus.draft")} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? tr("focus.draft2", { label: current.label }) : tr("focus.draft")} onClick={() => f.setSheet("drafts")}>
           <span className={cn("size-3 rounded-full", slots.draft && current ? current.dot : "bg-muted-foreground")} />
         </Tab>
-        <Tab label="Page" on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
+        <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
         </Tab>
         <Tab
-          label={slots.device && !mobile ? "Desktop" : "Mobile"}
+          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
           off={!slots.device}
-          aria={`Device: ${mobile ? "Mobile" : "Desktop"} (tap to switch)`}
+          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
           onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
         >
           {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
         </Tab>
-        <Tab label={f.action?.label ?? "Edit"} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
+        <Tab label={f.action?.label ?? tr("common.edit")} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
           <ActionIcon size={22} />
         </Tab>
-        <Tab label="Publish" on={f.sheet === "review"} off={!slots.review} aria={count ? `Review and publish ${count} changes` : "Review and publish"} onClick={() => f.setSheet("review")}>
+        <Tab label={tr("common.publish")} on={f.sheet === "review"} off={!slots.review} aria={count ? trn("focus.reviewAndPublishChanges", count) : tr("focus.reviewAndPublish")} onClick={() => f.setSheet("review")}>
           <span className="relative">
             <Rocket01 size={22} />
             {slots.draft && count > 0 && (
@@ -207,10 +208,10 @@ function DraftSheet() {
     f.setSheet(null);
   };
   return (
-    <FocusSheetFrame open={f.sheet === "drafts"} title="Drafts" onClose={close}>
-      {all.length > 8 && <SearchField value={q} onChange={setQ} placeholder="Search drafts" />}
+    <FocusSheetFrame open={f.sheet === "drafts"} title={tr("common.drafts")} onClose={close}>
+      {all.length > 8 && <SearchField value={q} onChange={setQ} placeholder={tr("common.searchDrafts")} />}
       <Group>
-        {rows.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">None match</p>}
+        {rows.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{tr("common.noneMatch")}</p>}
         {rows.map((d) => {
           const s = shown.get(d.name);
           return (
@@ -236,7 +237,7 @@ function DraftSheet() {
           }}
         >
           <Plus size={18} className="shrink-0 text-primary" />
-          <span className="flex-1 text-primary">New draft</span>
+          <span className="flex-1 text-primary">{tr("common.newDraft")}</span>
         </Row>
       </Group>
     </FocusSheetFrame>
@@ -254,7 +255,7 @@ export function FocusSheetFrame({ open, title, onClose, bare, children }: { open
         <DrawerHeader className="relative py-3">
           <DrawerTitle className="truncate px-14 text-center text-[17px]">{title}</DrawerTitle>
           <button type="button" onClick={close} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
-            Done
+            {tr("common.done")}
           </button>
         </DrawerHeader>
         {bare ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pb-6">{children}</div>}

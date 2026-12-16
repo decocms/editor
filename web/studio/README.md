@@ -25,9 +25,11 @@ Studio app modules the form imports, replaced by small modules at the same path 
 
 | Path | What it does here |
 |---|---|
-| `i18n/use-t.ts`, `i18n/en/index.ts` | English only, the form's two namespaces |
+| `i18n/use-t.ts` | the interface's two languages, English and pt-BR, from `web/i18n/locale-store.ts`; also `tr` (outside components), `trn` (plurals), `localeTag` and `decimal` |
+| `i18n/en/index.ts`, `i18n/pt-br/index.ts` | the namespaces of the copied code and the editor's own texts (`web/i18n/{en,pt-br}.ts`) |
+| `i18n/pt-br/{sections-editor,experiments,content-types,cms-settings}.ts` | Studio's Portuguese for the keys of the English files here, with "experimento" for "teste A/B"; our own text for the keys that only this copy has |
 | `hooks/use-new-blocks-editor.ts` | always the new editor (Studio's choice for every v8 site) |
-| `hooks/use-preferences.ts` | `readLanguage()` → `en` |
+| `hooks/use-preferences.ts` | `readLanguage()` → the interface's language |
 | `hooks/use-public-config.ts` | no Google Maps key (map field uses its inputs) |
 | `hooks/use-local-storage.ts` | plain `localStorage` state, no react-query |
 | `components/file-picker/file-picker-dialog.tsx` | deco Editor' `AssetPicker`; the field gives it the upload |

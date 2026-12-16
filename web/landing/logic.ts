@@ -1,3 +1,4 @@
+import { tr } from "@/i18n/use-t.ts";
 // The home at `/`: the pure parts (search, recent sites, the first-run wizard's step), kept apart from React so tests
 // can read them.
 
@@ -91,7 +92,7 @@ export function rememberRecent(entry: RecentSite, storage: Pick<Storage, "getIte
 
 /** 1 create the org · 2 create the site · 3 connect the repo (push the schema) · 4 open the editor. */
 export type WizardStep = 1 | 2 | 3 | 4;
-export const WIZARD_STEPS = ["Organization", "Site", "Connect repo", "Open editor"] as const;
+export const WIZARD_STEPS = ["wizard.organization", "wizard.site", "wizard.connectRepo", "wizard.openEditor"] as const;
 
 /**
  * The step to show, from what exists: no org → 1; the org has no site → 2; the site has no schema (or it is not known
@@ -133,7 +134,7 @@ export function writeOnboarding(v: Onboarding | null, storage: Pick<Storage, "se
 
 /** "Good morning" etc. by the local hour, then the first name when known. */
 export function greeting(name: string | null, hour = new Date().getHours()): string {
-  const part = hour < 5 ? "Hi" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const part = tr(hour < 5 ? "home.hi" : hour < 12 ? "home.goodMorning" : hour < 18 ? "home.goodAfternoon" : "home.goodEvening");
   const first = name?.trim().split(/\s+/)[0];
   return first ? `${part}, ${first}` : part;
 }

@@ -2,6 +2,7 @@
 // monitorCall): three tabs. Overview: requests and errors by kind with releases, one pages table, runtime. Logs: the
 // error groups and the event stream. Tráfego: audience and Web Vitals (Deco Analytics), the pages and one page's
 // detail. The range in the header applies to every read. Read only.
+import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
 import { Segmented } from "./ui/segmented";
@@ -13,7 +14,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { RefreshCw01, SearchMd } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { BAND_CHIP, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
+import { BAND_CHIP, bandLabel, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEditorOptional } from "./store";
@@ -31,17 +32,23 @@ type Range = "1h" | "24h" | "7d";
 type Load<T> = { kind: "loading" } | { kind: "ok"; data: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } } | { kind: "off"; why: string; setup: boolean } | { kind: "error"; message: string };
 
 /** Who answered a failed read: the editor's own warehouse reads tag `source`; anything untagged came through Studio. */
-const SOURCES: Record<string, string> = { clickhouse: "ClickHouse", editor: "The editor", "customer-lake": "The customer lake", "control-plane": "The control plane", onedollar: "OneDollarStats" };
+const SOURCES: Record<string, string> = { clickhouse: "ClickHouse", get editor() {
+      return tr("monitor.theEditor");
+    }, get "customer-lake"() {
+      return tr("monitor.theCustomerLake");
+    }, get "control-plane"() {
+      return tr("monitor.theControlPlane");
+    }, onedollar: "OneDollarStats" };
 export const answeredBy = (source: string | undefined) => (source && Object.hasOwn(SOURCES, source) ? SOURCES[source]! : "Studio");
 
 /** Why monitoring is off; `setup` when it means monitoring isn't set up (the plan, a traffic source, the data). */
 function why(status: number, body: unknown): { why: string; setup: boolean } | null {
   const b = (body ?? {}) as { code?: string; available?: boolean; reason?: string; error?: string; source?: string };
-  if (status === 403 && b.code === "feature_not_in_plan") return { why: "Monitoring is not in this organization's plan.", setup: true };
-  if (status === 403) return { why: "You can't see this site's monitoring.", setup: false };
-  if (status === 404) return { why: `${answeredBy(b.source)} doesn't list this site as owned by the organization.`, setup: false };
-  if (status >= 400) return { why: `${answeredBy(b.source)} answered ${status}.`, setup: false };
-  if (b.available === false) return { why: b.reason === "no-source" ? "No traffic source for this site yet." : "Monitoring data isn't available for this site.", setup: true };
+  if (status === 403 && b.code === "feature_not_in_plan") return { why: tr("monitor.monitoringIsNotInThisOrganizations"), setup: true };
+  if (status === 403) return { why: tr("monitor.youCantSeeThisSitesMonitoring"), setup: false };
+  if (status === 404) return { why: tr("monitor.doesntListThisSiteAsOwned", { source: answeredBy(b.source) }), setup: false };
+  if (status >= 400) return { why: tr("monitor.answered", { source: answeredBy(b.source), status }), setup: false };
+  if (b.available === false) return { why: b.reason === "no-source" ? tr("monitor.noTrafficSourceForThisSite") : tr("monitor.monitoringDataIsntAvailableForThis"), setup: true };
   return null;
 }
 
@@ -51,7 +58,7 @@ const MONITOR_TASK = "Set up monitoring (telemetry and analytics of deco Blocks 
 const SETUP_REASONS = new Set(["no_telemetry", "server_metric_missing"]);
 
 function MonitorSetup({ title, size }: { title: string; size?: "page" | "inline" }) {
-  return <EmptyWithPrompt size={size} title={title} body={size === "inline" ? undefined : "Set up telemetry in the site's repository, or copy a prompt for your coding agent."} docs={MONITOR_DOCS} task={MONITOR_TASK} />;
+  return <EmptyWithPrompt size={size} title={title} body={size === "inline" ? undefined : tr("monitor.setUpTelemetryInTheSites")} docs={MONITOR_DOCS} task={MONITOR_TASK} />;
 }
 
 /** Whether the site has monitoring at all, decided once for the whole section before any tab renders. */
@@ -118,7 +125,7 @@ function useAvailability(): Availability {
 /** A read that failed: one toast per view (the block itself hides). */
 function failed(path: string, query: Record<string, string>, message: string) {
   const what = query.view ? `${path} ${query.view}` : path;
-  toast.error(`Monitoring: couldn't read ${what}`, { id: `monitor:${what}`, description: message });
+  toast.error(tr("monitor.monitoringCouldntRead", { what }), { id: `monitor:${what}`, description: message });
 }
 
 function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
@@ -154,20 +161,26 @@ function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: 
 }
 
 const REASONS: Record<string, string> = {
-  no_telemetry: "No telemetry from this site yet. v8 sites send it from @decocms/blocks once deployed.",
-  server_metric_missing: "This site's @decocms/blocks is too old to send request metrics (needs 8.5 or newer).",
-  no_requests: "No requests in this period.",
+  get no_telemetry() {
+      return tr("monitor.noTelemetryFromThisSiteYet");
+    },
+  get server_metric_missing() {
+      return tr("monitor.thisSitesDecocmsBlocksIsToo");
+    },
+  get no_requests() {
+      return tr("monitor.noRequestsInThisPeriod");
+    },
 };
 
 const fmt = {
-  n: (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k` : String(Math.round(v))),
-  ms: (v: number | null | undefined) => (v == null ? "–" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`),
-  pct: (v: number | null | undefined, digits = 1) => (v == null ? "–" : `${(v * 100).toFixed(digits)}%`),
+  n: (v: number) => (v >= 1e6 ? `${decimal(v / 1e6, 1)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(0)}k` : v >= 1e3 ? `${decimal(v / 1e3, 1)}k` : String(Math.round(v))),
+  ms: (v: number | null | undefined) => (v == null ? "–" : v >= 1000 ? `${decimal(v / 1000, 2)} s` : `${Math.round(v)} ms`),
+  pct: (v: number | null | undefined, digits = 1) => (v == null ? "–" : `${decimal(v * 100, digits)}%`),
   ago: (ms: number) => {
     const s = Math.max(0, (Date.now() - ms) / 1000);
-    return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+    return s < 90 ? tr("monitor.sAgo", { count: Math.round(s) }) : s < 5400 ? tr("monitor.minAgo", { count: Math.round(s / 60) }) : s < 129600 ? tr("monitor.hAgo", { count: Math.round(s / 3600) }) : tr("monitor.dAgo", { count: Math.round(s / 86400) });
   },
-  time: (ms: number, range: Range) => new Date(ms).toLocaleString(undefined, range === "7d" ? { weekday: "short", hour: "2-digit" } : { hour: "2-digit", minute: "2-digit" }),
+  time: (ms: number, range: Range) => new Date(ms).toLocaleString(localeTag(), range === "7d" ? { weekday: "short", hour: "2-digit" } : { hour: "2-digit", minute: "2-digit" }),
 };
 
 function Card({ title, children, className, action }: { title: string; children: ReactNode; className?: string; action?: ReactNode }) {
@@ -236,7 +249,7 @@ function useReleaseMeta(): Map<string, ReleaseMeta> {
         for (const r of page.revisions) if (r.meta) m.set(r.id, r.meta);
         setMeta(m);
       },
-      (e: unknown) => live && toast.error("Monitoring: couldn't read the releases", { id: "monitor:releases", description: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => live && toast.error(tr("monitor.monitoringCouldntReadTheReleases"), { id: "monitor:releases", description: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;
@@ -246,7 +259,7 @@ function useReleaseMeta(): Map<string, ReleaseMeta> {
 }
 
 const peopleError = (e: unknown) =>
-  toast.error("Monitoring: couldn't read who made the releases", { id: "monitor:people", description: e instanceof Error ? e.message : String(e) });
+  toast.error(tr("monitor.monitoringCouldntReadWhoMadeThe"), { id: "monitor:people", description: e instanceof Error ? e.message : String(e) });
 
 /** The monitoring transport of the site, when inside a `MonitorProvider`. */
 export const useMonitorTransport = (): MonitorTransport | null => useContext(Ctx);
@@ -283,7 +296,7 @@ export function flagOf(r: SiteRelease, meta: ReleaseMeta | null, time: (ms: numb
   return {
     id: r.release,
     atMs: r.firstSeenMs,
-    label: meta?.message?.trim() || `Release · ${time(r.firstSeenMs)}`,
+    label: meta?.message?.trim() || tr("monitor.release", { time: time(r.firstSeenMs) }),
     initial: author ? initialsOf(author) : "·",
     author,
     image: who?.image ?? null,
@@ -294,9 +307,9 @@ export function flagOf(r: SiteRelease, meta: ReleaseMeta | null, time: (ms: numb
 function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; range: Range }) {
   const a = aroundRelease(points, flag.atMs, SPAN[range]);
   const rows: Array<{ label: string; now: number | null; before: number | null; kind: "rel" | "pts"; invert?: boolean; show(v: number | null): string }> = [
-    { label: "5xx rate", now: a.after.rate5xx, before: a.before.rate5xx, kind: "pts", invert: true, show: (v) => fmt.pct(v, 2) },
-    { label: "Latency p95", now: a.after.p95, before: a.before.p95, kind: "rel", invert: true, show: fmt.ms },
-    { label: "Requests", now: a.after.requests, before: a.before.requests, kind: "rel", show: (v) => (v == null ? "–" : fmt.n(v)) },
+    { label: tr("monitor.5xxRate"), now: a.after.rate5xx, before: a.before.rate5xx, kind: "pts", invert: true, show: (v) => fmt.pct(v, 2) },
+    { label: tr("monitor.latencyP95"), now: a.after.p95, before: a.before.p95, kind: "rel", invert: true, show: fmt.ms },
+    { label: tr("monitor.requests"), now: a.after.requests, before: a.before.requests, kind: "rel", show: (v) => (v == null ? "–" : fmt.n(v)) },
   ];
   return (
     <div className="flex flex-col gap-2">
@@ -308,15 +321,15 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
         )}
         <span className="min-w-0 truncate font-medium">{flag.author ?? <span className="font-mono">{flag.hash}</span>}</span>
         {flag.author && <span className="shrink-0 font-mono text-muted-foreground">{flag.hash}</span>}
-        <span className="ml-auto text-muted-foreground">{new Date(flag.atMs).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</span>
+        <span className="ml-auto text-muted-foreground">{new Date(flag.atMs).toLocaleString(localeTag(), { dateStyle: "short", timeStyle: "short" })}</span>
       </div>
       <p className="text-sm font-medium">{flag.label}</p>
-      {flag.changes != null && <p className="text-muted-foreground">{flag.changes === 1 ? "1 change" : `${flag.changes} changes`}</p>}
+      {flag.changes != null && <p className="text-muted-foreground">{trn("monitor.changeCount", flag.changes)}</p>}
       {a.empty ? (
-        <p className="text-muted-foreground">Not enough traffic on both sides of this release to compare.</p>
+        <p className="text-muted-foreground">{tr("monitor.notEnoughTrafficOnBothSides")}</p>
       ) : (
         <>
-          <p className="text-muted-foreground">{spanLabel(range)} after vs before</p>
+          <p className="text-muted-foreground">{tr("monitor.afterVsBefore", { range: spanLabel(range) })}</p>
           {rows.map((r) => (
             <div key={r.label} className="flex items-center gap-2">
               <span className="text-muted-foreground">{r.label}</span>
@@ -437,7 +450,7 @@ function Totals({ summary }: { summary: Load<{ current: Period; previous: Period
   return (
     <span className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-muted-foreground">
       <span className="flex items-center gap-1">
-        <b className="font-semibold text-foreground tabular-nums">{fmt.n(c.requests)}</b> requests
+        <b className="font-semibold text-foreground tabular-nums">{fmt.n(c.requests)}</b> {tr("monitor.requests2")}
         {p && <DeltaChip now={c.requests} before={p.requests} kind="rel" />}
       </span>
       <span className="flex items-center gap-1">
@@ -451,14 +464,13 @@ function Totals({ summary }: { summary: Load<{ current: Period; previous: Period
       )}
       {c.cacheHitRate != null && (
         <span>
-          cache <b className="font-semibold text-foreground tabular-nums">{fmt.pct(c.cacheHitRate)}</b>
+          {tr("monitor.cache")} <b className="font-semibold text-foreground tabular-nums">{fmt.pct(c.cacheHitRate)}</b>
         </span>
       )}
     </span>
   );
 }
 
-export const CHART_TITLE = "Requests & erros";
 
 function Timeline({ points, releases, range, kinds }: { points: Point[]; releases: SiteRelease[]; range: Range; kinds: readonly ErrorKind[] }) {
   const meta = useReleaseMeta();
@@ -475,7 +487,7 @@ function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) 
   const rels = releases.kind === "ok" ? list(releases.data) : [];
   const kinds: ErrorKind[] = ["5xx", "4xx"];
   return (
-    <Block title={CHART_TITLE} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />} action={() => <Totals summary={summary} />}>
+    <Block title={tr("monitor.requestsAndErrors")} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />} action={() => <Totals summary={summary} />}>
       {(pts) => <Timeline points={list(pts)} releases={rels} range={range} kinds={kinds} />}
     </Block>
   );
@@ -508,12 +520,12 @@ function PagesTable({ rows }: { rows: PageStat[] }) {
     return (sort.desc ? -1 : 1) * (x > y ? 1 : x < y ? -1 : 0);
   });
   const cols: Array<[SortKey, string]> = [
-    ["route", "Path / page"],
-    ["requests", "Requests"],
-    ["errorRate", "Errors (5xx)"],
+    ["route", tr("monitor.pathPage")],
+    ["requests", tr("monitor.requests")],
+    ["errorRate", tr("monitor.errors5xx")],
     ["p50Ms", "p50"],
     ["p95Ms", "p95"],
-    ...(withCache ? ([["cacheHitRate", "Cache hit"]] as Array<[SortKey, string]>) : []),
+    ...(withCache ? ([["cacheHitRate", tr("monitor.cacheHit")]] as Array<[SortKey, string]>) : []),
   ];
   const by = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== "route" }));
   return (
@@ -554,7 +566,6 @@ function PagesTable({ rows }: { rows: PageStat[] }) {
   );
 }
 
-export const PAGES_TITLE = "Pages";
 
 export function PagesSkeleton({ rows = 6 }: { rows?: number }) {
   return (
@@ -571,11 +582,11 @@ export function PagesSkeleton({ rows = 6 }: { rows?: number }) {
   );
 }
 
-const rangeWord = (r: Range) => (r === "1h" ? "last hour" : r === "24h" ? "last 24 hours" : "last 7 days");
+const rangeWord = (r: Range) => (r === "1h" ? tr("monitor.lastHour") : r === "24h" ? tr("monitor.last24Hours") : tr("monitor.last7Days"));
 
 function PagesBlock({ state, range }: { state: Load<{ pages: PageStat[] }>; range: Range }) {
   return (
-    <Block title={PAGES_TITLE} state={state} empty={(d) => list(d.pages).length === 0} skeleton={<PagesSkeleton />} action={() => <span className="text-xs text-muted-foreground">{rangeWord(range)} · click a header to sort</span>}>
+    <Block title={tr("monitor.pages")} state={state} empty={(d) => list(d.pages).length === 0} skeleton={<PagesSkeleton />} action={() => <span className="text-xs text-muted-foreground">{tr("monitor.clickAHeaderToSort", { range: rangeWord(range) })}</span>}>
       {(d) => <PagesTable rows={list(d.pages)} />}
     </Block>
   );
@@ -624,7 +635,7 @@ export function RuntimeSkeleton() {
   return (
     <div data-skeleton="runtime">
       <div className={RUNTIME.grid}>
-        {["Memory (heap)", "Event loop delay p99", "Event loop utilization"].map((l) => (
+        {[tr("monitor.memoryHeap"), tr("monitor.eventLoopDelayP99"), tr("monitor.eventLoopUtilization")].map((l) => (
           <div key={l} className={RUNTIME.tile}>
             <p className={RUNTIME.label}>{l}</p>
             <span className={cn(RUNTIME.value, "flex items-center")}>
@@ -634,7 +645,7 @@ export function RuntimeSkeleton() {
           </div>
         ))}
         <div className={RUNTIME.tile}>
-          <p className={RUNTIME.label}>Instances (now)</p>
+          <p className={RUNTIME.label}>{tr("monitor.instancesNow")}</p>
           <Skeleton className="mt-1 h-14 w-20" />
         </div>
       </div>
@@ -649,7 +660,7 @@ const HINT_TONE = { warn: "text-warning", info: "text-foreground", ok: "text-mut
 function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
   const state = useMonitor<RuntimeData>("site/runtime", { range }, nonce);
   return (
-    <Block title="Runtime" state={state} empty={(d) => !hasRuntimeData(d)} skeleton={<RuntimeSkeleton />}>
+    <Block title={tr("monitor.runtime")} state={state} empty={(d) => !hasRuntimeData(d)} skeleton={<RuntimeSkeleton />}>
       {(d) => {
         const s = d.summary;
         const peak = s.heapPeak;
@@ -658,15 +669,15 @@ function RuntimeBlock({ range, nonce }: { range: Range; nonce: number }) {
         return (
           <>
             <div className={RUNTIME.grid}>
-              {heap.length > 0 && <RuntimeTile label="Memory (heap, peak)" value={peak ? fmtBytes(peak.usedBytes) : "–"} sub={peak ? `of ${fmtBytes(peak.limitBytes)}` : undefined} spark={heap.map((p) => p.usedBytes)} color={peak && peak.ratio >= HEAP_WARN ? "var(--warning)" : "var(--chart-1)"} />}
-              {loop.length > 0 && <RuntimeTile label="Event loop delay p99" value={fmt.ms(s.p99Ms)} sub={s.maxDelayMs != null ? `max ${fmt.ms(s.maxDelayMs)}` : undefined} spark={loop.map((p) => p.p99Ms)} color={s.maxDelayMs != null && s.maxDelayMs >= 1000 ? "var(--warning)" : undefined} />}
-              {loop.length > 0 && <RuntimeTile label="Event loop utilization" value={fmt.pct(s.utilization, 0)} spark={loop.map((p) => p.utilization)} color="var(--chart-4)" />}
+              {heap.length > 0 && <RuntimeTile label={tr("monitor.memoryHeapPeak")} value={peak ? fmtBytes(peak.usedBytes) : "–"} sub={peak ? tr("monitor.of", { limit: fmtBytes(peak.limitBytes) }) : undefined} spark={heap.map((p) => p.usedBytes)} color={peak && peak.ratio >= HEAP_WARN ? "var(--warning)" : "var(--chart-1)"} />}
+              {loop.length > 0 && <RuntimeTile label={tr("monitor.eventLoopDelayP99")} value={fmt.ms(s.p99Ms)} sub={s.maxDelayMs != null ? tr("monitor.max", { value: fmt.ms(s.maxDelayMs) }) : undefined} spark={loop.map((p) => p.p99Ms)} color={s.maxDelayMs != null && s.maxDelayMs >= 1000 ? "var(--warning)" : undefined} />}
+              {loop.length > 0 && <RuntimeTile label={tr("monitor.eventLoopUtilization")} value={fmt.pct(s.utilization, 0)} spark={loop.map((p) => p.utilization)} color="var(--chart-4)" />}
               {s.instancesPeak != null && (
                 <div className={RUNTIME.tile}>
-                  <p className={RUNTIME.label}>Instances (now)</p>
+                  <p className={RUNTIME.label}>{tr("monitor.instancesNow")}</p>
                   <span className="flex items-baseline gap-2">
                     <BigNumber value={s.instancesNow ?? 0} className={RUNTIME.big} />
-                    <span className="text-xs text-muted-foreground tabular-nums">max {s.instancesPeak}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">{tr("monitor.max2", { value: s.instancesPeak })}</span>
                   </span>
                 </div>
               )}
@@ -731,11 +742,11 @@ function useVitals(range: Range, nonce: number): Load<VitalsData> {
     };
   }, [registered, range, nonce, call]);
   if (status.kind === "loading") return LOADING;
-  if (!registered) return { kind: "off", why: "Deco Analytics is not set up for this site.", setup: true };
+  if (!registered) return { kind: "off", why: tr("monitor.decoAnalyticsIsNotSetUp"), setup: true };
   return s;
 }
 
-const vitalShow = (unit: string, v: number) => (unit ? fmt.ms(v) : v.toFixed(2));
+const vitalShow = (unit: string, v: number) => (unit ? fmt.ms(v) : decimal(v, 2));
 
 type AudPoint = { t: string; visitors: number; pageviews: number };
 type Kpi = { key: string; label: string; value: number; before: number | null; format(v: number): string; invert?: boolean; spark: number[] | null; color: string };
@@ -746,9 +757,9 @@ const fmtDuration = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${String(M
  * them (OneDollarStats does; the customer lake doesn't). Sparklines from the timeline when it has 2+ points. */
 export function audienceKpis(aud: Aud, prev: Aud | null, points: AudPoint[]): Kpi[] {
   const series = points.length > 1 ? points : null;
-  const out: Kpi[] = [{ key: "pageviews", label: "Pageviews", value: aud.pageviews, before: prev?.pageviews ?? null, format: fmt.n, spark: series?.map((p) => p.pageviews) ?? null, color: "var(--chart-1)" }];
-  if (aud.bounceRate != null) out.push({ key: "bounce", label: "Bounce rate", value: aud.bounceRate, before: prev?.bounceRate ?? null, format: (v) => `${v.toFixed(1)}%`, invert: true, spark: null, color: "var(--chart-4)" });
-  if (aud.visitDurationS != null) out.push({ key: "duration", label: "Visit duration", value: aud.visitDurationS, before: prev?.visitDurationS ?? null, format: fmtDuration, spark: null, color: "var(--chart-2)" });
+  const out: Kpi[] = [{ key: "pageviews", label: tr("monitor.pageviews"), value: aud.pageviews, before: prev?.pageviews ?? null, format: fmt.n, spark: series?.map((p) => p.pageviews) ?? null, color: "var(--chart-1)" }];
+  if (aud.bounceRate != null) out.push({ key: "bounce", label: tr("monitor.bounceRate"), value: aud.bounceRate, before: prev?.bounceRate ?? null, format: (v) => `${decimal(v, 1)}%`, invert: true, spark: null, color: "var(--chart-4)" });
+  if (aud.visitDurationS != null) out.push({ key: "duration", label: tr("monitor.visitDuration"), value: aud.visitDurationS, before: prev?.visitDurationS ?? null, format: fmtDuration, spark: null, color: "var(--chart-2)" });
   return out;
 }
 
@@ -789,8 +800,8 @@ const AUD_SECTION = "mt-4 border-t border-border pt-3";
 /** Why the audience card has nothing to show: the summary read's reason (failures were toasted), else no visits. */
 export function audienceOff(summary: Load<unknown>): { why: string; setup: boolean } {
   if (summary.kind === "off") return { why: summary.why, setup: summary.setup };
-  if (summary.kind === "error") return { why: `Couldn't read the audience: ${summary.message}`, setup: false };
-  return { why: "No visits recorded in this range.", setup: false };
+  if (summary.kind === "error") return { why: tr("monitor.couldntReadTheAudience", { message: summary.message }), setup: false };
+  return { why: tr("monitor.noVisitsRecordedInThisRange"), setup: false };
 }
 
 export interface AudienceData {
@@ -811,19 +822,19 @@ export function AudienceView({ d, note }: { d: AudienceData; note?: ReactNode })
   const kpis = hasVisitors ? audienceKpis(aud!, prev, points) : [];
   const { shown: vitals, green } = vitalsShown(d.vitals);
   const devices = deviceSplit(list(d.devices?.rows));
-  const ranks = ([["Sources", d.sources, "bg-brand-soft"], ["Countries", d.countries, "bg-chart-1"]] as const).filter(([, r]) => list(r?.rows).length > 0);
+  const ranks = ([[tr("monitor.sources"), d.sources, "bg-brand-soft"], [tr("monitor.countries"), d.countries, "bg-chart-1"]] as const).filter(([, r]) => list(r?.rows).length > 0);
   const hasMain = hasVisitors || devices.length > 0 || ranks.length > 0;
   return (
     <div className={cn("grid items-start gap-4", hasMain && vitals.length > 0 && "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]")}>
       {hasMain && (
-        <Card title="Audience" action={note}>
+        <Card title={tr("monitor.audience")} action={note}>
           {hasVisitors && (
             <>
               <div className="flex items-baseline gap-2.5">
                 <CountUp value={aud!.visitors} format={fmt.n} className="text-6xl leading-none font-semibold tracking-tight" />
                 {prev && <DeltaChip now={aud!.visitors} before={prev.visitors} kind="rel" />}
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">Visitors{prev ? " · vs the period before" : ""}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{tr("monitor.visitors")}{prev ? ` · ${tr("monitor.vsThePeriodBefore")}` : ""}</p>
               {points.length > 1 && <Sparkline values={points.map((p) => p.visitors)} className="mt-2 h-24" />}
               <div className={cn(AUD_SECTION, "grid grid-cols-1 gap-4 sm:grid-cols-3")}>
                 {kpis.map((k) => (
@@ -841,7 +852,7 @@ export function AudienceView({ d, note }: { d: AudienceData; note?: ReactNode })
           )}
           {devices.length > 0 && (
             <div className={cn(hasVisitors && AUD_SECTION)} data-devices>
-              <p className={STRIP_CAPTION}>Devices</p>
+              <p className={STRIP_CAPTION}>{tr("monitor.devices")}</p>
               <StackBar parts={devices} />
               <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
                 {devices.map((p) => (
@@ -870,8 +881,7 @@ export function AudienceView({ d, note }: { d: AudienceData; note?: ReactNode })
           <p className="mb-3 text-xs text-muted-foreground" data-vitals-green>
             <b className="font-semibold text-foreground tabular-nums">
               {green}/{vitals.length}
-            </b>{" "}
-            in the green
+            </b>{" "}{tr("monitor.inTheGreen")}
           </p>
           <ul className="flex flex-col gap-3.5">
             {vitals.map((m) => (
@@ -881,8 +891,8 @@ export function AudienceView({ d, note }: { d: AudienceData; note?: ReactNode })
                   <p className="text-sm font-medium">
                     {m.label} <span className="text-xs font-normal text-muted-foreground">p75</span>
                   </p>
-                  <span className={cn("rounded-full px-1.5 py-px text-[10px] font-medium", BAND_CHIP[m.band])}>{m.band}</span>
-                  <p className="mt-1 text-muted-foreground">good ≤ {vitalShow(m.unit, m.good)}</p>
+                  <span className={cn("rounded-full px-1.5 py-px text-[10px] font-medium", BAND_CHIP[m.band])}>{bandLabel(m.band)}</span>
+                  <p className="mt-1 text-muted-foreground">{tr("monitor.good", { value: vitalShow(m.unit, m.good) })}</p>
                 </div>
               </li>
             ))}
@@ -906,7 +916,7 @@ function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
   if (states.some((s) => s.kind === "loading"))
     return (
       <div aria-busy="true" className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" data-skeleton="audience">
-        <Card title="Audience">
+        <Card title={tr("monitor.audience")}>
           <Skeleton className="h-14 w-40" />
           <Skeleton className="mt-3 h-24 w-full" />
           <div className={cn(AUD_SECTION, "grid grid-cols-3 gap-4")}>
@@ -945,12 +955,12 @@ function AudienceStrip({ range, nonce }: { range: Range; nonce: number }) {
   if (empty) {
     const off = audienceOff(summary);
     return (
-      <Card title="Audience">
+      <Card title={tr("monitor.audience")}>
         {off.setup ? <MonitorSetup size="inline" title={off.why} /> : <p className="text-sm text-muted-foreground" data-audience-empty>{off.why}</p>}
       </Card>
     );
   }
-  return <AudienceView d={d} note={range === "1h" ? <span className="text-xs text-muted-foreground">Visitors and sources are read by day: showing today (UTC). Web Vitals use the last hour.</span> : undefined} />;
+  return <AudienceView d={d} note={range === "1h" ? <span className="text-xs text-muted-foreground">{tr("monitor.visitorsAndSourcesAreReadBy")}</span> : undefined} />;
 }
 
 type PathRow = { path: string; template: string; page: string; count: number; p95Ms: number | null; errors5xx: number };
@@ -965,7 +975,7 @@ function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; 
   const rows = list(okData(pages)?.pages);
   if (pages.kind === "loading")
     return (
-      <Card title={PAGES_TITLE}>
+      <Card title={tr("monitor.pages")}>
         <div aria-busy="true" className="contents">
           <PagesSkeleton />
         </div>
@@ -977,13 +987,13 @@ function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; 
   const errs = list(okData(errors)).filter((e) => e.route === r.route);
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <Card title={PAGES_TITLE} action={<span className="text-xs text-muted-foreground">click a page for its detail</span>}>
+      <Card title={tr("monitor.pages")} action={<span className="text-xs text-muted-foreground">{tr("monitor.clickAPageForItsDetail")}</span>}>
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
-              <th className="w-full pb-2 font-normal">Page</th>
-              <th className="pb-2 text-right font-normal">Requests</th>
-              <th className="pb-2 pl-3 text-right font-normal">Errors</th>
+              <th className="w-full pb-2 font-normal">{tr("common.page")}</th>
+              <th className="pb-2 text-right font-normal">{tr("monitor.requests")}</th>
+              <th className="pb-2 pl-3 text-right font-normal">{tr("monitor.errors")}</th>
               <th className="pb-2 pl-3 text-right font-normal">p95</th>
             </tr>
           </thead>
@@ -1011,17 +1021,17 @@ function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; 
             title={r.route}
             action={
               <Button variant="ghost" size="xs" onClick={() => onLogs(r.route)}>
-                Ver logs desta página →
+                {tr("monitor.seeThisPagesLogs")}
               </Button>
             }
           >
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {(
                 [
-                  ["Requests", fmt.n(r.requests)],
-                  ["Errors (5xx)", fmt.pct(r.errorRate, 2)],
+                  [tr("monitor.requests"), fmt.n(r.requests)],
+                  [tr("monitor.errors5xx"), fmt.pct(r.errorRate, 2)],
                   ["p50 / p95", `${fmt.ms(r.p50Ms)} / ${fmt.ms(r.p95Ms)}`],
-                  ...(r.cacheHitRate != null ? [["Cache hit", fmt.pct(r.cacheHitRate, 0)]] : []),
+                  ...(r.cacheHitRate != null ? [[tr("monitor.cacheHit"), fmt.pct(r.cacheHitRate, 0)]] : []),
                 ] as Array<[string, string]>
               ).map(([l, v]) => (
                 <div key={l}>
@@ -1030,13 +1040,13 @@ function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; 
                 </div>
               ))}
             </div>
-            <p className="mt-4 text-xs text-muted-foreground">Requests (line) and 5xx (bars), {rangeWord(range)}</p>
+            <p className="mt-4 text-xs text-muted-foreground">{tr("monitor.requestsLineAnd5xxBars", { range: rangeWord(range) })}</p>
             <MiniCombo requests={r.series.map((p) => p.requests)} errors={r.series.map((p) => p.errors5xx)} className="mt-1" />
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
-                <p className="mb-1 text-xs text-muted-foreground">Busiest URLs</p>
+                <p className="mb-1 text-xs text-muted-foreground">{tr("monitor.busiestUrls")}</p>
                 {urls.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No URLs reported for this route.</p>
+                  <p className="text-xs text-muted-foreground">{tr("monitor.noUrlsReportedForThisRoute")}</p>
                 ) : (
                   <ul className="divide-y divide-border">
                     {urls.slice(0, 6).map((u) => (
@@ -1051,9 +1061,9 @@ function PagesExplorer({ range, nonce, onLogs }: { range: Range; nonce: number; 
                 )}
               </div>
               <div>
-                <p className="mb-1 text-xs text-muted-foreground">Errors on this page</p>
+                <p className="mb-1 text-xs text-muted-foreground">{tr("monitor.errorsOnThisPage")}</p>
                 {errs.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No error groups.</p>
+                  <p className="text-xs text-muted-foreground">{tr("monitor.noErrorGroups")}</p>
                 ) : (
                   <ul className="flex flex-col gap-1">
                     {errs.slice(0, 5).map((e) => (
@@ -1089,10 +1099,10 @@ function TrafficTab({ range, nonce, onLogs }: { range: Range; nonce: number; onL
 // ---- Shell ---------------------------------------------------------------------------------------------------------
 
 type Tab = "overview" | "logs" | "traffic";
-const TABS: Array<[Tab, string]> = [
-  ["overview", "Overview"],
-  ["logs", "Logs"],
-  ["traffic", "Tráfego"],
+const tabs = (): Array<[Tab, string]> => [
+  ["overview", tr("monitor.overview")],
+  ["logs", tr("monitor.logs")],
+  ["traffic", tr("monitor.traffic")],
 ];
 
 export function MonitorView() {
@@ -1132,13 +1142,13 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
     <MotionConfig reducedMotion="user">
       <div className="flex min-h-0 flex-1 flex-col">
         <SectionHeader
-          title="Monitoring"
-          description={`Last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : "7 days"}, compared with the period before`}
-          views={<Segmented<Tab> label="Monitoring views" disabled={pending} value={tab} onChange={setTab} options={TABS} />}
+          title={tr("common.monitoring")}
+          description={tr(`monitor.rangeCompared.${range}`)}
+          views={<Segmented<Tab> label={tr("monitor.monitoringViews")} disabled={pending} value={tab} onChange={setTab} options={tabs()} />}
           actions={
             <>
-              <Segmented<Range> label="Time range" disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
-              <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
+              <Segmented<Range> label={tr("monitor.timeRange")} disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+              <Button variant="ghost" size="icon-sm" aria-label={tr("monitor.refresh")} disabled={pending} onClick={() => setNonce(nonce + 1)}>
                 <RefreshCw01 size={14} />
               </Button>
             </>
@@ -1164,13 +1174,13 @@ const LOADING: Load<never> = { kind: "loading" };
 function OverviewSkeleton() {
   return (
     <>
-      <Block title={CHART_TITLE} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />}>
+      <Block title={tr("monitor.requestsAndErrors")} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />}>
         {() => null}
       </Block>
-      <Block title={PAGES_TITLE} state={LOADING} empty={() => true} skeleton={<PagesSkeleton />}>
+      <Block title={tr("monitor.pages")} state={LOADING} empty={() => true} skeleton={<PagesSkeleton />}>
         {() => null}
       </Block>
-      <Block title="Runtime" state={LOADING} empty={() => true} skeleton={<RuntimeSkeleton />}>
+      <Block title={tr("monitor.runtime")} state={LOADING} empty={() => true} skeleton={<RuntimeSkeleton />}>
         {() => null}
       </Block>
     </>
@@ -1211,8 +1221,8 @@ function LogsTab({ range, nonce, state, setState }: { range: Range; nonce: numbe
           value={state.mode}
           onChange={(mode) => setState({ ...state, mode })}
           options={[
-            ["grouped", "Erros agrupados"],
-            ["stream", "Stream"],
+            ["grouped", tr("monitor.groupedErrors")],
+            ["stream", tr("monitor.stream")],
           ]}
         />
       </div>
@@ -1225,7 +1235,6 @@ function LogsTab({ range, nonce, state, setState }: { range: Range; nonce: numbe
   );
 }
 
-export const GROUPS_TITLE = "Erros agrupados";
 
 function ErrorGroups({ range, nonce, onOpen }: { range: Range; nonce: number; onOpen(g: NonNullable<LogsState["group"]>): void }) {
   const errors = useMonitor<ErrorRow[]>("site/data", { view: "errors", range }, nonce);
@@ -1233,13 +1242,13 @@ function ErrorGroups({ range, nonce, onOpen }: { range: Range; nonce: number; on
   const series = new Map(list(okData(kinds)?.groups).map((g) => [groupKey(g.message, g.route), g.series] as const));
   return (
     <Block
-      title={GROUPS_TITLE}
+      title={tr("monitor.groupedErrors")}
       state={errors}
       skeleton={<ErrorsSkeleton rows={6} />}
       empty={(d) => list(d).length === 0}
       action={(d) => (
         <span className="text-xs text-muted-foreground">
-          {fmt.n(list(d).reduce((n, e) => n + e.count, 0))} errors · {list(d).length} groups · click one for its events
+          {tr("monitor.errorsGroupsClickOneForIts", { errors: fmt.n(list(d).reduce((n, e) => n + e.count, 0)), groups: list(d).length })}
         </span>
       )}
     >
@@ -1294,7 +1303,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         if (id !== seq.current) return;
         const off = why(status, body);
         if (off && cursor) {
-          toast.error(`Could not load more events: ${off.why}`);
+          toast.error(tr("monitor.couldNotLoadMoreEvents", { why: off.why }));
           return setState((s) => ({ ...s, loading: false }));
         }
         if (off) return setState({ page: null, loading: false, error: off.why });
@@ -1304,10 +1313,10 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         if (id !== seq.current) return;
         const msg = e instanceof Error ? e.message : String(e);
         if (cursor) {
-          toast.error(`Could not load more events: ${msg}`);
+          toast.error(tr("monitor.couldNotLoadMoreEvents2", { msg }));
           return setState((s) => ({ ...s, loading: false }));
         }
-        toast.error("Monitoring: couldn't read the logs", { id: "monitor:logs", description: msg });
+        toast.error(tr("monitor.monitoringCouldntReadTheLogs"), { id: "monitor:logs", description: msg });
         setState((s) => ({ ...s, loading: false, error: msg }));
       }
     },
@@ -1321,7 +1330,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
     if (k === "span" && !kinds.includes("span") && !levels.includes("ok")) setLevels([...levels, "ok"]);
     toggle(kinds, k, setKinds);
   };
-  const stamp = (ts: number | string) => (range === "1h" ? new Date(ts).toLocaleTimeString() : new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  const stamp = (ts: number | string) => (range === "1h" ? new Date(ts).toLocaleTimeString(localeTag()) : new Date(ts).toLocaleString(localeTag(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   const received = Object.values(state.page?.facets?.levels ?? { x: 1 }).reduce<number>((n, v) => n + (v ?? 0), 0);
   const toggle = (list: string[], v: string, set: (l: string[]) => void) => set(list.includes(v) ? (list.length > 1 ? list.filter((x) => x !== v) : list) : [...list, v]);
   const hist = state.page?.histogram ?? [];
@@ -1338,13 +1347,13 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         {group ? null : (
           <div className="relative min-w-56 flex-1">
             <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-            <Input className="h-8 pl-8" placeholder="Search messages" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input className="h-8 pl-8" placeholder={tr("monitor.searchMessages")} maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         )}
         {(group || route) && (
           <Badge variant="destructive" className="max-w-96 gap-1">
-            <span className="truncate">{group ? `group: ${group.label}` : `route: ${route}`}</span>
-            <button type="button" aria-label="Clear filter" className="ml-1" onClick={onClear}>
+            <span className="truncate">{group ? tr("monitor.group", { label: group.label }) : tr("monitor.route", { route: route! })}</span>
+            <button type="button" aria-label={tr("monitor.clearFilter")} className="ml-1" onClick={onClear}>
               ✕
             </button>
           </Badge>
@@ -1353,7 +1362,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         {!route &&
           (["log", "span"] as const).map((k) => (
             <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggleKind(k)}>
-              {k === "log" ? "Logs" : "Spans"}
+              {k === "log" ? tr("monitor.logs") : tr("monitor.spans")}
             </Button>
           ))}
         <span className="mx-1 h-4 w-px bg-border" />
@@ -1366,7 +1375,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
       {hist.length > 0 && <LogsHistogram hist={hist} levels={levels} fmtN={fmt.n} />}
       <div className="rounded-xl border border-border bg-card">
         <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
-          <span>{state.page ? `${fmt.n(route ? events.length : state.page.total)}${route && state.page.nextCursor ? "+" : ""} events` : ""}</span>
+          <span>{state.page ? tr("monitor.events", { count: fmt.n(route ? events.length : state.page.total), more: route && state.page.nextCursor ? "+" : "" }) : ""}</span>
         </div>
         {state.error ? (
           <Empty size="inline" kind="error" title={state.error} />
@@ -1377,7 +1386,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
             ))}
           </div>
         ) : state.page && events.length === 0 ? (
-          <Empty size="inline" kind="results" title={!query && !route && received === 0 ? "No logs received in this range." : "No events match."} />
+          <Empty size="inline" kind="results" title={!query && !route && received === 0 ? tr("monitor.noLogsReceivedInThisRange") : tr("monitor.noEventsMatch")} />
         ) : (
           <ul className="divide-y divide-border font-mono text-xs">
             {visible.map((e, i) => {
@@ -1415,7 +1424,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         {state.page && (events.length > shown || state.page.nextCursor) && (
           <div className="p-3">
             <Button variant="outline" size="sm" disabled={state.loading} onClick={more}>
-              {state.loading ? "Loading…" : "Load more"}
+              {state.loading ? tr("common.loading") : tr("common.loadMore")}
             </Button>
           </div>
         )}

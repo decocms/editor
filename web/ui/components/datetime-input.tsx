@@ -1,5 +1,6 @@
 "use client";
 
+import { tr } from "@/i18n/use-t.ts";
 import * as React from "react";
 import { Calendar } from "./calendar.tsx";
 import { Button } from "./button.tsx";
@@ -231,7 +232,7 @@ export function DateTimeInput({
           />
           <div className="border-t p-3">
             <label className="text-xs text-muted-foreground mb-1.5 block">
-              Time
+              {tr("ui.time")}
             </label>
             <Input
               type="time"

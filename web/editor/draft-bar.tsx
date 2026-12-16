@@ -1,5 +1,6 @@
 // The top-right of the editor: a split "Review N changes | ▾" button (V4) with the save state. The main segment opens the publish
 // dialog (with no changes it shows the draft's name and opens the draft selector instead); the ▾ segment opens the draft selector.
+import { tr } from "@/i18n/use-t.ts";
 import { PublishDialog } from "./publish-dialog";
 import {
   DropdownMenu,
@@ -80,24 +81,24 @@ export function DraftBar() {
     if (!saveError) return void toast.dismiss(SAVE_TOAST);
     const conflict = !!saveError.conflict;
     const run = conflict ? reloadDraft : retrySave;
-    (conflict ? toast.warning : toast.error)(conflict ? "Conflict" : "Not saved", {
+    (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
       id: SAVE_TOAST,
       description: saveError.message,
       duration: Number.POSITIVE_INFINITY,
-      action: { label: conflict ? "Reload" : "Retry", onClick: () => void run().catch((err) => toast.error(conflict ? "Could not reload the draft" : "Could not save", { description: errText(err) })) },
+      action: { label: conflict ? tr("draftBar.reload") : tr("common.retry"), onClick: () => void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) })) },
     });
   }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
   const saveRename = () => {
     const e = editing;
     setEditing(null);
     if (!e || !e.value.trim() || e.value.trim() === show(e.name).label) return;
-    ed.renameDraft(e.name, e.value).catch((err) => toast.error("Could not rename the draft", { description: errText(err) }));
+    ed.renameDraft(e.name, e.value).catch((err) => toast.error(tr("draftBar.couldNotRenameTheDraft"), { description: errText(err) }));
   };
   const confirmDelete = () => {
     const d = pendingDelete;
     setPendingDelete(null);
     if (!d) return;
-    ed.deleteDraft(d.name).catch((err) => toast.error("Could not delete the draft", { description: errText(err) }));
+    ed.deleteDraft(d.name).catch((err) => toast.error(tr("draftBar.couldNotDeleteTheDraft"), { description: errText(err) }));
   };
   const row = (d: DraftRow, sub: string, chip: number | null = null) => {
     const me = isMine(d);
@@ -118,7 +119,7 @@ export function DraftBar() {
                 }, 0);
               }
             }}
-            aria-label="Rename draft"
+            aria-label={tr("draftBar.renameDraft")}
             className="h-8"
             value={editing.value}
             onChange={(e) => setEditing({ name: d.name, value: e.target.value })}
@@ -158,7 +159,7 @@ export function DraftBar() {
         {/* Radix opens a sub menu when the pointer rests on its trigger; this one opens only on click, Enter or Space. */}
         <DropdownMenuSub open={actionsFor === d.name} onOpenChange={(v) => !v && setActionsFor((n) => (n === d.name ? null : n))}>
           <DropdownMenuSubTrigger
-            aria-label="More actions"
+            aria-label={tr("draftBar.moreActions")}
             onClick={() => setActionsFor(d.name)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") setActionsFor(d.name);
@@ -174,11 +175,11 @@ export function DraftBar() {
                 setEditing({ name: d.name, value: label });
               }}
             >
-              <Edit01 size={14} /> Rename
+              <Edit01 size={14} /> {tr("draftBar.rename")}
             </DropdownMenuItem>
             {!deleteBlocked && (
               <DropdownMenuItem variant="destructive" onSelect={() => setPendingDelete(d)}>
-                <Trash01 size={14} /> Delete
+                <Trash01 size={14} /> {tr("common.delete")}
               </DropdownMenuItem>
             )}
           </DropdownMenuSubContent>
@@ -208,7 +209,7 @@ export function DraftBar() {
                   <span className={cn(SEGMENT, "cursor-default rounded-l-full pr-2.5 pl-3")}>
                     <PillSlotIcon slot={view.slot} lime={view.lime} />
                     <span className={cn("min-w-0 truncate", LABEL_MAX)}>
-                      <span className="sr-only">Current draft: </span>
+                      <span className="sr-only">{tr("draftBar.currentDraft")} </span>
                       {view.text}
                     </span>
                   </span>
@@ -236,7 +237,7 @@ export function DraftBar() {
             <button
               type="button"
               disabled={!ed.draft}
-              aria-label={current ? `Drafts (current: ${current.label})` : "Drafts"}
+              aria-label={current ? tr("draftBar.draftsCurrent", { label: current.label }) : tr("common.drafts")}
               className={cn(SEGMENT, "rounded-r-full pr-2.5 pl-2", view.lime ? LIME_HOVER : NEUTRAL_HOVER)}
             >
               <ChevronDown size={14} className={cn("shrink-0", view.lime ? "opacity-80" : "text-muted-foreground")} />
@@ -249,7 +250,7 @@ export function DraftBar() {
               <SearchMd size={14} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="h-8 pl-8"
-                placeholder="Search drafts"
+                placeholder={tr("common.searchDrafts")}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => e.key !== "Escape" && e.stopPropagation()}
@@ -262,7 +263,7 @@ export function DraftBar() {
                 <a href={live} target="_blank" rel="noreferrer">
                   <span className="size-2 shrink-0 rounded-full bg-success" />
                   <span className="flex-1">
-                    Production <span className="ml-1 text-xs text-muted-foreground">live</span>
+                    {tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{tr("draftBar.live")}</span>
                   </span>
                   <LinkExternal01 size={14} className="text-muted-foreground" />
                 </a>
@@ -272,16 +273,16 @@ export function DraftBar() {
           )}
           {currentRow && (
             <>
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Current draft</DropdownMenuLabel>
-              {row(currentRow, [draftNote(currentRow), previewHostOf(currentRow), view.slot === "saving" ? "Saving…" : null].filter(Boolean).join(" · "), view.chip)}
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("draftBar.currentDraft2")}</DropdownMenuLabel>
+              {row(currentRow, [draftNote(currentRow), previewHostOf(currentRow), view.slot === "saving" ? tr("common.saving") : null].filter(Boolean).join(" · "), view.chip)}
             </>
           )}
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? "Other drafts" : "Drafts"}</DropdownMenuLabel>
-          {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? "None match" : "None yet"}</p>}
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? tr("draftBar.otherDrafts") : tr("common.drafts")}</DropdownMenuLabel>
+          {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
           {others.map((d) => row(d, [draftNote(d), previewHostOf(d)].filter(Boolean).join(" · ")))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
-            <Plus size={14} /> New draft
+            <Plus size={14} /> {tr("common.newDraft")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -289,13 +290,13 @@ export function DraftBar() {
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {pendingDelete ? show(pendingDelete.name).label : "draft"}?</AlertDialogTitle>
-            <AlertDialogDescription>Its unpublished changes are lost. The live site does not change.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("draftBar.deleteDraft", { name: pendingDelete ? show(pendingDelete.name).label : tr("draftBar.draft") })}</AlertDialogTitle>
+            <AlertDialogDescription>{tr("draftBar.itsUnpublishedChangesAreLostThe")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-              Delete
+              {tr("common.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -312,7 +313,7 @@ const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "
 /** When a draft was made: "today", "yesterday", "2 days ago". */
 function draftWhen(d: DraftRow): string {
   const days = Math.floor((Date.now() - Date.parse(d.createdAt)) / 86_400_000);
-  return Number.isNaN(days) ? "" : days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return Number.isNaN(days) ? "" : days <= 0 ? tr("draftBar.today") : days === 1 ? tr("draftBar.yesterday") : tr("draftBar.daysAgo", { days });
 }
 
 /** How and when a draft was made: "Studio · 2 days ago". */
@@ -359,7 +360,7 @@ export function DraftBarSkeleton() {
   return (
     <div className={BAR} aria-hidden>
       <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>
-        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>Review changes</span>
+        <span className={cn(SEGMENT, "pr-2.5 pl-3 text-muted-foreground")}>{tr("common.reviewChanges")}</span>
         <span className="h-4 w-px shrink-0 bg-border" />
         <span className={cn(SEGMENT, "pr-2.5 pl-2")}>
           <ChevronDown size={14} className="shrink-0 text-muted-foreground" />

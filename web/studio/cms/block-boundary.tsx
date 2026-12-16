@@ -1,5 +1,6 @@
 // SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
 // Loads the saved blocks a form opens (they come as index stubs until then), through the editor around the form.
+import { tr } from "@/i18n/use-t.ts";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { useEffect, useState, type ReactNode } from "react";
@@ -20,9 +21,9 @@ export function CmsBlockBoundary({ names, children }: { scope: unknown; names: r
   if (failed)
     return (
       <div className="flex flex-col items-center gap-2 p-4 text-center text-sm">
-        <p>This block could not be loaded.</p>
+        <p>{tr("form.blockNotLoaded")}</p>
         <Button variant="outline" size="sm" onClick={() => setAttempt((a) => a + 1)}>
-          Try again
+          {tr("form.tryAgain")}
         </Button>
       </div>
     );

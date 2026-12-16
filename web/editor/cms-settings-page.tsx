@@ -1,6 +1,7 @@
 // The site's Settings (Content → Settings): Studio's CmsSettingsPage (apps/web/src/components/sandbox/content/
 // cms-settings-page.tsx), ported. The page, its rows, strings and rules are Studio's; only the save differs: an edit goes
 // into the open draft through the editor's autosave (Studio: useDebouncedSaveBlock), published with Review changes.
+import { tr } from "@/i18n/use-t.ts";
 import { type ReactNode, useId, useState } from "react";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -440,9 +441,9 @@ export function CmsSettings() {
   const target = readCmsSettingsBlock(loaded ? { [CMS_SETTINGS_BLOCK_KEY]: loaded.body } : {});
   if (target.kind === "conflict")
     return (
-      <SettingsSection title="CMS settings unavailable">
+      <SettingsSection title={tr("cmsSettings.cmsSettingsUnavailable")}>
         <p className="px-4 text-sm text-muted-foreground">
-          {`A block named CMS already exists with type "${target.resolveType || "?"}". Rename it to edit the CMS settings here.`}
+          {tr("cmsSettings.aBlockNamedCmsAlreadyExists", { resolveType: target.resolveType || "?" })}
         </p>
       </SettingsSection>
     );
@@ -452,7 +453,7 @@ export function CmsSettings() {
         title={CMS_SETTINGS_BLOCK_KEY}
         actions={
           <Button type="button" variant="outline" size="sm" onClick={() => setForm(false)}>
-            Back to Settings
+            {tr("cmsSettings.backToSettings")}
           </Button>
         }
       >

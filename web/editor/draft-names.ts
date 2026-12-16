@@ -2,6 +2,7 @@
 // A draft's own name (its R2 key, e.g. `tavano-bta0bjsm`) never changes; its display name and color are the `label` and
 // `color` of its row in the drafts list (`PATCH drafts/:name` changes them). A draft without a label gets "Draft N" by
 // creation order.
+import { tr } from "@/i18n/use-t.ts";
 import type { DraftRow } from "./cms";
 
 /** A draft's display name and color (`branch` is the draft's name). */
@@ -91,7 +92,7 @@ export function displayDrafts(drafts: readonly DraftRow[], labels: readonly Draf
 
 /** Who made a draft, from its name (`tavano-bta0bjsm` → "tavano"); "You" for the person's own. */
 export function draftAuthor(name: string, mine: boolean): string {
-  if (mine) return "You";
+  if (mine) return tr("draftNames.you");
   const m = /^(.+)-([a-z0-9]{8})$/.exec(name);
   return m ? m[1]! : name;
 }

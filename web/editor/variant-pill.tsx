@@ -2,6 +2,7 @@
 // inside it (see variants.ts). The pill names the variant being edited and shown; its menu switches variant, adds one,
 // opens the manage screen or removes them all. The manage screen is Studio's variants list and rule editor
 // (MultivariateFieldWrapper, vendored), around the page's or section's variants block.
+import { tr } from "@/i18n/use-t.ts";
 import { MultivariateFieldWrapper, RootVariantFocusProvider } from "@/components/sections-editor/fields/multivariate-field-wrapper";
 import { BlocksSiteEditorProvider } from "@/components/sections-editor/blocks-site-editor";
 import type { LiveMeta, SchemaProperty } from "@/components/sections-editor/resolve-schema";
@@ -31,7 +32,7 @@ export function AddVariantPill({ onAdd }: { onAdd(): void }) {
       className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-dashed border-border px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
     >
       <Plus className="size-3.5" />
-      variant
+      {tr("variantPill.variant")}
     </button>
   );
 }
@@ -59,7 +60,7 @@ export function VariantPill({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Variant: ${a.label}`}
+          aria-label={tr("variantPill.variant2", { label: a.label })}
           data-testid="variant-pill"
           className="inline-flex h-7 max-w-[180px] min-w-0 shrink items-center gap-1.5 rounded-full border border-border bg-background pr-1.5 pl-2.5 text-xs whitespace-nowrap transition-colors hover:border-foreground/30"
         >
@@ -71,7 +72,7 @@ export function VariantPill({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Variants</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{tr("variantPill.variants")}</DropdownMenuLabel>
         {entries.map((v, i) => (
           <DropdownMenuItem key={i} onSelect={() => onSelect(i)} className={cn("gap-2", i === active && "bg-accent")}>
             <LiveDot live={v.live} />
@@ -81,14 +82,14 @@ export function VariantPill({
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onAdd}>
-          <Plus className="size-3.5" /> variant
+          <Plus className="size-3.5" /> {tr("variantPill.variant")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onManage}>
-          <Settings01 className="size-3.5" /> Manage variants…
+          <Settings01 className="size-3.5" /> {tr("variantPill.manageVariants")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={onRemoveAll}>
-          <Trash01 className="size-3.5" /> Remove all
+          <Trash01 className="size-3.5" /> {tr("variantPill.removeAll")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -125,7 +126,7 @@ export function VariantManager({
     rename: async (wrapper, i, name) => {
       const rule = (wrapper as unknown as MultivariateWrapper).variants[i]?.rule;
       const plan = planVariantMatcherRename(rule, name, decofile, meta);
-      if (plan.kind === "error") return void toast.error(plan.message ?? "This variant's rule can't be named.");
+      if (plan.kind === "error") return void toast.error(plan.message ?? tr("variantPill.thisVariantsRuleCantBeNamed"));
       if (plan.kind === "inline") onChange(updateVariantRule(wrapper as unknown as MultivariateWrapper, i, plan.inlinedRule));
       else if (plan.kind === "updateBlock") onSaveBlock(plan.blockKey, plan.blockData);
       else if (plan.kind === "createBlock") {
@@ -148,7 +149,7 @@ export function VariantManager({
               value={value}
               onChange={onChange}
               path=""
-              label="Variants"
+              label={tr("variantPill.variants")}
               meta={meta}
               decofile={decofile}
               onSaveReferencedBlock={onSaveBlock}

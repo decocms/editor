@@ -10,6 +10,8 @@
  * - "now-1M" - 1 month ago
  */
 
+import { localeTag } from "@/i18n/use-t.ts";
+
 export type TimeUnit = "m" | "h" | "d" | "w" | "M";
 
 export interface ParsedExpression {
@@ -116,7 +118,7 @@ export function dateToExpression(date: Date): string {
  * Format a Date for display in local time
  */
 export function formatDateTimeLocal(date: Date): string {
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(localeTag(), {
     year: "numeric",
     month: "short",
     day: "numeric",

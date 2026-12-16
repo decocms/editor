@@ -1,6 +1,7 @@
 // A link pasted in the page picker: the pages whose path template (`/:slug/p`, `/busca/*`) matches it, the most
 // specific first, to open one at that address with its query. A click on the address in the bar opens the picker; no
 // param is edited alone (Gimenes, deco.chat message 3431). No fetch: it matches the pages already loaded.
+import { tr } from "@/i18n/use-t.ts";
 import { CommandGroup, CommandItem } from "@decocms/ui/components/command.tsx";
 import { splitPathTemplate } from "@/components/sections-editor/page-path-utils";
 
@@ -90,7 +91,7 @@ export function AddressMatches({ query, pages, onOpen }: { query: string; pages:
   const hits = address ? pagesForAddress(pages, address) : [];
   if (!address || !hits.length) return null;
   return (
-    <CommandGroup heading={`Pages for ${address}`}>
+    <CommandGroup heading={tr("pathParams.pagesFor", { address })}>
       {hits.map((p) => (
         <CommandItem key={p.name} value={`addr:${p.name}`} onSelect={() => onOpen(p.name, address)} className="h-8 min-h-8 gap-1.5">
           <span className="min-w-8 shrink truncate font-medium">{p.label}</span>

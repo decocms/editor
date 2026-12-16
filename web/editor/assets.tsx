@@ -1,6 +1,7 @@
 // Assets: the site's files in Studio's storage (https://assets.decocms.com/<site>/… for v8 sites). A gallery with
 // upload (button or drop), search, copy URL and delete is the Assets section (assets-gallery.tsx); here are the API,
 // its provider and the picker that image fields open.
+import { decimal, tr } from "@/i18n/use-t.ts";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
@@ -54,7 +55,7 @@ export const ACCEPT = "image/*,video/mp4,video/webm,video/quicktime,audio/*,appl
 const isImage = (key: string) => /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(key);
 const isVideo = (key: string) => /\.(mp4|webm|mov)$/i.test(key);
 const fileName = (key: string) => key.split("/").pop()!.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, "");
-const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${decimal(n / 1024 / 1024, 1)} MB`);
 
 export function useAssetList(api: AssetsApi, search: string) {
   const [state, setState] = useState<{ page: AssetPage | null; loading: boolean; error: string | null }>({ page: null, loading: true, error: null });
@@ -93,9 +94,9 @@ export function useAssetUpload(imagesOnly?: boolean) {
         if (abort.signal.aborted) break;
         setCurrent(i + 1);
         try {
-          if (!api) throw new Error("Assets are not available here.");
+          if (!api) throw new Error(tr("assets.notAvailableHere"));
           const { key, publicUrl } = await api.upload(file, null, abort.signal);
-          if (!acceptsUrl(publicUrl, imagesOnly)) throw new Error("The storage gave an address that can't be used.");
+          if (!acceptsUrl(publicUrl, imagesOnly)) throw new Error(tr("assets.addressCantBeUsed"));
           keys.push(key);
           url = publicUrl;
         } catch (e) {
@@ -109,7 +110,7 @@ export function useAssetUpload(imagesOnly?: boolean) {
   return {
     isPending: batch.isPending,
     data: batch.data,
-    label: total > 1 ? `Uploading ${current} of ${total}…` : "Uploading…",
+    label: total > 1 ? tr("assets.uploadingOf", { current, total }) : tr("assets.uploading3"),
     /** `several`: the person selects the file to use, also when a retry sends only one of them. */
     send: (files: File[], several = files.length > 1) => batch.mutate({ files, several, abort: new AbortController() }),
     /** Forget the upload; one that still runs is aborted, and the files not yet sent are skipped. */
@@ -136,7 +137,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
   const send = (files: FileList) => {
     if (upload.isPending) return;
     const arr = Array.from(files).filter((f) => !imagesOnly || f.type.startsWith("image/"));
-    if (!arr.length) return void toast.error("Only image files are accepted here.");
+    if (!arr.length) return void toast.error(tr("assets.onlyImageFilesAreAcceptedHere"));
     upload.send(arr);
   };
   // Several new files are at the top of the list (newest first), without a search that could hide them.
@@ -148,20 +149,20 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
 
   const pickFiles = () => input.current?.click();
   // The section's Upload is focus mode's action item; the image picker (onPick) is not the section.
-  useFocusAction(onPick ? null : { label: "Upload", icon: UploadCloud02, run: pickFiles, disabled: upload.isPending || list.page?.storage === null });
+  useFocusAction(onPick ? null : { label: tr("assets.upload"), icon: UploadCloud02, run: pickFiles, disabled: upload.isPending || list.page?.storage === null });
   const uploadButton = (
     <Button size="sm" onClick={pickFiles} disabled={upload.isPending}>
-      <UploadCloud02 size={14} /> {upload.isPending ? upload.label : "Upload"}
+      <UploadCloud02 size={14} /> {upload.isPending ? upload.label : tr("assets.upload")}
     </Button>
   );
-  const header = !compact && <SectionHeader title={TITLE} description={DESCRIPTION} actions={list.page?.storage !== null && uploadButton} />;
+  const header = !compact && <SectionHeader title={tr("editor.assets")} description={tr("assets.description")} actions={list.page?.storage !== null && uploadButton} />;
 
   if (list.page && !list.page.storage)
     return (
       <>
         {header}
         {children}
-        <EmptyWithPrompt title="No asset storage" body="Link the project to its site in deco Studio to upload images." docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
+        <EmptyWithPrompt title={tr("assets.noAssetStorage")} body={tr("assets.linkTheProjectToItsSite")} docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
       </>
     );
 
@@ -191,15 +192,15 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
           disabled={upload.isPending}
         >
           {upload.isPending ? <Spinner size="sm" /> : <UploadCloud02 size={20} />}
-          <span className="font-medium">{upload.isPending ? upload.label : `Drop ${imagesOnly ? "images" : "files"} or click to upload`}</span>
+          <span className="font-medium">{upload.isPending ? upload.label : tr(imagesOnly ? "assets.dropImages" : "assets.dropFiles")}</span>
         </button>
       )}
       {children}
-      {compact && <p className="mb-2 text-sm leading-none font-medium text-muted-foreground">Files of this site</p>}
+      {compact && <p className="mb-2 text-sm leading-none font-medium text-muted-foreground">{tr("assets.filesOfThisSite")}</p>}
       <div className={cn("flex items-center gap-2", compact ? "pb-3" : "border-b border-border px-4 py-2")}>
         <div className="relative flex-1">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder="Search files" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input className="h-8 pl-8" placeholder={tr("assets.searchFiles")} value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <input
           ref={input}
@@ -217,23 +218,23 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
       <SectionBody
         className={cn(compact ? "max-h-[max(12rem,calc(100dvh-32rem))]" : "p-4")}
         error={!list.page && list.error}
-        errorTitle="Couldn't load files"
+        errorTitle={tr("assets.couldntLoadFiles")}
         onRetry={() => void list.load(null)}
         loading={!list.page && list.loading}
         skeleton={<GridSkeleton compact={compact} />}
         empty={
           list.page && !items.length && !list.page.next &&
           (search ? (
-            <Empty kind="results" title="No file matches." />
+            <Empty kind="results" title={tr("assets.noFileMatches")} />
           ) : (
-            <Empty kind="none" title={imagesOnly ? "No images yet" : "No files yet"} body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: upload.isPending }]} />
+            <Empty kind="none" title={tr(imagesOnly ? "assets.noImagesYet" : "assets.noFilesYet")} body={tr("assets.dropFilesHereOrUseUpload")} actions={[{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: upload.isPending }]} />
           ))
         }
       >
           <ul className={gridClass(compact)}>
             {items.map((a) => (
               <li key={a.key} className={cn("group", CARD, upload.data?.keys.includes(a.key) && "border-primary")}>
-                <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? "Use this file" : "Open"}>
+                <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? tr("assets.useThisFile") : tr("common.open")}>
                   {isImage(a.key) ? (
                     <img src={a.publicUrl} alt="" loading="lazy" className="size-full object-contain" />
                   ) : isVideo(a.key) ? (
@@ -248,7 +249,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
                       {fileName(a.key)}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {upload.data?.keys.includes(a.key) && <span className="font-medium text-primary">New · </span>}
+                      {upload.data?.keys.includes(a.key) && <span className="font-medium text-primary">{tr("assets.new")} · </span>}
                       {sizeOf(a.size)}
                     </p>
                   </div>
@@ -257,7 +258,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        aria-label="Copy URL"
+                        aria-label={tr("assets.copyUrl")}
                         onClick={() => {
                           void navigator.clipboard.writeText(a.publicUrl);
                           setCopied(a.key);
@@ -266,7 +267,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
                       >
                         {copied === a.key ? <Check size={12} /> : <Copy01 size={12} />}
                       </Button>
-                      <Button variant="ghost" size="icon-xs" aria-label="Delete" onClick={() => setConfirm(a)}>
+                      <Button variant="ghost" size="icon-xs" aria-label={tr("common.delete")} onClick={() => setConfirm(a)}>
                         <Trash01 size={12} />
                       </Button>
                     </>
@@ -275,22 +276,22 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
               </li>
             ))}
           </ul>
-        {list.page?.next && !items.length && <p className="text-sm text-muted-foreground">No images in the files loaded so far.</p>}
+        {list.page?.next && !items.length && <p className="text-sm text-muted-foreground">{tr("assets.noImagesInTheFilesLoaded")}</p>}
         {list.page?.next && (
           <Button variant="outline" size="sm" className="mt-4" disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
-            {list.loading ? "Loading…" : "Load more"}
+            {list.loading ? tr("common.loading") : tr("common.loadMore")}
           </Button>
         )}
       </SectionBody>
       <Dialog open={!!confirm} onOpenChange={(v) => !v && setConfirm(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Delete {confirm && fileName(confirm.key)}?</DialogTitle>
-            <DialogDescription>The file is removed from storage right away, also from the live site. Pages that use its URL show a broken image. This can't be undone.</DialogDescription>
+            <DialogTitle>{tr("assets.delete", { name: confirm ? fileName(confirm.key) : tr("assets.file") })}</DialogTitle>
+            <DialogDescription>{tr("assets.theFileIsRemovedFromStorage")}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>
-              Cancel
+              {tr("common.cancel")}
             </Button>
             <Button
               variant="destructive"
@@ -300,12 +301,12 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
                 try {
                   await api.remove(a.key);
                 } catch (e) {
-                  toast.error("Could not delete the file", { description: e instanceof Error ? e.message : String(e) });
+                  toast.error(tr("assets.couldNotDeleteTheFile"), { description: e instanceof Error ? e.message : String(e) });
                 }
                 await list.load(null);
               }}
             >
-              Delete
+              {tr("common.delete")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -319,8 +320,8 @@ export function AssetsView() {
   if (!api)
     return (
       <>
-        <SectionHeader title={TITLE} description={DESCRIPTION} />
-        <Empty kind="setup" title="No assets here" body="Assets are not available in this view." />
+        <SectionHeader title={tr("editor.assets")} description={tr("assets.description")} />
+        <Empty kind="setup" title={tr("assets.noAssetsHere")} body={tr("assets.assetsAreNotAvailableInThis")} />
       </>
     );
   return <AssetsGallery api={api} />;
@@ -346,7 +347,7 @@ function UrlForm({ value, imagesOnly, onUse }: { value: string; imagesOnly?: boo
       }}
     >
       <Label htmlFor="asset-picker-url" className="text-muted-foreground">
-        {imagesOnly ? "Image URL" : "File URL"}
+        {imagesOnly ? tr("assets.imageUrl") : tr("assets.fileUrl")}
       </Label>
       <div className="flex items-center gap-2">
         <Input
@@ -365,12 +366,12 @@ function UrlForm({ value, imagesOnly, onUse }: { value: string; imagesOnly?: boo
           aria-describedby={invalid ? "asset-picker-url-error" : undefined}
         />
         <Button type="submit" variant="outline" className="h-9" disabled={!url.trim()}>
-          Use URL
+          {tr("assets.useUrl")}
         </Button>
       </div>
       {invalid && (
         <p id="asset-picker-url-error" role="alert" className="text-xs text-destructive">
-          That address can't be used as an image source.
+          {tr("assets.thatAddressCantBeUsedAs")}
         </p>
       )}
     </form>
@@ -418,20 +419,20 @@ export function AssetPicker({
     <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{imagesOnly ? "Choose an image" : "Choose a file"}</DialogTitle>
-          <DialogDescription>Upload files, use a URL, or pick a file of this site.</DialogDescription>
+          <DialogTitle>{tr(imagesOnly ? "assets.chooseAnImage" : "assets.chooseAFile")}</DialogTitle>
+          <DialogDescription>{tr("assets.uploadFilesUseAUrl")}</DialogDescription>
         </DialogHeader>
         {failed.length > 0 && (
           <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive">
-            <span className="min-w-0 break-words">Could not upload {failed.map((f) => `${f.file.name}: ${f.message}`).join(" · ")}</span>
+            <span className="min-w-0 break-words">{tr("assets.couldNotUpload", { files: failed.map((f) => `${f.file.name}: ${f.message}`).join(" · ") })}</span>
             <Button variant="outline" size="sm" onClick={() => upload.send(failed.map((f) => f.file), upload.data!.several)}>
-              Try again
+              {tr("form.tryAgain")}
             </Button>
           </div>
         )}
         {upload.data?.several && upload.data.keys.length > 0 && (
           <p role="status" className="text-sm">
-            Upload finished. Select the file to use.
+            {tr("assets.uploadFinished")}
           </p>
         )}
         {/* While files upload, nothing else can be chosen. */}
@@ -447,19 +448,19 @@ export function AssetPicker({
         </fieldset>
         <DialogFooter>
           <Button variant="outline" onClick={dismiss}>
-            Cancel
+            {tr("common.cancel")}
           </Button>
         </DialogFooter>
         <AlertDialog open={asking} onOpenChange={setAsking}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Cancel the upload?</AlertDialogTitle>
-              <AlertDialogDescription>Files already uploaded stay in the site's files. The field does not change.</AlertDialogDescription>
+              <AlertDialogTitle>{tr("assets.cancelTheUpload")}</AlertDialogTitle>
+              <AlertDialogDescription>{tr("assets.alreadyUploadedStay")}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>Wait</AlertDialogCancel>
+              <AlertDialogCancel>{tr("assets.wait")}</AlertDialogCancel>
               <AlertDialogAction variant="destructive" onClick={close}>
-                Cancel upload
+                {tr("assets.cancelUpload")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -468,9 +469,6 @@ export function AssetPicker({
     </Dialog>
   );
 }
-
-const TITLE = "Assets";
-const DESCRIPTION = "Images, videos and files of the site";
 
 const gridClass = (compact?: boolean) => cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5");
 const CARD = "overflow-hidden rounded-lg border border-border bg-card";
@@ -499,7 +497,7 @@ function GridSkeleton({ compact }: { compact?: boolean }) {
 export function AssetsSkeleton() {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <SectionHeader title={TITLE} description={DESCRIPTION} />
+      <SectionHeader title={tr("editor.assets")} description={tr("assets.description")} />
       <SectionBody className="px-4 pt-4" loading skeleton={<MasonrySkeleton />} />
     </div>
   );

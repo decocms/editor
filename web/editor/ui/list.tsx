@@ -1,5 +1,6 @@
 // The list of the editor: edge to edge, 1px dividers, no card. A row is the design system's ListRow (`divided`):
 // title and a status pill, a meta line under them, and values and actions at the end.
+import { tr } from "@/i18n/use-t.ts";
 import { ListRow } from "@decocms/ui/components/list-row.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -65,7 +66,7 @@ export function Row({
 /** Rows in the shape of `Row`: optional lead or thumb, title and meta bars, a pill at the end. */
 export function ListSkeleton({ rows = 4, lead = false, thumb = false }: { rows?: number; lead?: boolean; thumb?: boolean }) {
   return (
-    <ul aria-busy="true" aria-label="Loading" className="flex flex-col divide-y divide-border">
+    <ul aria-busy="true" aria-label={tr("ui.loading")} className="flex flex-col divide-y divide-border">
       {Array.from({ length: rows }, (_, i) => (
         <li key={i} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
           {lead && <Skeleton className="size-7 shrink-0 rounded-full" />}

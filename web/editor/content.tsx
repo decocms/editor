@@ -1,5 +1,7 @@
 // Editor and Content: pages (and, in Content, saved blocks) on the left, the selected block's sections and form in the middle, and in the Editor the draft preview
 // on the right. Every edit autosaves into the current draft (see store.tsx).
+import { tr } from "@/i18n/use-t.ts";
+import { useLocale } from "../i18n/locale-store";
 import { DOCS, Empty, EmptyWithPrompt, NoSchema, useOpenLink } from "./empty";
 import { resolveSectionCandidates } from "@/components/sandbox/preview/section-candidates";
 import { StudioChannelHost } from "@/components/sandbox/preview/studio-channel-host";
@@ -102,7 +104,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const focused = focus.on && mode === "editor";
   const viewport = focused ? focus.viewport : wideViewport;
   const [pageQuery, setPageQuery] = useState("");
-  useFocusAction(mode === "editor" ? { label: "Edit", icon: Edit05, run: () => focus.setSheet("edit") } : null);
+  useFocusAction(mode === "editor" ? { label: tr("common.edit"), icon: Edit05, run: () => focus.setSheet("edit") } : null);
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -183,33 +185,33 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       setVisited({ page: null, path });
       return setScreen({ kind: "list" });
     }
-    toast.info("This link goes to another site", {
-      action: { label: "Open", onClick: () => openLink(href) },
+    toast.info(tr("content.thisLinkGoesToAnotherSite"), {
+      action: { label: tr("common.open"), onClick: () => openLink(href) },
     });
   };
   const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
     const pathError = newPagePathError(path, pages);
     if (pathError) throw new Error(pathError);
     const draftName = ed.draft?.name;
-    if (!draftName) throw new Error("No draft open");
+    if (!draftName) throw new Error(tr("common.noDraftOpen"));
     let body: Record<string, unknown>;
     if (templateKey) {
       // A page not opened yet is listed without its body: read it.
       const template = ed.blocks[templateKey]?.body ?? (await ed.client.blocks(draftName, [templateKey])).blocks[templateKey];
-      if (!isObj(template)) throw new Error("Selected template no longer exists.");
+      if (!isObj(template)) throw new Error(tr("content.selectedTemplateNoLongerExists"));
       body = { ...template, name, path };
     } else body = emptyPageBody(name, path, ed.meta, ed.schemaStatus);
     const key = newPageKey(name);
     await ed.create(key, body);
     setCreating(false);
-    toast.success(`Page "${name}" created`);
+    toast.success(tr("content.pageCreated", { name }));
     open(key);
   };
   const pagePicker = (
     <PagePicker
       pages={pickerPages}
       current={page?.name ?? null}
-      label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : offCms ? "Not in the CMS" : "Pick a page"}
+      label={page ? blockLabel(page.name, ed.blocks[page.name]?.body) : selected ? blockLabel(selected) : offCms ? tr("content.notInTheCms") : tr("content.pickAPage")}
       path={barPath}
       onPick={(n) => open(n)}
       onAdd={() => setCreating(true)}
@@ -220,7 +222,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
     // The pane's own header, one breadcrumb for every level: back (up one level) and the open level's name (the whole
   // path in its tooltip).
-  const path = (offCms ? ["Not in the CMS"] : [title, trail.label, ...crumbs.map(crumbLabel)]).filter((l): l is string => !!l).map((label) => ({ label }));
+  const path = (offCms ? [tr("content.notInTheCms")] : [title, trail.label, ...crumbs.map(crumbLabel)]).filter((l): l is string => !!l).map((label) => ({ label }));
   const current = path.at(-1);
   const back = crumbs.length
     ? () => setCrumbs(crumbs.slice(0, -1))
@@ -233,13 +235,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const forced = selected && isObj(pageBody) && active ? forcedVariantsOf(selected, pageBody.sections, pageVariant, active.raw, active.parsed, variantSel, screen.kind === "section" ? screen.index : null) : [];
   const paneHeader = (
     <header className={TOPBAR}>
-      <nav aria-label="Breadcrumb" className="flex min-w-20 flex-1 items-center gap-1 text-sm">
+      <nav aria-label={tr("content.breadcrumb")} className="flex min-w-20 flex-1 items-center gap-1 text-sm">
         {back && (
           <button
             type="button"
             onClick={back}
-            title="Back"
-            aria-label="Back"
+            title={tr("common.back")}
+            aria-label={tr("common.back")}
             className="inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--studio-control-radius,var(--radius-md))] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           >
             <ChevronLeft className="size-4" />
@@ -268,10 +270,10 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <div ref={pickerBar} className={PICKER_BAR}>
           {pagePicker}
           <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
-          <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" onClick={() => setNonce(nonce + 1)} disabled={!src}>
+          <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label={tr("content.reloadThePreview")} onClick={() => setNonce(nonce + 1)} disabled={!src}>
             <RefreshCw01 size={14} />
           </Button>
-          <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label="Open in a new tab" asChild disabled={!src}>
+          <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label={tr("content.openInANewTab")} asChild disabled={!src}>
             <a href={withForcedVariants(src, forced) ?? undefined} target="_blank" rel="noreferrer">
               <LinkExternal01 size={14} />
             </a>
@@ -328,12 +330,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {offCms ? (
           <Empty
             kind="none"
-            title="This page is not in the CMS"
-            body={`The store answers ${offCms.split("?")[0]} by itself. Create a page at this path to edit it here.`}
-            actions={[{ label: "Create page", onClick: () => setCreating(true) }]}
+            title={tr("content.thisPageIsNotInThe")}
+            body={tr("content.theStoreAnswersByItselfCreate", { path: offCms.split("?")[0] })}
+            actions={[{ label: tr("content.createPage"), onClick: () => setCreating(true) }]}
           />
         ) : !selected ? (
-          <Empty kind="pick" title="Pick a page" body="Choose a page in the address bar to edit its sections." />
+          <Empty kind="pick" title={tr("content.pickAPage")} body={tr("content.chooseAPageInTheAddress")} />
         ) : json ? (
           <>
             {jsonKey !== selected && <GlobalNote />}
@@ -374,11 +376,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           }}
           onLink={followLink}
         />
-        <FocusSheetFrame open={focus.sheet === "edit"} title={title ?? "Edit"} bare>
+        <FocusSheetFrame open={focus.sheet === "edit"} title={title ?? tr("common.edit")} bare>
           {pane}
         </FocusSheetFrame>
-        <FocusSheetFrame open={focus.sheet === "pages"} title="Page" onClose={closePages}>
-          {pickerPages.length > 8 && <SearchField value={pageQuery} onChange={setPageQuery} placeholder="Search pages" />}
+        <FocusSheetFrame open={focus.sheet === "pages"} title={tr("common.page")} onClose={closePages}>
+          {pickerPages.length > 8 && <SearchField value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />}
           <Group>
             {sheetPages.slice(0, sheetRows.count).map((p) => (
               <Row
@@ -393,12 +395,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
                   <span className="truncate">{p.label}</span>
                   <span className="truncate text-xs text-muted-foreground">{p.path}</span>
                 </span>
-                {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+                {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={tr("common.changedInThisDraft")} />}
               </Row>
             ))}
             {sheetRows.count < sheetPages.length && (
               <Row onClick={sheetRows.more}>
-                <span className="flex-1 text-center text-primary">{`Show more (${sheetPages.length - sheetRows.count})`}</span>
+                <span className="flex-1 text-center text-primary">{tr("content.showMore", { count: sheetPages.length - sheetRows.count })}</span>
               </Row>
             )}
           </Group>
@@ -410,7 +412,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
               }}
             >
               <Plus size={18} className="shrink-0 text-primary" />
-              <span className="flex-1 text-primary">New page</span>
+              <span className="flex-1 text-primary">{tr("common.newPage")}</span>
             </Row>
           </Group>
         </FocusSheetFrame>
@@ -463,7 +465,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           )}
           <div className="relative">
             <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-            <Input className="h-8 pl-8" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input className="h-8 pl-8" placeholder={tr("common.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         </div>
         <ul className="min-h-0 flex-1 overflow-auto px-2 pb-2">
@@ -484,7 +486,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
                   <span className="block truncate font-medium">{row.title}</span>
                   <span className="block truncate text-xs text-muted-foreground">{row.sub}</span>
                 </span>
-                {changed(row.name) && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+                {changed(row.name) && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={tr("common.changedInThisDraft")} />}
               </button>
             </li>
           ))}
@@ -521,7 +523,7 @@ export function GlobalNote() {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-global-section/22 bg-global-section/12 px-3 py-2 text-xs dark:bg-global-section/16">
       <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />
-      Global section: changes apply to every page that uses it.
+      {tr("content.globalSectionChangesApplyToEvery")}
     </div>
   );
 }
@@ -603,10 +605,10 @@ export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "conte
                 <Skeleton className="size-3.5 shrink-0 rounded" />
                 <Skeleton className="h-3 w-28" />
               </div>
-              <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Reload the preview" disabled>
+              <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label={tr("content.reloadThePreview")} disabled>
                 <RefreshCw01 size={14} />
               </Button>
-              <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label="Open in a new tab" disabled>
+              <Button variant="ghost" size="icon-xs" className="hidden rounded-full md:inline-flex" aria-label={tr("content.openInANewTab")} disabled>
                 <LinkExternal01 size={14} />
               </Button>
             </div>
@@ -712,7 +714,8 @@ function BlockPanel({
   const raw = pageSectionsAt(body.sections, pv);
   useListBlocks(raw, listDecofile);
   const parsed = useMemo(() => (raw ? parseSections(raw, decofile, true, ed.meta) : []), [raw, decofile, ed.meta]);
-  const listed = useMemo(() => (raw ? parsed.map((p, i) => ({ ...p, label: sectionListLabel(p, raw[i]!) })) : []), [raw, parsed]);
+  const locale = useLocale();
+  const listed = useMemo(() => (raw ? parsed.map((p, i) => ({ ...p, label: sectionListLabel(p, raw[i]!) })) : []), [raw, parsed, locale]);
   // A drilled-in field owns the header slot (Studio's multivariate fields put their own select there).
   const drilled = (useContext(FormCrumbs)?.crumbs.length ?? 0) > 0;
   const current = screen.kind === "section" ? parsed[screen.index] : undefined;
@@ -720,15 +723,15 @@ function BlockPanel({
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
   const label =
     screen.kind === "section"
-      ? (current ? (screen.manage ? `${current.variantOf ?? current.label} · Variants` : (current.variantOf ?? sectionDisplayLabel(current, raw?.[screen.index], ed.meta))) : null)
+      ? (current ? (screen.manage ? tr("content.variants", { variantOf: current.variantOf ?? current.label }) : (current.variantOf ?? sectionDisplayLabel(current, raw?.[screen.index], ed.meta))) : null)
       : screen.kind === "seo"
-        ? "SEO"
+        ? tr("content.seo")
         : screen.kind === "variants"
-          ? "Page variants"
+          ? tr("content.pageVariants")
           : screen.kind === "settings" && raw
             ? isPage
-              ? "Page settings"
-              : "Settings"
+              ? tr("content.pageSettings")
+              : tr("common.settings")
             : null;
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
   // No hook below: the returns that follow depend on what has loaded.
@@ -744,14 +747,14 @@ function BlockPanel({
   const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
   const title = blockLabel(name, body);
   // Undo for "Remove all": the body as it was.
-  const undoable = (message: string, before: Obj) => toast.success(message, { action: { label: "Undo", onClick: () => save(before) } });
+  const undoable = (message: string, before: Obj) => toast.success(message, { action: { label: tr("content.undo"), onClick: () => save(before) } });
 
   // The header's one variant control: the page's at the panel's root, the open section's inside it.
   const pageVariants = () => {
     if (!raw || !isPage) return null;
     const add = () => {
       const res = appendPageVariantSections(body.sections, raw, meta, true);
-      if (!res) return void toast.error("This page's sections can't have variants.");
+      if (!res) return void toast.error(tr("content.thisPagesSectionsCantHaveVariants"));
       save({ ...body, sections: res.sections });
       setVariant(pageVariantKey(name), res.newVariantIndex);
     };
@@ -767,7 +770,7 @@ function BlockPanel({
           const keep = readVariantValue(pageMv.variants[Math.max(0, pickVariantToKeepIndex(pageMv))]);
           save({ ...body, sections: Array.isArray(keep) ? keep : [] });
           setVariant(pageVariantKey(name), 0);
-          undoable("Page variants removed", body);
+          undoable(tr("content.pageVariantsRemoved"), body);
         }}
       />
     );
@@ -781,7 +784,7 @@ function BlockPanel({
     const add = () => {
       const seed = mv ? readVariantValue(mv.variants[sv]) : undefined;
       const res = appendSectionVariant(x.r, x.p, isObj(seed) ? seed : undefined, meta, true);
-      if (!res) return void toast.error("This section can't have variants.");
+      if (!res) return void toast.error(tr("content.thisSectionCantHaveVariants"));
       replace(i, res.section);
       setVariant(key, res.newVariantIndex);
     };
@@ -795,10 +798,10 @@ function BlockPanel({
         onManage={() => setScreen({ kind: "section", index: i, manage: true })}
         onRemoveAll={() => {
           const flat = flattenMultivariateSection(x.r, x.p, mv);
-          if (!flat) return void toast.error("This section's variants can't be removed.");
+          if (!flat) return void toast.error(tr("content.thisSectionsVariantsCantBeRemoved"));
           replace(i, flat);
           setVariant(key, 0);
-          undoable("Section variants removed", body);
+          undoable(tr("content.sectionVariantsRemoved"), body);
         }}
       />
     );
@@ -835,7 +838,7 @@ function BlockPanel({
       const sv = selectedSectionVariant(variants, name, pv, i, mv);
       const writeMv = (next: unknown) => {
         const out = withSectionMultivariate(r, current, next);
-        if (!out) return void toast.error("This change can't be saved.");
+        if (!out) return void toast.error(tr("content.thisChangeCantBeSaved"));
         replace(i, out);
       };
       if (screen.manage)
@@ -903,7 +906,7 @@ function BlockPanel({
           index={pv}
           onIndex={(n) => setVariant(pageVariantKey(name), n)}
           onChange={(next) => {
-            if (!isObj(next) && !Array.isArray(next)) return void toast.error("This change can't be saved.");
+            if (!isObj(next) && !Array.isArray(next)) return void toast.error(tr("content.thisChangeCantBeSaved"));
             save({ ...body, sections: next });
             if (Array.isArray(next)) setScreen({ kind: "list" });
           }}
@@ -954,17 +957,17 @@ function BlockPanel({
             <div className="px-2">
                             <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
                 <Settings01 size={16} className="shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? "Page settings" : "Settings"}</span>
+                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? tr("content.pageSettings") : tr("common.settings")}</span>
                 <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
               </button>
               {hasSeo && (
                 <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
                   <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate text-sm">SEO</span>
+                  <span className="min-w-0 flex-1 truncate text-sm">{tr("content.seo")}</span>
                   <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
                 </button>
               )}
-              <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">Sections</p>
+              <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>
               <SectionList
                 listKey={name}
                 rawSections={raw}
@@ -989,7 +992,7 @@ function BlockPanel({
                 onAddVariant={(index) => {
                   const x = at(index);
                   const res = x && appendSectionVariant(x.r, x.p, undefined, meta, true);
-                  if (!res) return void toast.error("This section can't have variants.");
+                  if (!res) return void toast.error(tr("content.thisSectionCantHaveVariants"));
                   replace(index, res.section);
                   setVariant(sectionVariantKey(name, pv, index), res.newVariantIndex);
                   setScreen({ kind: "section", index });
@@ -1033,7 +1036,7 @@ function BlockPanel({
           const problem = validateBlockId(blockId, decofile, meta);
           if (problem) return void toast.error(problem);
           const un = unwrapSection(x.r, x.p, decofile, true);
-          if (!un) return void toast.error("This section can't be saved as a global section.");
+          if (!un) return void toast.error(tr("content.thisSectionCantBeSavedAs"));
           ed.edit(blockId, { ...(un.data as Obj), name: blockId });
           replace(reusable, { __resolveType: blockId } as RawSection);
           setReusable(null);
@@ -1049,7 +1052,7 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
     <Tabs variant="underline" value={json ? "json" : "form"} onValueChange={(v) => onChange(v === "json")} className="shrink-0 border-b border-border px-3">
       <TabsList variant="underline">
         <TabsTrigger variant="underline" value="form" className="gap-1.5">
-          <List size={14} /> Form
+          <List size={14} /> {tr("content.form")}
         </TabsTrigger>
         <TabsTrigger variant="underline" value="json" className="gap-1.5">
           <Code01 size={14} /> JSON
@@ -1060,8 +1063,12 @@ export function PaneTabs({ json, onChange }: { json: boolean; onChange(json: boo
 }
 
 const PANE_MODES: { mode: PaneMode; label: string; icon: typeof List }[] = [
-  { mode: "none", label: "Hide the editor", icon: EyeOff },
-  { mode: "form", label: "Form", icon: List },
+  { mode: "none", get label() {
+      return tr("content.hideTheEditor");
+    }, icon: EyeOff },
+  { mode: "form", get label() {
+      return tr("content.form");
+    }, icon: List },
   { mode: "json", label: "JSON", icon: Code01 },
 ];
 
@@ -1098,8 +1105,12 @@ export function PaneToggle({ mode, onChange }: { mode: PaneMode; onChange(mode: 
  * a narrow panel never shows the site's tablet or mobile layout; the phone renders at its real size, scaled down to fit. */
 export type Viewport = "desktop" | "mobile";
 const VIEWPORTS: Record<Viewport, { label: string; icon: typeof Monitor01; size?: { w: number; h: number } }> = {
-  desktop: { label: "Desktop · 1280px", icon: Laptop01 },
-  mobile: { label: "iPhone 18 Pro · 402×874", icon: Phone01, size: { w: 402, h: 874 } },
+  desktop: { get label() {
+      return tr("content.desktop1280px");
+    }, icon: Laptop01 },
+  mobile: { get label() {
+      return tr("content.iphone18Pro402874");
+    }, icon: Phone01, size: { w: 402, h: 874 } },
 };
 
 /** The desktop width, as the legacy admin (v7) and Studio's preview render it. */
@@ -1166,7 +1177,7 @@ export function PreviewProgressBar() {
   return (
     <div
       role="progressbar"
-      aria-label="Loading the preview"
+      aria-label={tr("content.loadingThePreview")}
       aria-busy="true"
       data-testid="preview-progress"
       className="pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 overflow-hidden"
@@ -1342,7 +1353,7 @@ export function DraftPreview({
   }, [box]);
   if (!ed.previewFromSettings) return <NoPreviewUrl />;
   if (!src && ed.draft)
-    return <EmptyWithPrompt title="No preview server" body="Set one in Settings to see drafts as you edit." docs={[DOCS.drafts]} task="Set up draft previews (a preview server) for {site}" />;
+    return <EmptyWithPrompt title={tr("content.noPreviewServer")} body={tr("content.setOneInSettingsToSee")} docs={[DOCS.drafts]} task="Set up draft previews (a preview server) for {site}" />;
   const size = VIEWPORTS[viewport].size;
   // The phone's bezel around the page.
   const bezel = 12;
@@ -1357,7 +1368,7 @@ export function DraftPreview({
           ref={frameRef}
           key={frames.shown.key}
           src={frames.shown.url}
-          title="Draft preview"
+          title={tr("content.draftPreview")}
           onLoad={() => setLoadedKey(frames.shown?.key ?? null)}
           onError={() => setLoadedKey(frames.shown?.key ?? null)}
           onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
@@ -1368,7 +1379,7 @@ export function DraftPreview({
             ref={incomingRef}
             key={frames.incoming.key}
             src={frames.incoming.url}
-            title="Draft preview (loading)"
+            title={tr("content.draftPreviewLoading")}
             aria-hidden
             tabIndex={-1}
             onLoad={() => {

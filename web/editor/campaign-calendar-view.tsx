@@ -1,11 +1,12 @@
 // The Calendar page's month view, ported from Studio's Variant Calendar (variant-calendar.tsx, CalendarView): a
 // Sun → Sat month grid with each campaign as a bar from its start to its end. A bar opens the campaign's dates.
+import { localeTag, tr } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight } from "@untitledui/icons";
 import { useState, type ReactNode } from "react";
-import { addMonths, buildMonthWeeks, campaignColors, placeWeekSegments, startOfDay, startOfMonth, WEEKDAYS, type CalendarCampaign } from "./campaign-calendar";
+import { addMonths, buildMonthWeeks, campaignColors, placeWeekSegments, startOfDay, startOfMonth, weekdays, type CalendarCampaign } from "./campaign-calendar";
 
 const LANE_HEIGHT = 20;
 const LANE_GAP = 2;
@@ -18,8 +19,8 @@ function fadeMask(start: boolean, end: boolean): string | undefined {
   return `linear-gradient(to right, ${start ? "transparent" : "#000 0"}, #000 ${FADE}px, #000 calc(100% - ${FADE}px), ${end ? "transparent" : "#000 100%"})`;
 }
 
-const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const rangeText = (c: CalendarCampaign) => `${c.openStart ? "Always" : fmt.format(c.start)} → ${c.openEnd ? "No end" : fmt.format(c.end)}`;
+const when = (d: Date) => d.toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
+const rangeText = (c: CalendarCampaign) => `${c.openStart ? tr("common.always") : when(c.start)} → ${c.openEnd ? tr("calendar.noEnd") : when(c.end)}`;
 
 export function CampaignMonth({ campaigns, editor }: { campaigns: CalendarCampaign[]; editor(name: string): ReactNode }) {
   const [cursor, setCursor] = useState(() => startOfMonth(new Date()));
@@ -27,25 +28,25 @@ export function CampaignMonth({ campaigns, editor }: { campaigns: CalendarCampai
   const today = startOfDay(new Date()).getTime();
   const colors = campaignColors(campaigns.map((c) => c.name));
   return (
-    <section aria-label="Campaigns by month" className="border-b border-border">
+    <section aria-label={tr("calendar.campaignsByMonth")} className="border-b border-border">
       <div className="flex h-12 items-center gap-2 px-4">
         <Button variant="outline" size="sm" onClick={() => setCursor(startOfMonth(new Date()))}>
-          Today
+          {tr("common.today")}
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => setCursor((c) => addMonths(c, -1))}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("calendar.previousMonth")} onClick={() => setCursor((c) => addMonths(c, -1))}>
           <ChevronLeft size={16} />
         </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => setCursor((c) => addMonths(c, 1))}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr("calendar.nextMonth")} onClick={() => setCursor((c) => addMonths(c, 1))}>
           <ChevronRight size={16} />
         </Button>
         <h2 className="ml-1 text-sm font-semibold" aria-live="polite">
-          {cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+          {cursor.toLocaleDateString(localeTag(), { month: "long", year: "numeric" })}
         </h2>
       </div>
       <div className="overflow-x-auto">
         <div className="min-w-[700px]">
           <div className="grid grid-cols-7 border-y border-border text-xs text-muted-foreground">
-            {WEEKDAYS.map((wd) => (
+            {weekdays().map((wd) => (
               <div key={wd} className="px-2 py-1.5 text-center">
                 {wd}
               </div>
@@ -73,7 +74,7 @@ export function CampaignMonth({ campaigns, editor }: { campaigns: CalendarCampai
                         <button
                           type="button"
                           title={`${c.name}: ${rangeText(c)}`}
-                          aria-label={`${c.name}, ${rangeText(c)}. Edit dates`}
+                          aria-label={tr("calendar.editDates", { name: c.name, range: rangeText(c) })}
                           className="focus-ring absolute flex items-center truncate rounded px-2 text-left text-2xs font-medium text-white"
                           style={{
                             top: HEADER_HEIGHT + seg.lane * (LANE_HEIGHT + LANE_GAP),

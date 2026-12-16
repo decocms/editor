@@ -1,7 +1,7 @@
 // The Editor's page picker: changed pages first, search by name or path, and the new page Studio's dialog creates.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PagePicker, SCHEMA_NOT_READY, emptyPageBody, groupPages, newPageKey, newPagePathError } from "../web/editor/page-picker";
+import { PagePicker, emptyPageBody, groupPages, newPageKey, newPagePathError } from "../web/editor/page-picker";
 
 const pages = [
   { name: "home", path: "/", label: "Home Page", changed: false },
@@ -41,7 +41,7 @@ describe("new page", () => {
     expect(emptyPageBody("A", "/a", null, "missing")).toEqual({ name: "A", path: "/a", sections: [], __resolveType: "page" });
   });
   test("schema not read yet: refuses rather than guess", () => {
-    expect(() => emptyPageBody("A", "/a", null, "unknown")).toThrow(SCHEMA_NOT_READY);
+    expect(() => emptyPageBody("A", "/a", null, "unknown")).toThrow("The site is still loading. Try again in a moment.");
   });
 });
 

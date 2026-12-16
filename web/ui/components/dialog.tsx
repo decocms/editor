@@ -1,5 +1,6 @@
 "use client";
 
+import { tr } from "@/i18n/use-t.ts";
 import type * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "@untitledui/icons";
@@ -57,7 +58,7 @@ function DialogDefaultCloseButton({ className }: { className?: string }) {
       )}
     >
       <X />
-      <span className="sr-only">Close</span>
+      <span className="sr-only">{tr("common.close")}</span>
     </DialogPrimitive.Close>
   );
 }
