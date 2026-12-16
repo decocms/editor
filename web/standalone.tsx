@@ -203,7 +203,7 @@ const host: Host = {
     };
     return {
       list: async ({ cursor, search }) => json(await fetch(url({ cursor, search }))),
-      upload: async (file, replace) =>
+      upload: async (file, replace, signal) =>
         json(
           await fetch(url({ filename: file.name, replace }), {
             method: "POST",
@@ -211,6 +211,7 @@ const host: Host = {
               "content-type": file.type || "application/octet-stream",
             },
             body: file,
+            signal,
           }),
         ),
       remove: async (key) => void (await json(await fetch(url({ key }), { method: "DELETE" }))),

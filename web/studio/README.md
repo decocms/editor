@@ -3,10 +3,14 @@
 Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 
 - `components/sections-editor/**`: Studio's blocks form (`schema-form.tsx` and everything it imports: fields/*, rich text toolbar, matcher and variant editors, named rules, breadcrumbs, schema resolution, page types, defaults).
-- `components/experiments/split-donut.tsx`, `components/file-picker/match-site-slug-config.ts`, `components/sandbox/content/{redirect-data,content-types,content-types-sidebar,cms-settings}.ts(x)`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
+- `components/experiments/split-donut.tsx`, `components/sandbox/content/{redirect-data,content-types,content-types-sidebar,cms-settings}.ts(x)`, `lib/{dnd-drop-animation,localstorage-keys,safe-image-url}.ts`, `cms/block-body.ts`.
 - `studio-modules/{channel,messages,wireframe,html-swap}.ts` and `components/sandbox/preview/{studio-channel-host,section-alignment,section-candidates}.ts` (2026-11-28): the Studio channel's host and the two modules a framed v8 page imports (built by `scripts/build.ts` into `dist/studio-modules/v1/<name>.js`).
 - `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
 - `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
+
+Newer copies than the date above:
+
+- `components/sections-editor/schema-form-breadcrumb.ts` (2026-12-16): decocms/studio#8947 and decocms/studio#8968.
 
 Parts of newer Studio changes:
 
@@ -25,23 +29,24 @@ Studio app modules the form imports, replaced by small modules at the same path 
 | `hooks/use-preferences.ts` | `readLanguage()` → `en` |
 | `hooks/use-public-config.ts` | no Google Maps key (map field uses its inputs) |
 | `hooks/use-local-storage.ts` | plain `localStorage` state, no react-query |
-| `hooks/use-file-configs.ts`, `hooks/use-file-picker.ts` | one storage, the site's (`site`); uploads through deco Editor' assets API |
-| `components/file-picker/file-picker-dialog.tsx` | deco Editor' `AssetPicker` |
-| `cms/use-asset-upload.ts` | no `deco serve`; `/assets/...` paths load from the site's origin |
+| `components/file-picker/file-picker-dialog.tsx` | deco Editor' `AssetPicker`; the field gives it the upload |
+| `cms/use-asset-upload.ts` | no `deco serve` and no uploads; `/assets/...` paths load from the site's origin |
 | `cms/use-content-backend.ts` | always the hosted protocol backend |
 | `cms/hosted-content.ts` | re-exports the stub helpers of `block-body.ts` |
 | `cms/block-boundary.tsx` | loads saved blocks (index stubs) through the editor, spinner meanwhile |
 | `lib/query-keys.ts` | only the two keys the form uses |
-| `sdk/index.ts`, `sdk/hooks/use-virtual-mcp.ts`, `sdk/sandbox-url.ts` | project metadata the form reads (`assetStorageConfigId: "site"`); no sandboxes |
+| `sdk/index.ts`, `sdk/hooks/use-virtual-mcp.ts`, `sdk/sandbox-url.ts` | project metadata the form reads; no sandboxes |
 | `components/agent-icon.tsx` | matcher icons only, instead of `import *` of all @untitledui/icons (~650 KB) |
 | `augment.d.ts` | the tiptap Highlight command types |
 
 Edited copies (keep these changes when you copy the files again):
 
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
+- `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open.
 - `components/sections-editor/section-required-status.ts`: the warning of a section row follows saved blocks and lazy wrappers to the real section, and `unloadedSectionBlock` names the saved block that is not loaded on that way (the list loads it, `web/editor/list-blocks.ts`).
+- `components/sections-editor/resolve-schema.ts`: our `enumNames` and the memo of `buildProperty`, with the cycle guards of decocms/studio#8887.
 - `components/sections-editor/{format-matcher.ts,matcher-picker.tsx,section-variant-list.tsx}`, `components/sections-editor/fields/multivariate-field-wrapper.tsx`: the `never` rule reads "Never" (not "Hidden"), and a renamed variant also shows what its rule does.
-- `components/sections-editor/fields/{image-field,file-field,media-transform-controls,media-filename}.ts(x)`, with the new `media-actions.tsx`, `uploading-overlay.tsx` and `lib/copy-text.ts`, and `i18n/en/sections-editor.ts` (`mediaActions.*`): no URL input in the form. The actions (replace, copy URL, options, remove) are over the preview, and the URL is in the picker dialog. `click-to-replace-overlay.tsx` is deleted. The `deco serve` file dialog is gone from the two fields (a drop still uses `useServeAssetUpload`).
+- `components/sections-editor/fields/{image-field,file-field,media-transform-controls,media-filename}.ts(x)`, with the new `media-actions.tsx`, `use-media-picker.ts` and `lib/copy-text.ts`, and `i18n/en/sections-editor.ts` (`mediaActions.*`): no URL input in the form. The actions (replace, copy URL, options, remove) are over the preview, and the URL is in the picker dialog. `click-to-replace-overlay.tsx` is deleted. Files dropped on a field upload in the picker dialog. `use-image-upload.ts`, `resolve-target-config-id.ts` and the `deco serve` upload and file dialog are deleted.
 
 - `shims/blocks-protocol.ts` (SHIM): `@decocms/blocks/protocol` (tsconfig path), only `Change` (ours) and `spellingKey`.
 - `i18n/en/content-types.ts` (SHIM): Studio's English strings for the Content types sidebar.

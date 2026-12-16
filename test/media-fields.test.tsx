@@ -1,4 +1,5 @@
 // The image and file fields: no URL in the form, the actions over the preview, and what their picker dialog takes.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { acceptsUrl, pickable, type Asset } from "../web/editor/assets";
@@ -11,7 +12,11 @@ const ID = "1f3a91c2-5b7e-4d18-9c60-2ab8e47d1015-";
 
 const render = (format: "image-uri" | "video-uri" | "file-uri", value: unknown) => {
   const Field = format === "image-uri" ? ImageField : FileField;
-  return renderToStaticMarkup(<Field schema={{ type: "string", format }} value={value} onChange={() => {}} path="banner.media" label="Media" />);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <Field schema={{ type: "string", format }} value={value} onChange={() => {}} path="banner.media" label="Media" />
+    </QueryClientProvider>,
+  );
 };
 const labels = (html: string) => [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
 /** The text a person reads: no tags, so no `src`. */
