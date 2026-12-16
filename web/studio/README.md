@@ -11,6 +11,7 @@ Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 Parts of newer Studio changes:
 
 - `components/sections-editor/object-field-expansion.tsx` and the `expansion` prop of `schema-form.tsx`: decocms/studio#8719.
+- `hooks/use-stable-callback.ts`, and `SchemaFormFields` and `SchemaFormField` in `schema-form.tsx`: decocms/studio#8882. Here `SchemaFormField` has an explicit `memo`, because this repository has no React Compiler.
 
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
 

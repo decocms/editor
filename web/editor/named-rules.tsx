@@ -102,7 +102,8 @@ export function useNamedRuleSupport(meta: LiveMeta | null): NamedRuleFieldSuppor
         save: (kind, n, value) => void saveNamedRuleEntry(decofile, kind, n, value, save),
       },
     };
-  }, [meta, ed.blocks, ed.index, wanted, ready, failed, ed.edit]);
+    // The two blocks, not `ed.blocks`: every variant rule on screen reads this context.
+  }, [meta, ...NAMED_RULE_BLOCKS.map((k) => ed.blocks[k]?.body), missingKey, wanted, ready, failed, ed.edit]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** Gives the vendored variant rule picker the site's tests and campaigns. */
