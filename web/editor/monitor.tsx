@@ -4,6 +4,7 @@
 // detail. The range in the header applies to every read. Read only.
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
+import { Segmented } from "./ui/segmented";
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -1133,18 +1134,16 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
         <SectionHeader
           title="Monitoring"
           description={`Last ${range === "1h" ? "hour" : range === "24h" ? "24 hours" : "7 days"}, compared with the period before`}
+          views={<Segmented<Tab> label="Monitoring views" disabled={pending} value={tab} onChange={setTab} options={TABS} />}
           actions={
             <>
-              <Segmented<Range> disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
+              <Segmented<Range> label="Time range" disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
               <Button variant="ghost" size="icon-sm" aria-label="Refresh" disabled={pending} onClick={() => setNonce(nonce + 1)}>
                 <RefreshCw01 size={14} />
               </Button>
             </>
           }
         />
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-          <Segmented<Tab> disabled={pending} value={tab} onChange={setTab} options={TABS} />
-        </div>
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
             {pending && <OverviewSkeleton />}
@@ -1156,18 +1155,6 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
         </div>
       </div>
     </MotionConfig>
-  );
-}
-
-function Segmented<T extends string>({ value, onChange, options, disabled }: { value: T; onChange(v: T): void; options: Array<[T, string]>; disabled?: boolean }) {
-  return (
-    <div className="flex rounded-lg bg-muted p-0.5 text-sm">
-      {options.map(([v, label]) => (
-        <button key={v} type="button" disabled={disabled} className={cn("rounded-md px-3 py-1 disabled:pointer-events-none disabled:opacity-60", value === v ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground")} onClick={() => onChange(v)}>
-          {label}
-        </button>
-      ))}
-    </div>
   );
 }
 

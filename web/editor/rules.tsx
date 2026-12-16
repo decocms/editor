@@ -14,7 +14,7 @@ import {
 } from "@/components/sections-editor/named-rules";
 import { isoToLocalInput, localInputToIso } from "@/components/sections-editor/named-rule-picker";
 import { CampaignMonth } from "./campaign-calendar-view";
-import { calendarCampaigns } from "./campaign-calendar";
+import { CAMPAIGN_GROUPS, calendarCampaigns, groupCampaigns, type CampaignGroup } from "./campaign-calendar";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
@@ -22,13 +22,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { DotsHorizontal, Plus, Trash01 } from "@untitledui/icons";
+import { Calendar, ChevronDown, ChevronRight, DotsHorizontal, List as ListIcon, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useFocusAction } from "./focus";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
 import { List, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
+import { Segmented, useKey, useStoredChoice, type SegmentedOption } from "./ui/segmented";
 
 const COPY = {
   experiments: {
@@ -60,6 +61,33 @@ function campaignStatus(w: CampaignWindow, now = Date.now()): "scheduled" | "run
   if (s !== null && now < s) return "scheduled";
   if (e !== null && now >= e) return "ended";
   return "running";
+}
+
+type CampaignView = "calendar" | "list";
+const CAMPAIGN_VIEWS = ["calendar", "list"] as const;
+/** Kept in this browser, so each person keeps their own view. */
+const CAMPAIGN_VIEW_KEY = "deco-editor:campaigns-view";
+const CAMPAIGN_VIEW_OPTIONS: Array<SegmentedOption<CampaignView>> = [
+  [
+    "calendar",
+    <>
+      <Calendar size={14} /> Calendar
+    </>,
+  ],
+  [
+    "list",
+    <>
+      <ListIcon size={14} /> List
+    </>,
+  ],
+];
+
+function CampaignViews({ value, onChange, disabled }: { value: CampaignView; onChange(v: CampaignView): void; disabled?: boolean }) {
+  return (
+    <span title="Switch view (V)">
+      <Segmented<CampaignView> label="Campaign views" disabled={disabled} value={value} onChange={onChange} options={CAMPAIGN_VIEW_OPTIONS} />
+    </span>
+  );
 }
 
 /** Experiments or Calendar, with its header. The body is a skeleton until the draft and the block are known (also
@@ -110,12 +138,16 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
   };
   const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
   useFocusAction({ label: kind === "experiments" ? "New test" : "Campaign", icon: Plus, run: () => setAdding(true), disabled: !canAdd || queued !== null });
+  const [view, setView] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
+  const toggleView = useCallback(() => setView(view === "list" ? "calendar" : "list"), [view]);
+  useKey("v", toggleView, kind === "campaigns" && !adding);
 
   return (
     <>
       <SectionHeader
         title={copy.title}
         description={copy.description}
+        views={kind === "campaigns" && <CampaignViews value={view} onChange={setView} />}
         actions={
           <>
             <NewButton kind={kind} disabled={!canAdd || queued !== null} onClick={() => setAdding(true)} />
@@ -145,21 +177,28 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
                 This site defines {info.resolveType} or {info.matcher} itself, so its code decides what these values mean.
               </p>
             )}
-            {kind === "campaigns" && names.length > 0 && (
+            {kind === "campaigns" && names.length > 0 && view === "calendar" && (
               <CampaignMonth
                 campaigns={calendarCampaigns(values.values)}
                 editor={(n) => <WindowEditor window={values.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))} />}
               />
             )}
-            <List label={copy.title}>
-              {names.map((n) =>
-                kind === "experiments" ? (
+            {kind === "campaigns" ? (
+              view === "list" && (
+                <CampaignList
+                  label={copy.title}
+                  values={values.values as Record<string, CampaignWindow>}
+                  onChange={(n, v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))}
+                  onDelete={(n) => save(withoutNamedRuleEntry(values.block, n))}
+                />
+              )
+            ) : (
+              <List label={copy.title}>
+                {names.map((n) => (
                   <ExperimentRow key={n} name={n} share={values.values[n] as number} onChange={(v) => save(withNamedRuleEntry(values.block, "experiments", n, v))} onDelete={() => save(withoutNamedRuleEntry(values.block, n))} />
-                ) : (
-                  <CampaignRow key={n} name={n} window={values.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))} onDelete={() => save(withoutNamedRuleEntry(values.block, n))} />
-                ),
-              )}
-            </List>
+                ))}
+              </List>
+            )}
             {values.invalid.length > 0 && (
               <p className="px-4 py-3 text-xs text-muted-foreground">
                 Not shown, the saved value can't be read: {values.invalid.join(", ")}. Fix them in Content → Blocks → {key}.
@@ -290,6 +329,52 @@ function CampaignRow({ name, window: w, onChange, onDelete }: { name: string; wi
   );
 }
 
+/** The Calendar's list: a search on the name (accents ignored), then the campaigns in groups. Live now and Scheduled
+ * open, Ended closed; a search opens every group that has a match. */
+function CampaignList({ label, values, onChange, onDelete }: { label: string; values: Record<string, CampaignWindow>; onChange(n: string, v: CampaignWindow): void; onDelete(n: string): void }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<Record<CampaignGroup, boolean>>(() => Object.fromEntries(CAMPAIGN_GROUPS.map((g) => [g.id, g.open])) as Record<CampaignGroup, boolean>);
+  const groups = groupCampaigns(values, query);
+  const searching = query.trim() !== "";
+  return (
+    <>
+      <div className="border-b border-border px-4 py-2">
+        <div className="relative max-w-sm">
+          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" className="h-8 pl-8" placeholder="Search campaigns" aria-label="Search campaigns" maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      </div>
+      {groups.length === 0 && <Empty kind="none" title="No campaign matches" body={`No campaign name contains “${query.trim()}”.`} />}
+      {groups.map(({ id, names }) => {
+        const shown = searching || open[id];
+        const title = CAMPAIGN_GROUPS.find((g) => g.id === id)!.label;
+        return (
+          <section key={id} aria-label={title}>
+            <button
+              type="button"
+              aria-expanded={shown}
+              disabled={searching}
+              onClick={() => setOpen({ ...open, [id]: !open[id] })}
+              className="flex w-full items-center gap-1.5 border-b border-border bg-muted/40 px-4 py-1.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted/70 disabled:cursor-default"
+            >
+              {shown ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              {title}
+              <span className="font-normal tabular-nums">{names.length}</span>
+            </button>
+            {shown && (
+              <List label={`${label}: ${title}`}>
+                {names.map((n) => (
+                  <CampaignRow key={n} name={n} window={values[n] ?? {}} onChange={(v) => onChange(n, v)} onDelete={() => onDelete(n)} />
+                ))}
+              </List>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
 function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChange(v: CampaignWindow): void }) {
   const set = (bound: "start" | "end", v: string) => {
     const next = { ...w, [bound]: localInputToIso(v) ?? undefined };
@@ -323,11 +408,13 @@ function NewButton({ kind, disabled, onClick }: { kind: NamedRuleKind; disabled?
 
 /** Experiments or Calendar before the site opens: the same header (draft pill, New) over the loading list. */
 export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
+  const [view] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
   return (
     <>
       <SectionHeader
         title={COPY[kind].title}
         description={COPY[kind].description}
+        views={kind === "campaigns" && <CampaignViews value={view} onChange={() => {}} disabled />}
         actions={
           <>
             <NewButton kind={kind} disabled />

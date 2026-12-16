@@ -6,15 +6,21 @@ import type { ReactNode } from "react";
 import { Empty } from "../empty";
 import { ListSkeleton } from "./list";
 
-/** The header of a section (Studio's route page header): 48px, title and description on the left, actions on the right. */
-export function SectionHeader({ title, description, actions }: { title: ReactNode; description: ReactNode; actions?: ReactNode }) {
+/** The header of a section (Studio's route page header): 48px, title and description on the left, actions on the right.
+ * `views`: the section's views (a `Segmented`), always first on the right, before the actions. */
+export function SectionHeader({ title, description, views, actions }: { title: ReactNode; description: ReactNode; views?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2">
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <h1 className="truncate text-sm font-medium text-foreground">{title}</h1>
         <span className="truncate text-xs text-muted-foreground">{description}</span>
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {(views || actions) && (
+        <div className="flex shrink-0 items-center gap-2">
+          {views}
+          {actions}
+        </div>
+      )}
     </header>
   );
 }
