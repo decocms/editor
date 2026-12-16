@@ -1,6 +1,6 @@
 // Files sent from the picker dialog of an image or file field, or dropped on the field: one is applied, of several the
 // person selects one, and closing during an upload asks first.
-import { createRoot } from "./dom";
+import { createRoot, useDom } from "./dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, StrictMode, useState } from "react";
@@ -8,6 +8,8 @@ import type { Root } from "react-dom/client";
 import { AssetsProvider, type Asset, type AssetsApi } from "../web/editor/assets";
 import { FileField } from "../web/studio/components/sections-editor/fields/file-field";
 import { ImageField } from "../web/studio/components/sections-editor/fields/image-field";
+
+useDom();
 
 const url = (name: string) => `https://assets.example.com/loja/${name}`;
 const URL_NEW = url("new.png");

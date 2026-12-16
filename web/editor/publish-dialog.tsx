@@ -41,17 +41,20 @@ export interface PublishChange {
   pagePath: string | null;
 }
 
-/** The draft's changes as Studio's cards: pages first (by path), then blocks. */
-export function publishChanges(changes: Record<string, Change>, index: ContentIndex | null, meta: LiveMeta | null): { pages: PublishChange[]; blocks: PublishChange[] } {
+/** The draft's changes as Studio's cards: pages first (by path), then blocks. The index has no entry for a block the
+ * draft deletes: its type, path and name come from its live body (`sides`), once that is read. */
+export function publishChanges(changes: Record<string, Change>, index: ContentIndex | null, meta: LiveMeta | null, sides: Record<string, Sides> = {}): { pages: PublishChange[]; blocks: PublishChange[] } {
   const pageTypes = new Set(Object.keys(meta?.manifest?.blocks?.pages ?? {}));
   if (pageTypes.size === 0) pageTypes.add("page");
   const pages: PublishChange[] = [];
   const blocks: PublishChange[] = [];
   for (const [name, c] of Object.entries(changes)) {
-    const m = index?.entries[name]?.meta;
+    const before = c.kind === "delete" ? sides[name]?.before : null;
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const m = index?.entries[name]?.meta ?? (before ? { type: text(before.__resolveType), path: text(before.path) } : undefined);
     const isPage = (!!m?.type && pageTypes.has(m.type)) || (!m?.type && name.startsWith("pages-"));
     const status: ChangeStatus = c.kind === "delete" ? "removed" : c.baseVersion ? "edited" : "new";
-    const change: PublishChange = { name, label: blockLabel(name), kind: isPage ? "page" : "block", status, pagePath: isPage ? (m?.path ?? null) : null };
+    const change: PublishChange = { name, label: blockLabel(name, before ?? undefined), kind: isPage ? "page" : "block", status, pagePath: isPage ? (m?.path ?? null) : null };
     (isPage ? pages : blocks).push(change);
   }
   pages.sort((a, b) => (a.pagePath === "/" ? -1 : b.pagePath === "/" ? 1 : (a.pagePath ?? "").localeCompare(b.pagePath ?? "")));
@@ -149,10 +152,10 @@ const REVIEW_PANE = "flex h-[45%] min-h-0 min-w-0 shrink-0 md:h-auto md:flex-1";
 function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<boolean>; onOpenChange(v: boolean): void }) {
   const ed = useEditor();
   const draftName = ed.draft?.name ?? null;
-  const summary = publishChanges(ed.changes ?? {}, ed.index, ed.meta);
+  const [sides, setSides] = useState<Record<string, Sides>>({});
+  const summary = publishChanges(ed.changes ?? {}, ed.index, ed.meta, sides);
   const changes = [...summary.pages, ...summary.blocks];
   const count = changes.length;
-  const [sides, setSides] = useState<Record<string, Sides>>({});
   const [sidesPending, setSidesPending] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -272,7 +275,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   const pane = !ed.previewFromSettings ? null : selected && !done ? (
     <div className={cn(REVIEW_PANE, "relative")}>
       <div className="absolute inset-0 flex">
-        <PublishCompare key={selected.name} change={selected} sides={sides[selected.name]} sidesPending={sidesPending} />
+        <PublishCompare key={`${selected.name} ${selected.pagePath}`} change={selected} sides={sides[selected.name]} sidesPending={sidesPending} />
       </div>
     </div>
   ) : (

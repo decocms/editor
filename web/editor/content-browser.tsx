@@ -17,6 +17,7 @@ import { applySchemaDefaults } from "@/components/sections-editor/schema-default
 import { resolveSchema } from "@/components/sections-editor/resolve-schema";
 import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
+import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
@@ -52,6 +53,7 @@ export function ContentBrowser() {
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState<"page" | "block" | null>(null);
+  const [deleting, setDeleting] = useState<PageToDelete | null>(null);
 
   useEffect(() => {
     void ed.ensureDraft().catch(() => {});
@@ -246,24 +248,34 @@ export function ContentBrowser() {
             {shown.map(({ type: t, entry }) => {
               const sub = pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : "");
               const dot = STATUS_DOT[entry.status];
+              const gone = entry.status === "deleted" || entry.orphan;
+              const title = blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry);
+              const menu = t.id === pagesType?.id && view.kind !== "seo" && !gone;
               return (
-                <li key={entry.key}>
+                <li
+                  key={entry.key}
+                  className={cn("group flex items-center rounded-lg transition-colors", entry.key === openKey ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}
+                >
                   <button
                     type="button"
-                    disabled={entry.status === "deleted" || entry.orphan}
+                    disabled={gone}
                     onClick={() => open(entry.key, view.kind === "seo")}
                     aria-current={entry.key === openKey ? "true" : undefined}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors disabled:opacity-60",
-                      entry.key === openKey ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-                    )}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-2 text-left disabled:opacity-60"
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry)}</span>
+                      <span className="block truncate text-sm font-medium">{title}</span>
                       {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
                     </span>
                     {dot && <span className={cn("size-1.5 shrink-0 rounded-full", dot)} title={STATUS_TEXT[entry.status]} />}
                   </button>
+                  {menu && (
+                    <PageMenu
+                      page={{ name: entry.key, label: title, path: pagePathOf(entry) ?? "" }}
+                      onDelete={setDeleting}
+                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100")}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -301,6 +313,7 @@ export function ContentBrowser() {
           </div>
         </section>
       </div>
+      <DeletePageDialog page={deleting} onClose={() => setDeleting(null)} onDeleted={(name) => name === openKey && setOpenKey(null)} />
       <CreatePageDialog open={creating === "page"} onOpenChange={(o) => !o && setCreating(null)} templates={pageTemplates} onSubmit={createPage} />
       <MakeReusableModal
         open={creating === "block"}
