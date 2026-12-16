@@ -46,6 +46,8 @@ Studio app modules the form imports, replaced by small modules at the same path 
 
 Edited copies (keep these changes when you copy the files again):
 
+- `components/sections-editor/fields/rich-text-field.tsx`: the editable area has the field's `id` (`path`), so the form gives the focus and the caret back to it after a merge with someone else's change (`web/editor/form-panel.tsx`).
+
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
 - `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open.
 - `components/sections-editor/section-required-status.ts`: the warning of a section row follows saved blocks and lazy wrappers to the real section, and `unloadedSectionBlock` names the saved block that is not loaded on that way (the list loads it, `web/editor/list-blocks.ts`).

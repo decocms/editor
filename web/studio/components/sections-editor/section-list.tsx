@@ -294,6 +294,7 @@ function SortableSectionItem({
   onAddVariant,
   onDetach,
   onCopyLink,
+  readOnly = false,
 }: {
   section: ParsedSection;
   raw: RawSection | undefined;
@@ -312,6 +313,8 @@ function SortableSectionItem({
   onDetach: () => void;
   /** Unset where the editor can't link to its sections. */
   onCopyLink?: () => void;
+  /** deco Editor: view only (no editor:draft.write): no hide toggle, no actions menu, no drag. */
+  readOnly?: boolean;
 }) {
   const t = useT();
   const compact = useNewBlocksEditor();
@@ -342,7 +345,7 @@ function SortableSectionItem({
       ref={setNodeRef}
       style={style}
       {...attributes}
-      {...listeners}
+      {...(readOnly ? {} : listeners)}
       role="button"
       tabIndex={0}
       onClick={onSelect}
@@ -402,6 +405,7 @@ function SortableSectionItem({
         </Tooltip>
       )}
 
+      {!readOnly && (<>
       {compact ? (
         <EditorRowToggle
           label={
@@ -555,6 +559,7 @@ function SortableSectionItem({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      </>)}
     </div>
   );
 }
@@ -610,6 +615,7 @@ export function SectionList({
   onCopyLink,
   onAddSection,
   canAddSection = true,
+  readOnly = false,
 }: {
   listKey: string;
   rawSections: RawSection[];
@@ -631,6 +637,8 @@ export function SectionList({
   /** Classic only: compact pins the add button to the panel's foot instead. */
   onAddSection: () => void;
   canAddSection?: boolean;
+  /** deco Editor: view only; the rows only open their section. */
+  readOnly?: boolean;
 }) {
   const t = useT();
   const compact = useNewBlocksEditor();
@@ -741,6 +749,7 @@ export function SectionList({
 
               return (
                 <SortableSectionItem
+                  readOnly={readOnly}
                   key={entry.id}
                   sortableId={entry.id}
                   section={section}

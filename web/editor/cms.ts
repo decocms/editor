@@ -295,9 +295,10 @@ export class CmsClient {
 
   /**
    * Save whole block bodies into the draft. `ifMatch` is the draft's own version of each name: null when the draft
-   * does not hold it, "tombstone" when the draft deletes it. A conflict throws CmsError code -32002.
+   * does not hold it, "tombstone" when the draft deletes it. `ifLive` (editor addition): the live version each body was
+   * built on, null when not live; when live moved since, a conflict with `data.live`. A conflict throws CmsError -32002.
    */
-  apply = (draft: string, p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null> }) =>
+  apply = (draft: string, p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null>; ifLive?: Record<string, string | null> }) =>
     this.one<{ revision: string; versions: Record<string, string> }>(draft, "blocks.apply", p);
 
   /**
@@ -307,7 +308,7 @@ export class CmsClient {
    */
   async save(
     draft: string,
-    p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null> },
+    p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null>; ifLive?: Record<string, string | null> },
   ): Promise<{ revision: string; versions: Record<string, string>; changes: Record<string, Change> | null; draft: DraftResource | null }> {
     const [applied, changes, resource] = await this.rpc(draft, [
       { method: "blocks.apply", params: p },

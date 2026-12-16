@@ -19,6 +19,7 @@ import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeO
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNotice } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
@@ -170,7 +171,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!ed.index) return <ContentSkeleton mode={mode} />;
+  if (!ed.index) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton mode={mode} />;
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];
   const page = pages.find((p) => p.name === selected);
@@ -1055,6 +1056,7 @@ function BlockPanel({
                 }}
                 onAddSection={() => setAdding(true)}
                 onCopyLink={linkOf && pv === 0 ? (index) => copyLink(linkOf({ block: name, section: index })) : undefined}
+                readOnly={!ed.canWrite}
               />
             </div>
           </div>

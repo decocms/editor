@@ -166,6 +166,87 @@ async function answerProtocolCall(
   url: string,
   call: unknown,
 ): Promise<unknown> {
+  const rec = isRecord(call) ? call : null;
+  const isApply = rec?.method === "blocks.apply";
+  // deco Editor addition: `ifLive`, the live version each block's copy was built on (null: not live). Checked here
+  // against latest.json, recorded as the draft file's `base`, and never passed to the handler (not a protocol param).
+  let liveGuards: Record<string, string | null> = {};
+  if (rec && isApply && isRecord(rec.params) && "ifLive" in rec.params) {
+    const { ifLive, ...params } = rec.params;
+    if (
+      !isRecord(ifLive) ||
+      !Object.values(ifLive).every(
+        (v) => v === null || (typeof v === "string" && v.length > 0),
+      )
+    ) {
+      return errorAnswer(
+        idOf(call),
+        invalidParams("ifLive must map block names to a version or null"),
+      );
+    }
+    liveGuards = ifLive as Record<string, string | null>;
+    call = { ...rec, params };
+    const moved = await liveMoved(storage, liveGuards).catch((e) => e);
+    if (moved instanceof StorageUnavailableError) {
+      return errorAnswer(idOf(call), unavailable(moved.message, moved.retryAfterMs));
+    }
+    if (moved instanceof Error) throw moved;
+    if (moved) {
+      const ifMatch = isRecord(params.ifMatch) ? params.ifMatch : {};
+      return errorAnswer(
+        idOf(call),
+        new ContentProtocolError(
+          ErrorCode.Conflict,
+          "live changed since this copy was read",
+          {
+            entries: Object.fromEntries(
+              Object.keys(moved).map((n) => [
+                n,
+                { expected: ifMatch[n] ?? null, actual: ifMatch[n] ?? null },
+              ]),
+            ),
+            live: moved,
+          },
+        ),
+      );
+    }
+  }
+  storage.setLiveGuards(liveGuards);
+  try {
+    return await handleProtocolCall(storage, handler, url, call, isApply);
+  } finally {
+    storage.setLiveGuards({});
+  }
+}
+
+/**
+ * The `ifLive` names whose live version is not the one given, with live's version and body now (null: not live);
+ * null when none moved.
+ */
+async function liveMoved(
+  storage: CmsStorage,
+  guards: Record<string, string | null>,
+): Promise<Record<string, { version: string | null; block: unknown }> | null> {
+  const names = Object.keys(guards);
+  if (names.length === 0) return null;
+  const live = await storage.live(names);
+  const moved = names.filter((n) => live[n] !== guards[n]);
+  if (moved.length === 0) return null;
+  const out: Record<string, { version: string | null; block: unknown }> = {};
+  for (const n of moved) {
+    const version = live[n] ?? null;
+    out[n] = { version, block: version ? await storage.liveBody(version) : null };
+  }
+  return out;
+}
+
+async function handleProtocolCall(
+  storage: CmsStorage,
+  handler: ContentHandler,
+  url: string,
+  call: unknown,
+  isApply: boolean,
+): Promise<unknown> {
   const readsBefore = storage.applyReads.length;
   storage.takePartial();
   const response = await handler(
@@ -178,7 +259,6 @@ async function answerProtocolCall(
   const answer = (await response.json()) as {
     error?: { code?: number; data?: unknown };
   };
-  const isApply = isRecord(call) && call.method === "blocks.apply";
   const error = answer?.error;
   if (!isApply || !error) return answer;
   if (error.code === ErrorCode.Conflict) {

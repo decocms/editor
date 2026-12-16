@@ -25,7 +25,7 @@ import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from ".
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
-import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
 import { useEditor } from "./store";
@@ -127,7 +127,7 @@ export function ContentBrowser() {
   useFocusAction({ label: tr("common.new"), icon: Plus, run: () => createNow.current?.(), disabled: view.kind !== "type" || !type });
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
-  if (!tree) return <ContentSkeleton />;
+  if (!tree) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton />;
 
   const q = deferredQuery.trim();
   const { shown, total } = picked;

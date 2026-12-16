@@ -277,6 +277,15 @@ export interface CmsStorage extends ContentStorage {
    * `data.landed`), once; null when there was none since the last call.
    */
   takePartial(): Record<string, string> | null;
+  /**
+   * deco Editor addition: the live versions (`ifLive`) the next `blocks.apply` was built on, recorded as each file's
+   * `base` (checked against live by the caller, `cms-rpc.ts`).
+   */
+  setLiveGuards(guards: Record<string, string | null>): void;
+  /** deco Editor addition: each name's version in latest.json now (a fresh read), null when not live. */
+  live(names: readonly string[]): Promise<Record<string, string | null>>;
+  /** A published body by its version. */
+  liveBody(version: string): Promise<unknown>;
   /** `cms.index`: the overlaid index, or `notModified` on the same token. */
   index(ifNoneMatch?: string): Promise<CmsIndexResult>;
   /** `cms.blocks`: the overlaid bodies of 1–50 names. */
@@ -308,6 +317,8 @@ export function createCmsStorage(options: {
   const via: CmsVia = options.via ?? "studio";
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
   const applyReads: ApplyRead[] = [];
+  /** deco Editor addition: the next `blocks.apply`'s `ifLive` (see `setLiveGuards`). */
+  let liveGuards: Record<string, string | null> = {};
   let partial: Record<string, string> | null = null;
   /** Reads by the revision they were reported with. */
   const snaps = new Map<string, ReadState | ApplyRead>();
@@ -491,18 +502,35 @@ export function createCmsStorage(options: {
       fileVersions[blockFileName(name)] = version;
     };
     const at = now();
+    // deco Editor addition: each file keeps the live version its copy started from (publish checks it). The save's
+    // `ifLive` sets it; else a held name keeps its own, and a name new to the draft takes live's now.
+    const bases = new Map<string, string | null | undefined>();
+    for (const name of [...sets.keys(), ...deletes]) {
+      const prev = read.files.get(name);
+      if (Object.hasOwn(liveGuards, name)) bases.set(name, liveGuards[name]!);
+      else if (holdsName(prev)) bases.set(name, prev.file.base);
+      else
+        bases.set(
+          name,
+          (await readLive().catch(() => null))?.blocks[name]?.version ?? null,
+        );
+    }
+    const based = (name: string) => {
+      const base = bases.get(name);
+      return base === undefined ? {} : { base };
+    };
     for (const name of targetsFirst(sets)) {
       const data = sets.get(name)!;
       await write(
         name,
-        { operation: "set", data, user: options.userId, via, at },
+        { operation: "set", data, user: options.userId, via, at, ...based(name) },
         blockVersion(data),
       );
     }
     for (const name of deletes) {
       await write(
         name,
-        { operation: "delete", user: options.userId, via, at },
+        { operation: "delete", user: options.userId, via, at, ...based(name) },
         TOMBSTONE_VERSION,
       );
     }
@@ -547,6 +575,23 @@ export function createCmsStorage(options: {
 
   return {
     applyReads,
+
+    setLiveGuards(guards) {
+      liveGuards = guards;
+    },
+
+    async live(names) {
+      const latest = await readLive(true);
+      const out: Record<string, string | null> = {};
+      for (const name of names) {
+        out[name] = Object.hasOwn(latest?.blocks ?? {}, name)
+          ? latest!.blocks[name]!.version
+          : null;
+      }
+      return out;
+    },
+
+    liveBody: bodyOf,
 
     takePartial() {
       const taken = partial;
