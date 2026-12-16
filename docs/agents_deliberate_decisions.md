@@ -578,3 +578,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · feat/address-opens-select · No editing of one param: a click on the address opens the page picker
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to remove the editing of only the `:slug` part: one click opens the whole picker, where the person pastes a new link (deco.chat room c520c345ecef, message 3431). The details below were the agent's.
+- Decision:
+  - The bar shows the page and its address as one button again: the template (`/:slug/p`) until a link is opened, then the link's path and query.
+  - A template page with no link previews the home page, as before option A.
+  - The suggestions of addresses already opened in the preview are gone with the segments.
+- Other options: keep the segments only to show the address.
+- Risk: low
+- Undo: Revert this change.
+- Status: open
