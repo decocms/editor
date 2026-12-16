@@ -3,9 +3,9 @@ import { toast } from "sonner";
 import { useAssetUpload } from "../../../../editor/assets";
 
 /**
- * The picker dialog of a media field, and the drop that opens it. A dropped
- * file uploads in the dialog, which is modal: no other field can change until
- * the upload ends.
+ * The picker dialog of a media field, and the drop that opens it. Dropped
+ * files upload in the dialog, which is modal: no other field can change until
+ * it closes.
  */
 export function useMediaPicker({
   imagesOnly,
@@ -47,7 +47,7 @@ export function useMediaPicker({
           return;
         }
         setOpen(true);
-        upload.mutate(files);
+        upload.send(files);
       },
     },
   };

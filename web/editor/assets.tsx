@@ -4,6 +4,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -39,7 +40,7 @@ export interface AssetPage {
 /** How the app reaches the site's assets (the Host gives one per transport). */
 export interface AssetsApi {
   list(opts: { cursor?: string | null; search?: string | null }): Promise<AssetPage>;
-  upload(file: File, replace?: string | null): Promise<{ key: string; publicUrl: string }>;
+  upload(file: File, replace?: string | null, signal?: AbortSignal): Promise<{ key: string; publicUrl: string }>;
   remove(key: string): Promise<void>;
 }
 
@@ -74,23 +75,47 @@ export function useAssetList(api: AssetsApi, search: string) {
   return { ...state, load };
 }
 
-/** The upload of a picker. The field owns it, so a file dropped on the field starts it from the drop. The field has one
- * value: only the first file is sent. */
+/** The upload of a picker, of one or several files. The field owns it, so files dropped on the field start it from the
+ * drop. It never rejects: `data` says what was stored and what failed. */
 export function useAssetUpload(imagesOnly?: boolean) {
   const api = useAssets();
-  return useMutation({
-    // Offline, fail at once: a paused upload would lock the dialog.
+  const [current, setCurrent] = useState(1);
+  const batch = useMutation({
+    // Offline, fail at once instead of waiting for the network.
     networkMode: "always",
-    mutationFn: async (files: File[]) => {
-      if (!api) throw new Error("Assets are not available here.");
-      const { publicUrl } = await api.upload(files[0]!);
-      if (!acceptsUrl(publicUrl, imagesOnly)) throw new Error("The storage gave an address that can't be used.");
-      return publicUrl;
-    },
-    onSuccess: (_url, files) => {
-      if (files.length > 1) toast.info(`Uploaded ${files[0]!.name}; extra files were ignored (single-select field).`);
+    mutationFn: async ({ files, several, abort }: { files: File[]; several: boolean; abort: AbortController }) => {
+      const keys: string[] = [];
+      const failed: { file: File; message: string }[] = [];
+      let url = "";
+      for (const [i, file] of files.entries()) {
+        if (abort.signal.aborted) break;
+        setCurrent(i + 1);
+        try {
+          if (!api) throw new Error("Assets are not available here.");
+          const { key, publicUrl } = await api.upload(file, null, abort.signal);
+          if (!acceptsUrl(publicUrl, imagesOnly)) throw new Error("The storage gave an address that can't be used.");
+          keys.push(key);
+          url = publicUrl;
+        } catch (e) {
+          failed.push({ file, message: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      return { keys, failed, several, url };
     },
   });
+  const total = batch.variables?.files.length ?? 0;
+  return {
+    isPending: batch.isPending,
+    data: batch.data,
+    label: total > 1 ? `Uploading ${current} of ${total}…` : "Uploading…",
+    /** `several`: the person selects the file to use, also when a retry sends only one of them. */
+    send: (files: File[], several = files.length > 1) => batch.mutate({ files, several, abort: new AbortController() }),
+    /** Forget the upload; one that still runs is aborted, and the files not yet sent are skipped. */
+    reset: () => {
+      batch.variables?.abort.abort();
+      batch.reset();
+    },
+  };
 }
 export type AssetUpload = ReturnType<typeof useAssetUpload>;
 
@@ -110,15 +135,21 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
     if (upload.isPending) return;
     const arr = Array.from(files).filter((f) => !imagesOnly || f.type.startsWith("image/"));
     if (!arr.length) return void toast.error("Only image files are accepted here.");
-    upload.mutate(arr);
+    upload.send(arr);
   };
+  // Several new files are at the top of the list (newest first), without a search that could hide them.
+  useEffect(() => {
+    if (!upload.data?.several || !upload.data.keys.length) return;
+    if (search) setSearch("");
+    else void list.load(null);
+  }, [upload.data]);
 
   const pickFiles = () => input.current?.click();
   // The section's Upload is focus mode's action item; the image picker (onPick) is not the section.
   useFocusAction(onPick ? null : { label: "Upload", icon: UploadCloud02, run: pickFiles, disabled: upload.isPending || list.page?.storage === null });
   const uploadButton = (
     <Button size="sm" onClick={pickFiles} disabled={upload.isPending}>
-      <UploadCloud02 size={14} /> {upload.isPending ? "Uploading…" : "Upload"}
+      <UploadCloud02 size={14} /> {upload.isPending ? upload.label : "Upload"}
     </Button>
   );
   const header = !compact && <SectionHeader title={TITLE} description={DESCRIPTION} actions={list.page?.storage !== null && uploadButton} />;
@@ -158,7 +189,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
           disabled={upload.isPending}
         >
           {upload.isPending ? <Spinner size="sm" /> : <UploadCloud02 size={20} />}
-          <span className="font-medium">{upload.isPending ? "Uploading…" : `Drop ${imagesOnly ? "an image" : "a file"} or click to upload`}</span>
+          <span className="font-medium">{upload.isPending ? upload.label : `Drop ${imagesOnly ? "images" : "files"} or click to upload`}</span>
         </button>
       )}
       {children}
@@ -171,6 +202,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
         <input
           ref={input}
           type="file"
+          multiple
           accept={imagesOnly ? "image/*" : ACCEPT}
           className="hidden"
           onChange={(e) => {
@@ -198,7 +230,7 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
       >
           <ul className={gridClass(compact)}>
             {items.map((a) => (
-              <li key={a.key} className={cn("group", CARD)}>
+              <li key={a.key} className={cn("group", CARD, upload.data?.keys.includes(a.key) && "border-primary")}>
                 <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? "Use this file" : "Open"}>
                   {isImage(a.key) ? (
                     <img src={a.publicUrl} alt="" loading="lazy" className="size-full object-contain" />
@@ -213,7 +245,10 @@ function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: 
                     <p className="truncate text-xs font-medium" title={fileName(a.key)}>
                       {fileName(a.key)}
                     </p>
-                    <p className="text-[11px] text-muted-foreground">{sizeOf(a.size)}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {upload.data?.keys.includes(a.key) && <span className="font-medium text-primary">New · </span>}
+                      {sizeOf(a.size)}
+                    </p>
                   </div>
                   {!onPick && (
                     <>
@@ -358,37 +393,46 @@ export function AssetPicker({
   upload: AssetUpload;
 }) {
   const api = useAssets();
+  const [asking, setAsking] = useState(false);
+  const failed = upload.data?.failed ?? [];
   const close = () => {
     upload.reset();
+    setAsking(false);
     onOpenChange(false);
   };
   const use = (url: string) => {
     if (url !== value) onPick(url);
     close();
   };
+  const dismiss = () => (upload.isPending ? setAsking(true) : close());
   // Not in the mutation's `onSuccess`, which also runs after the form is gone and would write its old value.
   useEffect(() => {
-    if (upload.data) use(upload.data);
+    if (!upload.data) return;
+    setAsking(false);
+    if (!upload.data.several && upload.data.url) use(upload.data.url);
   }, [upload.data]);
   const urlForm = <UrlForm value={value} imagesOnly={imagesOnly} onUse={use} />;
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && !upload.isPending && close()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl" closeButtonClassName={cn(upload.isPending && "hidden")}>
+    <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{imagesOnly ? "Choose an image" : "Choose a file"}</DialogTitle>
-          <DialogDescription>Upload one, use a URL, or pick a file of this site.</DialogDescription>
+          <DialogDescription>Upload files, use a URL, or pick a file of this site.</DialogDescription>
         </DialogHeader>
-        {upload.isError && (
+        {failed.length > 0 && (
           <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive">
-            <span className="min-w-0 break-words">
-              Could not upload {upload.variables[0]!.name}: {upload.error.message}
-            </span>
-            <Button variant="outline" size="sm" onClick={() => upload.mutate(upload.variables)}>
+            <span className="min-w-0 break-words">Could not upload {failed.map((f) => `${f.file.name}: ${f.message}`).join(" · ")}</span>
+            <Button variant="outline" size="sm" onClick={() => upload.send(failed.map((f) => f.file), upload.data!.several)}>
               Try again
             </Button>
           </div>
         )}
-        {/* While a file uploads, nothing else can be chosen. */}
+        {upload.data?.several && upload.data.keys.length > 0 && (
+          <p role="status" className="text-sm">
+            Upload finished. Select the file to use.
+          </p>
+        )}
+        {/* While files upload, nothing else can be chosen. */}
         <fieldset disabled={upload.isPending} className="contents">
           {open &&
             (api ? (
@@ -398,12 +442,26 @@ export function AssetPicker({
             ) : (
               urlForm
             ))}
-          <DialogFooter>
-            <Button variant="outline" onClick={close}>
-              Cancel
-            </Button>
-          </DialogFooter>
         </fieldset>
+        <DialogFooter>
+          <Button variant="outline" onClick={dismiss}>
+            Cancel
+          </Button>
+        </DialogFooter>
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel the upload?</AlertDialogTitle>
+              <AlertDialogDescription>Files already uploaded stay in the site's files. The field does not change.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Wait</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={close}>
+                Cancel upload
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
