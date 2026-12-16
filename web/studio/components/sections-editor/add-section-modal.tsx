@@ -12,6 +12,7 @@ import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
 import { useT } from "@/i18n/use-t.ts";
 import {
   extractSectionCatalog,
+  matchesSectionSearch,
   findLivePageResolveType,
   findSiteThemeBlock,
 } from "./section-catalog";
@@ -292,15 +293,9 @@ export function AddSectionModal({
     }
   }
 
-  const query = search.trim().toLowerCase();
-  const filtered = query
-    ? sections.filter(
-        (entry) =>
-          entry.title.toLowerCase().includes(query) ||
-          entry.resolveType.toLowerCase().includes(query) ||
-          entry.description?.toLowerCase().includes(query),
-      )
-    : sections;
+  const filtered = sections.filter((entry) =>
+    matchesSectionSearch(entry, search),
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

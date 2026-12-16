@@ -366,6 +366,17 @@ function withPathOnSharedTitles(
   );
 }
 
+/** Whether a picker search finds a section: by its name, its file or its description. */
+export function matchesSectionSearch(
+  entry: SectionCatalogEntry,
+  search: string,
+): boolean {
+  const query = search.trim().toLowerCase();
+  return [entry.title, entry.resolveType, entry.description].some((text) =>
+    text?.toLowerCase().includes(query),
+  );
+}
+
 /** Site theme block from decofile — included in section previews like admin. */
 export function findSiteThemeBlock(
   decofile: Record<string, unknown>,

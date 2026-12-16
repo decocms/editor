@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { parseSections } from "../web/studio/components/sections-editor/parse-sections";
 import { resolveBlockSchemaMetadata, resolveSchema } from "../web/studio/components/sections-editor/resolve-schema";
-import { collectAnyOfRefsFromSchema, extractSectionCatalog } from "../web/studio/components/sections-editor/section-catalog";
+import { collectAnyOfRefsFromSchema, extractSectionCatalog, matchesSectionSearch } from "../web/studio/components/sections-editor/section-catalog";
 import { sectionTypeTitle } from "../web/studio/components/sections-editor/section-schema";
 import { getSectionDisplayTitle, sectionDisplayLabel } from "../web/studio/components/sections-editor/section-title";
+import { labelFromResolveType } from "../web/studio/components/sections-editor/section-types";
 
 const SHELF = "site/sections/ProductShelf.tsx";
 const FAQ = "site/sections/FaqList.tsx";
@@ -44,7 +45,7 @@ describe("one section name for tree, header and breadcrumb", () => {
     expect(sectionTypeTitle(SHELF, meta as never)).toBe("Prateleira de produtos");
     expect(sectionTypeTitle(FAQ, meta as never)).toBe("Perguntas frequentes");
     expect(sectionTypeTitle(BARE, meta as never)).toBe("Bare");
-    expect(sectionTypeTitle(SHELF, null)).toBe("ProductShelf");
+    expect(sectionTypeTitle(SHELF, null)).toBe("Product Shelf");
   });
 
   test("parseSections names sections and multivariate rows by @title when given the schema", () => {
@@ -55,7 +56,7 @@ describe("one section name for tree, header and breadcrumb", () => {
     const parsed = parseSections(raw, {}, true, meta as never);
     expect(parsed[0]?.label).toBe("Prateleira de produtos");
     expect(parsed[1]?.variantOf).toBe("Prateleira de produtos");
-    expect(parseSections(raw, {}, true)[0]?.label).toBe("ProductShelf");
+    expect(parseSections(raw, {}, true)[0]?.label).toBe("Product Shelf");
   });
 
   test("sectionDisplayLabel renders templates and keeps saved/multivariate labels", () => {
@@ -74,13 +75,13 @@ describe("one section name for tree, header and breadcrumb", () => {
 describe("a generated title (the block's own key) is not a name", () => {
   const HERO = "site/sections/HeroSlideshow.tsx";
   const names: Array<[key: string, label: string]> = [
-    [HERO, "HeroSlideshow"],
-    ["site/sections/Home/Banner/BannerGrid.tsx", "BannerGrid"],
-    ["site/sections/VideoBanner.jsx", "VideoBanner"],
-    ["site/sections/TeamShowcase.ts", "TeamShowcase"],
+    [HERO, "Hero Slideshow"],
+    ["site/sections/Home/Banner/BannerGrid.tsx", "Banner Grid"],
+    ["site/sections/VideoBanner.jsx", "Video Banner"],
+    ["site/sections/TeamShowcase.ts", "Team Showcase"],
     ["deco-vtex/sections/Analytics.tsx", "Analytics"],
-    ["@acme/kit/sections/NewsletterStrip.tsx", "NewsletterStrip"],
-    ["HeroSlideshow", "HeroSlideshow"],
+    ["@acme/kit/sections/NewsletterStrip.tsx", "Newsletter Strip"],
+    ["HeroSlideshow", "Hero Slideshow"],
     ["promo-banner", "Promo Banner"],
   ];
   const ref = (key: string) => ({ $ref: `#/definitions/${btoa(key)}` });
@@ -160,7 +161,45 @@ describe("a generated title (the block's own key) is not a name", () => {
     expect(Object.fromEntries(entries.map((e) => [e.resolveType, [e.title, e.description]]))).toEqual({
       [keys[0]!]: ["Hero", keys[0]],
       [keys[1]!]: ["Hero", keys[1]],
-      [HERO]: ["HeroSlideshow", undefined],
+      [HERO]: ["Hero Slideshow", undefined],
     });
   });
+
+  test("an authored @title and a saved block's name are never split into words", () => {
+    const titled = site([[HERO, "HeroCarousel"]]) as never;
+    const raw = [{ __resolveType: HERO }, { __resolveType: "MainHeader" }, { __resolveType: "Footer" }];
+    const decofile = { MainHeader: { __resolveType: HERO }, Footer: { __resolveType: HERO, name: "SiteFooter" } };
+    const parsed = parseSections(raw, decofile, true, titled);
+    expect(parsed.map((p, i) => sectionDisplayLabel(p, raw[i], titled))).toEqual(["HeroCarousel", "MainHeader", "SiteFooter"]);
+    const titles = Object.fromEntries(extractSectionCatalog(titled, decofile).map((e) => [e.resolveType, e.title]));
+    expect(titles).toEqual({ [HERO]: "HeroCarousel", MainHeader: "MainHeader", Footer: "Footer" });
+  });
+
+  test.each(["HeroSlideshow", "hero slideshow", " Hero ", "heroslideshow.tsx", ""])("the picker finds it by %p", (search) => {
+    const found = extractSectionCatalog(v8, {}).filter((e) => matchesSectionSearch(e, search));
+    expect(found.map((e) => e.resolveType)).toContain(HERO);
+  });
+});
+
+test.each([
+  ["HeroSlideshow", "Hero Slideshow"],
+  ["productShelf", "Product Shelf"],
+  ["Hero", "Hero"],
+  ["SEOCard", "SEO Card"],
+  ["PDPInfo", "PDP Info"],
+  ["ProductPDP", "Product PDP"],
+  ["FAQ", "FAQ"],
+  ["FAQs", "FAQs"],
+  ["FAQsList", "FAQs List"],
+  ["OAuthLogin", "OAuth Login"],
+  ["Banner2", "Banner2"],
+  ["Banner2Columns", "Banner2 Columns"],
+  ["Grid3x2", "Grid3x2"],
+  ["3DViewer", "3D Viewer"],
+  ["promo-banner", "Promo Banner"],
+  ["banner_carousel", "Banner Carousel"],
+  ["Hero-BannerGrid", "Hero Banner Grid"],
+])("labelFromResolveType: %s reads %s", (file, label) => {
+  expect(labelFromResolveType(file)).toBe(label);
+  expect(labelFromResolveType(`site/sections/Home/${file}.tsx`)).toBe(label);
 });

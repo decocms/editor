@@ -111,8 +111,11 @@ export function authoredBlockTitle(
 }
 
 /**
- * Human label from a resolve type path or block id. Template-based sections
- * (e.g. `vendor/sections/banner_carousel.html`) drop their extension too.
+ * Human label from a resolve type path or block id: "Hero Slideshow" from
+ * `site/sections/HeroSlideshow.tsx`, "Promo Banner" from `promo-banner`.
+ * Acronyms stay whole (`SEOCard` → "SEO Card", `FAQs`), and a digit stays with
+ * the word before it (`Banner2`, `Grid3x2`). Template-based sections (e.g.
+ * `vendor/sections/banner_carousel.html`) drop their extension too.
  */
 export function labelFromResolveType(rt: string): string {
   const segments = rt.split("/");
@@ -120,7 +123,14 @@ export function labelFromResolveType(rt: string): string {
   return (
     filename
       .replace(/\.(tsx?|jsx?|html?)$/, "")
-      .replace(/[-_]/g, " ")
+      .replace(/[-_\s]+/g, " ")
+      // A word starts at "heroS|lide", "3C|olumns" …
+      .replace(/([a-z])([A-Z])|([0-9])(?=[A-Z][a-z])/g, (_, a, b, digit) =>
+        digit ? `${digit} ` : `${a} ${b}`,
+      )
+      // … and after an acronym ("SEO|Card"), but not in its plural ("FAQs").
+      .replace(/([A-Z0-9][A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])/g, "$1 ")
+      .trim()
       .replace(/\b\w/g, (c) => c.toUpperCase()) || rt
   );
 }
