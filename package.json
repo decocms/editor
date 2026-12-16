@@ -74,6 +74,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261025.1",
+    "@happy-dom/global-registrator": "^21.0.4",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/cli": "^4.1.17",
     "@types/bun": "latest",

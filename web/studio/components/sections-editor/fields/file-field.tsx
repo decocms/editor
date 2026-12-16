@@ -1,24 +1,14 @@
-import { useVirtualMCP } from "@/sdk/hooks/use-virtual-mcp";
-import { useState } from "react";
 import { File02, Film01 } from "@untitledui/icons";
-import { toast } from "sonner";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { useT } from "@/i18n/use-t.ts";
-import {
-  FilePickerDialog,
-  LAST_CONFIG_KEY,
-} from "@/components/file-picker/file-picker-dialog";
-import { matchSiteSlugConfig } from "@/components/file-picker/match-site-slug-config";
-import { useFileConfigsQuery } from "@/hooks/use-file-configs";
-import { useFilePickerUpload } from "@/hooks/use-file-picker";
-import { useServeAssetSrc, useServeAssetUpload } from "@/cms/use-asset-upload";
+import { FilePickerDialog } from "@/components/file-picker/file-picker-dialog";
+import { useServeAssetSrc } from "@/cms/use-asset-upload";
 import { extractUrl } from "./extract-url";
 import { FieldLabel } from "./field-label";
 import type { FieldProps } from "./field-props";
 import { MediaActions } from "./media-actions";
 import { mediaName } from "./media-filename";
-import { resolveTargetConfigId } from "./resolve-target-config-id";
-import { UploadingOverlay } from "./uploading-overlay";
+import { useMediaPicker } from "./use-media-picker";
 
 function ExtBadge({ ext }: { ext: string }) {
   if (!ext) return null;
@@ -38,103 +28,19 @@ export function FileField({
   sandbox,
 }: FieldProps) {
   const t = useT();
-  const project = useVirtualMCP(sandbox?.virtualMcpId);
-  const explicitConfigId = project?.metadata?.assetStorageConfigId;
   const isVideo = schema.format === "video-uri";
   const strValue = extractUrl(value);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
   const { name: fileName, ext } = mediaName(strValue);
 
-  // A connected `deco serve` writes uploads into the repository instead, so
-  // Studio's file storage (and its bucket picker) is left out.
-  const serveUpload = useServeAssetUpload(sandbox);
-  const configsQuery = useFileConfigsQuery({ enabled: !serveUpload });
-  const upload = useFilePickerUpload();
-  const browse = () => setPickerOpen(true);
   const previewSrc = useServeAssetSrc(sandbox, strValue);
-  const lockedConfig = matchSiteSlugConfig(
-    configsQuery.data?.configs ?? [],
-    sandbox?.siteSlug,
-    explicitConfigId,
+  const { browse, isDragging, dropProps, pickerProps } = useMediaPicker(
+    isVideo
+      ? {
+          accepts: (f) => f.type.startsWith("video/"),
+          wrongType: t("sectionsEditor.fileField.videoFileError"),
+        }
+      : {},
   );
-  const lockedConfigId = lockedConfig?.id ?? null;
-
-  async function handleFiles(files: FileList | File[] | null) {
-    if (!files) return;
-    let list = Array.from(files);
-    if (list.length === 0) return;
-    if (isVideo) {
-      list = list.filter((f) => f.type.startsWith("video/"));
-      if (list.length === 0) {
-        toast.error(t("sectionsEditor.fileField.videoFileError"));
-        return;
-      }
-    }
-
-    if (serveUpload) {
-      try {
-        onChange(await serveUpload(list[0]!));
-      } catch (err) {
-        toast.error(
-          err instanceof Error
-            ? err.message
-            : t("sectionsEditor.fileField.uploadFailed"),
-        );
-      }
-      return;
-    }
-
-    const targetConfigId = resolveTargetConfigId(
-      configsQuery.data?.configs ?? [],
-      lockedConfigId,
-      typeof window !== "undefined"
-        ? window.localStorage.getItem(LAST_CONFIG_KEY)
-        : null,
-    );
-    if (!targetConfigId) {
-      setPickerOpen(true);
-      return;
-    }
-
-    try {
-      const result = await upload.mutateAsync({
-        configId: targetConfigId,
-        file: list[0]!,
-      });
-      onChange(result.publicUrl);
-      if (list.length > 1) {
-        toast.info(
-          t("sectionsEditor.fileField.multiFileWarning", {
-            fileName: list[0]!.name,
-          }),
-        );
-      }
-    } catch (err) {
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : t("sectionsEditor.fileField.uploadFailed"),
-      );
-    }
-  }
-
-  function onDragOver(e: React.DragEvent) {
-    e.preventDefault();
-    if (e.dataTransfer.types.includes("Files")) setIsDragging(true);
-  }
-  function onDragLeave(e: React.DragEvent) {
-    if (e.currentTarget === e.target) setIsDragging(false);
-  }
-  function onDrop(e: React.DragEvent) {
-    e.preventDefault();
-    // Stop the drop from bubbling to the chat composer's window-level
-    // drop listener (input.tsx `useWindowFileDrop`), which would otherwise
-    // upload the same file into the chat input too.
-    e.stopPropagation();
-    setIsDragging(false);
-    handleFiles(e.dataTransfer.files);
-  }
 
   return (
     // See ImageField for the grid-cols-[minmax(0,1fr)] rationale —
@@ -151,13 +57,10 @@ export function FileField({
       </div>
 
       <div
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
+        {...dropProps}
         className={cn(
           "group/media relative w-full overflow-hidden rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/60 bg-muted/30 transition",
           isDragging && "border-primary ring-2 ring-primary/30",
-          upload.isPending && "pointer-events-none",
         )}
       >
         {strValue ? (
@@ -177,17 +80,15 @@ export function FileField({
                   className="h-full w-full object-contain"
                 />
               </button>
-              {!upload.isPending && (
-                <MediaActions
-                  value={strValue}
-                  onChange={onChange}
-                  onReplace={browse}
-                  replaceLabel={t("sectionsEditor.fileField.replaceVideoLabel")}
-                  removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
-                  transform="video"
-                  className="top-2"
-                />
-              )}
+              <MediaActions
+                value={strValue}
+                onChange={onChange}
+                onReplace={browse}
+                replaceLabel={t("sectionsEditor.fileField.replaceVideoLabel")}
+                removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
+                transform="video"
+                className="top-2"
+              />
               <div className="flex items-center gap-2 border-t border-border/60 bg-background/50 px-3 py-2">
                 <Film01 size={14} className="shrink-0 text-muted-foreground" />
                 <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -213,16 +114,14 @@ export function FileField({
                 </p>
                 <ExtBadge ext={ext} />
               </button>
-              {!upload.isPending && (
-                <MediaActions
-                  value={strValue}
-                  onChange={onChange}
-                  onReplace={browse}
-                  replaceLabel={t("sectionsEditor.fileField.replaceFileLabel")}
-                  removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
-                  className="top-1/2 -translate-y-1/2"
-                />
-              )}
+              <MediaActions
+                value={strValue}
+                onChange={onChange}
+                onReplace={browse}
+                replaceLabel={t("sectionsEditor.fileField.replaceFileLabel")}
+                removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
+                className="top-1/2 -translate-y-1/2"
+              />
             </>
           )
         ) : (
@@ -234,11 +133,9 @@ export function FileField({
           >
             {isVideo ? <Film01 size={20} /> : <File02 size={20} />}
             <span className="text-sm font-medium">
-              {upload.isPending
-                ? t("sectionsEditor.fileField.uploading")
-                : isVideo
-                  ? t("sectionsEditor.fileField.dropVideoHint")
-                  : t("sectionsEditor.fileField.dropFileHint")}
+              {isVideo
+                ? t("sectionsEditor.fileField.dropVideoHint")
+                : t("sectionsEditor.fileField.dropFileHint")}
             </span>
             <span className="text-xs text-muted-foreground">
               {t("sectionsEditor.fileField.sizeLimit")}
@@ -246,7 +143,6 @@ export function FileField({
           </button>
         )}
 
-        {strValue && upload.isPending && <UploadingOverlay />}
         {isDragging && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/10 backdrop-blur-[1px]">
             <span className="rounded-md bg-background px-3 py-1.5 text-xs font-medium shadow-soft">
@@ -257,12 +153,10 @@ export function FileField({
       </div>
 
       <FilePickerDialog
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
+        {...pickerProps}
         mode="any"
         value={strValue}
         onSelect={onChange}
-        lockedConfigId={lockedConfigId ?? null}
       />
     </div>
   );

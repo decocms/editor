@@ -5,6 +5,7 @@ import {
 } from "./block-type-utils";
 import { isV8Schema } from "@decocms/shared/blocks-major";
 import {
+  authoredBlockTitle,
   PAGE_MULTIVARIATE_FLAG_RESOLVE_TYPE,
   labelFromResolveType,
 } from "./section-types";
@@ -1228,7 +1229,10 @@ function buildSchema(
               resolveType: discriminatorValue ?? rt,
               title:
                 title ??
-                (typeof def.title === "string" && !def.title.startsWith("#")
+                (typeof def.title === "string" &&
+                !def.title.startsWith("#") &&
+                // A block's generated title is its key, not a name.
+                !(rtFromEnum && !authoredBlockTitle(def.title, rt))
                   ? def.title
                   : labelFromResolveType(rt)),
               description:
@@ -1696,7 +1700,7 @@ export function resolveBlockSchemaMetadata(
     truthy(flags.hide) || truthy(flags.ignore) || truthy(flags.unlisted);
 
   return {
-    title: typeof resolved.title === "string" ? resolved.title : undefined,
+    title: authoredBlockTitle(resolved.title, resolveType),
     description:
       typeof resolved.description === "string"
         ? resolved.description

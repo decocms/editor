@@ -620,3 +620,33 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · fix/section-names-without-path · A block's key is not its name
+
+- Agent: claude-opus-5-5
+- Context: The v8 schema generator writes a block's key as its title when the block has no `@title`. Thus, the editor showed `site/sections/HeroSlideshow.tsx`. Gimenes asked for the short name (deco.chat room c520c345ecef, message 3543). The details below were the agent's.
+- Decision:
+  - A title equal to the block's own key counts as no title (`authoredBlockTitle`). The editor then shows the file name in words (`HeroSlideshow` is "Hero Slideshow"; Gimenes asked for this in message 3570). The same rule applies to sections, apps, matchers and the options of a block field.
+  - In the add-section picker, two section files with the same name show their path on the card's second line, if they have no description. The section tree does not show the path.
+  - Acronyms stay whole ("SEO Card", "FAQs"), and a digit stays with the word before it ("Banner2").
+  - "Make reusable" suggests the block's label as the name, as before. Thus, the suggestion for a new global section is now "Hero Slideshow". Saved names do not change.
+- Other options: change the generator in `decocms/blocks` (sites that already published a schema keep the long names until they generate it again); a tooltip in the section tree (a new element).
+- Risk: low
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-16 · fix/drop-opens-media-dialog · Dropped files upload in the picker dialog
+
+- Agent: claude-opus-5-5
+- Context: Before, a file dropped on an image or file field wrote the form as it was at the drop, and edits made during the upload were lost. Gimenes decided the behaviour: a drop always opens the picker dialog and uploads there; one file is applied and the dialog closes; of several files the person selects one; closing during an upload asks to cancel it or to wait; "Try again" sends only the failed files. The details below were the agent's.
+- Decision:
+  - While files upload, the URL, the search and the files of the dialog are disabled.
+  - A retry of one file of a group of several does not apply it: the person still selects.
+  - After several files, the list shows "New" and a border on the files of the last upload, and the dialog asks to select one. The list is newest first, so they are at the top.
+  - "Cancel upload" aborts the request. A file that the storage already received completely can stay there.
+  - The field has the upload's state (`useAssetUpload`), so the drop starts the upload. The dialog applies the URL in an effect, not in `onSuccess`: an upload that ends after the form is gone does not change the form.
+  - New dev dependency `@happy-dom/global-registrator`: a DOM for the tests of the dialog. Only a test file that imports `test/dom.ts` has it.
+- Other options: start the upload in an effect of the dialog (it can run two times); test only in Playwright (it does not run on pull requests, and the form needs a session).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

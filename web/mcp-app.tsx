@@ -31,8 +31,8 @@ type Org = { slug: string; name: string; logo?: string | null };
 type PickingOrg = { org: null; site: null; organizations: Org[] };
 type State = Opened | Picking | PickingOrg | { error: string };
 
-async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
-  const r = await app.callServerTool({ name, arguments: args });
+async function call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  const r = await app.callServerTool({ name, arguments: args }, { signal });
   if (r.isError) throw new Error((r.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? `${name} failed`);
   return r.structuredContent as T;
 }
@@ -47,12 +47,12 @@ const host: Host = {
     call<{ status: number; body: unknown }>("hosting_call", { org, site, method, path, ...(query ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
   assets: (org, site) => ({
     list: ({ cursor, search }) => call("list_assets", { org, site, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) }),
-    upload: async (file, replace) => {
+    upload: async (file, replace, signal) => {
       if (file.size > 4 * 1024 * 1024) throw new Error("Files over 4 MB: upload them in editor.decocms.com.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) });
+      return call("upload_asset", { org, site, filename: file.name, contentType: file.type, data: btoa(bin), ...(replace ? { replace } : {}) }, signal);
     },
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),
