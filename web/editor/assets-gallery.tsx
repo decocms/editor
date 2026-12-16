@@ -32,6 +32,7 @@ import {
   type AssetKind,
   type Dimensions,
 } from "./asset-utils";
+import { limitLabel } from "../../src/asset-limits";
 
 type KindFilter = "all" | AssetKind;
 const KINDS: ReadonlyArray<{ id: KindFilter; label: string }> = [
@@ -217,7 +218,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
                   <Plus size={16} />
                 </span>
                 <span className="truncate">
-                  Drag files here or click to upload<span className="text-muted-foreground/70"> · up to 100 MB</span>
+                  Drag files here or click to upload<span className="text-muted-foreground/70"> · up to {limitLabel(api.maxBytes)}</span>
                 </span>
               </button>
               <Button size="sm" disabled={busy} onClick={pickFiles}>

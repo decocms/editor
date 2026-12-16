@@ -40,6 +40,8 @@ import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
+import { ASSET_MAX_BYTES } from "../src/asset-limits";
+import { checkSize } from "./editor/asset-utils";
 import { Home } from "./landing/home";
 import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
@@ -202,9 +204,11 @@ const host: Host = {
       return b as T;
     };
     return {
+      maxBytes: ASSET_MAX_BYTES,
       list: async ({ cursor, search }) => json(await fetch(url({ cursor, search }))),
-      upload: async (file, replace, signal) =>
-        json(
+      upload: async (file, replace, signal) => {
+        checkSize(file, ASSET_MAX_BYTES);
+        return json(
           await fetch(url({ filename: file.name, replace }), {
             method: "POST",
             headers: {
@@ -213,7 +217,8 @@ const host: Host = {
             body: file,
             signal,
           }),
-        ),
+        );
+      },
       remove: async (key) => void (await json(await fetch(url({ key }), { method: "DELETE" }))),
     };
   },

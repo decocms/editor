@@ -16,6 +16,8 @@ import bundledHtml from "../dist-mcp/index.html";
 import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
 import { hostingCall, monitorCall } from "./studio";
+import { parseRpcBody } from "./upload-body";
+import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, StudioError, type Organization, type StudioAuth } from "./studio";
@@ -110,7 +112,7 @@ const TOOLS = [
   },
   {
     name: "upload_asset",
-    description: "Upload a file (base64, at most 4 MB here) to the site's asset storage. Returns its publicUrl.",
+    description: "Upload a file (base64, at most 20 MB here) to the site's asset storage. Returns its publicUrl.",
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -141,8 +143,9 @@ const TOOLS = [
   ...cmsToolList(siteArgs),
 ];
 
-/** About 4 MB of file, as base64. */
-const MCP_UPLOAD_B64 = Math.ceil((4 * 1024 * 1024 * 4) / 3);
+/** The largest body of a call: the largest file as base64, and its other arguments. */
+const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
+const TOO_LARGE = "At most 20 MB through this tool; upload larger files in editor.decocms.com.";
 
 const rpcError = (id: unknown, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
@@ -185,7 +188,8 @@ const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio 
 /** An org as the tools give it: slug, name and logo (null when it has none), so the app can show its avatar. */
 const orgSummary = (o: Organization) => ({ slug: o.slug, name: o.name, logo: o.logo ?? null });
 
-async function callTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth) {
+/** `file`: the decoded `data` of upload_asset (src/upload-body.ts). */
+async function callTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth, file: Uint8Array | null) {
   const needStudio = (): StudioAuth => {
     if (!ta.studio) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
     return ta.studio;
@@ -238,16 +242,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   const site = String(args.site ?? "");
   if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
   // Check the input before any call to Studio.
-  let upload: Uint8Array | null = null;
   if (name === "upload_asset") {
     if (!assetTypeAllowed(String(args.contentType ?? ""))) throw new Error("Images, videos, audio, PDF and fonts only.");
-    const data = String(args.data ?? "");
-    if (data.length > MCP_UPLOAD_B64) throw new Error("At most 4 MB through this tool; upload larger files in editor.decocms.com.");
-    try {
-      upload = Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0));
-    } catch {
-      throw new Error("data must be base64.");
-    }
+    if (!file?.byteLength) throw new Error("data must be base64, and not empty.");
+    if (file.byteLength > MCP_ASSET_MAX_BYTES) throw new Error(TOO_LARGE);
   }
   if (name === "delete_asset" && typeof args.key !== "string") throw new Error("key is required.");
   if (name === "open_site_editor" || name === "site_access") return { org, site, access: await siteAccess(env, org, site, needCred()) };
@@ -279,9 +277,9 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
       return { deleted: true };
     }
     return uploadAsset(env, org, auth, storage.id, {
-      body: upload!.buffer as ArrayBuffer,
+      body: file as Uint8Array<ArrayBuffer>,
       type: String(args.contentType),
-      length: upload!.byteLength,
+      length: file!.byteLength,
       filename: typeof args.filename === "string" ? args.filename : null,
       replace: typeof args.replace === "string" ? args.replace : null,
     });
@@ -302,7 +300,9 @@ export function withEditorOrigin(html: string, origin: string): string {
 export async function handleMcp(request: Request, env: Env, grant: { bearer: string } | null): Promise<Response> {
   if (request.method !== "POST") return new Response("MCP endpoint: POST JSON-RPC", { status: 405 });
 
-  const body = (await request.json().catch(() => null)) as { id?: unknown; method?: string; params?: Record<string, unknown> } | null;
+  // Refused before it is read: a body this size can take the Worker's memory.
+  if (Number(request.headers.get("content-length") ?? 0) > MCP_MAX_BODY) return rpcError(null, -32600, TOO_LARGE, 413);
+  const { body, file } = parseRpcBody(await request.arrayBuffer());
   if (!body || typeof body.method !== "string") return rpcError(null, -32600, "Invalid Request", 400);
   if (body.id === undefined) return new Response(null, { status: 202 });
   const p = body.params ?? {};
@@ -352,7 +352,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           result = await callCmsToolAs(env, name, args, ta);
           break;
         }
-        const out = await callTool(env, name, args, ta);
+        const out = await callTool(env, name, args, ta, file);
         result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
         break;
       }

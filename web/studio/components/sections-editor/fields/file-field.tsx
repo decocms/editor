@@ -9,6 +9,8 @@ import type { FieldProps } from "./field-props";
 import { MediaActions } from "./media-actions";
 import { mediaName } from "./media-filename";
 import { useMediaPicker } from "./use-media-picker";
+import { useAssets } from "../../../../editor/assets";
+import { ASSET_MAX_BYTES, limitLabel } from "../../../../../src/asset-limits";
 
 function ExtBadge({ ext }: { ext: string }) {
   if (!ext) return null;
@@ -28,6 +30,7 @@ export function FileField({
   sandbox,
 }: FieldProps) {
   const t = useT();
+  const maxBytes = useAssets()?.maxBytes ?? ASSET_MAX_BYTES;
   const isVideo = schema.format === "video-uri";
   const strValue = extractUrl(value);
   const { name: fileName, ext } = mediaName(strValue);
@@ -138,7 +141,7 @@ export function FileField({
                 : t("sectionsEditor.fileField.dropFileHint")}
             </span>
             <span className="text-xs text-muted-foreground">
-              {t("sectionsEditor.fileField.sizeLimit")}
+              {t("sectionsEditor.fileField.sizeLimit", { size: limitLabel(maxBytes) })}
             </span>
           </button>
         )}

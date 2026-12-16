@@ -2,6 +2,8 @@
 // apps/web/src/layouts/main-panel-tabs/asset-columns.ts): file kinds, names, sizes, the masonry columns and the
 // checks of an in-place replace.
 
+import { limitLabel } from "../../src/asset-limits";
+
 export type AssetKind = "image" | "video" | "document";
 
 export const isImageKey = (key: string) => /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(key);
@@ -61,6 +63,11 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Throws when the file is over the limit of the transport; `hint` says what else the person can do. */
+export function checkSize(file: Pick<File, "size">, max: number, hint = ""): void {
+  if (file.size > max) throw new Error(`It is ${formatSize(file.size)}; the limit here is ${limitLabel(max)}.${hint && ` ${hint}`}`);
 }
 
 /** Masonry column count from the measured grid width (`-1`: not measured yet). */

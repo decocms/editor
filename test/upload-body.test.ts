@@ -1,0 +1,117 @@
+// The file of upload_asset is decoded over the request body (src/upload-body.ts): a 20 MB file must not cost more
+// memory than the Worker has (128 MB), and the bytes must come out the same.
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { claims, fakeStudio, memoryKv, mint, resetTokenCaches } from "./app-token-helpers";
+import { ASSET_MAX_BYTES, MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
+import { parseRpcBody } from "../src/upload-body";
+import { checkSize } from "../web/editor/asset-utils";
+
+mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
+const { handleMcp } = await import("../src/mcp");
+
+const MB = 1024 * 1024;
+const bytesOf = (n: number) => {
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = (i * 31 + (i >> 8)) & 255;
+  return b;
+};
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+const raw = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+const call = (args: Record<string, unknown>, name = "upload_asset") => ({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } });
+
+describe("parseRpcBody", () => {
+  test("decodes every padding and leaves the other arguments", () => {
+    for (const n of [1, 2, 3, 4, 255, 1000]) {
+      const file = bytesOf(n);
+      const out = parseRpcBody(raw(JSON.stringify(call({ site: "docs", filename: 'a "data": "x".png', data: b64(file), replace: "k" }))));
+      expect(out.file).toEqual(file);
+      expect(out.body?.params?.arguments).toEqual({ site: "docs", filename: 'a "data": "x".png', replace: "k" });
+      expect(out.body?.id).toBe(7);
+    }
+  });
+
+  test("takes what atob took: spaces, line breaks, escaped slashes, no padding", () => {
+    const file = new Uint8Array([255, 255, 254, 1]);
+    for (const data of ["///+AQ==", "///+AQ", "///+\\nAQ==", "\\/\\/\\/+AQ==", "/// +AQ =="]) {
+      expect(parseRpcBody(raw(`{ "method": "tools/call", "params": { "arguments" : { "data" : "${data}" }, "name": "upload_asset" } }`)).file).toEqual(file);
+    }
+  });
+
+  test("gives no file for what is not base64", () => {
+    for (const data of ["a", "ab=c", "a-_b", "abc\\u0041", "abcd=", 'ab\\"cd']) {
+      expect(parseRpcBody(raw(`{"method":"tools/call","params":{"name":"upload_asset","arguments":{"data":"${data}"}}}`)).file).toBeNull();
+    }
+    expect(parseRpcBody(raw(JSON.stringify(call({ site: "docs" })))).file).toBeNull();
+    expect(parseRpcBody(raw("{nope")).body).toBeNull();
+  });
+
+  test("leaves every other call as it is, also one that names the tool and has data", () => {
+    const body = call({ block: { name: "upload_asset", data: "AAAA" } }, "content_rpc");
+    expect(parseRpcBody(raw(JSON.stringify(body)))).toEqual({ body, file: null });
+  });
+
+  test("finds the argument after another data", () => {
+    const out = parseRpcBody(raw(JSON.stringify({ meta: { data: "zzz" }, ...call({ data: "AAAA" }) })));
+    expect(out.file).toEqual(new Uint8Array(3));
+    expect((out.body as unknown as { meta: unknown }).meta).toEqual({ data: "zzz" });
+  });
+});
+
+describe("upload_asset", () => {
+  const realFetch = globalThis.fetch;
+  let uploads: Array<{ url: string; type: string | null; length: string | null; body: Uint8Array }> = [];
+  const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {}, CMS_EDITOR_SITES: "*" } as never;
+  const selfTools: Record<string, unknown> = {
+    COLLECTION_VIRTUAL_MCP_LIST: { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }] },
+    FILE_CONFIG_LIST: { configs: [{ id: "cfg_1", name: "Docs", siteSlug: "docs", publicUrlBase: "https://assets.test/docs" }] },
+  };
+  beforeEach(() => {
+    resetTokenCaches();
+    uploads = [];
+    const studio = fakeStudio(async (url, init) => {
+      if (url.includes("/file-configs/cfg_1/upload")) {
+        const h = new Headers(init?.headers);
+        const body = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer());
+        uploads.push({ url, type: h.get("content-type"), length: h.get("content-length"), body });
+        return Response.json({ key: "docs/big.mp4", publicUrl: "https://assets.test/docs/big.mp4", contentType: "video/mp4", size: body.length });
+      }
+      const name = (JSON.parse(String(init?.body ?? "{}")) as { params?: { name?: string } }).params?.name ?? "";
+      const out = selfTools[name] ?? {};
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out } });
+    });
+    studio.issue = () => mint(claims({ org: { id: "org_1", slug: "acme" }, sites: { docs: { projectId: "vir_1", perms: ["editor:site.read", "editor:draft.write"], settings: { previewServerUrl: null, productionUrl: null, fastPreviewInPlace: false } } } }));
+    globalThis.fetch = studio.fetch;
+  });
+  afterEach(() => void (globalThis.fetch = realFetch));
+
+  const send = (body: string) => handleMcp(new Request("https://editor.test/mcp", { method: "POST", headers: { "content-length": String(body.length) }, body }), env, { bearer: "grant-token" });
+  const upload = async (file: Uint8Array) => (await (await send(JSON.stringify(call({ org: "acme", site: "docs", filename: "big.mp4", contentType: "video/mp4", data: b64(file) })))).json()) as any;
+
+  test("sends a file of exactly 20 MB to Studio, byte for byte", async () => {
+    const file = bytesOf(MCP_ASSET_MAX_BYTES);
+    const out = await upload(file);
+    expect(out.result?.structuredContent).toEqual({ key: "docs/big.mp4", publicUrl: "https://assets.test/docs/big.mp4", contentType: "video/mp4", size: 20 * MB });
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.length).toBe(String(20 * MB));
+    expect(Buffer.compare(uploads[0]!.body, file)).toBe(0);
+  });
+
+  test("refuses one byte more, and a larger body before reading it, with the limit in the message", async () => {
+    expect((await upload(bytesOf(MCP_ASSET_MAX_BYTES + 1))).error.message).toContain("At most 20 MB");
+    const res = await send("x".repeat(29 * MB));
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as any).error.message).toContain("At most 20 MB");
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("refuses what is not base64", async () => {
+    const out = (await (await send(JSON.stringify(call({ org: "acme", site: "docs", contentType: "image/png", data: "not base64!" })))).json()) as any;
+    expect(out.error.message).toContain("base64");
+  });
+});
+
+test("the app says the size and the limit before it sends", () => {
+  expect(() => checkSize({ size: 20 * MB }, MCP_ASSET_MAX_BYTES)).not.toThrow();
+  expect(() => checkSize({ size: 25 * MB }, MCP_ASSET_MAX_BYTES, "Upload larger files in editor.decocms.com.")).toThrow("It is 25.0 MB; the limit here is 20 MB. Upload larger files in editor.decocms.com.");
+  expect(() => checkSize({ size: 60 * MB }, ASSET_MAX_BYTES)).not.toThrow();
+});

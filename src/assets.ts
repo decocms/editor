@@ -18,9 +18,6 @@ export interface Asset {
   publicUrl: string;
 }
 
-/** Studio's upload limit (upload-policy.ts). */
-export const ASSET_MAX_BYTES = 100 * 1024 * 1024;
-
 const ASSET_TYPE = /^(image\/(png|jpeg|gif|webp|svg\+xml|avif|x-icon|vnd\.microsoft\.icon)|video\/(mp4|webm|quicktime)|audio\/[a-z0-9.+-]+|application\/pdf|font\/(woff2?|ttf|otf))$/;
 export const assetTypeAllowed = (type: string) => ASSET_TYPE.test(type.split(";")[0]!.trim().toLowerCase());
 
@@ -58,7 +55,7 @@ export async function uploadAsset(
   org: string,
   auth: StudioAuth,
   configId: string,
-  file: { body: ReadableStream | ArrayBuffer | string; type: string; length: number | null; filename?: string | null; replace?: string | null },
+  file: { body: ReadableStream | ArrayBuffer | Uint8Array<ArrayBuffer> | string; type: string; length: number | null; filename?: string | null; replace?: string | null },
 ): Promise<{ key: string; publicUrl: string; contentType: string; size: number }> {
   const q = new URLSearchParams();
   if (file.replace) q.set("replace", file.replace);

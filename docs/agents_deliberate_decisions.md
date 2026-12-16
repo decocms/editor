@@ -695,3 +695,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. It writes `latest.json` of a live site outside a publish, with the same `If-Match` as a publish.
 - Undo: Revert this change. The `sequence` values stay valid.
 - Status: open
+
+### 2026-12-16 · feat/upload-20mb-in-studio · The MCP upload stays one base64 message
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for files up to 20 MB inside deco Studio. The old limit (4 MB) protected the Worker: its decoder used about 600 MB of memory for a 20 MB file, and a Worker has 128 MB.
+- Decision: Keep the `upload_asset` call and decode the base64 over the request body (`src/upload-body.ts`, about 73 MB for 20 MB). Refuse a larger body before it is read.
+- Other options: a direct upload from the app page to this Worker (the page has `connect-src 'none'` and no credential, by design); an upload in parts (new storage for the parts). Studio gives each call one minute, so 20 MB needs a connection of about 4 Mbit/s or more; parts would remove that limit.
+- Risk: medium. Two uploads of 20 MB at the same time in one isolate can pass 128 MB.
+- Undo: lower `MCP_ASSET_MAX_BYTES` in `src/asset-limits.ts`.
+- Status: open

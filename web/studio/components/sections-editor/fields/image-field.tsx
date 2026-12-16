@@ -5,6 +5,8 @@ import { useT } from "@/i18n/use-t.ts";
 import { FilePickerDialog } from "@/components/file-picker/file-picker-dialog";
 import { extractUrl } from "./extract-url";
 import { FieldLabel } from "./field-label";
+import { useAssets } from "../../../../editor/assets";
+import { ASSET_MAX_BYTES, limitLabel } from "../../../../../src/asset-limits";
 import type { FieldProps } from "./field-props";
 import { MediaActions } from "./media-actions";
 import { mediaName } from "./media-filename";
@@ -34,6 +36,7 @@ export function ImageField({
   compact,
 }: FieldProps) {
   const t = useT();
+  const maxBytes = useAssets()?.maxBytes ?? ASSET_MAX_BYTES;
   const strValue = extractUrl(value);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageErrored, setImageErrored] = useState(false);
@@ -198,7 +201,7 @@ export function ImageField({
             </span>
             {!compact && (
               <span className="text-xs text-muted-foreground">
-                {t("sectionsEditor.imageField.supportedFormatsAndSize")}
+                {t("sectionsEditor.imageField.supportedFormatsAndSize", { size: limitLabel(maxBytes) })}
               </span>
             )}
           </button>

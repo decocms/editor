@@ -210,7 +210,7 @@ export const sectionsEditor = {
   "sectionsEditor.fileField.removeFileLabel": "Remove file",
   "sectionsEditor.fileField.replaceFileLabel": "Replace file",
   "sectionsEditor.fileField.replaceVideoLabel": "Replace video",
-  "sectionsEditor.fileField.sizeLimit": "Up to 100 MB",
+  "sectionsEditor.fileField.sizeLimit": "Up to {size}",
   "sectionsEditor.fileField.videoFileError":
     "Please drop a video file (mp4, webm, …).",
   "sectionsEditor.generalSeoForm.useDefault": "Use default",
@@ -230,7 +230,7 @@ export const sectionsEditor = {
   "sectionsEditor.imageField.removeImage": "Remove image",
   "sectionsEditor.imageField.replaceImage": "Replace image",
   "sectionsEditor.imageField.supportedFormatsAndSize":
-    "PNG, JPEG, WebP, GIF, SVG, AVIF — up to 100 MB",
+    "PNG, JPEG, WebP, GIF, SVG, AVIF — up to {size}",
   "sectionsEditor.imageField.unsafeUrl":
     "That address can't be used as an image source.",
   "sectionsEditor.imageField.urlPlaceholder": "https://...",
