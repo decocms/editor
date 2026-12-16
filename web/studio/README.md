@@ -8,6 +8,10 @@ Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 - `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
 - `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
 
+Parts of newer Studio changes:
+
+- `components/sections-editor/object-field-expansion.tsx` and the `expansion` prop of `schema-form.tsx`: decocms/studio#8719.
+
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
 
 ## Shims (ours)

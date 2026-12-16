@@ -12,7 +12,7 @@ const POLL_MS = 30_000;
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
 
-interface Loaded {
+export interface Loaded {
   body: unknown;
   /** The version the body was read or saved at. */
   version: string;
