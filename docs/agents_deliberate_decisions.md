@@ -634,3 +634,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · fix/drop-opens-media-dialog · A dropped file uploads in the picker dialog
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked that a file dropped on an image or file field always opens the picker dialog, which uploads it and stays open until the upload ends. Before, the upload wrote the form as it was at the drop, and edits made during the upload were lost. The details below were the agent's.
+- Decision:
+  - While a file uploads, the dialog has no close button, and the URL, the files and Cancel are disabled.
+  - A failure shows in the dialog with "Try again". It is not a toast.
+  - Several files dropped in the dialog: only the first is sent, as on the field. Before, all of them went to the storage and the field did not change.
+  - The field has the upload's state (`useAssetUpload`), so the drop starts the upload. The dialog applies the URL in an effect, not in `onSuccess`: an upload that ends after the form is gone does not change the form.
+  - New dev dependency `@happy-dom/global-registrator`: a DOM for the tests of the dialog. Only a test file that imports `test/dom.ts` has it.
+- Other options: start the upload in an effect of the dialog (it can run two times); test only in Playwright (it does not run on pull requests, and the form needs a session).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

@@ -1,6 +1,7 @@
 // Assets: the site's files in Studio's storage (https://assets.decocms.com/<site>/… for v8 sites). A gallery with
 // upload (button or drop), search, copy URL and delete is the Assets section (assets-gallery.tsx); here are the API,
 // its provider and the picker that image fields open.
+import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -73,50 +74,51 @@ export function useAssetList(api: AssetsApi, search: string) {
   return { ...state, load };
 }
 
+/** The upload of a picker. The field owns it, so a file dropped on the field starts it from the drop. The field has one
+ * value: only the first file is sent. */
+export function useAssetUpload(imagesOnly?: boolean) {
+  const api = useAssets();
+  return useMutation({
+    // Offline, fail at once: a paused upload would lock the dialog.
+    networkMode: "always",
+    mutationFn: async (files: File[]) => {
+      if (!api) throw new Error("Assets are not available here.");
+      const { publicUrl } = await api.upload(files[0]!);
+      if (!acceptsUrl(publicUrl, imagesOnly)) throw new Error("The storage gave an address that can't be used.");
+      return publicUrl;
+    },
+    onSuccess: (_url, files) => {
+      if (files.length > 1) toast.info(`Uploaded ${files[0]!.name}; extra files were ignored (single-select field).`);
+    },
+  });
+}
+export type AssetUpload = ReturnType<typeof useAssetUpload>;
+
 /** The files a picker lists: a page of the storage, without what an image field can't show. */
 export const pickable = (items: Asset[], imagesOnly?: boolean) => (imagesOnly ? items.filter((a) => isImageKey(a.key)) : items);
 
-function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsApi; onPick?(a: Asset): void; compact?: boolean; imagesOnly?: boolean; children?: ReactNode }) {
+function Gallery({ api, upload, onPick, compact, imagesOnly, children }: { api: AssetsApi; upload: AssetUpload; onPick?(a: Asset): void; compact?: boolean; imagesOnly?: boolean; children?: ReactNode }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
-  const [uploading, setUploading] = useState<string[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Asset | null>(null);
   const [drag, setDrag] = useState(false);
-  // A finished upload goes through the state, so one that ends after the dialog closed changes nothing.
-  const [uploaded, setUploaded] = useState<Asset | null>(null);
-  useEffect(() => {
-    if (uploaded) onPick?.(uploaded);
-  }, [uploaded]);
   const items = pickable(list.page?.items ?? [], imagesOnly);
   const input = useRef<HTMLInputElement>(null);
 
-  const upload = async (files: FileList | File[]) => {
-    if (uploading.length) return;
+  const send = (files: FileList) => {
+    if (upload.isPending) return;
     const arr = Array.from(files).filter((f) => !imagesOnly || f.type.startsWith("image/"));
     if (!arr.length) return void toast.error("Only image files are accepted here.");
-    setUploading(arr.map((f) => f.name));
-    const failed: string[] = [];
-    let last: { key: string; publicUrl: string } | null = null;
-    for (const f of arr) {
-      try {
-        last = await api.upload(f);
-      } catch (e) {
-        failed.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-    setUploading([]);
-    if (failed.length) toast.error(failed.length === 1 ? "Could not upload the file" : `Could not upload ${failed.length} files`, { description: failed.join(" · ") });
-    if (onPick && last && arr.length === 1 && !failed.length) setUploaded({ key: last.key, publicUrl: last.publicUrl, size: arr[0]!.size, lastModified: null });
-    else await list.load(null);
+    upload.mutate(arr);
   };
 
   const pickFiles = () => input.current?.click();
   // The section's Upload is focus mode's action item; the image picker (onPick) is not the section.
-  useFocusAction(onPick ? null : { label: "Upload", icon: UploadCloud02, run: pickFiles, disabled: uploading.length > 0 || list.page?.storage === null });
+  useFocusAction(onPick ? null : { label: "Upload", icon: UploadCloud02, run: pickFiles, disabled: upload.isPending || list.page?.storage === null });
   const uploadButton = (
-    <Button size="sm" onClick={pickFiles} disabled={uploading.length > 0}>
-      <UploadCloud02 size={14} /> {uploading.length ? `Uploading ${uploading.length}…` : "Upload"}
+    <Button size="sm" onClick={pickFiles} disabled={upload.isPending}>
+      <UploadCloud02 size={14} /> {upload.isPending ? "Uploading…" : "Upload"}
     </Button>
   );
   const header = !compact && <SectionHeader title={TITLE} description={DESCRIPTION} actions={list.page?.storage !== null && uploadButton} />;
@@ -141,7 +143,7 @@ function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsAp
       onDrop={(e) => {
         e.preventDefault();
         setDrag(false);
-        if (e.dataTransfer.files.length) void upload(e.dataTransfer.files);
+        if (e.dataTransfer.files.length) send(e.dataTransfer.files);
       }}
     >
       {header}
@@ -153,10 +155,10 @@ function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsAp
             drag && "bg-accent text-foreground",
           )}
           onClick={pickFiles}
-          disabled={uploading.length > 0}
+          disabled={upload.isPending}
         >
-          {uploading.length ? <Spinner size="sm" /> : <UploadCloud02 size={20} />}
-          <span className="font-medium">{uploading.length ? "Uploading…" : `Drop ${imagesOnly ? "an image" : "a file"} or click to upload`}</span>
+          {upload.isPending ? <Spinner size="sm" /> : <UploadCloud02 size={20} />}
+          <span className="font-medium">{upload.isPending ? "Uploading…" : `Drop ${imagesOnly ? "an image" : "a file"} or click to upload`}</span>
         </button>
       )}
       {children}
@@ -169,11 +171,10 @@ function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsAp
         <input
           ref={input}
           type="file"
-          multiple={!onPick}
           accept={imagesOnly ? "image/*" : ACCEPT}
           className="hidden"
           onChange={(e) => {
-            if (e.target.files?.length) void upload(e.target.files);
+            if (e.target.files?.length) send(e.target.files);
             e.target.value = "";
           }}
         />
@@ -191,7 +192,7 @@ function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsAp
           (search ? (
             <Empty kind="results" title="No file matches." />
           ) : (
-            <Empty kind="none" title={imagesOnly ? "No images yet" : "No files yet"} body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: uploading.length > 0 }]} />
+            <Empty kind="none" title={imagesOnly ? "No images yet" : "No files yet"} body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: upload.isPending }]} />
           ))
         }
       >
@@ -346,6 +347,7 @@ export function AssetPicker({
   onPick,
   value,
   imagesOnly,
+  upload,
 }: {
   open: boolean;
   onOpenChange(v: boolean): void;
@@ -353,33 +355,55 @@ export function AssetPicker({
   /** The field's URL now. */
   value: string;
   imagesOnly?: boolean;
+  upload: AssetUpload;
 }) {
   const api = useAssets();
-  const use = (url: string) => {
-    if (url !== value) onPick(url);
+  const close = () => {
+    upload.reset();
     onOpenChange(false);
   };
+  const use = (url: string) => {
+    if (url !== value) onPick(url);
+    close();
+  };
+  // Not in the mutation's `onSuccess`, which also runs after the form is gone and would write its old value.
+  useEffect(() => {
+    if (upload.data) use(upload.data);
+  }, [upload.data]);
   const urlForm = <UrlForm value={value} imagesOnly={imagesOnly} onUse={use} />;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
+    <Dialog open={open} onOpenChange={(v) => !v && !upload.isPending && close()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl" closeButtonClassName={cn(upload.isPending && "hidden")}>
         <DialogHeader>
           <DialogTitle>{imagesOnly ? "Choose an image" : "Choose a file"}</DialogTitle>
           <DialogDescription>Upload one, use a URL, or pick a file of this site.</DialogDescription>
         </DialogHeader>
-        {open &&
-          (api ? (
-            <Gallery api={api} compact imagesOnly={imagesOnly} onPick={(a) => use(a.publicUrl)}>
-              {urlForm}
-            </Gallery>
-          ) : (
-            urlForm
-          ))}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-        </DialogFooter>
+        {upload.isError && (
+          <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive">
+            <span className="min-w-0 break-words">
+              Could not upload {upload.variables[0]!.name}: {upload.error.message}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => upload.mutate(upload.variables)}>
+              Try again
+            </Button>
+          </div>
+        )}
+        {/* While a file uploads, nothing else can be chosen. */}
+        <fieldset disabled={upload.isPending} className="contents">
+          {open &&
+            (api ? (
+              <Gallery api={api} upload={upload} compact imagesOnly={imagesOnly} onPick={(a) => use(a.publicUrl)}>
+                {urlForm}
+              </Gallery>
+            ) : (
+              urlForm
+            ))}
+          <DialogFooter>
+            <Button variant="outline" onClick={close}>
+              Cancel
+            </Button>
+          </DialogFooter>
+        </fieldset>
       </DialogContent>
     </Dialog>
   );
