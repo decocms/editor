@@ -1,4 +1,4 @@
-// Delete a page: the "⋯" menu of a page (Content's list, the Editor's panel) and the confirmation, as deco Studio's
+// Delete a page: the "⋯" menu of a page (with its settings in the Editor) (Content's list, the Editor's panel) and the confirmation, as deco Studio's
 // editor does it. The page leaves the draft only: the live site changes with the next publish, and until then
 // discarding the change in Publish brings a published page back.
 import {
@@ -12,10 +12,10 @@ import {
   AlertDialogTitle,
 } from "@decocms/ui/components/alert-dialog.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { DotsHorizontal, Trash01 } from "@untitledui/icons";
+import { DotsHorizontal, Settings01, Trash01 } from "@untitledui/icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { tr } from "@/i18n/use-t.ts";
@@ -55,11 +55,13 @@ export function deletePageFacts(name: string, index: Pick<ContentIndex, "entries
   };
 }
 
-/** The "⋯" menu of a page. Nothing for a person who can't write, or before the draft is open. */
-export function PageMenu({ page, onDelete, className }: { page: PageToDelete; onDelete(page: PageToDelete): void; className?: string }) {
+/** The "⋯" menu of a page: its settings (when `onSettings` is given) and delete. Delete is only for a person who can
+ * write, once the draft is open; with neither item there is no menu. */
+export function PageMenu({ page, onDelete, onSettings, className }: { page: PageToDelete; onDelete(page: PageToDelete): void; onSettings?(): void; className?: string }) {
   const ed = useEditor();
-  if (!ed.canWrite || !ed.draft || !ed.index) return null;
-  const home = page.path === "/" && isLastHome(pagesOf(ed.index, ed.meta), page.name);
+  const canDelete = ed.canWrite && !!ed.draft && !!ed.index;
+  if (!canDelete && !onSettings) return null;
+  const home = canDelete && page.path === "/" && isLastHome(pagesOf(ed.index!, ed.meta), page.name);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -68,13 +70,22 @@ export function PageMenu({ page, onDelete, className }: { page: PageToDelete; on
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(home && "items-start")}>
-          <Trash01 size={14} className={cn(home && "mt-0.5")} />
-          <span>
-            {tr("common.delete")}
-            {home && <span className="block text-xs">{tr("deletePage.needsHome")}</span>}
-          </span>
-        </DropdownMenuItem>
+        {onSettings && (
+          <DropdownMenuItem onSelect={onSettings}>
+            <Settings01 size={14} />
+            <span>{tr("content.pageSettings")}</span>
+          </DropdownMenuItem>
+        )}
+        {onSettings && canDelete && <DropdownMenuSeparator />}
+        {canDelete && (
+          <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(home && "items-start")}>
+            <Trash01 size={14} className={cn(home && "mt-0.5")} />
+            <span>
+              {tr("common.delete")}
+              {home && <span className="block text-xs">{tr("deletePage.needsHome")}</span>}
+            </span>
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
