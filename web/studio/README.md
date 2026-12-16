@@ -8,6 +8,10 @@ Copied **unchanged** from decocms/studio `origin/main` (2026-11-27):
 - `i18n/en/{sections-editor,experiments}.ts`, `i18n/interpolate.ts`, `i18n/locale.ts` (the form's English strings).
 - `shared/*` from `packages/shared/src` (imported as `@decocms/shared/...`): `blocks-major.ts`, `decofile/*`, `deco-site-production-url.ts`, `utils/slugify.ts`.
 
+Newer copies than the date above:
+
+- `components/sections-editor/schema-form-breadcrumb.ts` (2026-12-16): decocms/studio#8947 and decocms/studio#8968.
+
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
 
 ## Shims (ours)
@@ -36,6 +40,7 @@ Edited copies (keep these changes when you copy the files again):
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
 - `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open.
 - `components/sections-editor/section-required-status.ts`: the warning of a section row follows saved blocks and lazy wrappers to the real section, and `unloadedSectionBlock` names the saved block that is not loaded on that way (the list loads it, `web/editor/list-blocks.ts`).
+- `components/sections-editor/resolve-schema.ts`: our `enumNames` and the memo of `buildProperty`, with the cycle guards of decocms/studio#8887.
 - `components/sections-editor/{format-matcher.ts,matcher-picker.tsx,section-variant-list.tsx}`, `components/sections-editor/fields/multivariate-field-wrapper.tsx`: the `never` rule reads "Never" (not "Hidden"), and a renamed variant also shows what its rule does.
 - `components/sections-editor/fields/{image-field,file-field,media-transform-controls,media-filename}.ts(x)`, with the new `media-actions.tsx`, `use-media-picker.ts` and `lib/copy-text.ts`, and `i18n/en/sections-editor.ts` (`mediaActions.*`): no URL input in the form. The actions (replace, copy URL, options, remove) are over the preview, and the URL is in the picker dialog. `click-to-replace-overlay.tsx` is deleted. Files dropped on a field upload in the picker dialog. `use-image-upload.ts`, `resolve-target-config-id.ts` and the `deco serve` upload and file dialog are deleted.
 
