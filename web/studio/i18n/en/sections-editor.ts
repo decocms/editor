@@ -207,14 +207,10 @@ export const sectionsEditor = {
   "sectionsEditor.fileField.dropToUpload": "Drop to upload",
   "sectionsEditor.fileField.dropVideoHint":
     "Drop a video here or click to browse",
-  "sectionsEditor.fileField.multiFileWarning":
-    "Uploaded {fileName}; extra files were ignored (single-select field).",
   "sectionsEditor.fileField.removeFileLabel": "Remove file",
   "sectionsEditor.fileField.replaceFileLabel": "Replace file",
   "sectionsEditor.fileField.replaceVideoLabel": "Replace video",
   "sectionsEditor.fileField.sizeLimit": "Up to 100 MB",
-  "sectionsEditor.fileField.uploadFailed": "Upload failed",
-  "sectionsEditor.fileField.uploading": "Uploading…",
   "sectionsEditor.fileField.videoFileError":
     "Please drop a video file (mp4, webm, …).",
   "sectionsEditor.generalSeoForm.useDefault": "Use default",
@@ -237,10 +233,6 @@ export const sectionsEditor = {
     "PNG, JPEG, WebP, GIF, SVG, AVIF — up to 100 MB",
   "sectionsEditor.imageField.unsafeUrl":
     "That address can't be used as an image source.",
-  "sectionsEditor.imageField.uploadFailed": "Upload failed",
-  "sectionsEditor.imageField.uploadedWithExtraFilesIgnored":
-    "Uploaded {fileName}; extra files were ignored (single-select field).",
-  "sectionsEditor.imageField.uploading": "Uploading…",
   "sectionsEditor.imageField.urlPlaceholder": "https://...",
   "sectionsEditor.inlineUnionField.branchFallback": "Option {index}",
   "sectionsEditor.inlineUnionField.selectPlaceholder": "Select...",
@@ -279,7 +271,6 @@ export const sectionsEditor = {
   "sectionsEditor.mediaActions.copied": "Copied",
   "sectionsEditor.mediaActions.copyFailed": "Could not copy the URL",
   "sectionsEditor.mediaActions.copyUrl": "Copy URL",
-  "sectionsEditor.mediaActions.uploading": "Uploading…",
   "sectionsEditor.mediaTransformControls.mediaOptionsLabel": "Media options",
   "sectionsEditor.mediaTransformControls.mutedLabel": "Muted",
   "sectionsEditor.mediaTransformControls.qualityLabel": "Quality",

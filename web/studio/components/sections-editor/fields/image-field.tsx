@@ -9,12 +9,20 @@ import type { FieldProps } from "./field-props";
 import { MediaActions } from "./media-actions";
 import { mediaName } from "./media-filename";
 import { safeImageSrc } from "./safe-image-url";
-import { UploadingOverlay } from "./uploading-overlay";
-import { useImageUpload } from "./use-image-upload";
-import { useServeAssetSrc, useServeAssetUpload } from "@/cms/use-asset-upload";
+import { useMediaPicker } from "./use-media-picker";
+import { useServeAssetSrc } from "@/cms/use-asset-upload";
 
 /** How many times a thumbnail served by the site's dev app is retried. */
 const SERVED_SRC_RETRIES = 3;
+
+const ACCEPTED_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/svg+xml",
+  "image/avif",
+]);
 
 export function ImageField({
   schema,
@@ -27,7 +35,6 @@ export function ImageField({
 }: FieldProps) {
   const t = useT();
   const strValue = extractUrl(value);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageErrored, setImageErrored] = useState(false);
   const [dimensions, setDimensions] = useState("");
@@ -64,17 +71,11 @@ export function ImageField({
     onChange(next);
   }
 
-  const serveUpload = useServeAssetUpload(sandbox);
-  const browse = () => setPickerOpen(true);
-
-  const { isDragging, isPending, lockedConfigId, dropProps } =
-    useImageUpload({
-      siteSlug: sandbox?.siteSlug,
-      virtualMcpId: sandbox?.virtualMcpId,
-      onUploaded: setValue,
-      onNeedsPicker: () => setPickerOpen(true),
-      serveUpload,
-    });
+  const { browse, isDragging, dropProps, pickerProps } = useMediaPicker({
+    imagesOnly: true,
+    accepts: (f) => ACCEPTED_IMAGE_TYPES.has(f.type),
+    wrongType: t("sectionsEditor.imageField.onlyImageFilesAccepted"),
+  });
 
   return (
     // grid-cols-[minmax(0,1fr)] forces every child to be at most 100% of
@@ -98,7 +99,6 @@ export function ImageField({
         className={cn(
           "group/media relative w-full overflow-hidden rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/60 bg-muted/30 transition",
           isDragging && "border-primary ring-2 ring-primary/30",
-          isPending && "pointer-events-none",
         )}
       >
         {strValue ? (
@@ -155,17 +155,15 @@ export function ImageField({
                 <div className="absolute inset-0 animate-pulse bg-muted/60" />
               )}
             </button>
-            {!isPending && (
-              <MediaActions
-                value={strValue}
-                onChange={setValue}
-                onReplace={browse}
-                replaceLabel={t("sectionsEditor.imageField.replaceImage")}
-                removeLabel={t("sectionsEditor.imageField.removeImage")}
-                transform="image"
-                className="top-2"
-              />
-            )}
+            <MediaActions
+              value={strValue}
+              onChange={setValue}
+              onReplace={browse}
+              replaceLabel={t("sectionsEditor.imageField.replaceImage")}
+              removeLabel={t("sectionsEditor.imageField.removeImage")}
+              transform="image"
+              className="top-2"
+            />
             {!compact && (
               <div className="flex items-center gap-2 border-t border-border/60 bg-background/50 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-xs font-medium">
@@ -196,9 +194,7 @@ export function ImageField({
           >
             <Image01 size={20} />
             <span className="text-sm font-medium">
-              {isPending
-                ? t("sectionsEditor.imageField.uploading")
-                : t("sectionsEditor.imageField.dropImageOrClickToBrowse")}
+              {t("sectionsEditor.imageField.dropImageOrClickToBrowse")}
             </span>
             {!compact && (
               <span className="text-xs text-muted-foreground">
@@ -208,7 +204,6 @@ export function ImageField({
           </button>
         )}
 
-        {strValue && isPending && <UploadingOverlay />}
         {isDragging && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/10 backdrop-blur-[1px]">
             <span className="rounded-md bg-background px-3 py-1.5 text-xs font-medium shadow-soft">
@@ -219,12 +214,10 @@ export function ImageField({
       </div>
 
       <FilePickerDialog
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
+        {...pickerProps}
         mode="image"
         value={strValue}
         onSelect={setValue}
-        lockedConfigId={lockedConfigId}
       />
     </div>
   );
