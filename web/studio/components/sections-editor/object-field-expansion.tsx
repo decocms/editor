@@ -1,4 +1,10 @@
-import { createContext, type ReactNode, useContext, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
 
 /**
  * Store for the expand/collapse state of `ObjectField` groups, keyed by field
@@ -45,10 +51,15 @@ export function ObjectFieldExpansionProvider({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const store: ObjectFieldExpansionStore = ownerStore ?? {
-    isExpanded: (path) => expanded.has(path),
-    toggle: (path) => setExpanded((prev) => togglePath(prev, path)),
-  };
+  // One object until a group opens or closes: a new one renders every group again.
+  const store = useMemo<ObjectFieldExpansionStore>(
+    () =>
+      ownerStore ?? {
+        isExpanded: (path) => expanded.has(path),
+        toggle: (path) => setExpanded((prev) => togglePath(prev, path)),
+      },
+    [ownerStore, expanded],
+  );
   return (
     <ObjectFieldExpansionContext.Provider value={store}>
       {children}

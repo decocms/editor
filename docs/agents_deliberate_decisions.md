@@ -664,3 +664,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · perf/form-typing · Draw only the field that changes
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved the port of decocms/studio#8882, with no new cache over the store (deco.chat room c520c345ecef, message 3567). Studio uses React Compiler, and this repository does not. The details below were the agent's.
+- Decision:
+  - Each field of an object is a memoized component (`SchemaFormField`). Its handlers keep their identity and call the form's latest ones, so a field that was not drawn again never writes an old value.
+  - `useDecofile` gives the form the same object of blocks until another block changes. The entry of the block being edited is a getter of its current body. It holds references to what the store has, not copies.
+  - The page picker draws 100 rows, and 100 more when the person scrolls to the end. If the open page is past the first 100, it goes first in its group while there is no search.
+  - The template field of "Create new page" does the same. Its search now finds each typed word anywhere in the name or path. Before, it also accepted letters with others between them.
+- Other options: React Compiler in the build; a virtual list (a new dependency, and cmdk moves the highlight through the rows in the DOM).
+- Risk: medium
+- Undo: Revert this change.
+- Status: open

@@ -123,6 +123,7 @@ export function BlogView() {
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto max-w-2xl p-6">
             <BlockForm
+              block={open}
               meta={ed.meta}
               assetBase={ed.draft.previewUrl ? new URL(ed.draft.previewUrl).origin : null}
               savedBlocks={Object.keys(ed.index.entries)}

@@ -62,7 +62,9 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { blockLabel, decofileWithStubs, pagesOf } from "./cms";
+import { blockLabel, pagesOf } from "./cms";
+import { useDecofile } from "./decofile";
+import { useGrowingRows } from "./growing-rows";
 import { useListBlocks } from "./list-blocks";
 import { FormPanel, useHeldBlock, type HeldBlock } from "./form-panel";
 import { BlockForm, FormCrumbs } from "./schema-form";
@@ -113,13 +115,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const formCrumbs = useMemo(() => ({ crumbs, setCrumbs }), [crumbs]);
   // The open page's sections for the preview's wireframe (Studio's channel): each one's label (a global section's name),
   // kind (its outline color) and the manifest keys it may render, aligned with the page's DOM.
+  const blockNames = useMemo(() => Object.keys(ed.index?.entries ?? {}), [ed.index]);
+  const decofile = useDecofile(blockNames, selected, false);
   const pageBody = selected ? ed.blocks[selected]?.body : undefined;
   const pageVariant = selected && isObj(pageBody) ? selectedPageVariant(variantSel, selected, pageBody.sections) : 0;
   const active = useMemo<{ wire: WireSections; raw: RawSection[]; parsed: ParsedSection[] } | null>(() => {
     const raw = isObj(pageBody) ? pageSectionsAt(pageBody.sections, pageVariant) : null;
     if (!raw || !ed.index) return null;
-    const decofile: Obj = {};
-    for (const n of Object.keys(ed.index.entries)) decofile[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index.entries[n]?.meta?.type };
     const parsed = parseSections(raw, decofile, true, ed.meta);
     const wire: WireSections = {
       labels: parsed.map((p) => (p.isSavedBlock ? p.label : "")),
@@ -127,7 +129,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       keys: raw.map((r) => resolveSectionCandidates(r as Obj, decofile, true)),
     };
     return { wire, raw, parsed };
-  }, [pageBody, pageVariant, ed.index, ed.blocks, ed.meta]);
+  }, [pageBody, pageVariant, !ed.index, decofile, ed.meta]);
   const open = (n: string, path: string | null = null) => {
     setSelected(n);
     setVisited(path ? { page: n, path } : null);
@@ -135,17 +137,28 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   };
   const withPreview = mode === "editor";
   const others = useMemo(() => {
-    if (!ed.index) return [];
+    if (!ed.index || withPreview) return [];
     const pageNames = new Set(pages.map((p) => p.name));
     return Object.entries(ed.index.entries)
       .filter(([n]) => !pageNames.has(n) && ed.index!.draft[n]?.operation !== "delete")
       .map(([name, e]) => ({ name, type: e.meta?.type ?? "" }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [ed.index, pages]);
+  }, [ed.index, pages, withPreview]);
+  // The picker's rows: again when a page or the changes do, not on each edit (a site can have thousands of pages).
+  const openName = blockLabel(selected ?? "", pageBody);
+  const pickerPages = useMemo(
+    () => pages.map((p) => ({ name: p.name, path: p.path, label: p.name === selected ? openName : blockLabel(p.name, decofile[p.name]), changed: !!ed.changes?.[p.name] })),
+    [pages, decofile, selected, openName, ed.changes],
+  );
 
   useEffect(() => {
     void ed.ensureDraft().catch(() => {});
   }, [ed.ensureDraft]);
+
+  // Focus mode's pages sheet.
+  const pq = pageQuery.trim().toLowerCase();
+  const sheetPages = focused && focus.sheet === "pages" ? pickerPages.filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq)) : [];
+  const sheetRows = useGrowingRows(sheetPages.length, pq);
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
@@ -159,7 +172,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const previewPath = offCms ?? visitedHere ?? (!page || isTemplatePath(page.path) ? "/" : page.path);
   const barPath = offCms ?? visitedHere ?? page?.path ?? "/";
   const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
-  const pickerPages = pages.map((p) => ({ name: p.name, path: p.path, label: blockLabel(p.name, ed.blocks[p.name]?.body), changed: changed(p.name) }));
   // A link followed in the preview: the panel opens the page that answers it, and the preview goes to the link's address.
   const followLink = (href: string) => {
     const path = sitePathOf(href, [ed.previewOf("/"), ed.productionUrl]);
@@ -326,7 +338,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </section>
     </HeaderSlotProvider>
   );
-  const pq = pageQuery.trim().toLowerCase();
   const closePages = () => {
     setPageQuery("");
     focus.setSheet(null);
@@ -355,24 +366,27 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <FocusSheetFrame open={focus.sheet === "pages"} title="Page" onClose={closePages}>
           {pickerPages.length > 8 && <SearchField value={pageQuery} onChange={setPageQuery} placeholder="Search pages" />}
           <Group>
-            {pickerPages
-              .filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq))
-              .map((p) => (
-                <Row
-                  key={p.name}
-                  selected={p.name === page?.name}
-                  onClick={() => {
-                    open(p.name);
-                    closePages();
-                  }}
-                >
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{p.label}</span>
-                    <span className="truncate text-xs text-muted-foreground">{p.path}</span>
-                  </span>
-                  {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
-                </Row>
-              ))}
+            {sheetPages.slice(0, sheetRows.count).map((p) => (
+              <Row
+                key={p.name}
+                selected={p.name === page?.name}
+                onClick={() => {
+                  open(p.name);
+                  closePages();
+                }}
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate">{p.label}</span>
+                  <span className="truncate text-xs text-muted-foreground">{p.path}</span>
+                </span>
+                {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+              </Row>
+            ))}
+            {sheetRows.count < sheetPages.length && (
+              <Row onClick={sheetRows.more}>
+                <span className="flex-1 text-center text-primary">{`Show more (${sheetPages.length - sheetRows.count})`}</span>
+              </Row>
+            )}
           </Group>
           <Group>
             <Row
@@ -482,7 +496,7 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
   return (
     <div className="contents" inert={reading}>
       <FormPanel reads={reads}>
-        <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
+        <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
       </FormPanel>
     </div>
   );
@@ -672,15 +686,11 @@ function BlockPanel({
   const [reusable, setReusable] = useState<number | null>(null);
   const { block: loaded, reading, reads } = held;
   const savedBlocks = useMemo(() => Object.keys(ed.index?.entries ?? {}), [ed.index]);
-  const decofile = useMemo(() => {
-    const out: Obj = {};
-    for (const n of savedBlocks) out[n] = ed.blocks[n]?.body ?? { __resolveType: ed.index?.entries[n]?.meta?.type };
-    return out;
-  }, [savedBlocks, ed.blocks, ed.index]);
+  const decofile = useDecofile(savedBlocks, name, false);
   // The list's copy marks the blocks that aren't loaded, so a row does not say their fields are empty while
   // useListBlocks loads them. Only the list gets it: detach, make reusable and the variants copy values out of
   // `decofile` into a save.
-  const listDecofile = useMemo(() => decofileWithStubs(savedBlocks, ed.blocks, ed.index), [savedBlocks, ed.blocks, ed.index]);
+  const listDecofile = useDecofile(savedBlocks, name, true);
   const body = loaded && isObj(loaded.body) ? loaded.body : {};
   // A page with variants edits the list of the picked one.
   const pageMv = pageMultivariate(body.sections);
@@ -833,7 +843,7 @@ function BlockPanel({
           {savedKey ? (
             <SavedBlockForm key={`${name}#${pv}#${i}#${sv}#${savedKey}`} name={savedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
           ) : (
-            panel(`${name}#${pv}#${i}#${sv}`, <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
+            panel(`${name}#${pv}#${i}#${sv}`, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
           )}
         </>
       );
@@ -843,7 +853,7 @@ function BlockPanel({
     return (
       <>
         {slot}
-        {panel(`${name}#${pv}#${i}`, <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
+        {panel(`${name}#${pv}#${i}`, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
       </>
     );
   }
@@ -859,9 +869,9 @@ function BlockPanel({
         {panel(
           `${name}#seo`,
           own ? (
-            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
+            <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
           ) : (
-            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
+            <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
           ),
         )}
       </>
@@ -913,7 +923,7 @@ function BlockPanel({
               const props = resolveSchema(typeof body.__resolveType === "string" ? body.__resolveType : "", meta)?.properties ?? {};
               // A page with only name and path has nothing more: no "No editable fields" under them.
               if (page && !Object.keys(props).some((k) => !omit.includes(k) && !k.startsWith("__"))) return null;
-              return <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={omit} />;
+              return <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} omit={omit} />;
             })()}
           </div>,
         )}

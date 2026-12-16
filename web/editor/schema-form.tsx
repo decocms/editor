@@ -6,11 +6,12 @@ import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/
 import type { ObjectFieldExpansionStore } from "@/components/sections-editor/object-field-expansion";
 import { SchemaForm } from "@/components/sections-editor/schema-form";
 import type { Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
+import { useStableCallback } from "@/hooks/use-stable-callback";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { decofileWithStubs } from "./cms";
+import { useDecofile } from "./decofile";
 import { FormHostProvider, type FormHost } from "./form-host";
 import { NamedRuleSupport } from "./named-rules";
 import { useEditor } from "./store";
@@ -21,10 +22,21 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
+/** The form's host: a new one when a block loads or goes away, not on each edit (every field that reads it would be drawn
+ * again). */
+function useFormHostValue(assetBase: string | null): FormHost {
+  const ed = useEditor();
+  const load = useStableCallback(ed.load);
+  const loaded = Object.keys(ed.blocks).join("\n");
+  return useMemo(() => {
+    const names = new Set(loaded.split("\n"));
+    return { assetBase, loaded: (n) => names.has(n), load };
+  }, [assetBase, loaded, load]);
+}
+
 /** What Studio's form pieces read around them here (a query client, the asset host), for one used outside BlockForm. */
 export function FormProviders({ assetBase, children }: { assetBase: string | null; children: ReactNode }) {
-  const ed = useEditor();
-  const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
+  const host = useFormHostValue(assetBase);
   return (
     <QueryClientProvider client={queryClient}>
       <FormHostProvider value={host}>{children}</FormHostProvider>
@@ -42,6 +54,7 @@ export const FormCrumbs = createContext<{ crumbs: Crumb[]; setCrumbs(next: Crumb
 export const FormPlace = createContext<{ crumbs: Crumb[]; setCrumbs(next: Crumb[]): void; expansion: ObjectFieldExpansionStore } | null>(null);
 
 export function BlockForm({
+  block,
   value,
   onChange,
   meta,
@@ -50,6 +63,8 @@ export function BlockForm({
   omit = [],
   only,
 }: {
+  /** The saved block that `value` is, or is a part of: an edit of it alone does not draw the other fields again. */
+  block?: string;
   value: Obj;
   onChange(v: Obj): void;
   meta: LiveMeta;
@@ -72,9 +87,9 @@ export function BlockForm({
   }, [rt, meta, omitKey]);
 
   // Like Studio's hosted decofile: loaded bodies, and index stubs (type and refs) for the rest.
-  const decofile = useMemo(() => decofileWithStubs(savedBlocks, ed.blocks, ed.index), [savedBlocks, ed.blocks, ed.index]);
+  const decofile = useDecofile(savedBlocks, block ?? null, true);
 
-  const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
+  const host = useFormHostValue(assetBase);
   const shared = useContext(FormCrumbs);
   const [ownCrumbs, setOwnCrumbs] = useState<Crumb[]>([]);
   const place = useContext(FormPlace);

@@ -14,6 +14,7 @@ import { isLegacyPageResolveType } from "@/components/sections-editor/page-types
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { findNewPageResolveType } from "@/components/sections-editor/section-catalog";
 import { defaultPageSeoResolveType } from "@/components/sections-editor/seo-schema";
+import { GROW_ROWS, useGrowingRows } from "./growing-rows";
 import { AddressMatches, looksLikeAddress } from "./path-params";
 import type { SchemaStatus } from "./store";
 
@@ -62,6 +63,88 @@ export function emptyPageBody(name: string, path: string, meta: LiveMeta | null,
   return { name, path, sections: [], ...(seo ? { seo: { __resolveType: seo } } : {}), __resolveType: type };
 }
 
+/** The open page is highlighted when the picker opens: past the first rows, it goes first in its group. */
+export function currentInSight(groups: { changed: PickerPage[]; rest: PickerPage[] }, current: string | null): { changed: PickerPage[]; rest: PickerPage[] } {
+  const at = groups.rest.findIndex((p) => p.name === current);
+  if (at < 0 || groups.changed.length + at < GROW_ROWS) return groups;
+  return { changed: groups.changed, rest: [groups.rest[at]!, ...groups.rest.slice(0, at), ...groups.rest.slice(at + 1)] };
+}
+
+/** The open picker: its search and rows. It exists only while the picker is open, so an edit of the page or a letter in the
+ * search draws only what it changes. */
+function PickerList({
+  pages,
+  current,
+  onPick,
+  onAdd,
+  onOpenAddress,
+  onClose,
+}: {
+  pages: PickerPage[];
+  current: string | null;
+  onPick(name: string): void;
+  onAdd(): void;
+  onOpenAddress?(name: string, address: string): void;
+  onClose(): void;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(current ?? "");
+  const address = looksLikeAddress(query);
+  const { changed, rest } = useMemo(() => (address ? { changed: [], rest: [] } : currentInSight(groupPages(pages, query), query.trim() ? null : current)), [pages, query, address, current]);
+  const { count, onScroll } = useGrowingRows(changed.length + rest.length, query);
+  const row = (p: PickerPage) => (
+    <CommandItem
+      key={p.name}
+      value={p.name}
+      aria-current={p.name === current ? "page" : undefined}
+      onSelect={() => {
+        onPick(p.name);
+        onClose();
+      }}
+      // The open page reads as the hovered row does (no check mark).
+      className={cn("h-8 min-h-8 gap-1.5", p.name === current && "bg-accent text-accent-foreground")}
+    >
+      <span className="min-w-8 shrink truncate font-medium">{p.label}</span>
+      <span className="min-w-0 flex-1 shrink-[2] truncate text-muted-foreground">{p.path}</span>
+      {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
+    </CommandItem>
+  );
+  return (
+    <Command shouldFilter={false} value={active} onValueChange={setActive} loop>
+      <CommandInput size="sm" placeholder="Search pages or paste a link…" value={query} onValueChange={setQuery} autoFocus />
+      <CommandList onScroll={onScroll} className="max-h-[min(20.5rem,calc(var(--radix-popover-content-available-height)-5.5rem))]">
+        <CommandEmpty>No pages found.</CommandEmpty>
+        {address && onOpenAddress && (
+          <AddressMatches
+            query={query}
+            pages={pages}
+            onOpen={(n, a) => {
+              onOpenAddress(n, a);
+              onClose();
+            }}
+          />
+        )}
+        {changed.length > 0 && <CommandGroup heading="Changed">{changed.slice(0, count).map(row)}</CommandGroup>}
+        {rest.length > 0 && count > changed.length && <CommandGroup heading={changed.length ? `All pages · ${rest.length}` : "All pages"}>{rest.slice(0, Math.max(0, count - changed.length)).map(row)}</CommandGroup>}
+      </CommandList>
+      <CommandSeparator alwaysRender />
+      <div className="p-1">
+        <button
+          type="button"
+          className="flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
+          onClick={() => {
+            onClose();
+            onAdd();
+          }}
+        >
+          <Plus className="size-4 text-muted-foreground" />
+          Add page
+        </button>
+      </div>
+    </Command>
+  );
+}
+
 export function PagePicker({
   pages,
   current,
@@ -84,33 +167,6 @@ export function PagePicker({
   onOpenAddress?(name: string, address: string): void;
 }) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(current ?? "");
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActive(current ?? "");
-    }
-  }, [open, current]);
-  const address = looksLikeAddress(query);
-  const { changed, rest } = useMemo(() => (address ? { changed: [], rest: [] } : groupPages(pages, query)), [pages, query, address]);
-  const row = (p: PickerPage) => (
-    <CommandItem
-      key={p.name}
-      value={p.name}
-      aria-current={p.name === current ? "page" : undefined}
-      onSelect={() => {
-        onPick(p.name);
-        setOpen(false);
-      }}
-      // The open page reads as the hovered row does (no check mark).
-      className={cn("h-8 min-h-8 gap-1.5", p.name === current && "bg-accent text-accent-foreground")}
-    >
-      <span className="min-w-8 shrink truncate font-medium">{p.label}</span>
-      <span className="min-w-0 flex-1 shrink-[2] truncate text-muted-foreground">{p.path}</span>
-      {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Changed in this draft" />}
-    </CommandItem>
-  );
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {anchor && <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />}
@@ -134,38 +190,7 @@ export function PagePicker({
         align="center"
         className="w-[max(var(--radix-popover-trigger-width),28rem)] max-w-[calc(100vw-1rem)] min-w-(--radix-popover-trigger-width) p-0"
       >
-        <Command shouldFilter={false} value={active} onValueChange={setActive} loop>
-          <CommandInput size="sm" placeholder="Search pages or paste a link…" value={query} onValueChange={setQuery} autoFocus />
-          <CommandList className="max-h-[min(20.5rem,calc(var(--radix-popover-content-available-height)-5.5rem))]">
-            <CommandEmpty>No pages found.</CommandEmpty>
-            {address && onOpenAddress && (
-              <AddressMatches
-                query={query}
-                pages={pages}
-                onOpen={(n, a) => {
-                  onOpenAddress(n, a);
-                  setOpen(false);
-                }}
-              />
-            )}
-            {changed.length > 0 && <CommandGroup heading="Changed">{changed.map(row)}</CommandGroup>}
-            {rest.length > 0 && <CommandGroup heading={changed.length ? `All pages · ${rest.length}` : "All pages"}>{rest.map(row)}</CommandGroup>}
-          </CommandList>
-          <CommandSeparator alwaysRender />
-          <div className="p-1">
-            <button
-              type="button"
-              className="flex h-8 w-full items-center gap-1.5 rounded-sm px-2 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
-              onClick={() => {
-                setOpen(false);
-                onAdd();
-              }}
-            >
-              <Plus className="size-4 text-muted-foreground" />
-              Add page
-            </button>
-          </div>
-        </Command>
+        <PickerList pages={pages} current={current} onPick={onPick} onAdd={onAdd} onOpenAddress={onOpenAddress} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   );
@@ -286,9 +311,20 @@ function TemplateSelect({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const selected = templates.find((t) => t.name === value);
+  const q = query.trim().toLowerCase();
+  const words = q.split(/\s+/);
+  const hits = open ? templates.filter((t) => words.every((w) => `${t.label} ${t.path} ${t.name}`.toLowerCase().includes(w))) : [];
+  const { count, onScroll } = useGrowingRows(hits.length, q);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        setQuery("");
+      }}
+    >
       <PopoverTrigger asChild>
         <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="w-full justify-between font-normal contain-inline-size">
           <span className="flex min-w-0 items-center gap-2">
@@ -299,9 +335,10 @@ function TemplateSelect({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) p-0">
-        <Command>
-          <CommandInput placeholder="Search pages…" className="h-9" />
+        <Command shouldFilter={false}>
+          <CommandInput placeholder="Search pages…" className="h-9" value={query} onValueChange={setQuery} />
           <CommandList
+            onScroll={onScroll}
             // Portalled outside the Dialog, whose scroll lock eats the wheel: scroll the list here.
             onWheel={(e) => {
               e.currentTarget.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
@@ -309,23 +346,27 @@ function TemplateSelect({
           >
             <CommandEmpty>No pages found.</CommandEmpty>
             <CommandGroup>
-              <CommandItem
-                value="Blank page"
-                onSelect={() => {
-                  onChange(BLANK_TEMPLATE);
-                  setOpen(false);
-                }}
-              >
-                Blank page
-                <Check className={cn("ml-auto", value === BLANK_TEMPLATE ? "opacity-100" : "opacity-0")} />
-              </CommandItem>
-              {templates.map((t) => (
+              {"blank page".includes(q) && (
+                <CommandItem
+                  value="Blank page"
+                  onSelect={() => {
+                    onChange(BLANK_TEMPLATE);
+                    setOpen(false);
+                    setQuery("");
+                  }}
+                >
+                  Blank page
+                  <Check className={cn("ml-auto", value === BLANK_TEMPLATE ? "opacity-100" : "opacity-0")} />
+                </CommandItem>
+              )}
+              {hits.slice(0, count).map((t) => (
                 <CommandItem
                   key={t.name}
                   value={`${t.label} ${t.path} ${t.name}`}
                   onSelect={() => {
                     onChange(t.name);
                     setOpen(false);
+                    setQuery("");
                   }}
                 >
                   <div className="flex min-w-0 flex-col">
