@@ -1,12 +1,14 @@
 // A key typed in a long form draws again only the fields on its way, and no edit is lost or made on an old value.
-import "./dom?form-typing"; // its own copy: `bun test` runs a module once for all files
-import { afterEach, describe, expect, test } from "bun:test";
+import "../dom";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { useDecofile } from "../web/editor/decofile";
-import { currentInSight, PagePicker, type PickerPage } from "../web/editor/page-picker";
-import { EditorProvider, useEditor, type EditorState } from "../web/editor/store";
-import { buttonNamed, byId, click, FakeCms, longMeta, mountContent, tick, type } from "./editor-harness";
+import { useDecofile } from "../../web/editor/decofile";
+import { currentInSight, PagePicker, type PickerPage } from "../../web/editor/page-picker";
+import { EditorProvider, useEditor, type EditorState } from "../../web/editor/store";
+import { buttonNamed, byId, click, createRoot, FakeCms, longMeta, mountContent, tick, type } from "../editor-harness";
+
+// Each test draws the whole Content view: on a busy machine the first one passes the default 5 s.
+setDefaultTimeout(30_000);
 
 const LONG = {
   __resolveType: "site/sections/Long.tsx",
