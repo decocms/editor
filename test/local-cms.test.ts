@@ -106,21 +106,27 @@ describe("the local server", () => {
 
   test("slug of the checkout folder", () => expect(siteSlug("/x/My Site_1/")).toBe("my-site-1"));
 
+  /** A CMS tool, as web/standalone.tsx calls it. */
+  const tool = (app: ReturnType<typeof make>["app"], site: string, name: string, args: unknown, origin: string | null = "http://localhost:8799") =>
+    app.request(`/api/local/${site}/tools/${name}`, {
+      method: "POST",
+      headers: { ...ok, "content-type": "application/json", ...(origin ? { origin } : {}) },
+      body: JSON.stringify(args),
+    });
+  type Result = { isError: boolean; structuredContent: Record<string, unknown> };
+
   test("refuses another Host and a write from another origin", async () => {
     const { app, site } = make();
     expect((await app.request("/api/me", { headers: { host: "evil.example:8799" } })).status).toBe(403);
     expect((await app.request("/decofile", { headers: { host: "evil.example" } })).status).toBe(403);
-    const rpc = (origin: string | null) =>
-      app.request(`/api/local/${site}/cms/drafts/local-worktree/rpc`, {
-        method: "POST",
-        headers: { ...ok, "content-type": "application/json", ...(origin ? { origin } : {}) },
-        body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "cms.index" }]),
-      });
-    expect((await rpc("http://evil.example")).status).toBe(403);
-    expect((await rpc(null)).status).toBe(403);
-    const good = await rpc("http://localhost:8799");
+    const index = (origin: string | null) => tool(app, site, "content_rpc", { draft: "local-worktree", calls: [{ method: "cms.index" }] }, origin);
+    expect((await index("http://evil.example")).status).toBe(403);
+    expect((await index(null)).status).toBe(403);
+    const good = await index("http://localhost:8799");
     expect(good.status).toBe(200);
-    expect(((await good.json()) as Array<{ result: { entries: object } }>)[0]!.result.entries).toHaveProperty("Header");
+    const out = (await good.json()) as Result;
+    expect(out.isError).toBe(false);
+    expect((out.structuredContent.results as Array<{ result: { entries: object } }>)[0]!.result.entries).toHaveProperty("Header");
   });
 
   test("one site, one draft, no publish", async () => {
@@ -128,13 +134,47 @@ describe("the local server", () => {
     const get = (path: string) => app.request(path, { headers: ok });
     expect(await (await get("/api/local/sites")).json()).toEqual({ sites: [{ id: site, title: expect.any(String), icon: null, site }] });
     expect((await get("/api/local/other/access")).status).toBe(404);
-    const drafts = (await (await get(`/api/local/${site}/cms/drafts`)).json()) as { drafts: Array<{ name: string }> };
-    expect(drafts.drafts.map((d) => d.name)).toEqual(["local-worktree"]);
-    const draft = (await (await get(`/api/local/${site}/cms/drafts/local-worktree`)).json()) as { previewUrl: string; pointer: string | null };
-    expect(draft.pointer).toBeNull();
-    expect(draft.previewUrl).toMatch(/^http:\/\/localhost:1\/\?__rev=[0-9a-f]+$/);
-    const publish = await app.request(`/api/local/${site}/cms/drafts/local-worktree/publish`, { method: "POST", headers: { ...ok, origin: "http://localhost:8799" } });
-    expect(publish.status).toBe(409);
+    const drafts = (await (await tool(app, site, "list_drafts", {})).json()) as Result;
+    expect((drafts.structuredContent.drafts as Array<{ name: string }>).map((d) => d.name)).toEqual(["local-worktree"]);
+    const draft = (await (await tool(app, site, "get_draft", { draft: "local-worktree" })).json()) as Result;
+    expect(draft.structuredContent.pointer).toBeNull();
+    expect(draft.structuredContent.previewUrl).toMatch(/^http:\/\/localhost:1\/\?__rev=[0-9a-f]+$/);
+    expect((await tool(app, site, "get_draft", { draft: "someone-else" })).status).toBe(404);
+    const created = (await (await tool(app, site, "create_draft", { draft: "local-abc123" })).json()) as Result;
+    expect(created.structuredContent).toMatchObject({ name: "local-worktree", created: false });
+    for (const [name, args, code] of [
+      ["publish", { draft: "local-worktree" }, "local_no_publish"],
+      ["list_releases", {}, "local_no_releases"],
+      ["delete_draft", { draft: "local-worktree" }, "local_one_draft"],
+      ["update_site_settings", { productionUrl: null }, "local_settings"],
+    ] as const) {
+      const r = await tool(app, site, name, args);
+      expect(r.status).toBe(409);
+      expect(((await r.json()) as Result).structuredContent).toMatchObject({ status: 409, code });
+    }
+    expect((await tool(app, site, "no_such_tool", {})).status).toBe(404);
+    expect((await tool(app, site, "get_draft", {})).status).toBe(400);
     expect(Object.keys((await (await get("/decofile")).json()) as object).sort()).toEqual(["Header", "pages-Category%20Page-1", "pages-home"]);
+  });
+
+  test("a blog post saves as a block file, and the review shows both sides", async () => {
+    const { app, site } = make();
+    const name = "collections/blog/posts/abc123";
+    const body = { name, __resolveType: "blog/loaders/Blogpost.ts", post: { title: "Hello", slug: "hello", content: "" } };
+    const rpc = async (calls: unknown[]) => ((await (await tool(app, site, "content_rpc", { draft: "local-worktree", calls })).json()) as Result).structuredContent.results as Array<{ result?: Record<string, unknown>; error?: { code: number } }>;
+    const [applied, changes, resource] = await rpc([{ method: "blocks.apply", params: { set: { [name]: body }, ifMatch: { [name]: null } } }, { method: "changes.list" }, { method: "cms.draft" }]);
+    expect(applied!.error).toBeUndefined();
+    expect(read("collections%2Fblog%2Fposts%2Fabc123.json")).toBe(pretty(body));
+    expect((changes!.result!.changes as Record<string, unknown>)[name]).toMatchObject({ kind: "set", baseVersion: null });
+    expect(resource!.result!.name).toBe("local-worktree");
+    const [index] = await rpc([{ method: "cms.index" }]);
+    expect((index!.result!.entries as Record<string, { meta?: { type?: string } }>)[name]!.meta?.type).toBe("blog/loaders/Blogpost.ts");
+    const [sides] = await rpc([{ method: "changes.get", params: { names: [name] } }]);
+    expect((sides!.result!.entries as Record<string, unknown>)[name]).toMatchObject({ kind: "set", before: null, after: body, baseVersion: null });
+    const [unknown] = await rpc([{ method: "blocks.rename", params: {} }]);
+    expect(unknown!.error!.code).toBe(-32601);
+    await rpc([{ method: "changes.discard", params: { names: [name] } }]);
+    expect(existsSync(join(dir(), "collections%2Fblog%2Fposts%2Fabc123.json"))).toBe(false);
+    expect(git("status", "--porcelain").trim()).toBe("");
   });
 });

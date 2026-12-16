@@ -1,10 +1,14 @@
 // The local backend (`EDITOR_BACKEND=local`, `bun run local`): the standalone app for one legacy (Fresh/Deno) site,
 // straight from a git checkout on this machine. No Worker, no deco Studio, no sign-in, no database. It serves `dist/`
-// and answers the `/api/*` paths that web/standalone.tsx calls, over the files in `.deco/blocks` (src/local-cms.ts).
+// and answers the `/api/*` paths that web/standalone.tsx calls (the CMS tools of src/cms/tools.ts among them), over the
+// files in `.deco/blocks` (src/local-cms.ts).
 // The person commits and pushes with their own git tool. The hosted Worker (src/index.ts) does not import this file.
 import { Hono } from "hono";
+import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
+import * as z from "zod/mini";
+import { CMS_TOOLS, isCmsTool, toolError, type CmsToolName, type ToolResult } from "./cms/tools";
 import { LOCAL_DRAFT, LocalBlocks, RpcError } from "./local-cms";
 
 export interface LocalConfig {
@@ -23,7 +27,7 @@ export interface LocalConfig {
 
 export const LOCAL_ORG = "local";
 const PERSON = { email: "local", name: "Local checkout" };
-const RPC_MAX_BODY = 32 * 1024 * 1024;
+const TOOL_MAX_BODY = 32 * 1024 * 1024;
 
 /** A slug for the checkout's folder name, for the app's URL (`/local/<slug>`). */
 export function siteSlug(dir: string): string {
@@ -137,11 +141,15 @@ export function localApp(config: LocalConfig) {
   }
 
   // ---- content RPC ---------------------------------------------------------------------------------------------------
-  async function schema() {
+  /** `schema.get`: the dev server's `/live/_meta`, with a version so the browser keeps its copy while it is the same. */
+  async function schema(params: Record<string, unknown>) {
     const res = await fetch(`${config.previewUrl}/live/_meta`, { signal: AbortSignal.timeout(60_000) }).catch(() => null);
     if (!res?.ok)
       throw new RpcError(-32001, `Could not read the schema from ${config.previewUrl}/live/_meta. Start the site's dev server (deno task dev), then reload this page.`);
-    return { schema: await res.json(), notModified: false };
+    const text = await res.text();
+    const version = createHash("sha1").update(text).digest("hex").slice(0, 20);
+    if (params.ifNoneMatch === version) return { version, notModified: true };
+    return { version, schema: JSON.parse(text) as unknown, notModified: false };
   }
 
   async function rpc(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -154,9 +162,11 @@ export function localApp(config: LocalConfig) {
       case "cms.draft":
         return draftResource();
       case "schema.get":
-        return schema();
+        return schema(params);
       case "changes.list":
         return blocks.changes();
+      case "changes.get":
+        return blocks.changesGet(names.slice(0, 20));
       case "changes.discard": {
         const before = await blocks.blocks(names);
         const r = await blocks.discard(names);
@@ -174,7 +184,74 @@ export function localApp(config: LocalConfig) {
         return r;
       }
       default:
-        throw new RpcError(-32601, `Method not found: ${method}`);
+        // `blocks.list` and `blocks.rename`: the editor does not call them, and a rename of files is git's.
+        throw new RpcError(-32601, `The local editor does not run ${method}.`);
+    }
+  }
+
+  // ---- CMS tools -----------------------------------------------------------------------------------------------------
+  // The same tools as the hosted Worker (src/cms/tools.ts, `POST /api/:org/:site/tools/:name`), with the same arguments
+  // (each tool's own schema) and the same result shape (MCP's `content`, `structuredContent`, `isError`). Each tool here
+  // answers what Studio's CMS would (its wire shape), then the tool's `view` shapes the result, as `runCmsTool` does.
+  type Answer = { status: number; body: unknown };
+  const refuse = (code: string, error: string): Answer => ({ status: 409, body: { error, code } });
+  const NO_PUBLISH = "The local editor does not publish. Commit and push the files in .deco/blocks with git.";
+  const ONE_DRAFT = "The local editor has one draft: the working tree of the checkout.";
+  const notThisDraft = (draft: string): Answer | null => (draft === LOCAL_DRAFT ? null : { status: 404, body: { error: "Draft not found", code: "not_found" } });
+  const draftRow = async () => {
+    const { name, slug, createdBy, via, createdAt } = await draftResource();
+    return { name, slug, createdBy, via, createdAt, label: null, color: null, previewServerUrl: null };
+  };
+  const settings = () => ({ previewServerUrl: config.previewUrl, productionUrl: null, fastPreviewInPlace: false });
+
+  const TOOLS: Record<CmsToolName, (args: Record<string, unknown>) => Promise<Answer>> = {
+    list_drafts: async () => ({ status: 200, body: { drafts: [await draftRow()] } }),
+    get_draft: async (a) => notThisDraft(String(a.draft)) ?? { status: 200, body: await draftResource() },
+    // The working tree is the only draft: "create" answers with it, whatever the name.
+    create_draft: async () => ({ status: 200, body: { ...(await draftResource()), created: false } }),
+    update_draft: async () => refuse("local_one_draft", `${ONE_DRAFT} It has no label, color or preview address of its own.`),
+    delete_draft: async () => refuse("local_one_draft", `${ONE_DRAFT} To drop its changes, discard them in the review, or use git.`),
+    content_rpc: async (a) => {
+      const missing = notThisDraft(String(a.draft));
+      if (missing) return missing;
+      const calls = a.calls as Array<{ method: string; params?: Record<string, unknown> }>;
+      const answers = [];
+      // In order: a batch reads `changes.list` and `cms.draft` after its own `blocks.apply`.
+      for (const [i, call] of calls.entries()) {
+        try {
+          answers.push({ jsonrpc: "2.0", id: i + 1, result: await rpc(call.method, call.params ?? {}) });
+        } catch (e) {
+          const error = e instanceof RpcError ? { code: e.code, message: e.message, data: e.data } : { code: -32603, message: e instanceof Error ? e.message : String(e) };
+          answers.push({ jsonrpc: "2.0", id: i + 1, error });
+        }
+      }
+      return { status: 200, body: answers };
+    },
+    publish: async () => refuse("local_no_publish", NO_PUBLISH),
+    list_releases: async () => refuse("local_no_releases", "The local editor has no releases: the checkout's git history has them."),
+    rollback: async () => refuse("local_no_releases", "The local editor does not roll back. Revert the commit with git."),
+    get_site_settings: async () => ({ status: 200, body: settings() }),
+    update_site_settings: async () => refuse("local_settings", "The local editor takes its settings from the command line (EDITOR_PREVIEW_URL)."),
+    push_schema: async () => refuse("local_schema", "The local editor reads the schema from the site's dev server (/live/_meta); there is nothing to push."),
+    list_site_tokens: async () => refuse("local_no_tokens", "Site tokens are issued in deco Studio; the local editor has none."),
+  };
+
+  async function callTool(name: CmsToolName, args: unknown): Promise<ToolResult> {
+    const def = CMS_TOOLS[name];
+    const parsed = z.safeParse(def.input, args ?? {});
+    if (!parsed.success) return toolError(400, "invalid_arguments", `Wrong arguments for ${name}: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
+    const data = parsed.data as Record<string, unknown>;
+    try {
+      const { status, body } = await TOOLS[name](data);
+      if (status >= 400) {
+        const b = body as { error: string; code: string };
+        return toolError(status, b.code, b.error);
+      }
+      const out = def.view ? def.view(body, data, { org: LOCAL_ORG, site }) : body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : { result: body };
+      return { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
+    } catch (e) {
+      console.error(`tool ${name} failed:`, e);
+      return toolError(500, "internal", e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -220,52 +297,30 @@ export function localApp(config: LocalConfig) {
     c.json({
       org: { slug: LOCAL_ORG },
       site,
-      project: { id: "local", title, assetStorageConfigId: null },
-      settings: { previewServerUrl: config.previewUrl, productionUrl: null, fastPreviewInPlace: false },
-      blocksV8: false,
+      project: { id: "local", title },
+      settings: settings(),
       role: null,
       canRead: true,
       canWrite: true,
+      perms: [],
       previewUrl: config.previewUrl,
       studioSettingsUrl: null,
     }),
   );
 
-  const draftRow = async () => {
-    const { name, slug, createdBy, via, createdAt } = await draftResource();
-    return { name, slug, createdBy, via, createdAt };
-  };
-  api.get("/:org/:site/cms/drafts", async (c) => c.json({ drafts: [await draftRow()] }));
-  // The working tree is the only draft: "create" answers with it.
-  api.post("/:org/:site/cms/drafts", async (c) => c.json({ ...(await draftResource()), created: false }));
-  api.get("/:org/:site/cms/drafts/:name", async (c) => (c.req.param("name") === LOCAL_DRAFT ? c.json(await draftResource()) : c.json({ error: "Draft not found" }, 404)));
-  api.post("/:org/:site/cms/drafts/:name/publish", (c) =>
-    c.json({ error: "The local editor does not publish. Commit and push the files in .deco/blocks with git.", code: "local_no_publish" }, 409),
-  );
-  api.post("/:org/:site/cms/drafts/:name/rpc", async (c) => {
-    if (c.req.param("name") !== LOCAL_DRAFT) return c.json({ error: "Draft not found" }, 404);
+  api.post("/:org/:site/tools/:name", async (c) => {
+    const name = c.req.param("name");
+    if (!isCmsTool(name)) return c.json(toolError(404, "unknown_tool", `Unknown tool: ${name}`), 404);
     const text = await c.req.text();
-    if (text.length > RPC_MAX_BODY) return c.json({ error: "too large", code: "too_large" }, 413);
-    let body: unknown;
+    if (text.length > TOOL_MAX_BODY) return c.json(toolError(413, "too_large", "The arguments are too large."), 413);
+    let args: unknown = {};
     try {
-      body = JSON.parse(text);
+      args = text ? JSON.parse(text) : {};
     } catch {
-      return c.json({ error: "Bad JSON" }, 400);
+      return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
     }
-    const calls = (Array.isArray(body) ? body : [body]) as Array<{ id?: unknown; method?: unknown; params?: unknown }>;
-    if (calls.length > 10) return c.json({ error: "At most 10 calls in a batch" }, 400);
-    const answers = [];
-    // In order: a batch reads `changes.list` and `cms.draft` after its own `blocks.apply`.
-    for (const call of calls) {
-      try {
-        const params = call.params && typeof call.params === "object" && !Array.isArray(call.params) ? (call.params as Record<string, unknown>) : {};
-        answers.push({ jsonrpc: "2.0", id: call.id ?? null, result: await rpc(String(call.method), params) });
-      } catch (e) {
-        const error = e instanceof RpcError ? { code: e.code, message: e.message, data: e.data } : { code: -32603, message: e instanceof Error ? e.message : String(e) };
-        answers.push({ jsonrpc: "2.0", id: call.id ?? null, error });
-      }
-    }
-    return c.json(Array.isArray(body) ? answers : answers[0]);
+    const out = await callTool(name, args);
+    return c.json(out, (out.isError ? Number(out.structuredContent.status) || 500 : 200) as 200);
   });
   // The site has no asset storage here: an image field takes an address.
   api.get("/:org/:site/assets", (c) => c.json({ storage: null, items: [], next: null }));

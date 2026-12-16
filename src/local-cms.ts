@@ -63,7 +63,7 @@ export function blockNameFromFile(file: string): string | null {
 
 /** The file name of a new block: the name percent-encoded once. Null when the name cannot be a file. */
 export function fileNameOfBlock(name: string): string | null {
-  if (typeof name !== "string" || !name || name.length > 512 || /[\0-\x1f]/.test(name)) return null;
+  if (typeof name !== "string" || !name || name.length > 512 || [...name].some((ch) => ch.charCodeAt(0) < 0x20)) return null;
   let file: string;
   try {
     file = `${encodeURIComponent(name)}.json`;
@@ -232,6 +232,31 @@ export class LocalBlocks {
   async changes() {
     const [tree, base] = await Promise.all([this.tree(), this.base()]);
     return { revision: this.revisionOf(tree), changes: this.diff(tree, base.files) };
+  }
+
+  /** `changes.get`: both sides of the named blocks, `HEAD` (before) and the working tree (after). */
+  async changesGet(names: string[]) {
+    const [tree, base] = await Promise.all([this.tree(), this.base()]);
+    const changes = this.diff(tree, base.files);
+    const entries: Record<string, { kind: "set" | "delete" | null; before: Obj | null; after: Obj | null; version: string | null; baseVersion: string | null }> = {};
+    for (const name of names) {
+      const committed = base.files.get(name);
+      const now = tree.get(name);
+      let before: unknown = null;
+      if (committed) {
+        const bytes = await git(this.root, ["cat-file", "blob", committed.version]).catch(() => null);
+        if (bytes) before = this.body({ file: committed.file, text: bytes.toString("utf8"), version: committed.version });
+      }
+      const after = now ? this.body(now) : null;
+      entries[name] = {
+        kind: changes[name]?.kind ?? null,
+        before: isObj(before) ? before : null,
+        after: isObj(after) ? after : null,
+        version: now?.version ?? (committed ? TOMBSTONE : null),
+        baseVersion: committed?.version ?? null,
+      };
+    }
+    return { entries };
   }
 
   /** The whole decofile of the working tree (`{ <block name>: <body> }`), which the site's runtime pulls for a draft preview. */
