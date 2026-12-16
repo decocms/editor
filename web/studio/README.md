@@ -12,6 +12,10 @@ Newer copies than the date above:
 
 - `components/sections-editor/schema-form-breadcrumb.ts` (2026-12-16): decocms/studio#8947 and decocms/studio#8968.
 
+Parts of newer Studio changes:
+
+- `components/sections-editor/object-field-expansion.tsx` and the `expansion` prop of `schema-form.tsx`: decocms/studio#8719.
+
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
 
 ## Shims (ours)

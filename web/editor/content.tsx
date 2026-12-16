@@ -7,7 +7,7 @@ import { studioModulesOrigin } from "../studio-modules-origin";
 import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { sectionDisplayLabel } from "@/components/sections-editor/section-title";
-import { resolveSchema } from "@/components/sections-editor/resolve-schema";
+import { resolveSchema, type LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { isLazyWrapper, unwrapLazy, wrapLazy } from "@/components/sections-editor/lazy-value";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -64,6 +64,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, decofileWithStubs, pagesOf } from "./cms";
 import { useListBlocks } from "./list-blocks";
+import { FormPanel, useHeldBlock, type HeldBlock } from "./form-panel";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
@@ -468,15 +469,21 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
-/** A saved block not loaded yet: loads it, a skeleton meanwhile. */
-function SavedBlockLoader({ name }: { name: string }) {
+/** A saved block's own form (a global section): loads it, a skeleton meanwhile. */
+function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; savedBlocks: string[]; meta: LiveMeta; assetBase: string | null }) {
   const ed = useEditor();
-  useEffect(() => {
-    void ed.load([name]).catch(() => {});
-  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { block, reading, reads } = useHeldBlock(name);
+  if (!isObj(block?.body))
+    return (
+      <div className="p-4">
+        <Skeleton className="h-32" />
+      </div>
+    );
   return (
-    <div className="p-4">
-      <Skeleton className="h-32" />
+    <div className="contents" inert={reading}>
+      <FormPanel reads={reads}>
+        <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
+      </FormPanel>
     </div>
   );
 }
@@ -625,16 +632,18 @@ export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "conte
 /** The left panel of a page or block, laid out like Studio's compact editor: one header row, then the section list (with
  * the add button at its foot), a section's form, or the page's own fields. Uses Studio's SectionList, AddSectionModal,
  * MakeReusableModal, PageHeaderInputs and SchemaFormPanel padding; the writes go through our draft store. */
-export function BlockEditor({
-  name,
-  isPage,
-  screen,
-  setScreen,
-  onTrail,
-  onJson: _onJson,
-  variants = {},
-  setVariant = () => {},
-}: {
+export function BlockEditor(props: BlockEditorProps) {
+  const held = useHeldBlock(props.name);
+  // While the block is read again (someone else changed it), the panel stays as it was, without taking edits: they would
+  // be made on the old body.
+  return (
+    <div className="contents" inert={held.reading}>
+      <BlockPanel {...props} held={held} />
+    </div>
+  );
+}
+
+interface BlockEditorProps {
   name: string;
   isPage: boolean;
   screen: Screen;
@@ -645,14 +654,23 @@ export function BlockEditor({
   setVariant?(key: string, index: number): void;
   /** Opens (or closes) the JSON panel of this block. */
   onJson?(): void;
-}) {
+}
+
+function BlockPanel({
+  held,
+  name,
+  isPage,
+  screen,
+  setScreen,
+  onTrail,
+  onJson: _onJson,
+  variants = {},
+  setVariant = () => {},
+}: BlockEditorProps & { held: HeldBlock }) {
   const ed = useEditor();
   const [adding, setAdding] = useState(false);
   const [reusable, setReusable] = useState<number | null>(null);
-  const loaded = ed.blocks[name];
-  useEffect(() => {
-    if (!loaded) void ed.load([name]).catch(() => {});
-  }, [name, loaded]);
+  const { block: loaded, reading, reads } = held;
   const savedBlocks = useMemo(() => Object.keys(ed.index?.entries ?? {}), [ed.index]);
   const decofile = useMemo(() => {
     const out: Obj = {};
@@ -675,9 +693,6 @@ export function BlockEditor({
   const drilled = (useContext(FormCrumbs)?.crumbs.length ?? 0) > 0;
   const current = screen.kind === "section" ? parsed[screen.index] : undefined;
   const sharedKey = current?.isSavedBlock && raw ? savedBlockKey(raw[(screen as { index: number }).index]!, current) : null;
-  useEffect(() => {
-    if (sharedKey && !ed.blocks[sharedKey]) void ed.load([sharedKey]).catch(() => {});
-  }, [sharedKey]);
   // What the top bar shows after the page name: the open section (or SEO), and whether the list has an SEO screen.
   const label =
     screen.kind === "section"
@@ -698,7 +713,8 @@ export function BlockEditor({
   if (!loaded) return <SectionListSkeleton />;
   const meta = ed.meta;
   const assetBase = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
-  const save = (next: Obj) => ed.edit(name, next);
+  // The header's controls are outside the panel: they can still ask for a change while the block is read again.
+  const save = (next: Obj) => !reading && ed.edit(name, next);
   const saveSections = (next: RawSection[]) => save({ ...body, sections: withPageSectionsAt(body.sections, pv, next) });
   const at = (i: number) => (raw && parsed[i] ? { r: raw[i]!, p: parsed[i]! } : null);
   const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
@@ -772,32 +788,22 @@ export function BlockEditor({
         : null;
   const slot = control && <HeaderSlotPortal>{control}</HeaderSlotPortal>;
 
-  const panel = (children: ReactNode) => (
-    <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-      <div className="min-w-0 max-w-full overflow-x-hidden px-6 py-4">
-        <div className="mx-auto max-w-2xl">{children}</div>
-      </div>
-    </ScrollArea>
+  const panel = (key: string, children: ReactNode) => (
+    <FormPanel key={key} reads={reads}>
+      {children}
+    </FormPanel>
   );
 
   // A section's form; a shared (saved) section edits the saved block itself, as Studio's global mode does.
   if (screen.kind === "section" && raw && current) {
     const i = screen.index;
-    if (sharedKey) {
-      const shared = ed.blocks[sharedKey];
+    if (sharedKey)
       return (
         <>
           <GlobalNote />
-          {shared && isObj(shared.body) ? (
-            panel(<BlockForm key={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={shared.body} omit={["name"]} onChange={(v) => ed.edit(sharedKey, v)} />)
-          ) : (
-            <div className="p-4">
-              <Skeleton className="h-32" />
-            </div>
-          )}
+          <SavedBlockForm key={sharedKey} name={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
         </>
       );
-    }
     const r = raw[i]!;
     const mv = sectionMultivariate(r, current);
     if (mv) {
@@ -811,7 +817,7 @@ export function BlockEditor({
       if (screen.manage)
         return (
           <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-            <VariantManager listKey={`${name}#${pv}#${i}`} value={mv} index={sv} onIndex={(n) => setVariant(key, n)} onChange={writeMv} meta={meta} decofile={decofile} assetBase={assetBase} onSaveBlock={(k, b) => ed.edit(k, b)} />
+            <VariantManager key={reads} listKey={`${name}#${pv}#${i}`} value={mv} index={sv} onIndex={(n) => setVariant(key, n)} onChange={writeMv} meta={meta} decofile={decofile} assetBase={assetBase} onSaveBlock={(k, b) => ed.edit(k, b)} />
           </ScrollArea>
         );
       // The picked variant's section; a Lazy render wrapper inside it is written back by Studio's helper.
@@ -825,13 +831,9 @@ export function BlockEditor({
           {slot}
           {savedKey && <GlobalNote />}
           {savedKey ? (
-            isObj(ed.blocks[savedKey]?.body) ? (
-              panel(<BlockForm key={`${name}#${pv}#${i}#${sv}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={ed.blocks[savedKey]!.body as Obj} omit={["name"]} onChange={(b) => ed.edit(savedKey, b)} />)
-            ) : (
-              <SavedBlockLoader name={savedKey} />
-            )
+            <SavedBlockForm key={`${name}#${pv}#${i}#${sv}#${savedKey}`} name={savedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
           ) : (
-            panel(<BlockForm key={`${name}#${pv}#${i}#${sv}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
+            panel(`${name}#${pv}#${i}#${sv}`, <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
           )}
         </>
       );
@@ -841,7 +843,7 @@ export function BlockEditor({
     return (
       <>
         {slot}
-        {panel(<BlockForm key={`${name}#${pv}#${i}`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
+        {panel(`${name}#${pv}#${i}`, <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
       </>
     );
   }
@@ -855,10 +857,11 @@ export function BlockEditor({
     return (
       <>
         {panel(
+          `${name}#seo`,
           own ? (
-            <BlockForm key={`${name}#seo`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
+            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
           ) : (
-            <BlockForm key={`${name}#seo`} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
+            <BlockForm meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
           ),
         )}
       </>
@@ -870,6 +873,7 @@ export function BlockEditor({
     return (
       <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
         <VariantManager
+          key={reads}
           listKey={name}
           value={pageMv}
           index={pv}
@@ -894,6 +898,7 @@ export function BlockEditor({
     return (
       <>
         {panel(
+          `${name}#settings`,
           <div className="space-y-4">
             {page && (
               <PageHeaderInputs
@@ -921,7 +926,7 @@ export function BlockEditor({
       {slot}
       <div className="flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-          <div className="py-2">
+          <div key={reads} className="py-2">
             <div className="px-2">
                             <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
                 <Settings01 size={16} className="shrink-0 text-muted-foreground" />
@@ -982,7 +987,7 @@ export function BlockEditor({
         </div>
       </div>
       <AddSectionModal
-        open={adding}
+        open={adding && !reading}
         onOpenChange={setAdding}
         meta={meta}
         decofile={decofile}
@@ -995,7 +1000,7 @@ export function BlockEditor({
         }}
       />
       <MakeReusableModal
-        open={reusable !== null}
+        open={reusable !== null && !reading}
         onOpenChange={(v) => !v && setReusable(null)}
         defaultBlockId={reusable !== null ? suggestBlockId(parsed[reusable]?.label ?? "") : ""}
         onSubmit={(blockId) => {

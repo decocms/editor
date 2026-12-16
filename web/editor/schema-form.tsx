@@ -3,6 +3,7 @@
 // saved blocks (the decofile, with index stubs until loaded), the drill-down breadcrumb, a query client and toasts.
 import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
+import type { ObjectFieldExpansionStore } from "@/components/sections-editor/object-field-expansion";
 import { SchemaForm } from "@/components/sections-editor/schema-form";
 import type { Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
@@ -35,6 +36,10 @@ export function FormProviders({ assetBase, children }: { assetBase: string | nul
 /** The form's drill-down trail, owned by the panel header when it provides this (the Editor's one breadcrumb). Without
  * it, the form keeps its own trail and shows it inline. */
 export const FormCrumbs = createContext<{ crumbs: Crumb[]; setCrumbs(next: Crumb[]): void } | null>(null);
+
+/** What the form's place is made of (its trail and open groups), kept by the panel around it: it outlives the form, which
+ * is made again when its block is read again. */
+export const FormPlace = createContext<{ crumbs: Crumb[]; setCrumbs(next: Crumb[]): void; expansion: ObjectFieldExpansionStore } | null>(null);
 
 export function BlockForm({
   value,
@@ -72,8 +77,9 @@ export function BlockForm({
   const host = useMemo<FormHost>(() => ({ assetBase, loaded: (n) => ed.blocks[n] !== undefined, load: ed.load }), [assetBase, ed.blocks, ed.load]);
   const shared = useContext(FormCrumbs);
   const [ownCrumbs, setOwnCrumbs] = useState<Crumb[]>([]);
-  const crumbs = shared?.crumbs ?? ownCrumbs;
-  const setCrumbs = shared?.setCrumbs ?? setOwnCrumbs;
+  const place = useContext(FormPlace);
+  const crumbs = (shared ?? place)?.crumbs ?? ownCrumbs;
+  const setCrumbs = (shared ?? place)?.setCrumbs ?? setOwnCrumbs;
   const change = useCallback((v: unknown) => isObj(v) && onChange(v), [onChange]);
   const saveReferenced = useCallback((key: string, data: Obj) => ed.edit(key, data), [ed.edit]);
 
@@ -97,6 +103,7 @@ export function BlockForm({
             decofile={decofile}
             onSaveReferencedBlock={saveReferenced}
             previewBaseUrl={assetBase}
+            expansion={place?.expansion}
           />
           </NamedRuleSupport>
         </div>
