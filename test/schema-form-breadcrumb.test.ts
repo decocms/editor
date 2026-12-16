@@ -793,7 +793,7 @@ describe("resolveActiveFieldKey", () => {
   });
 
   test("narrows to a loader whose extensions[] item is labelled by __resolveType", () => {
-    // ALS /flashsale: the extensions[] item's "DetailsPage" label comes from __resolveType (no name/label/title/alt), so ownership must see it.
+    // ALS /flashsale: the extensions[] item's "Details Page" label comes from __resolveType (no name/label/title/alt), so ownership must see it.
     const properties = {
       page: {
         title: "Page",
@@ -828,7 +828,7 @@ describe("resolveActiveFieldKey", () => {
     };
     expect(
       resolveActiveFieldKey(Object.keys(properties), properties, objValue, [
-        { label: "DetailsPage", itemIndex: 0 },
+        { label: "Details Page", itemIndex: 0 },
       ]),
     ).toBe("page");
   });
