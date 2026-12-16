@@ -113,7 +113,7 @@ describe("Studio's content protocol over R2", () => {
 
     // The objects Studio reads: the index, then one file per name, as Studio writes them.
     expect(JSON.parse(r2.objects.get(deliveryKeys.draftIndex(SITE, SLUG))!.text)).toEqual({ names: ["Home"] });
-    expect(JSON.parse(r2.objects.get(deliveryKeys.draftFile(SITE, SLUG, "Home"))!.text)).toEqual({ operation: "set", data: home, user: "usr_ana", via: "cli", at: 1793800000 });
+    expect(JSON.parse(r2.objects.get(deliveryKeys.draftFile(SITE, SLUG, "Home"))!.text)).toEqual({ operation: "set", data: home, user: "usr_ana", via: "cli", at: 1793800000, base: blockVersion({ __resolveType: "page", path: "/", title: "old" }) });
 
     const [index, blocks] = await rpc(store, [
       { jsonrpc: "2.0", id: 1, method: "cms.index", params: {} },

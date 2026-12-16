@@ -100,24 +100,33 @@ function ConflictSteps({ conflict, people }: { conflict: BlockConflict; people: 
   const root = conflict.theirs ?? conflict.mine;
   const { label, schema } = clashLabel(clash.path, root, ed.meta, block);
   const name = who ?? tr("conflict.someoneElse");
-  const title = deleted ? tr("conflict.deletedTitle", { who: name, block }) : tr(many ? "conflict.alsoChanged" : "conflict.changedWhileEditing", { who: name, label });
+  // Theirs is live's: another draft published it (a refused publish, or a save built on an older live version).
+  const fromLive = conflict.live !== undefined;
+  const title = fromLive
+    ? tr(deleted ? "conflict.liveDeletedTitle" : "conflict.liveTitle", { block })
+    : deleted
+      ? tr("conflict.deletedTitle", { who: name, block })
+      : tr(many ? "conflict.alsoChanged" : "conflict.changedWhileEditing", { who: name, label });
   const pick = (choice: Choice) => setChoices((c) => ({ ...c, [clash.id]: choice }));
-  const apply = async () => {
+  const apply = async (picked: Choices = choices) => {
     setSaving(true);
     try {
-      await ed.resolveConflict(conflict.name, choices);
+      await ed.resolveConflict(conflict.name, picked);
     } catch (e) {
       toast.error(tr("draftBar.couldNotSave"), { description: e instanceof Error ? e.message : String(e) });
     } finally {
       setSaving(false);
     }
   };
-  const description = deleted
+  const all = (choice: Choice) => Object.fromEntries(clashes.map((c) => [c.id, choice]));
+  const description = fromLive && !(many && last)
+    ? tr("conflict.liveDesc")
+    : deleted
     ? tr("conflict.descDeleted")
     : many && last
-      ? <Summary clashes={clashes} choices={choices} root={root} meta={ed.meta} block={block} who={who} />
+      ? <Summary clashes={clashes} choices={choices} root={root} meta={ed.meta} block={block} who={fromLive ? tr("conflict.liveSide") : who} />
       : tr("conflict.descChoose");
-  const saved = conflict.editor ? tr("conflict.savedWhen", { when: relative(conflict.editor.at) }) : tr("conflict.alreadySaved");
+  const saved = fromLive ? tr("conflict.livePublished") : conflict.editor ? tr("conflict.savedWhen", { when: relative(conflict.editor.at) }) : tr("conflict.alreadySaved");
   return (
     <AlertDialog open>
       <AlertDialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" data-testid="conflict-dialog" onEscapeKeyDown={(e) => e.preventDefault()}>
@@ -147,10 +156,21 @@ function ConflictSteps({ conflict, people }: { conflict: BlockConflict; people: 
             choice={choices[clash.id] ?? defaultChoice(clash)}
             onChoose={pick}
             deleted={deleted}
-            them={{ name: person?.name?.trim() || person?.email || tr("conflict.someoneElse"), image: person?.image ?? undefined, known: !!person, meta: saved }}
+            them={{ name: fromLive ? tr("conflict.liveSide") : person?.name?.trim() || person?.email || tr("conflict.someoneElse"), image: person?.image ?? undefined, known: !fromLive && !!person, meta: saved }}
+            mineMeta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")}
           />
         </div>
-        <AlertDialogFooter className={cn("items-center gap-2", many && "flex-row flex-wrap justify-between sm:justify-between")}>
+        <AlertDialogFooter className={cn("items-center gap-2", (many || conflict.publish) && "flex-row flex-wrap justify-between sm:justify-between")}>
+          {conflict.publish && (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" data-testid="conflict-keep-all-mine" disabled={saving} onClick={(e) => e.detail <= 1 && void apply(all("mine"))}>
+                {tr("conflict.keepAllMine")}
+              </Button>
+              <Button type="button" variant="outline" data-testid="conflict-take-all-live" disabled={saving} onClick={(e) => e.detail <= 1 && void apply(all("theirs"))}>
+                {tr("conflict.takeAllLive")}
+              </Button>
+            </div>
+          )}
           {many && (
             <Button type="button" variant="outline" disabled={at === 0} onClick={() => setStep(at - 1)}>
               {tr("common.back")}
@@ -180,7 +200,7 @@ function Summary({ clashes, choices, root, meta, block, who }: { clashes: Clash[
   );
 }
 
-function Cards({ clash, schema, choice, onChoose, deleted, them }: { clash: Clash; schema: SchemaProperty | null; choice: Choice; onChoose(c: Choice): void; deleted: boolean; them: { name: string; image?: string; known: boolean; meta: string } }) {
+function Cards({ clash, schema, choice, onChoose, deleted, them, mineMeta }: { clash: Clash; schema: SchemaProperty | null; choice: Choice; onChoose(c: Choice): void; deleted: boolean; them: { name: string; image?: string; known: boolean; meta: string }; mineMeta: string }) {
   const listSchema = clash.items ? ({ type: "array", items: schema?.items ?? undefined } as SchemaProperty) : schema;
   const [mine, theirs] = [previewValue(clash.mine, listSchema), previewValue(clash.theirs, listSchema)];
   const diff = mine.kind === "text" && theirs.kind === "text" ? diffWords(mine.text, theirs.text) : null;
@@ -199,7 +219,7 @@ function Cards({ clash, schema, choice, onChoose, deleted, them }: { clash: Clas
   const theirAvatar = them.known ? <Avatar url={them.image} fallback={them.name} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
   return (
     <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
-      <Card checked={choice === "mine"} onChoose={() => onChoose("mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.you")} meta={tr("conflict.notSavedYet")} side="mine">
+      <Card checked={choice === "mine"} onChoose={() => onChoose("mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.you")} meta={mineMeta} side="mine">
         {value("mine")}
       </Card>
       <Card checked={choice === "theirs"} onChoose={() => onChoose("theirs")} avatar={theirAvatar} who={them.name} meta={them.meta} side="theirs">

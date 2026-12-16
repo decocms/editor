@@ -53,6 +53,7 @@ import {
 import {
   NotPublishedError,
   ProductionMovedError,
+  PublishConflictError,
   publishCmsDraft,
   RevisionNotFoundError,
   RevisionTooLargeError,
@@ -149,6 +150,13 @@ function previewOrigin(site: CmsSite): string | null {
 }
 
 function cmsError(c: Context<CmsEnv>, err: unknown) {
+  // deco Editor addition: the draft would overwrite a change on live (see PublishConflictError).
+  if (err instanceof PublishConflictError) {
+    return c.json(
+      { error: err.message, code: "publish_conflict", data: { conflicts: err.conflicts } },
+      409,
+    );
+  }
   if (err instanceof ProductionMovedError) {
     return fail(c, 409, "production_moved", "production moved, try again");
   }

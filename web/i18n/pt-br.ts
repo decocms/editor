@@ -900,4 +900,14 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "conflict.items.other": "{count} itens",
   "conflict.mergedTitle": "{who} também alterou “{block}”",
   "conflict.mergedBody": "Foram alterados outros campos. As duas alterações foram mantidas e salvas.",
+  // a publish refused: live changed a block this draft also changed
+  "conflict.liveTitle": "“{block}” mudou no site publicado",
+  "conflict.liveDeletedTitle": "“{block}” foi excluído no site publicado",
+  "conflict.liveDesc": "Outro rascunho publicou uma mudança neste bloco depois que o seu rascunho partiu dele. Escolha o que manter e publique de novo.",
+  "conflict.liveSide": "Site publicado",
+  "conflict.livePublished": "Publicado por outro rascunho",
+  "conflict.inDraft": "Neste rascunho",
+  "conflict.keepAllMine": "Manter tudo meu",
+  "conflict.takeAllLive": "Usar tudo do publicado",
+  "conflict.publishRefused": "O site publicado mudou desde que o seu rascunho começou: {blocks}. Escolha o que manter e publique de novo.",
 };
