@@ -759,4 +759,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: Studio's "Use default" switch on each field (it writes the global value into the page when it is turned off); a hint only in the SEO row.
 - Risk: low. The names `globalSEO` and `Site SEO` come from the v7 convention; a site that names its global SEO block differently shows no hint.
 - Undo: Revert this change.
+
+### 2026-12-16 · fix/publish-guard · A publish does not overwrite a block that another draft published
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for the follow-ups of fix/save-conflicts (deco.chat room c520c345ecef, thread fd4160c2, message 3796): two drafts that change the same block overwrite each other at publish, and a save does not see a publish of another draft. The details below were the agent's.
+- Decision:
+  - Each draft file (`set` or `delete`) records `base`: the live version that the draft's copy started from (null: not live). A save sets it from its `ifLive`; else a block that the draft holds keeps its `base`, and a block new to the draft takes the live version at the save. This adds one conditional read of `latest.json` to such a save.
+  - Publish compares each `base` with the live version in the same `latest.json` read that its `If-Match` write uses, so the check and the publish are one atomic step. A lost race reads again and checks again. A different version is a 409 `publish_conflict` with the start, live and draft bodies (for the first 20 blocks). Nothing is published. When live already equals the draft's copy, there is no conflict. Draft files without `base` (written before this change, or by Studio) are not checked.
+  - `blocks.apply` takes `ifLive` (the editor's addition, removed before the protocol handler): the live version of each body. When live has moved, the save is a conflict with `data.live`, and the store merges it as it merges a save of another person.
+  - In the UI, a refused publish merges and saves the blocks whose changes are on different values, and publishes again (3 times at most). The other blocks open the conflict dialog with "Live site" as the other side, plus "Keep all mine" and "Take all from live". Taking live discards the draft's copy. Keeping or merging saves it again with `ifLive` set to the live version. Then the person publishes again.
+- Other options: lock a block for one draft at a time; compare the whole release instead of each block (more refusals); store the base in the draft index instead of the files.
+- Risk: medium. Studio's own publish does not check `base`, and Studio's parser does not know the field (it ignores unknown keys).
+- Undo: Revert this change. Draft files with `base` stay readable.
 - Status: open

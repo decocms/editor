@@ -7,7 +7,7 @@ import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
-import { CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
+import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { mergeBlock, sameValue, type Choices, type Merge } from "./conflict";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -18,6 +18,8 @@ const CONFLICT = -32002;
 const UNAVAILABLE = -32008;
 /** Conflicts solved in a row without the person (their version moved again each time) before the save stops. */
 const MAX_REBASES = 5;
+/** Publishes tried again after merging a refusal without a question, before the person is asked. */
+const MAX_PUBLISH_MERGES = 3;
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
 
@@ -45,6 +47,12 @@ export interface BlockConflict {
   editor: { userId: string; at: number } | null;
   /** Their version changed again since a first question about this block. */
   again: boolean;
+  /**
+   * Theirs is live's (another draft published it), at this version (null: live deleted it). `publish`: the draft holds
+   * the block and a publish found it (taking live discards the draft's copy).
+   */
+  live?: string | null;
+  publish?: boolean;
 }
 
 /** Where the person's draft is: still being picked, being created, none yet, or open. "creating" is never "none": a
@@ -235,7 +243,9 @@ export function EditorProvider({
    * edit is a change from this body; only a save of this tab or a choice of the person moves it, never a read of the
    * index (that was the bug that lost someone else's change: the guard moved to their version under a waiting edit).
    */
-  const held = useRef(new Map<string, { body: unknown; guard: Guard }>());
+  // `live`: the live version `body` was read at, for a block the draft did not hold (a save sends it as `ifLive`, so a
+  // publish of another draft since is a conflict, not a silent overwrite).
+  const held = useRef(new Map<string, { body: unknown; guard: Guard; live?: string | null }>());
   const [conflicts, setConflicts] = useState<Record<string, BlockConflict>>({});
   const conflictsRef = useRef(conflicts);
   conflictsRef.current = conflicts;
@@ -347,7 +357,7 @@ export function EditorProvider({
         const kept = readJournal(org, site, draftName);
         if (kept.length) {
           for (const j of kept) {
-            held.current.set(j.name, { body: j.base, guard: j.guard });
+            held.current.set(j.name, { body: j.base, guard: j.guard, ...(j.live !== undefined ? { live: j.live } : {}) });
             pending.current.set(j.name, j.body);
           }
           setBlocks((b) => ({ ...b, ...Object.fromEntries(kept.map((j) => [j.name, { body: j.body, version: "" }])) }));
@@ -384,7 +394,7 @@ export function EditorProvider({
           // The read gives the draft's copy when there is one. Not in the draft (by the index, and the version is the
           // index's): null, else the version read.
           const inDraft = !!idx?.draft[k] || idx?.entries[k]?.version !== version;
-          if (!pending.current.has(k)) held.current.set(k, { body, guard: inDraft ? version : null });
+          if (!pending.current.has(k)) held.current.set(k, inDraft ? { body, guard: version } : { body, guard: null, live: version || null });
         }
         return next;
       });
@@ -421,11 +431,14 @@ export function EditorProvider({
   async function saveNow(name: string, names: string[], noMoreRebases: boolean): Promise<boolean> {
     const set: Record<string, unknown> = {};
     const ifMatch: Record<string, Guard> = {};
+    const ifLive: Record<string, string | null> = {};
     for (const k of names) {
       set[k] = pending.current.get(k);
       pending.current.delete(k);
       sending.current.set(k, set[k]);
-      ifMatch[k] = held.current.has(k) ? held.current.get(k)!.guard : indexGuard(k);
+      const h = held.current.get(k);
+      ifMatch[k] = h ? h.guard : indexGuard(k);
+      if (h?.live !== undefined) ifLive[k] = h.live;
     }
     setSave({ kind: "saving" });
     failed.current = false;
@@ -435,7 +448,7 @@ export function EditorProvider({
     };
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
-      const r = await client.save(name, { set, ifMatch });
+      const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
       for (const k of names) {
         sending.current.delete(k);
         held.current.set(k, { body: set[k], guard: r.versions[k] ?? null });
@@ -486,7 +499,7 @@ export function EditorProvider({
           }
           const mine = pending.current.get(k) ?? set[k];
           pending.current.delete(k);
-          const res = await reconcile(name, k, mine, entry.actual, data.draft?.[k], noMoreRebases);
+          const res = await reconcile(name, k, mine, entry.actual, data.draft?.[k], noMoreRebases, data.live?.[k]);
           again ||= res;
         }
         touch();
@@ -516,9 +529,12 @@ export function EditorProvider({
    * A refused save of `k`: someone else's version (`actual` guard; `block` from the refusal, else read) against `mine`.
    * True when it is solved without the person (save again); else the conflict waits for their choice.
    */
-  async function reconcile(name: string, k: string, mine: unknown, actual: Guard, block: ConflictBlock | null | undefined, noMoreRebases: boolean): Promise<boolean> {
+  async function reconcile(name: string, k: string, mine: unknown, actual: Guard, block: ConflictBlock | null | undefined, noMoreRebases: boolean, live?: LiveBlock): Promise<boolean> {
     let theirs: unknown = block?.block ?? undefined;
-    if (actual !== "tombstone" && block?.block == null) {
+    if (live) {
+      // Live moved under a copy built on it (another draft published): theirs is live's body now.
+      theirs = live.block ?? undefined;
+    } else if (actual !== "tombstone" && block?.block == null) {
       // The draft does not hold it (or the refusal did not carry it): the body as the draft reads now.
       try {
         theirs = (await client.blocks(name, [k])).blocks[k];
@@ -529,7 +545,7 @@ export function EditorProvider({
     if (actual === "tombstone") theirs = undefined;
     const editor = block?.editor ? { userId: block.editor.userId, at: Number(block.editor.at) } : null;
     const base = held.current.get(k);
-    held.current.set(k, { body: theirs, guard: actual });
+    held.current.set(k, live ? { body: theirs, guard: actual, live: live.version } : { body: theirs, guard: actual });
     if (sameValue(mine, theirs)) {
       // Theirs is this edit already (a save whose answer was lost, or the same change).
       show(k, theirs, block?.version, false);
@@ -548,11 +564,34 @@ export function EditorProvider({
       }
       return true;
     }
-    const entry: BlockConflict = { name: k, mine, theirs, merge, editor, again: asked.current.has(k) || noMoreRebases };
+    const entry: BlockConflict = { name: k, mine, theirs, merge, editor, again: asked.current.has(k) || noMoreRebases, ...(live ? { live: live.version } : {}) };
     asked.current.add(k);
     conflictsRef.current = { ...conflictsRef.current, [k]: entry };
     setConflicts(conflictsRef.current);
     return false;
+  }
+
+  /**
+   * A refused publish's block, settled with `body`: live's version as it is lets go of the draft's copy; else the body
+   * (undefined: the draft's delete) is saved over live's version now (`ifLive`), so the next publish takes it.
+   */
+  async function keepPublishChoice(d: string, c: BlockConflict, body: unknown) {
+    const guard = held.current.get(c.name)?.guard ?? null;
+    if (sameValue(body, c.theirs)) {
+      await client.discard(d, [c.name], { [c.name]: guard });
+      held.current.delete(c.name);
+      setBlocks((b) => {
+        const next = { ...b };
+        delete next[c.name];
+        return next;
+      });
+    } else {
+      const r = await client.apply(d, body === undefined ? { delete: [c.name], ifMatch: { [c.name]: guard }, ifLive: { [c.name]: c.live ?? null } } : { set: { [c.name]: body }, ifMatch: { [c.name]: guard }, ifLive: { [c.name]: c.live ?? null } });
+      held.current.set(c.name, { body, guard: r.versions[c.name] ?? null });
+      if (body !== undefined) show(c.name, body, r.versions[c.name] ?? undefined, true);
+    }
+    await refresh().catch(() => {});
+    client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
   }
 
   const edit = useCallback(
@@ -578,6 +617,7 @@ export function EditorProvider({
       body: pending.current.get(n) ?? sending.current.get(n) ?? conflictsRef.current[n]?.mine,
       base: held.current.get(n)?.body,
       guard: conflictsRef.current[n] ? null : (held.current.get(n)?.guard ?? indexGuard(n)),
+      ...(held.current.get(n)?.live !== undefined ? { live: held.current.get(n)!.live } : {}),
     }));
     // A conflict comes back as an edit with no known start: its save is refused again and asks again.
     if (rows.length) saveJournal(org, site, d, rows);
@@ -786,13 +826,37 @@ export function EditorProvider({
         if (!d) return { revision: null, purgeFailed: false };
         // Never a publish without the edits on screen: they are saved first, or it stops.
         await settle();
-        let r: Awaited<ReturnType<CmsClient["publish"]>>;
-        try {
-          r = await client.publish(d, message);
-        } catch (e) {
-          // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
-          if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
-          throw e;
+        let r: Awaited<ReturnType<CmsClient["publish"]>> | null = null;
+        // A refusal whose blocks all merge without a question is merged, saved and published again (a few times: live
+        // may move again meanwhile).
+        for (let attempt = 1; !r; attempt++) {
+          try {
+            r = await client.publish(d, message);
+          } catch (e) {
+            // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
+            if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
+            // Another draft published blocks this draft also changed: nothing went live.
+            const found = e instanceof CmsError && e.code === "publish_conflict" ? ((e.data as { conflicts?: PublishConflict[] } | undefined)?.conflicts ?? []) : [];
+            if (!found.length) throw e;
+            const asked: Record<string, BlockConflict> = {};
+            const labels: string[] = [];
+            for (const c of found) {
+              labels.push(blockLabel(c.name, c.theirs ?? c.mine));
+              if (!("theirs" in c) && !("mine" in c)) continue;
+              held.current.set(c.name, { body: c.theirs, guard: c.draftVersion, live: c.live });
+              const conflict: BlockConflict = { name: c.name, mine: c.mine, theirs: c.theirs, merge: mergeBlock(c.baseBlock, c.mine, c.theirs), editor: null, again: false, live: c.live, publish: true };
+              // Each change on other values: both kept, with no question.
+              if (attempt < MAX_PUBLISH_MERGES && c.baseBlock !== undefined && conflict.merge.clashes.length === 0) {
+                await keepPublishChoice(d, conflict, conflict.merge.resolve());
+                setMerged({ name: c.name, editor: null });
+              } else asked[c.name] = conflict;
+            }
+            if (Object.keys(asked).length || found.some((c) => !("theirs" in c) && !("mine" in c))) {
+              conflictsRef.current = { ...conflictsRef.current, ...asked };
+              setConflicts(conflictsRef.current);
+              throw new CmsError(tr("conflict.publishRefused", { blocks: labels.join(", ") }), (e as CmsError).status, (e as CmsError).code, (e as CmsError).data);
+            }
+          }
         }
         if (r.result === "published") releasesChanged();
         await refresh();
@@ -853,6 +917,12 @@ export function EditorProvider({
         setConflicts(rest);
         const body = c.merge.resolve(choices);
         const h = held.current.get(name);
+        if (c.publish) {
+          const d = draftRef.current;
+          if (d) await keepPublishChoice(d, c, body);
+          writeJournal();
+          return;
+        }
         if (body === undefined) {
           // Kept deleted, as they left it: nothing to save.
           held.current.delete(name);
@@ -902,12 +972,28 @@ interface ConflictBlock {
   version: string;
   editor?: { userId: string; at: number | string } | null;
 }
+/** Live's copy of a block now, when a save's `ifLive` no longer matched (null version: live does not have it). */
+interface LiveBlock {
+  version: string | null;
+  block: unknown;
+}
 interface ConflictData {
   entries?: Record<string, { expected: Guard; actual: Guard }>;
   draft?: Record<string, ConflictBlock | null>;
+  live?: Record<string, LiveBlock>;
+}
+/** A publish refused (409 `publish_conflict`): a block that live changed since this draft's copy started from it. */
+export interface PublishConflict {
+  name: string;
+  base: string | null;
+  live: string | null;
+  baseBlock?: unknown;
+  mine?: unknown;
+  theirs?: unknown;
+  draftVersion: string;
 }
 
-type JournalRow = { name: string; body: unknown; base: unknown; guard: Guard };
+type JournalRow = { name: string; body: unknown; base: unknown; guard: Guard; live?: string | null };
 const journalKey = (org: string, site: string, draft: string) => `editor:unsaved:${org}/${site}/${draft}`;
 function saveJournal(org: string, site: string, draft: string, rows: JournalRow[]) {
   try {

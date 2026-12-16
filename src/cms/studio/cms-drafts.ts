@@ -9,6 +9,10 @@
  *                                { operation: "set", data, user, via, at }
  *                                { operation: "delete", user, via, at }
  *                                { operation: "published", revision, version }
+ *                                deco Editor addition: a `set` or `delete` may
+ *                                carry `base`, the live version (null: not
+ *                                live) that the draft's copy started from;
+ *                                publish refuses it when live moved since.
  *
  * The file is the truth: a listed name whose file is missing, or holds a
  * `published` marker, is not in the draft. A name new to the draft goes into
@@ -50,8 +54,16 @@ export type DraftFile =
       user: string;
       via: CmsVia;
       at: number;
+      /** deco Editor addition: the live version the copy started from (null: not live). Absent on older files. */
+      base?: string | null;
     }
-  | { operation: "delete"; user: string; via: CmsVia; at: number }
+  | {
+      operation: "delete";
+      user: string;
+      via: CmsVia;
+      at: number;
+      base?: string | null;
+    }
   | { operation: "published"; revision: string | null; version: string | null };
 
 /** A draft file as read: null (with `etag` null) when it is missing. */
@@ -101,6 +113,14 @@ export function parseDraftFile(value: unknown): DraftFile | null {
     isVia(value.via) &&
     typeof value.at === "number" &&
     Number.isFinite(value.at);
+  // deco Editor addition: `base`, when present, is a version or null.
+  if (
+    "base" in value &&
+    value.base !== null &&
+    (typeof value.base !== "string" || value.base.length === 0)
+  )
+    return null;
+  const base = "base" in value ? { base: value.base as string | null } : {};
   switch (value.operation) {
     case "set":
       if (!isRecord(value.data) || !by()) return null;
@@ -111,6 +131,7 @@ export function parseDraftFile(value: unknown): DraftFile | null {
         user: value.user as string,
         via: value.via as CmsVia,
         at: value.at as number,
+        ...base,
       };
     case "delete":
       if (!by()) return null;
@@ -119,6 +140,7 @@ export function parseDraftFile(value: unknown): DraftFile | null {
         user: value.user as string,
         via: value.via as CmsVia,
         at: value.at as number,
+        ...base,
       };
     case "published": {
       const revision = value.revision ?? null;

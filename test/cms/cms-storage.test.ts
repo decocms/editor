@@ -351,14 +351,16 @@ describe("blocks.apply (the save)", () => {
       `put ${deliveryKeys.draftIndex(SITE, slug)}`,
       `put ${deliveryKeys.draftFile(SITE, slug, "header")}`,
     ]);
-    // The save read the draft index and its own file only: no release, no body.
+    // The save read the draft index and its own file, and (deco Editor: a name new to the draft, sent without
+    // `ifLive`) latest.json for the version its copy starts from; no body.
     expect(delivery.reads).toEqual([
       `get ${deliveryKeys.draftIndex(SITE, slug)}`,
       `get ${deliveryKeys.draftFile(SITE, slug, "header")}`,
+      `get ${deliveryKeys.latest(SITE)} if-none-match`,
     ]);
     expect(
       (await readDraftFile(delivery.store, SITE, slug, "header")).file,
-    ).toEqual(setFile({ t: "mine" }));
+    ).toEqual({ ...setFile({ t: "mine" }), base: blockVersion({ t: "prod" }) });
   });
 
   it("an autosave of a listed name never touches the draft index", async () => {
@@ -635,7 +637,7 @@ describe("blocks.apply (the save)", () => {
     expect(result?.versions).toEqual({ banner: TOMBSTONE_VERSION });
     expect(
       (await readDraftFile(delivery.store, SITE, slug, "banner")).file,
-    ).toEqual(deleteFile("usr_ana"));
+    ).toEqual({ ...deleteFile("usr_ana"), base: blockVersion({ t: "prod" }) });
   });
 
   it("a save over a published marker is guarded as null and overwrites it with If-Match", async () => {
