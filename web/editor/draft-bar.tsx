@@ -25,7 +25,7 @@ import {
 } from "@decocms/ui/components/alert-dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronDown, DotsVertical, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
+import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
@@ -42,6 +42,40 @@ import { useFocus } from "./focus";
  * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
  * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
+  return useEditor().canWrite ? <WritableDraftBar /> : <ViewOnlyPill />;
+}
+
+/** For a person who may only read the site (no editor:draft.write): no publish, no drafts menu, and why. */
+export function ViewOnlyPill() {
+  return (
+    <div className={BAR}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className={cn(SPLIT, NEUTRAL, "cursor-default gap-1.5 pr-3 pl-3")} tabIndex={0} data-testid="view-only">
+            <Eye size={14} className="shrink-0 text-muted-foreground" />
+            {tr("draftBar.viewOnly")}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" className="max-w-64">
+          <span className="block font-semibold">{tr("draftBar.viewOnly")}</span>
+          <span className="block opacity-70">{tr("draftBar.viewOnlyDetail")}</span>
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
+/** Above a form or a page's sections, for a person who may only read: why nothing there can be changed. */
+export function ViewOnlyNotice({ className }: { className?: string }) {
+  return (
+    <p role="note" className={cn("flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground", className)}>
+      <Eye size={14} className="mt-px shrink-0" />
+      <span>{tr("draftBar.viewOnlyDetail")}</span>
+    </p>
+  );
+}
+
+function WritableDraftBar() {
   const ed = useEditor();
   const focusOn = useFocus().on;
   const count = ed.changes ? Object.keys(ed.changes).length : 0;

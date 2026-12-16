@@ -191,7 +191,10 @@ describe("every tool", () => {
   test("a token with read only can read but not write: the credential decides, not the caller", async () => {
     perms = ["editor:site.read"];
     expect((await viaMcp("list_drafts", {})).isError).toBe(false);
-    expect((await viaMcp("content_rpc", { draft: "d", calls: [{ method: "cms.index" }] })).structuredContent).toMatchObject({ status: 403 });
+    // Reading a draft's content is a read; a batch with a write needs editor:draft.write.
+    expect((await viaMcp("content_rpc", { draft: "d", calls: [{ method: "cms.index" }] })).structuredContent).not.toMatchObject({ status: 403 });
+    expect((await viaMcp("content_rpc", { draft: "d", calls: [{ method: "cms.index" }, { method: "blocks.apply", params: {} }] })).structuredContent).toMatchObject({ status: 403 });
+    expect((await viaMcp("create_draft", { draft: "d" })).structuredContent).toMatchObject({ status: 403 });
   });
 });
 

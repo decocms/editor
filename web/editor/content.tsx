@@ -16,7 +16,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
-import { DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
@@ -347,7 +347,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             <JsonPanel
               key={jsonKey}
               value={ed.blocks[jsonKey]?.body ?? null}
-              onSave={ed.draft ? (next) => ed.edit(jsonKey, next) : undefined}
+              onSave={ed.draft && ed.canWrite ? (next) => ed.edit(jsonKey, next) : undefined}
               monacoPath={MONACO_PATH}
             />
           </>
@@ -970,7 +970,8 @@ function BlockPanel({
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div key={reads} className="py-2">
             <div className="px-2">
-                            <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
+              {!ed.canWrite && <ViewOnlyNotice className="mx-2 mb-2" />}
+              <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
                 <Settings01 size={16} className="shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm">{isPage ? tr("content.pageSettings") : tr("common.settings")}</span>
                 <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
@@ -1024,9 +1025,9 @@ function BlockPanel({
             </div>
           </div>
         </ScrollArea>
-        <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
+        {ed.canWrite && <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
           <AddSectionButton canAddSection onAddSection={() => setAdding(true)} className="flex-1" />
-        </div>
+        </div>}
       </div>
       <AddSectionModal
         open={adding && !reading}

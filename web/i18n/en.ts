@@ -283,6 +283,8 @@ export const editorEn = {
   "draftBar.renameDraft": "Rename draft",
   "draftBar.today": "today",
   "draftBar.yesterday": "yesterday",
+  "draftBar.viewOnly": "View only",
+  "draftBar.viewOnlyDetail": "You can see this site's pages, but not change them: your role has no editor:draft.write. Ask an organization admin for edit access.",
 
   // draftNames
   "draftNames.you": "You",
