@@ -1,5 +1,5 @@
 import type { LiveMeta } from "./resolve-schema";
-import { labelFromResolveType } from "./section-types";
+import { authoredBlockTitle, labelFromResolveType } from "./section-types";
 
 export type RawSchema = Record<string, unknown>;
 
@@ -48,8 +48,7 @@ export function sectionTypeTitle(
 ): string {
   if (meta) {
     for (const schema of sectionSchemaChain(resolveType, meta)) {
-      const title =
-        typeof schema.title === "string" ? schema.title.trim() : "";
+      const title = authoredBlockTitle(schema.title, resolveType);
       if (title && !title.includes("{{")) return title;
     }
   }

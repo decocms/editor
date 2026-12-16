@@ -153,13 +153,7 @@ export function extractMatchers(meta: LiveMeta): MatcherEntry[] {
       if (target && Object.hasOwn(blockMap, target)) continue;
 
       const metadata = resolveBlockSchemaMetadata(resolveType, meta);
-      // v8: a built-in's generated title is its bare name (`never`,
-      // `campaign`), so it gets a label instead. v7 keeps main's title.
-      const title = v8
-        ? metadata.title && metadata.title !== resolveType
-          ? metadata.title
-          : labelFromResolveType(resolveType)
-        : (metadata.title ?? labelFromResolveType(resolveType));
+      const title = metadata.title ?? labelFromResolveType(resolveType);
 
       result.push({
         resolveType,

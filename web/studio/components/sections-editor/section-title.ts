@@ -5,7 +5,7 @@ import type { LiveMeta } from "./resolve-schema";
 import { sectionSchemaChain } from "./section-schema";
 import { resolveSectionPreviewContext } from "./section-variants";
 import type { ParsedSection } from "./parse-sections";
-import type { RawSection } from "./section-types";
+import { authoredBlockTitle, type RawSection } from "./section-types";
 
 /** Render the label as plain text — the section name is shown as-is, never as
  * HTML, so the default entity-escaping (`&` → `&amp;`) would corrupt it. An
@@ -24,8 +24,7 @@ export function resolveSectionTitleTemplate(
 ): string | undefined {
   let plain: string | undefined;
   for (const schema of sectionSchemaChain(resolveType, meta)) {
-    const title =
-      typeof schema.title === "string" ? schema.title.trim() : undefined;
+    const title = authoredBlockTitle(schema.title, resolveType);
     if (!title) continue;
     if (title.includes("{{")) return title;
     plain ??= title;
