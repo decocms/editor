@@ -160,11 +160,19 @@ function parseIndex(key: string, text: string): RevisionIndex {
 }
 
 /** latest.json per site, by ETag: revalidated on every read. */
-const latestCache = new Map<string, { etag: string; latest: Latest }>();
+const latestCache = new Map<
+  string,
+  { etag: string; latest: Latest; hostsListed: boolean }
+>();
 
 /** The release latest.json names, with its ETag (for the `If-Match` write). */
 export interface LiveRelease {
   latest: Latest;
+  /**
+   * deco Editor addition: latest.json holds a `previewHosts` list, empty or
+   * not. Without one the site previews on every host.
+   */
+  hostsListed: boolean;
   etag: string | null;
 }
 
@@ -264,11 +272,12 @@ function adoptLatest(
   const hosts =
     isRecord(value) && Array.isArray(value.previewHosts)
       ? value.previewHosts.filter((h): h is string => typeof h === "string")
-      : [];
-  const latest: Latest = { ...index, previewHosts: hosts };
-  if (etag) latestCache.set(site, { etag, latest });
+      : null;
+  const latest: Latest = { ...index, previewHosts: hosts ?? [] };
+  const hostsListed = hosts !== null;
+  if (etag) latestCache.set(site, { etag, latest, hostsListed });
   else latestCache.delete(site);
-  return { release: { latest, etag }, etag };
+  return { release: { latest, etag, hostsListed }, etag };
 }
 
 /** The index text Studio writes: plain `JSON.stringify` (contract §2.2). */
@@ -311,7 +320,8 @@ export async function writeLatest(
     CACHE_LATEST,
     condition,
   );
-  if (written.etag) latestCache.set(site, { etag: written.etag, latest });
+  if (written.etag)
+    latestCache.set(site, { etag: written.etag, latest, hostsListed: true });
   else latestCache.delete(site);
   return written;
 }

@@ -229,18 +229,20 @@ function draftNameParam(c: Context<CmsEnv>): string | null {
 function publishDeps(c: Context<CmsEnv>, options: CmsRoutesOptions) {
   const site = c.get("cmsSite");
   const { store, purge } = c.get("buckets");
-  return sitePreviewHosts({
-    site: site.site,
-    metadata: site.settings ?? site.project?.metadata,
-    domains: options.siteDomains,
-  }).then((previewHosts) => ({
+  return {
     store,
     purge,
     site: site.site,
-    previewHosts,
+    // deco Editor: read in each attempt, not once before the publish.
+    previewHosts: () =>
+      sitePreviewHosts({
+        site: site.site,
+        metadata: site.settings ?? site.project?.metadata,
+        domains: options.siteDomains,
+      }),
     author: site.userId,
     via: site.via,
-  }));
+  };
 }
 
 async function messageOf(c: Context<CmsEnv>): Promise<string> {
@@ -401,7 +403,7 @@ export function createCmsRoutes(options: CmsRoutesOptions) {
       const row = await c.get("drafts").row(site.site, name);
       if (!row) return fail(c, 404, "draft_not_found", "Draft not found");
       const result = await publishCmsDraft(
-        await publishDeps(c, options),
+        publishDeps(c, options),
         { name, slug: row.slug },
         await messageOf(c),
       );
@@ -432,7 +434,7 @@ export function createCmsRoutes(options: CmsRoutesOptions) {
     try {
       return c.json(
         await rollbackToRevision(
-          await publishDeps(c, options),
+          publishDeps(c, options),
           revision,
           await messageOf(c),
         ),

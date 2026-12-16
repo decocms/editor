@@ -129,8 +129,12 @@ export interface CmsPublishDeps {
   store: DeliveryStore;
   purge: DeliveryPurge;
   site: string;
-  /** The site's preview hosts (preview-hosts.ts), written into latest.json only. */
-  previewHosts: readonly string[];
+  /**
+   * The site's preview hosts (preview-hosts.ts), written into latest.json only.
+   * deco Editor: a function is called in every attempt, after its read of
+   * latest.json, so a draft address set during the publish is never lost.
+   */
+  previewHosts: readonly string[] | (() => Promise<readonly string[]>);
   /** The caller (Studio user id) and how it called (server-derived). */
   author: string;
   via: CmsVia;
@@ -176,6 +180,10 @@ async function writeAndPoint(
   meta: Omit<RevisionMeta, "previous" | "publishedAt" | "author" | "via">,
   attempt: number,
 ): Promise<string | null> {
+  const previewHosts =
+    typeof deps.previewHosts === "function"
+      ? await deps.previewHosts()
+      : deps.previewHosts;
   const id = (deps.newId ?? newRevisionId)();
   const index = {
     revision: id,
@@ -200,7 +208,7 @@ async function writeAndPoint(
     await writeLatest(
       deps.store,
       deps.site,
-      { ...index, previewHosts: [...deps.previewHosts] },
+      { ...index, previewHosts: [...previewHosts] },
       etag,
     );
   } catch (error) {

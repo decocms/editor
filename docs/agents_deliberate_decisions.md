@@ -678,3 +678,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · fix/preview-hosts-at-once · A draft's address is trusted without a publish
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked that a draft's preview address works at once, and that no publish of the editor removes it (deco.chat room c520c345ecef, message 3581). The details below were the agent's.
+- Decision:
+  - The change writes `latest.json` again with the same revision, the new `previewHosts` and `sequence` one higher. The SDK ignores a list that comes with an equal `sequence`. `latest.json` can then have a higher `sequence` than its `revisions/<id>/index.json`.
+  - There is no new entry in Releases.
+  - A site with no `previewHosts` list keeps none: a first list would refuse all other hosts.
+  - The object remembers the hosts that drafts added (`meta.draft_hosts`), and removes only those.
+  - If the write or the purge fails, the address is saved and the answer says `previewHosts.ok: false`.
+  - A publish that cannot read the hosts fails. Before, it wrote a list without them.
+  - A preview address (draft or site) with a wildcard is refused.
+- Other options: a full new release for each address (it fills Releases); a new file for the hosts (needs a new SDK in every site); a wildcard per site (needs a change in each site's code).
+- Risk: medium. It writes `latest.json` of a live site outside a publish, with the same `If-Match` as a publish.
+- Undo: Revert this change. The `sequence` values stay valid.
+- Status: open
