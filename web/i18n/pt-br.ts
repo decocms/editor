@@ -284,6 +284,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "draftBar.renameDraft": "Renomear rascunho",
   "draftBar.today": "hoje",
   "draftBar.yesterday": "ontem",
+  "draftBar.viewOnly": "Somente leitura",
+  "draftBar.viewOnlyDetail": "Você pode ver as páginas deste site, mas não alterá-las: sua função não tem editor:draft.write. Peça acesso de edição a um admin da organização.",
 
   // draftNames
   "draftNames.you": "Você",

@@ -274,7 +274,9 @@ export function EditorProvider({
         const list = await client.listDrafts();
         if (!live) return;
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        const pick = list.find((d) => d.name === stored) ?? mine[0];
+        // Someone who may only read opens the newest draft of anyone: they cannot start one of their own.
+        const newest = canWrite ? undefined : [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const pick = list.find((d) => d.name === stored) ?? mine[0] ?? newest;
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = pick ? await (ahead && pick.name === stored ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null;
         if (!live) return;
@@ -289,7 +291,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, prefix]);
+  }, [client, org, site, prefix, canWrite]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -555,13 +557,15 @@ export function EditorProvider({
 
   const edit = useCallback(
     (name: string, body: unknown) => {
+      // View only: the form's fields are disabled; nothing else may write either (the server refuses it too).
+      if (!canWrite) return;
       setBlocks((b) => ({ ...b, [name]: { ...b[name], body, version: b[name]?.version ?? "" } }));
       pending.current.set(name, body);
       touch();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
     },
-    [flush],
+    [flush, canWrite],
   );
 
   /** The edits this tab has not saved, kept in this browser until they are (a closed tab, a lost network). */
@@ -663,6 +667,7 @@ export function EditorProvider({
         );
       },
       async ensureDraft() {
+        if (!canWrite) return; // view only: no draft of one's own
         if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
         if (!picked || draft || drafts === null) return;
         const list = drafts;

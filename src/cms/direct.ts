@@ -33,7 +33,30 @@ const ROUTES: Array<[string, RegExp, Perm]> = [
   ["PUT", /^schema$/, PERMS.draft],
   ["PUT", /^drafts\/[^/]+\/schema$/, PERMS.draft],
 ];
-export const permOf = (method: string, path: string): Perm | null => ROUTES.find(([m, re]) => m === method && re.test(path))?.[2] ?? null;
+
+/** The content protocol's calls that only read a draft: a batch of these alone needs only editor:site.read. */
+const READ_RPC = new Set(["schema.get", "cms.index", "cms.blocks", "cms.draft", "blocks.list", "changes.list", "changes.get", "describe"]);
+
+/** Does this `rpc` body only read (every call a known read)? A body that does not parse is not a read. */
+export function rpcOnlyReads(body: string | null): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body ?? "null");
+  } catch {
+    return false;
+  }
+  const calls = Array.isArray(parsed) ? parsed : [parsed];
+  return calls.length > 0 && calls.every((c) => !!c && typeof c === "object" && READ_RPC.has((c as { method?: unknown }).method as string));
+}
+
+/**
+ * The permission a route needs. A draft's `rpc` with reads only needs editor:site.read, so a person who may only read
+ * the site can open its pages and forms (writes still need editor:draft.write).
+ */
+export const permOf = (method: string, path: string, body?: string | null): Perm | null => {
+  const perm = ROUTES.find(([m, re]) => m === method && re.test(path))?.[2] ?? null;
+  return perm === PERMS.draft && body !== undefined && /^drafts\/[^/]+\/rpc$/.test(path) && rpcOnlyReads(body) ? PERMS.read : perm;
+};
 
 /** Does this editor own the site's drafts and releases (`CMS_EDITOR_SITES`)? The others stay on Studio's routes. */
 export function ownsSite(env: Pick<Env, "CMS_EDITOR_SITES">, site: string): boolean {

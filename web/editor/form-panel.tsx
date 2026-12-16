@@ -6,6 +6,7 @@ import { ScrollArea } from "@decocms/ui/components/scroll-area.tsx";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FormCrumbs, FormPlace } from "./schema-form";
 import { useEditor, type Loaded } from "./store";
+import { ViewOnlyNotice } from "./draft-bar";
 
 export interface HeldBlock {
   /** The block; while it is read again, as it was (not to edit: see `reading`). Undefined until the first read. */
@@ -48,6 +49,7 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
     return { crumbs: own, setCrumbs: setOwn, expansion };
   }, [own, open]);
   const depth = (shared?.crumbs ?? own).length;
+  const canWrite = useEditor().canWrite;
 
   const viewport = useRef<HTMLDivElement>(null);
   /** The scroll position on screen. From its events: the DOM's own can already be cut to a shorter form. */
@@ -105,7 +107,11 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
       >
         <div className="min-w-0 max-w-full overflow-x-hidden px-6 py-4">
           <div key={reads} className="mx-auto max-w-2xl">
-            {children}
+            {/* View only (no editor:draft.write): the browser disables every field and button of the form. */}
+            <fieldset disabled={!canWrite} className="contents" data-view-only={canWrite ? undefined : ""}>
+              {!canWrite && <ViewOnlyNotice className="mb-3" />}
+              {children}
+            </fieldset>
           </div>
         </div>
       </ScrollArea>

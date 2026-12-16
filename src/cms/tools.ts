@@ -138,6 +138,7 @@ export const CMS_TOOLS = {
       "after the batch, with its new preview pointer), `blocks.list`, `changes.list`, `changes.get`. Writes: `blocks.apply` (`{ set?, delete?, ifMatch }`: whole bodies;",
       "`ifMatch` names the draft's version of every block it touches, null when the draft does not hold it), `blocks.rename`, `changes.discard` (`{ names }`).",
       "Each result is `{ result }` or `{ error: { code, message } }`; -32002 is a conflict (read again, then retry).",
+      "A batch of reads only needs editor:site.read.",
     ].join(" "),
     perm: PERMS.draft,
     annotations: write(true, false),
