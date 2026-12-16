@@ -34,6 +34,7 @@ import { toast } from "sonner";
 import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 import { useFocus } from "./focus";
+import { Empty } from "./empty";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -73,6 +74,12 @@ export function ViewOnlyNotice({ className }: { className?: string }) {
       <span>{tr("draftBar.viewOnlyDetail")}</span>
     </p>
   );
+}
+
+/** In place of a section's content, for a person who may only read a site that has no draft: nothing can be read
+ * without one (every read goes through a draft), and they cannot start one. */
+export function ViewOnlyNoDraft() {
+  return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
 function WritableDraftBar() {

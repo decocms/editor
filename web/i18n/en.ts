@@ -285,6 +285,8 @@ export const editorEn = {
   "draftBar.yesterday": "yesterday",
   "draftBar.viewOnly": "View only",
   "draftBar.viewOnlyDetail": "You can see this site's pages, but not change them: your role has no editor:draft.write. Ask an organization admin for edit access.",
+  "draftBar.viewOnlyNoDraft": "No draft to view yet",
+  "draftBar.viewOnlyNoDraftDetail": "This site has no draft yet, and every view of its content goes through one. View-only access cannot start one: once someone who can edit opens a draft, its pages show here.",
 
   // draftNames
   "draftNames.you": "You",
