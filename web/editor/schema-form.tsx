@@ -7,6 +7,7 @@ import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import type { ObjectFieldExpansionStore } from "@/components/sections-editor/object-field-expansion";
 import { SchemaForm } from "@/components/sections-editor/schema-form";
+import { InheritedValuesContext } from "@/components/sections-editor/fields/inherited-value";
 import type { Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
@@ -64,6 +65,7 @@ export function BlockForm({
   savedBlocks,
   omit = [],
   only,
+  inherited,
 }: {
   /** The saved block that `value` is, or is a part of: an edit of it alone does not draw the other fields again. */
   block?: string;
@@ -76,6 +78,8 @@ export function BlockForm({
   omit?: string[];
   /** Only these top-level keys (a page's `seo`). */
   only?: string[];
+  /** Values the empty top-level fields inherit, shown as hints and never saved (a page's SEO: the global SEO). */
+  inherited?: Obj;
 }) {
   const ed = useEditor();
   const rt = typeof value.__resolveType === "string" ? value.__resolveType : "";
@@ -99,6 +103,7 @@ export function BlockForm({
   const setCrumbs = (shared ?? place)?.setCrumbs ?? setOwnCrumbs;
   const change = useCallback((v: unknown) => isObj(v) && onChange(v), [onChange]);
   const saveReferenced = useCallback((key: string, data: Obj) => ed.edit(key, data), [ed.edit]);
+  const inheritedValue = useMemo(() => (inherited && Object.keys(inherited).length ? { values: inherited } : null), [inherited]);
 
   if (!schema || !schema.properties) return <JsonField value={value} onChange={change} />;
   return (
@@ -111,6 +116,7 @@ export function BlockForm({
               as open with no image and an empty required field, and the eye wraps it again (variant-pill.tsx does the same). */}
           <BlocksSiteEditorProvider value>
           <NamedRuleSupport meta={meta}>
+          <InheritedValuesContext.Provider value={inheritedValue}>
           <SchemaForm
             schema={schema}
             value={value}
@@ -125,6 +131,7 @@ export function BlockForm({
             previewBaseUrl={assetBase}
             expansion={place?.expansion}
           />
+          </InheritedValuesContext.Provider>
           </NamedRuleSupport>
           </BlocksSiteEditorProvider>
         </div>

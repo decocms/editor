@@ -12,6 +12,7 @@ import {
   composeIndex,
   NotPublishedError,
   ProductionMovedError,
+  PublishConflictError,
   PUBLISH_ATTEMPTS,
   publishCmsDraft,
   RevisionNotFoundError,
@@ -288,6 +289,25 @@ describe("publishCmsDraft", () => {
     expect(
       (await readDraftIndex(delivery.store, SITE, draft.slug)).names,
     ).toEqual([]);
+  });
+
+  it("a publish of another draft that lands during this one's attempt: the retry refuses it, nothing goes live", async () => {
+    const { deps, draft, seed, delivery } = setup();
+    const r1 = await seed({ a: { v: 1 } });
+    // The draft's copy of a started from live's { v: 1 }.
+    await seedDraftFile(delivery.store, SITE, draft.slug, "a", { ...setFile({ v: 2 }), base: blockVersion({ v: 1 }) });
+    let other: string | null = null;
+    deps.beforeLatestWrite = async (attempt) => {
+      if (attempt === 1) other = await seed({ a: { v: 3 } });
+    };
+    const error = await publishCmsDraft(deps, draft, "").catch((e) => e);
+    expect(error).toBeInstanceOf(PublishConflictError);
+    expect((error as PublishConflictError).conflicts).toEqual([
+      expect.objectContaining({ name: "a", base: blockVersion({ v: 1 }), live: blockVersion({ v: 3 }), mine: { v: 2 }, theirs: { v: 3 }, baseBlock: { v: 1 } }),
+    ]);
+    expect(r1).not.toBe(other);
+    expect((await readLatest(delivery.store, SITE))?.latest.revision).toBe(other!);
+    expect((await readDraftFile(delivery.store, SITE, draft.slug, "a")).file?.operation).toBe("set");
   });
 
   it("answers ProductionMovedError after the third lost race, keeping the draft", async () => {

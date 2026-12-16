@@ -5,6 +5,7 @@ import { useT } from "@/i18n/use-t.ts";
 import type { FieldProps } from "./field-props";
 import { FieldLabel } from "./field-label";
 import { RichTextField } from "./rich-text-field";
+import { useInherited } from "./inherited-value";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -82,6 +83,9 @@ export function StringField({
 }: FieldProps) {
   const t = useT();
   const strValue = typeof value === "string" ? value : "";
+  // Editor: an empty field shows the value it inherits (page SEO), never saved.
+  const inherited = useInherited(path, value);
+  const placeholder = typeof inherited === "string" ? inherited : undefined;
   const format = schema.format;
 
   if (
@@ -115,6 +119,7 @@ export function StringField({
           id={path}
           value={strValue}
           onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
           rows={4}
         />
       </div>
@@ -186,6 +191,7 @@ export function StringField({
         type={format === "url" ? "url" : "text"}
         value={strValue}
         onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
         className="h-10"
       />
     </div>

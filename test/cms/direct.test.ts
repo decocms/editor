@@ -112,6 +112,40 @@ describe("permission per route", () => {
   });
 });
 
+describe("a person who may only read (editor:site.read alone)", () => {
+  const rpc = (calls: Array<{ method: string }>) => JSON.stringify(calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, params: {}, ...c })));
+  const reads = [{ method: "schema.get" }, { method: "cms.index" }, { method: "cms.blocks" }, { method: "cms.draft" }, { method: "changes.list" }];
+  const readOnly = () => mint(claims({ sites: { acme: { projectId: "vir_1", perms: ["editor:site.read"] } } }));
+  const send = (t: ReturnType<typeof harness>, token: string, body: string) => cmsCall(t.env, "acme-org", "acme", { appToken: token }, null, "POST", "drafts/d1/rpc", "", body);
+
+  test("a draft's rpc of reads only needs editor:site.read; a batch with a write still needs editor:draft.write", () => {
+    expect(permOf("POST", "drafts/d1/rpc", rpc(reads))).toBe("editor:site.read");
+    for (const write of ["blocks.apply", "blocks.rename", "changes.discard", "nope"]) expect(permOf("POST", "drafts/d1/rpc", rpc([...reads, { method: write }]))).toBe("editor:draft.write");
+    expect(permOf("POST", "drafts/d1/rpc", "not json")).toBe("editor:draft.write");
+    expect(permOf("POST", "drafts/d1/rpc", "[]")).toBe("editor:draft.write");
+    expect(permOf("POST", "drafts/d1/rpc", "[null]")).toBe("editor:draft.write");
+  });
+
+  test("they read a draft's pages and forms; a save, a new draft and a publish are refused before the object", async () => {
+    const t = harness();
+    const token = await readOnly();
+    expect((await send(t, token, rpc(reads))).status).toBe(200);
+    expect((await send(t, token, rpc([{ method: "blocks.apply" }]))).status).toBe(403);
+    expect((await send(t, token, rpc([{ method: "cms.index" }, { method: "blocks.apply" }]))).status).toBe(403);
+    expect((await t.call(token, "POST", "drafts")).status).toBe(403);
+    expect((await t.call(token, "POST", "drafts/d1/publish")).status).toBe(403);
+    expect(t.objectCalls).toHaveLength(1);
+  });
+
+  test("an editor (editor:draft.write) still reads and writes", async () => {
+    const t = harness();
+    const token = await mint();
+    expect((await send(t, token, rpc(reads))).status).toBe(200);
+    expect((await send(t, token, rpc([{ method: "blocks.apply" }]))).status).toBe(200);
+    expect(t.objectCalls).toHaveLength(2);
+  });
+});
+
 describe("nothing reaches the object before the token is verified", () => {
   const refusals: Array<[string, () => Promise<string>, string, string, number]> = [
     ["a forged alg none", async () => (await mint(claims(), { alg: "none", typ: "at+jwt" })).replace(/\.[^.]+$/, "."), "acme-org", "acme", 401],

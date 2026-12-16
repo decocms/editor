@@ -261,7 +261,7 @@ export async function cmsCall(
   let access: AppAccess;
   try {
     access = await appAccess(env, cred, org, site);
-    requirePerm(access.grant, permOf(method, path) ?? PERMS.read);
+    requirePerm(access.grant, permOf(method, path, body) ?? PERMS.read);
     // A draft's own preview address steers where the editor frames the draft (and sends its pointer), as the site's
     // previewServerUrl does: it needs the same permission as the site's settings.
     if (method === "PATCH" && /^drafts\/[^/]+$/.test(path) && body !== null && /"previewServerUrl"\s*:/.test(body)) requirePerm(access.grant, PERMS.settings);

@@ -24,6 +24,7 @@ import {
 import { DynamicOptionsField } from "./fields/dynamic-options-field";
 import { FileField } from "./fields/file-field";
 import { ImageField } from "./fields/image-field";
+import { WithInherited } from "./fields/inherited-value";
 import { InlineUnionField } from "./fields/inline-union-field";
 import { LocationField } from "./fields/location-field";
 import { MapField } from "./fields/map-field";
@@ -945,7 +946,9 @@ const SchemaFormField = memo(function SchemaFormField({
   // Only real object properties get the marker (see RequiredFieldProvider).
   return (
     <RequiredFieldProvider required={required} invalid={invalid}>
-      {body}
+      <WithInherited path={field.path} value={field.value}>
+        {body}
+      </WithInherited>
     </RequiredFieldProvider>
   );
 });
