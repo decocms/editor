@@ -136,7 +136,7 @@ export const CMS_TOOLS = {
       "Run up to 10 calls of the content protocol on one draft, in order (not atomic). Reads: `schema.get` (the site's block schema; `{ ifNoneMatch: version }`),",
       "`cms.index` (every block with its type and path, the draft's marks), `cms.blocks` (`{ names }`, at most 50: bodies, the draft's copy wins), `cms.draft` (the draft",
       "after the batch, with its new preview pointer), `blocks.list`, `changes.list`, `changes.get`. Writes: `blocks.apply` (`{ set?, delete?, ifMatch }`: whole bodies;",
-      "`ifMatch` names the draft's version of every block it touches, null when the draft does not hold it), `blocks.rename`, `changes.discard` (`{ names }`).",
+      "`ifMatch` names the draft's version of every block it touches, null when the draft does not hold it; optional `ifLive`: the live version each body was built on, null when not live, refused with a conflict carrying `data.live` when live moved), `blocks.rename`, `changes.discard` (`{ names }`).",
       "Each result is `{ result }` or `{ error: { code, message } }`; -32002 is a conflict (read again, then retry).",
     ].join(" "),
     perm: PERMS.draft,
@@ -179,7 +179,7 @@ export const CMS_TOOLS = {
   publish: tool({
     title: "Publish a draft",
     description:
-      "Make the draft's changes live: a new release (production = live ⊕ draft), then the draft is emptied. `result` is `published` or `up-to-date`; `purge.ok: false` means the CDN may show the previous release for up to 1 hour (publish again to retry).",
+      "Make the draft's changes live: a new release (production = live ⊕ draft), then the draft is emptied. `result` is `published` or `up-to-date`; `purge.ok: false` means the CDN may show the previous release for up to 1 hour (publish again to retry). A 409 `publish_conflict` (`data.conflicts`: each block's start, live and draft versions and bodies) means another publish changed a block this draft also changed since the draft's copy started: nothing was published; save the block again with `ifLive` set to live's version (keep or merge), or discard it (take live), then publish again.",
     perm: PERMS.publish,
     annotations: write(true, false),
     input: z.strictObject({ draft, message }),

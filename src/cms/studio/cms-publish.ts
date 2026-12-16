@@ -89,6 +89,8 @@ import {
   ObjectChangedError,
 } from "./delivery-store";
 import { newRevisionId } from "./revision-id";
+import { blockVersion } from "./block-version";
+import { TOMBSTONE_VERSION } from "@decocms/blocks-npm/protocol";
 
 /** Today's `PUBLISH_COMMIT_ATTEMPTS`: attempts in total on a lost race. */
 export const PUBLISH_ATTEMPTS = 3;
@@ -100,6 +102,37 @@ export class ProductionMovedError extends Error {
     this.name = "ProductionMovedError";
   }
 }
+
+/** deco Editor addition: one block that live changed since the draft's copy started from it. */
+export interface PublishConflict {
+  name: string;
+  /** The live version the draft's copy started from (null: it was not live). */
+  base: string | null;
+  /** Live's version now (null: live deleted it). */
+  live: string | null;
+  /** The bodies: the start, the draft's (absent: the draft deletes it) and live's (absent: not live). */
+  baseBlock?: unknown;
+  mine?: unknown;
+  theirs?: unknown;
+  /** The draft file's `version` as a save's `ifMatch` names it ("tombstone" for a delete). */
+  draftVersion: string;
+}
+
+/**
+ * deco Editor addition: the draft holds blocks that live changed since the draft's copies started from them (another
+ * draft published them): publishing would overwrite that change unseen. Nothing was published.
+ */
+export class PublishConflictError extends Error {
+  constructor(readonly conflicts: PublishConflict[]) {
+    super(
+      `live changed since this draft started from: ${conflicts.map((c) => c.name).join(", ")}`,
+    );
+    this.name = "PublishConflictError";
+  }
+}
+
+/** Bodies in a `PublishConflictError`: at most this many blocks carry them (the rest only their versions). */
+const CONFLICT_BODIES = 20;
 
 /** An index or a block object over its cap (contract §2.2, §2.5). */
 export class RevisionTooLargeError extends Error {
@@ -504,6 +537,39 @@ export async function publishCmsDraft(
       if (read.file?.operation === "set") sets.set(name, read.file.data);
       else deletes.add(name);
     }
+    // deco Editor addition: a held block whose start is not live's version now was changed on live by someone else.
+    // Checked against this attempt's latest.json read, whose ETag the write below needs: atomic with the publish.
+    const moved: PublishConflict[] = [];
+    for (const [name, held] of heldFiles(state)) {
+      const file = held.file;
+      if (!file || file.operation === "published" || file.base === undefined)
+        continue;
+      const live = Object.hasOwn(baseBlocks, name)
+        ? baseBlocks[name]!.version
+        : null;
+      if (live === file.base) continue;
+      const mine = file.operation === "set" ? blockVersion(file.data) : null;
+      // Live already is the draft's copy: nothing would be lost.
+      if (live === mine) continue;
+      moved.push({
+        name,
+        base: file.base,
+        live,
+        draftVersion: mine ?? TOMBSTONE_VERSION,
+        ...(moved.length < CONFLICT_BODIES
+          ? {
+              baseBlock: file.base
+                ? await readBlockBody(store, site, file.base).catch(
+                    () => undefined,
+                  )
+                : undefined,
+              mine: file.operation === "set" ? file.data : undefined,
+              theirs: live ? await readBlockBody(store, site, live) : undefined,
+            }
+          : {}),
+      });
+    }
+    if (moved.length > 0) throw new PublishConflictError(moved);
     const blocks = await composeIndex(baseBlocks, sets, deletes, {
       readBody: (version) => readBlockBody(store, site, version),
       baseMetaVersion: base ? metaVersionOf(base.latest) : META_VERSION,

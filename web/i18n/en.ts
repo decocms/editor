@@ -895,4 +895,14 @@ export const editorEn = {
   "conflict.items.other": "{count} items",
   "conflict.mergedTitle": "{who} also changed “{block}”",
   "conflict.mergedBody": "They changed other fields. Both changes were kept and saved.",
+  // a publish refused: live changed a block this draft also changed
+  "conflict.liveTitle": "“{block}” changed on the live site",
+  "conflict.liveDeletedTitle": "“{block}” was deleted on the live site",
+  "conflict.liveDesc": "Another draft published a change to this block after your draft started from it. Choose what to keep, then publish again.",
+  "conflict.liveSide": "Live site",
+  "conflict.livePublished": "Published by another draft",
+  "conflict.inDraft": "In this draft",
+  "conflict.keepAllMine": "Keep all mine",
+  "conflict.takeAllLive": "Take all from live",
+  "conflict.publishRefused": "Live changed since your draft started: {blocks}. Choose what to keep, then publish again.",
 } as const;
