@@ -208,6 +208,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       onAdd={() => setCreating(true)}
       anchor={pickerBar}
       fit={editable}
+      onOpenAddress={(n, address) => open(n, address)}
     />
   );
   const title = selected ? blockLabel(selected, ed.blocks[selected]?.body) : null;
@@ -264,6 +265,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
               template={template}
               values={paramValues}
               seen={seen[page.name] ?? []}
+              pages={pickerPages}
+              onOpenAddress={(n, address) => open(n, address)}
               onChange={(v) => {
                 setParams((s) => ({ ...s, [page.name]: v }));
                 setVisited(null);

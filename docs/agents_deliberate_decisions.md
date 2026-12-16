@@ -563,3 +563,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · feat/paste-url-matches-page · A pasted link opens the page whose path matches it
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked that a production link pasted in the page picker lists the pages whose route template matches it, `/:slug/p` before `/*`, and opens the page at that path; and that a paste in a `:slug` segment does the same match, with text that is not a URL made into a path first (deco.chat room c520c345ecef, messages 3404 and 3407). The details below were the agent's.
+- Decision:
+  - The picker search reads as an address when it has a scheme, `www.`, a `/` or a `?`. Then it shows only the matching pages, not the name search.
+  - Text with no scheme gets `https://` when it starts with a host (`site.com.br/…`), else a leading `/`. Text with a space is not an address.
+  - The order is by specificity: each literal character counts, a `:param` costs a little, and a `*` costs the most. A `*` that matches nothing (`/` against `/*`) does not count.
+  - A link of any host is taken (only its path and query), because production and preview hosts differ by site.
+  - In a segment, the matches come first when the text reads as an address; else "Use …" comes first.
+- Other options: use `matchRoute` of `@decocms/blocks` (it returns only the best page, not the list).
+- Risk: low
+- Undo: Revert this change.
+- Status: open
