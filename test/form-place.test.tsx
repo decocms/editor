@@ -1,6 +1,6 @@
 // The place of the open form (its open groups, scroll position and list item) stays when someone else changes the page,
 // and when the person comes back from a list item.
-import "./dom";
+import "./dom?form-place"; // its own copy: `bun test` runs a module once for all files
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { buttonNamed, byId, click, FakeCms, longMeta, mountContent, tick, type } from "./editor-harness";
