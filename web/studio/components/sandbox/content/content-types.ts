@@ -21,6 +21,7 @@ import { namedRuleKindOfType } from "@/components/sections-editor/named-rules";
 import { normalizePagePath } from "@/components/sections-editor/page-path-utils";
 import { getPageVariantSectionsAt } from "@/components/sections-editor/page-variants";
 import { underlyingSectionResolveType } from "@/components/sections-editor/section-catalog";
+import { labelFromResolveType } from "@/components/sections-editor/section-types";
 import { CMS_SETTINGS_RESOLVE_TYPE } from "./cms-settings";
 import {
   getRedirectPayload,
@@ -203,22 +204,6 @@ export function typeOfBlock(
   return null;
 }
 
-/**
- * "Product Shelf" from `site/sections/Product/ProductShelf.tsx`,
- * `product-shelf` or `productShelf`: the last path segment, without its
- * extension, split into words.
- */
-export function humanizeTypeKey(key: string): string {
-  const last = key.split("/").filter(Boolean).pop() ?? key;
-  const words = last
-    .replace(/\.(tsx?|jsx?|html?)$/, "")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[-_\s]+/g, " ")
-    .trim();
-  if (!words) return key;
-  return words.replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 function definitionTitle(
   meta: LiveMeta | null | undefined,
   key: string,
@@ -246,7 +231,7 @@ export function typeTitle(
   if (builtIn) return builtIn;
   const title = definitionTitle(meta, type);
   if (title && title !== type && !title.includes("/")) return title;
-  return humanizeTypeKey(type);
+  return labelFromResolveType(type);
 }
 
 /** An entry's status from its change in the draft (none: published). */

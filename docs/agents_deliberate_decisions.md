@@ -621,6 +621,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-16 · fix/section-names-without-path · A block's key is not its name
+
+- Agent: claude-opus-5-5
+- Context: The v8 schema generator writes a block's key as its title when the block has no `@title`. Thus, the editor showed `site/sections/HeroSlideshow.tsx`. Gimenes asked for the short name (deco.chat room c520c345ecef, message 3543). The details below were the agent's.
+- Decision:
+  - A title equal to the block's own key counts as no title (`authoredBlockTitle`). The editor then shows the file name in words (`HeroSlideshow` is "Hero Slideshow"; Gimenes asked for this in message 3570). The same rule applies to sections, apps, matchers and the options of a block field.
+  - In the add-section picker, two section files with the same name show their path on the card's second line, if they have no description. The section tree does not show the path.
+  - Acronyms stay whole ("SEO Card", "FAQs"), and a digit stays with the word before it ("Banner2").
+  - "Make reusable" suggests the block's label as the name, as before. Thus, the suggestion for a new global section is now "Hero Slideshow". Saved names do not change.
+- Other options: change the generator in `decocms/blocks` (sites that already published a schema keep the long names until they generate it again); a tooltip in the section tree (a new element).
+- Risk: low
+- Undo: Revert this change.
+- Status: open
+
 ### 2026-12-16 · fix/form-keep-place · Keep the form's place on a re-read
 
 - Agent: claude-opus-5-5
