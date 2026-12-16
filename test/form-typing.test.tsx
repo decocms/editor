@@ -1,5 +1,5 @@
 // A key typed in a long form draws again only the fields on its way, and no edit is lost or made on an old value.
-import "./dom";
+import "./dom?form-typing"; // its own copy: `bun test` runs a module once for all files
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
