@@ -2,6 +2,7 @@ import { useId } from "react";
 import { DotsVertical } from "@untitledui/icons";
 import { useT } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
+import { cn } from "@decocms/ui/lib/utils.ts";
 import { Label } from "@decocms/ui/components/label.tsx";
 import {
   Popover,
@@ -32,10 +33,12 @@ export function MediaTransformControls({
   value,
   onChange,
   showMuted = false,
+  className,
 }: {
   value: string;
   onChange: (next: string) => void;
   showMuted?: boolean;
+  className?: string;
 }) {
   const t = useT();
   const mutedId = useId();
@@ -47,12 +50,13 @@ export function MediaTransformControls({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 shrink-0"
+          variant="ghost"
+          size="icon-sm"
+          className={cn("shrink-0", className)}
           aria-label={t(
             "sectionsEditor.mediaTransformControls.mediaOptionsLabel",
           )}
+          title={t("sectionsEditor.mediaTransformControls.mediaOptionsLabel")}
         >
           <DotsVertical size={14} />
         </Button>
