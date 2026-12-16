@@ -6,10 +6,14 @@ import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
+import { Label } from "@decocms/ui/components/label.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
+import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
 import { useFocusAction } from "./focus";
+import { isSafeImageUrl } from "@/components/sections-editor/fields/safe-image-url";
+import { isImageKey } from "./asset-utils";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { AssetsGallery, MasonrySkeleton } from "./assets-gallery";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -69,17 +73,28 @@ export function useAssetList(api: AssetsApi, search: string) {
   return { ...state, load };
 }
 
-function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): void; compact?: boolean }) {
+/** The files a picker lists: a page of the storage, without what an image field can't show. */
+export const pickable = (items: Asset[], imagesOnly?: boolean) => (imagesOnly ? items.filter((a) => isImageKey(a.key)) : items);
+
+function Gallery({ api, onPick, compact, imagesOnly, children }: { api: AssetsApi; onPick?(a: Asset): void; compact?: boolean; imagesOnly?: boolean; children?: ReactNode }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
   const [uploading, setUploading] = useState<string[]>([]);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Asset | null>(null);
   const [drag, setDrag] = useState(false);
+  // A finished upload goes through the state, so one that ends after the dialog closed changes nothing.
+  const [uploaded, setUploaded] = useState<Asset | null>(null);
+  useEffect(() => {
+    if (uploaded) onPick?.(uploaded);
+  }, [uploaded]);
+  const items = pickable(list.page?.items ?? [], imagesOnly);
   const input = useRef<HTMLInputElement>(null);
 
   const upload = async (files: FileList | File[]) => {
-    const arr = Array.from(files);
+    if (uploading.length) return;
+    const arr = Array.from(files).filter((f) => !imagesOnly || f.type.startsWith("image/"));
+    if (!arr.length) return void toast.error("Only image files are accepted here.");
     setUploading(arr.map((f) => f.name));
     const failed: string[] = [];
     let last: { key: string; publicUrl: string } | null = null;
@@ -92,8 +107,8 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
     }
     setUploading([]);
     if (failed.length) toast.error(failed.length === 1 ? "Could not upload the file" : `Could not upload ${failed.length} files`, { description: failed.join(" · ") });
-    await list.load(null);
-    if (onPick && last && arr.length === 1 && !failed.length) onPick({ key: last.key, publicUrl: last.publicUrl, size: arr[0]!.size, lastModified: null });
+    if (onPick && last && arr.length === 1 && !failed.length) setUploaded({ key: last.key, publicUrl: last.publicUrl, size: arr[0]!.size, lastModified: null });
+    else await list.load(null);
   };
 
   const pickFiles = () => input.current?.click();
@@ -110,6 +125,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
     return (
       <>
         {header}
+        {children}
         <EmptyWithPrompt title="No asset storage" body="Link the project to its site in deco Studio to upload images." docs={[DOCS.assets]} task="Set up asset storage (images and files) for {site}: link the project to its site in deco Studio" />
       </>
     );
@@ -129,33 +145,58 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
       }}
     >
       {header}
+      {compact && (
+        <button
+          type="button"
+          className={cn(
+            "mb-5 flex min-h-28 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-subtle-foreground p-3 text-sm text-muted-foreground transition-colors focus-ring hover:bg-accent hover:text-foreground",
+            drag && "bg-accent text-foreground",
+          )}
+          onClick={pickFiles}
+          disabled={uploading.length > 0}
+        >
+          {uploading.length ? <Spinner size="sm" /> : <UploadCloud02 size={20} />}
+          <span className="font-medium">{uploading.length ? "Uploading…" : `Drop ${imagesOnly ? "an image" : "a file"} or click to upload`}</span>
+        </button>
+      )}
+      {children}
+      {compact && <p className="mb-2 text-sm leading-none font-medium text-muted-foreground">Files of this site</p>}
       <div className={cn("flex items-center gap-2", compact ? "pb-3" : "border-b border-border px-4 py-2")}>
         <div className="relative flex-1">
           <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
           <Input className="h-8 pl-8" placeholder="Search files" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <input ref={input} type="file" multiple={!onPick} accept={ACCEPT} className="hidden" onChange={(e) => e.target.files && void upload(e.target.files)} />
-        {compact && uploadButton}
+        <input
+          ref={input}
+          type="file"
+          multiple={!onPick}
+          accept={imagesOnly ? "image/*" : ACCEPT}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) void upload(e.target.files);
+            e.target.value = "";
+          }}
+        />
       </div>
       {list.error && list.page && <p className={cn("text-sm text-destructive", compact ? "" : "px-4 pt-3")}>{list.error}</p>}
       <SectionBody
-        className={cn(compact ? "max-h-[60vh]" : "p-4")}
+        className={cn(compact ? "max-h-[max(12rem,calc(100dvh-32rem))]" : "p-4")}
         error={!list.page && list.error}
         errorTitle="Couldn't load files"
         onRetry={() => void list.load(null)}
         loading={!list.page && list.loading}
         skeleton={<GridSkeleton compact={compact} />}
         empty={
-          list.page?.items.length === 0 &&
+          list.page && !items.length && !list.page.next &&
           (search ? (
             <Empty kind="results" title="No file matches." />
           ) : (
-            <Empty kind="none" title="No files yet" body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: uploading.length > 0 }]} />
+            <Empty kind="none" title={imagesOnly ? "No images yet" : "No files yet"} body="Drop files here or use Upload." actions={[{ label: "Upload", primary: true, onClick: pickFiles, disabled: uploading.length > 0 }]} />
           ))
         }
       >
           <ul className={gridClass(compact)}>
-            {list.page?.items.map((a) => (
+            {items.map((a) => (
               <li key={a.key} className={cn("group", CARD)}>
                 <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? "Use this file" : "Open"}>
                   {isImage(a.key) ? (
@@ -196,6 +237,7 @@ function Gallery({ api, onPick, compact }: { api: AssetsApi; onPick?(a: Asset): 
               </li>
             ))}
           </ul>
+        {list.page?.next && !items.length && <p className="text-sm text-muted-foreground">No images in the files loaded so far.</p>}
         {list.page?.next && (
           <Button variant="outline" size="sm" className="mt-4" disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
             {list.loading ? "Loading…" : "Load more"}
@@ -246,26 +288,98 @@ export function AssetsView() {
   return <AssetsGallery api={api} />;
 }
 
-/** The picker of image fields: choose a file of the site, or upload one. */
-export function AssetPicker({ open, onOpenChange, onPick }: { open: boolean; onOpenChange(v: boolean): void; onPick(url: string): void }) {
+/** A URL the field takes: an image field refuses what can't be an image's `src`; a file field takes any text. */
+export const acceptsUrl = (url: string, imagesOnly?: boolean) => (imagesOnly ? isSafeImageUrl(url) : !!url.trim());
+
+/** The URL of a field, to see, edit or paste. */
+function UrlForm({ value, imagesOnly, onUse }: { value: string; imagesOnly?: boolean; onUse(url: string): void }) {
+  const [url, setUrl] = useState(value);
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <form
+      className="mb-5 flex flex-col gap-2"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        // React bubbles a submit through the portal, to a form the field may be in.
+        e.stopPropagation();
+        if (acceptsUrl(url, imagesOnly)) onUse(url.trim());
+        else setInvalid(true);
+      }}
+    >
+      <Label htmlFor="asset-picker-url" className="text-muted-foreground">
+        {imagesOnly ? "Image URL" : "File URL"}
+      </Label>
+      <div className="flex items-center gap-2">
+        <Input
+          id="asset-picker-url"
+          type="url"
+          placeholder="https://..."
+          autoComplete="off"
+          className="min-w-0 flex-1"
+          value={url}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            setInvalid(false);
+          }}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "asset-picker-url-error" : undefined}
+        />
+        <Button type="submit" variant="outline" className="h-9" disabled={!url.trim()}>
+          Use URL
+        </Button>
+      </div>
+      {invalid && (
+        <p id="asset-picker-url-error" role="alert" className="text-xs text-destructive">
+          That address can't be used as an image source.
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** The picker of image and file fields: upload a file, give a URL, or choose a file of the site. */
+export function AssetPicker({
+  open,
+  onOpenChange,
+  onPick,
+  value,
+  imagesOnly,
+}: {
+  open: boolean;
+  onOpenChange(v: boolean): void;
+  onPick(url: string): void;
+  /** The field's URL now. */
+  value: string;
+  imagesOnly?: boolean;
+}) {
   const api = useAssets();
+  const use = (url: string) => {
+    if (url !== value) onPick(url);
+    onOpenChange(false);
+  };
+  const urlForm = <UrlForm value={value} imagesOnly={imagesOnly} onUse={use} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Choose a file</DialogTitle>
-          <DialogDescription>Files of this site. Uploading one uses it right away.</DialogDescription>
+          <DialogTitle>{imagesOnly ? "Choose an image" : "Choose a file"}</DialogTitle>
+          <DialogDescription>Upload one, use a URL, or pick a file of this site.</DialogDescription>
         </DialogHeader>
-        {api && open && (
-          <Gallery
-            api={api}
-            compact
-            onPick={(a) => {
-              onPick(a.publicUrl);
-              onOpenChange(false);
-            }}
-          />
-        )}
+        {open &&
+          (api ? (
+            <Gallery api={api} compact imagesOnly={imagesOnly} onPick={(a) => use(a.publicUrl)}>
+              {urlForm}
+            </Gallery>
+          ) : (
+            urlForm
+          ))}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

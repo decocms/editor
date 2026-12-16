@@ -1,9 +1,7 @@
 import { useVirtualMCP } from "@/sdk/hooks/use-virtual-mcp";
-import { useRef, useState } from "react";
-import { File02, Film01, Trash01, Upload01 } from "@untitledui/icons";
+import { useState } from "react";
+import { File02, Film01 } from "@untitledui/icons";
 import { toast } from "sonner";
-import { Button } from "@decocms/ui/components/button.tsx";
-import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { useT } from "@/i18n/use-t.ts";
 import {
@@ -14,13 +12,13 @@ import { matchSiteSlugConfig } from "@/components/file-picker/match-site-slug-co
 import { useFileConfigsQuery } from "@/hooks/use-file-configs";
 import { useFilePickerUpload } from "@/hooks/use-file-picker";
 import { useServeAssetSrc, useServeAssetUpload } from "@/cms/use-asset-upload";
-import { ClickToReplaceOverlay } from "./click-to-replace-overlay";
 import { extractUrl } from "./extract-url";
 import { FieldLabel } from "./field-label";
 import type { FieldProps } from "./field-props";
-import { basename, extension } from "./media-filename";
-import { MediaTransformControls } from "./media-transform-controls";
+import { MediaActions } from "./media-actions";
+import { mediaName } from "./media-filename";
 import { resolveTargetConfigId } from "./resolve-target-config-id";
+import { UploadingOverlay } from "./uploading-overlay";
 
 function ExtBadge({ ext }: { ext: string }) {
   if (!ext) return null;
@@ -46,18 +44,14 @@ export function FileField({
   const strValue = extractUrl(value);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const fileName = strValue ? basename(strValue) : "";
-  const ext = fileName ? extension(fileName) : "";
+  const { name: fileName, ext } = mediaName(strValue);
 
   // A connected `deco serve` writes uploads into the repository instead, so
   // Studio's file storage (and its bucket picker) is left out.
   const serveUpload = useServeAssetUpload(sandbox);
   const configsQuery = useFileConfigsQuery({ enabled: !serveUpload });
   const upload = useFilePickerUpload();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  /** Choose a file: the system file dialog for `deco serve`, else the picker. */
-  const browse = () =>
-    serveUpload ? fileInputRef.current?.click() : setPickerOpen(true);
+  const browse = () => setPickerOpen(true);
   const previewSrc = useServeAssetSrc(sandbox, strValue);
   const lockedConfig = matchSiteSlugConfig(
     configsQuery.data?.configs ?? [],
@@ -144,9 +138,7 @@ export function FileField({
 
   return (
     // See ImageField for the grid-cols-[minmax(0,1fr)] rationale —
-    // bulletproofs against any broken min-w-0 chain above. No
-    // `overflow-hidden`: it clips the input/button focus rings and right
-    // borders; the grid track already caps width.
+    // bulletproofs against any broken min-w-0 chain above.
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       <div className="min-w-0">
         <FieldLabel
@@ -163,15 +155,16 @@ export function FileField({
         onDragLeave={onDragLeave}
         onDrop={onDrop}
         className={cn(
-          "group relative w-full overflow-hidden rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/60 bg-muted/30 transition",
+          "group/media relative w-full overflow-hidden rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/60 bg-muted/30 transition",
           isDragging && "border-primary ring-2 ring-primary/30",
-          upload.isPending && "pointer-events-none opacity-60",
+          upload.isPending && "pointer-events-none",
         )}
       >
         {strValue ? (
           isVideo ? (
             <>
               <button
+                id={path}
                 type="button"
                 onClick={browse}
                 aria-label={t("sectionsEditor.fileField.replaceVideoLabel")}
@@ -183,8 +176,18 @@ export function FileField({
                   preload="metadata"
                   className="h-full w-full object-contain"
                 />
-                <ClickToReplaceOverlay />
               </button>
+              {!upload.isPending && (
+                <MediaActions
+                  value={strValue}
+                  onChange={onChange}
+                  onReplace={browse}
+                  replaceLabel={t("sectionsEditor.fileField.replaceVideoLabel")}
+                  removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
+                  transform="video"
+                  className="top-2"
+                />
+              )}
               <div className="flex items-center gap-2 border-t border-border/60 bg-background/50 px-3 py-2">
                 <Film01 size={14} className="shrink-0 text-muted-foreground" />
                 <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -194,26 +197,37 @@ export function FileField({
               </div>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={browse}
-              aria-label={t("sectionsEditor.fileField.replaceFileLabel")}
-              className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left hover:bg-accent"
-            >
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-background">
-                <File02 size={18} className="text-muted-foreground" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{fileName}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {strValue}
+            <>
+              <button
+                id={path}
+                type="button"
+                onClick={browse}
+                aria-label={t("sectionsEditor.fileField.replaceFileLabel")}
+                className="flex w-full cursor-pointer items-center gap-3 py-2.5 pr-28 pl-3 text-left hover:bg-accent"
+              >
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-background">
+                  <File02 size={18} className="text-muted-foreground" />
+                </div>
+                <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                  {fileName || label}
                 </p>
-              </div>
-              <ExtBadge ext={ext} />
-            </button>
+                <ExtBadge ext={ext} />
+              </button>
+              {!upload.isPending && (
+                <MediaActions
+                  value={strValue}
+                  onChange={onChange}
+                  onReplace={browse}
+                  replaceLabel={t("sectionsEditor.fileField.replaceFileLabel")}
+                  removeLabel={t("sectionsEditor.fileField.removeFileLabel")}
+                  className="top-1/2 -translate-y-1/2"
+                />
+              )}
+            </>
           )
         ) : (
           <button
+            id={path}
             type="button"
             onClick={browse}
             className="flex w-full flex-col items-center justify-center gap-2 py-8 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -232,6 +246,7 @@ export function FileField({
           </button>
         )}
 
+        {strValue && upload.isPending && <UploadingOverlay />}
         {isDragging && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/10 backdrop-blur-[1px]">
             <span className="rounded-md bg-background px-3 py-1.5 text-xs font-medium shadow-soft">
@@ -241,68 +256,14 @@ export function FileField({
         )}
       </div>
 
-      <div className="flex w-full min-w-0 items-center gap-2">
-        <Input
-          id={path}
-          type="url"
-          value={strValue}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="https://..."
-          className="h-9 min-w-0 flex-1"
-        />
-        {!strValue && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={browse}
-            className="h-9 shrink-0"
-          >
-            <Upload01 size={14} />
-            {t("sectionsEditor.fileField.browseButton")}
-          </Button>
-        )}
-        {isVideo && strValue && (
-          <MediaTransformControls
-            value={strValue}
-            onChange={onChange}
-            showMuted
-          />
-        )}
-        {strValue && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onChange("")}
-            className="h-9 shrink-0"
-            aria-label={t("sectionsEditor.fileField.removeFileLabel")}
-          >
-            <Trash01 size={14} />
-          </Button>
-        )}
-      </div>
-
-      {serveUpload ? (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={isVideo ? "video/*" : undefined}
-          className="hidden"
-          onChange={(e) => {
-            void handleFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-      ) : (
-        <FilePickerDialog
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          mode="any"
-          onSelect={(url) => onChange(url)}
-          lockedConfigId={lockedConfigId ?? null}
-        />
-      )}
+      <FilePickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        mode="any"
+        value={strValue}
+        onSelect={onChange}
+        lockedConfigId={lockedConfigId ?? null}
+      />
     </div>
   );
 }

@@ -605,3 +605,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-15 · feat/media-field-hover-actions · Image and file fields: no URL in the form
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved a prototype: no URL in the form, the actions over the thumbnail on hover, and the URL or upload in the dialog, for the image field and the file/video field (deco.chat room c99655054626, message 7738). The details below were the agent's.
+- Decision:
+  - The dialog opens with the current URL. An image field refuses only the URLs that its input refused before; a file field takes any text, as before.
+  - The dialog of an image field lists and uploads only images. The dialog of a file or video field lists all files, as before.
+  - The actions show on hover and on keyboard focus, and always on a screen without hover. Focus from a mouse click does not keep them open.
+  - An upload that ends after the dialog closed stays in the storage, but does not change the field.
+  - There is no automatic test of the dialog, because the repository has no DOM for unit tests. It was tested in a browser with a fake storage.
+- Other options: a button row below the thumbnail (Gimenes did not want it); add a DOM library for tests (a new dependency).
+- Risk: low
+- Undo: Revert this change.
+- Status: open

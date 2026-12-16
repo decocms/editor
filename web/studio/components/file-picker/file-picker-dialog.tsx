@@ -7,13 +7,17 @@ export const LAST_CONFIG_KEY = "sites:file-picker:last-config";
 export function FilePickerDialog({
   open,
   onOpenChange,
+  mode = "any",
+  value,
   onSelect,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "image" | "any";
+  /** The field's URL now, to see and edit in the dialog. */
+  value: string;
   onSelect: (url: string) => void;
   lockedConfigId?: string | null;
 }) {
-  return <AssetPicker open={open} onOpenChange={onOpenChange} onPick={onSelect} />;
+  return <AssetPicker open={open} onOpenChange={onOpenChange} onPick={onSelect} imagesOnly={mode === "image"} value={value} />;
 }
