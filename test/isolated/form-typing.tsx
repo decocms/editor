@@ -97,6 +97,47 @@ describe("no edit is lost", () => {
   });
 });
 
+describe("the focus when someone else's change is merged in", () => {
+  /** Edits field1 (waits to be saved), then another person saves field2: the save merges and the form starts again. */
+  async function merge(cms: FakeCms, view: Awaited<ReturnType<typeof mountContent>>, mine: Record<string, unknown> = {}) {
+    cms.saveAsOther("home", page({ ...LONG, ...mine, field2: "theirs" }));
+    await act(async () => view.ed().edit("home", page({ ...LONG, ...mine, field1: "mine" })));
+    await tick(600);
+    expect(byId("field2")?.value).toBe("theirs");
+  }
+
+  test("a text field keeps the focus and the caret", async () => {
+    const { cms, view } = await open(8);
+    const el = byId("field3")!;
+    await type(el, "hello");
+    el.focus();
+    el.setSelectionRange(2, 2);
+    await tick(600);
+    await merge(cms, view, { field3: "hello" });
+    expect(byId("field3")?.value).toBe("hello");
+    expect(document.activeElement?.id).toBe("field3");
+    expect((document.activeElement as HTMLInputElement).selectionStart).toBe(2);
+  });
+
+  test("a rich text keeps the focus and the caret", async () => {
+    const { cms, view } = await open(8);
+    const rich = () => document.getElementById("about")!;
+    expect(rich().isContentEditable).toBe(true);
+    rich().focus();
+    const r = document.createRange();
+    r.setStart(rich().querySelector("p")!.firstChild!, 2);
+    r.collapse(true);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    await merge(cms, view);
+    await tick(50);
+    expect(document.activeElement).toBe(rich());
+    const sel = getSelection()!;
+    expect(rich().contains(sel.anchorNode)).toBe(true);
+    expect(sel.anchorOffset).toBe(2);
+  });
+});
+
 describe("useDecofile", () => {
   test("keeps its identity on an edit of the open block, which it still reads; any other change makes a new one", async () => {
     const cms = new FakeCms({ home: page(LONG), shared: { ...LONG, field1: "a" }, idle: LONG }, longMeta(1));

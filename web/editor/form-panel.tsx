@@ -55,22 +55,34 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
   /** Where each outer level of the trail was when a deeper one opened. */
   const outer = useRef<number[]>([]);
   const last = useRef({ depth, reads });
-  // The field with the focus when the form starts again: it gets it back, with its caret (no key typed is lost).
-  const focused = useRef<{ id: string; start: number | null; end: number | null } | null>(null);
+  // The field with the focus when the form starts again: it gets it back, with its caret (no key typed is lost). A rich
+  // text (contenteditable) has no selectionStart: its caret is kept as a count of characters from its start.
+  const focused = useRef<{ id: string; start: number | null; end: number | null; editable: boolean } | null>(null);
   if (last.current.reads !== reads && typeof document !== "undefined") {
     const el = document.activeElement as HTMLInputElement | null;
-    focused.current = el?.id && viewport.current?.contains(el) ? { id: el.id, start: el.selectionStart ?? null, end: el.selectionEnd ?? null } : null;
+    focused.current = el?.id && viewport.current?.contains(el) ? (el.isContentEditable ? { id: el.id, ...textCaret(el), editable: true } : { id: el.id, start: el.selectionStart ?? null, end: el.selectionEnd ?? null, editable: false }) : null;
   }
   useLayoutEffect(() => {
     const f = focused.current;
     focused.current = null;
     if (!f) return;
-    const el = document.getElementById(f.id) as HTMLInputElement | null;
-    if (!el || !viewport.current?.contains(el)) return;
-    el.focus();
-    try {
-      if (f.start !== null) el.setSelectionRange(f.start, f.end ?? f.start);
-    } catch {}
+    let frame = 0;
+    let tries = 0;
+    const restore = () => {
+      const el = document.getElementById(f.id) as HTMLInputElement | null;
+      // The rich text editor draws its text a frame later: it is tried again for a few frames.
+      if (!el || !viewport.current?.contains(el)) {
+        if (++tries < 10) frame = requestAnimationFrame(restore);
+        return;
+      }
+      el.focus({ preventScroll: true });
+      try {
+        if (f.editable) setTextCaret(el, f.start, f.end);
+        else if (f.start !== null) el.setSelectionRange(f.start, f.end ?? f.start);
+      } catch {}
+    };
+    restore();
+    return () => cancelAnimationFrame(frame);
   }, [reads]);
   useLayoutEffect(() => {
     const from = last.current;
@@ -111,4 +123,41 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
       </ScrollArea>
     </FormPlace.Provider>
   );
+}
+
+/** The selection in a contenteditable, as characters from its start. */
+function textCaret(el: HTMLElement): { start: number | null; end: number | null } {
+  const sel = getSelection();
+  if (!sel?.rangeCount || !el.contains(sel.anchorNode)) return { start: null, end: null };
+  const at = (node: Node, offset: number) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.setEnd(node, offset);
+    return r.toString().length;
+  };
+  const r = sel.getRangeAt(0);
+  return { start: at(r.startContainer, r.startOffset), end: at(r.endContainer, r.endOffset) };
+}
+
+/** Puts a contenteditable's selection at these characters from its start (the end when the text is shorter). */
+function setTextCaret(el: HTMLElement, start: number | null, end: number | null) {
+  if (start === null) return;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const place = (want: number): [Node, number] => {
+    walker.currentNode = el;
+    let left = want;
+    let last: Text | null = null;
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+      if (left <= n.length) return [n, left];
+      left -= n.length;
+      last = n;
+    }
+    return last ? [last, last.length] : [el, el.childNodes.length];
+  };
+  const r = document.createRange();
+  r.setStart(...place(start));
+  r.setEnd(...place(end ?? start));
+  const sel = getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(r);
 }
