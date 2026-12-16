@@ -182,6 +182,7 @@ export const editorEn = {
   "cmsSettings.cmsSettingsUnavailable": "CMS settings unavailable",
 
   // content
+  "contentLink.copyLink": "Copy link",
   "content.breadcrumb": "Breadcrumb",
   "content.changedInDraft": "Changed in draft",
   "content.changesInDraft": "Changes in draft",

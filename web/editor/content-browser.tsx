@@ -8,7 +8,9 @@ import { buildContentTypes, entryHaystack, entryName, pagePathOf, summaryFieldsO
 import { ContentTypesSidebar, useTypeLabel, type ContentTypesView } from "@/components/sandbox/content/content-types-sidebar";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Globe01, Plus, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
+import { useCopyContentLink } from "@/components/sections-editor/content-link";
+import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
 import { useFocusAction } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
@@ -78,6 +80,25 @@ export function ContentBrowser() {
     }
     return buildContentTypes({ blocks, meta: ed.meta, changes: ed.changes ?? null });
   }, [ed.index, ed.blocks, ed.meta, ed.changes]);
+
+  // A content link (./content-link.tsx) in the address: its block opens once the tree is there; its field once the form
+  // that holds it draws (PendingFieldProvider). A key the site does not have leaves the list as it is.
+  const [field, setField] = useState<string | null>(null);
+  const pendingField = useMemo(() => (field ? { path: field, done: () => setField(null) } : null), [field]);
+  const linkOf = useContentLink();
+  const copyLink = useCopyContentLink();
+  useEffect(() => {
+    if (!tree) return;
+    const link = takeContentLink();
+    if (!link) return;
+    const type = tree.all.find((t) => t.entries.some((e) => e.key === link.block));
+    if (!type) return;
+    setView({ kind: "type", id: type.id });
+    setOpenKey(link.block);
+    setJson(false);
+    setScreen(link.section !== undefined ? { kind: "section", index: link.section } : { kind: "list" });
+    setField(link.field ?? null);
+  }, [!!tree]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The first type when the default one (Pages) isn't there.
   useEffect(() => {
@@ -200,6 +221,22 @@ export function ContentBrowser() {
             </>
           )}
         </div>
+        {openKey && linkOf && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={tr("contentLink.copyLink")}
+                onClick={() => copyLink(linkOf({ block: openKey, ...(screen.kind === "section" ? { section: screen.index } : {}) }))}
+              >
+                <Link01 size={14} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{tr("contentLink.copyLink")}</TooltipContent>
+          </Tooltip>
+        )}
         <DraftBar />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -317,7 +354,9 @@ export function ContentBrowser() {
                 );
               })()
             ) : (
-              <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+              <PendingFieldProvider value={pendingField}>
+                <BlockEditor key={openKey} name={openKey} isPage={isPage} screen={screen} setScreen={setScreen} onTrail={setTrail} />
+              </PendingFieldProvider>
             )}
           </div>
         </section>

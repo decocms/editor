@@ -228,7 +228,7 @@ const host: Host = {
   },
 };
 
-const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname)}`);
+const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + location.search)}`);
 const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {

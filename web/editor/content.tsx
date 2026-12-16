@@ -16,6 +16,8 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { LinkScopeProvider, useContentLink } from "./content-link";
+import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
@@ -518,7 +520,9 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
   return (
     <div className="contents" inert={reading}>
       <FormPanel reads={reads}>
-        <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
+        <LinkScopeProvider block={name}>
+          <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
+        </LinkScopeProvider>
       </FormPanel>
     </div>
   );
@@ -757,6 +761,8 @@ function BlockPanel({
   }, [globalSeoName, globalSeoBody === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
   const inherited = useMemo(() => inheritedSeo(globalSeoBody), [globalSeoBody]);
   const seoTitle = isPage ? effectiveSeoTitle(body.seo, inherited) : undefined;
+  const linkOf = useContentLink();
+  const copyLink = useCopyContentLink();
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;
@@ -838,6 +844,15 @@ function BlockPanel({
         : null;
   const slot = control && <HeaderSlotPortal>{control}</HeaderSlotPortal>;
 
+  // A section's form links to its fields only where a link opens it: the page's and the section's first variant.
+  const linkable = (i: number, sv: number, form: ReactNode) =>
+    pv === 0 && sv === 0 ? (
+      <LinkScopeProvider block={name} section={i}>
+        {form}
+      </LinkScopeProvider>
+    ) : (
+      form
+    );
   const panel = (key: string, children: ReactNode) => (
     <FormPanel key={key} reads={reads}>
       {children}
@@ -883,7 +898,7 @@ function BlockPanel({
           {savedKey ? (
             <SavedBlockForm key={`${name}#${pv}#${i}#${sv}#${savedKey}`} name={savedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
           ) : (
-            panel(`${name}#${pv}#${i}#${sv}`, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />)
+            panel(`${name}#${pv}#${i}#${sv}`, linkable(i, sv, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />))
           )}
         </>
       );
@@ -893,7 +908,7 @@ function BlockPanel({
     return (
       <>
         {slot}
-        {panel(`${name}#${pv}#${i}`, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />)}
+        {panel(`${name}#${pv}#${i}`, linkable(i, 0, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />))}
       </>
     );
   }
@@ -1039,6 +1054,7 @@ function BlockPanel({
                   replace(index, (x.p.isLazy ? { ...x.r, section: inline } : inline) as RawSection);
                 }}
                 onAddSection={() => setAdding(true)}
+                onCopyLink={linkOf && pv === 0 ? (index) => copyLink(linkOf({ block: name, section: index })) : undefined}
                 readOnly={!ed.canWrite}
               />
             </div>
