@@ -729,5 +729,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - These stay in English: prompts for coding agents, the messages that the server writes, the default draft name "Draft N" (it is saved data, and Studio does the same), and the map field's note for developers, and the screen reader's text for drag and drop, which comes from the library.
 - Other options: translate the server's messages by their code (the server would keep a code for every message; a separate change).
 - Risk: low
+### 2026-12-16 · fix/save-conflicts · No timed read; conditional saves and a conflict dialog
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked to remove the 30 s read of the draft, to save with a condition on the loaded version, and to show a conflict screen like Studio's (deco.chat room c520c345ecef, message 3660). The details below were the agent's.
+- Decision:
+  - The store does not read the draft on a timer. Other people's changes show on a save, the preview's reload button, the publish dialog, or a page load.
+  - Each block keeps the body it was read or saved at, and the draft's version of that body. Only a save of the tab or a choice of the person moves it. A read of the index does not.
+  - When the server refuses a save, the store reads their version. Changes to different values are merged and saved, with a note that names the other person. The page is one block, so lists are compared by item, not by position. When an item can't surely be matched, it is a question.
+  - Changes to the same value open the dialog (one step per value, both versions side by side). Autosave of that block waits for the answer. When both added items at the same place, a third card keeps both.
+  - Unsaved edits are kept in `localStorage` until they are saved, and come back after a reload. They are saved with their old guard, so a change made since is found. The browser asks before it closes a tab with unsaved edits. Publish and a draft switch stop until the edits are saved.
+  - "Discard" sends the versions the person saw.
+- Other options: a shorter timer; a check of the version without a merge (more questions); Studio's merge by position (it can put an edit on another section after a move).
+- Risk: medium. Not checked: a publish from another draft that changed the live version of a block this draft does not hold yet.
 - Undo: Revert this change.
 - Status: open

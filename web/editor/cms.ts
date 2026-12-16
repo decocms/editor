@@ -166,8 +166,8 @@ export class CmsClient {
   private async json<T>(tool: CmsToolName, args: Record<string, unknown> = {}): Promise<T> {
     const r = await this.call(tool, args);
     if (r.status >= 400) {
-      const b = (r.body ?? {}) as { error?: string; code?: string };
-      throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code);
+      const b = (r.body ?? {}) as { error?: string; code?: string; data?: unknown };
+      throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code, b.data);
     }
     return r.body as T;
   }
@@ -326,7 +326,8 @@ export class CmsClient {
   changes = (draft: string) => this.one<{ revision: string; changes: Record<string, Change> }>(draft, "changes.list", {});
   /** Both sides of changed entries (`changes.get`, at most 20 names a call): the base (live) and the draft. */
   changesGet = (draft: string, names: string[]) => this.one<ChangesGetResult>(draft, "changes.get", { names });
-  discard = (draft: string, names: string[]) => this.one<unknown>(draft, "changes.discard", { names });
+  /** Discard changes; `ifMatch` (the draft's version of each) refuses it with a conflict when one changed since. */
+  discard = (draft: string, names: string[], ifMatch?: Record<string, string | null>) => this.one<unknown>(draft, "changes.discard", ifMatch ? { names, ifMatch } : { names });
 }
 
 /** The page blocks of the index: entries whose type is a page type of the schema, sorted by path. */

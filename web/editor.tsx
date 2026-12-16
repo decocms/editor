@@ -17,6 +17,7 @@ import { SectionHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { EditorProvider, useEditor } from "./editor/store";
 import { OneToaster } from "./editor/toaster";
+import { ConflictDialog } from "./editor/conflict-dialog";
 import { RulesSkeleton, RulesView } from "./editor/rules";
 import { BlogSkeleton, BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorTabs, MonitorView, type MonitorTransport } from "./editor/monitor";
@@ -59,7 +60,10 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
     <PromptSiteProvider value={promptSite}>
       <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite}>
         <AssetsProvider api={assets}>
-          <MonitorProvider call={monitor}>{children}</MonitorProvider>
+          <MonitorProvider call={monitor}>
+            {children}
+            <ConflictDialog />
+          </MonitorProvider>
           <OneToaster />
         </AssetsProvider>
       </EditorProvider>
