@@ -1,10 +1,13 @@
 // The real Content view over a fake CMS kept in memory: one page with sections and forms, and a way to save as someone
 // else. Import "./dom" before this file.
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import type { CmsClient } from "../web/editor/cms";
 import { ContentView } from "../web/editor/content";
 import { EditorProvider, useEditor, type EditorState } from "../web/editor/store";
+
+// Not a static import: React DOM would load before the DOM, and then it ignores `input` events in every test file.
+export const { createRoot } = await import("react-dom/client");
 
 type Obj = Record<string, unknown>;
 
@@ -135,7 +138,5 @@ export async function type(el: HTMLInputElement | null, text: string) {
     el.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, text);
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    // React doesn't find `oninput` in happy-dom and reads the value on a key instead. One change either way.
-    el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
   });
 }

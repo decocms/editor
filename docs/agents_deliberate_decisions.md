@@ -659,7 +659,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The store still drops a block that someone else changed, and reads it again. The panel keeps the last body on screen (`useHeldBlock`) and takes no edits until the new body is there. It is not a cache: nothing else reads it, and it goes away with the panel.
   - The form is made again with the new body, because the rich text and map fields keep a value of their own. The scroll area, the open groups and the trail stay around it (`web/editor/form-panel.tsx`). The focus and the open rows inside a list are lost, as before.
   - If the read fails, the panel shows its loading state.
-  - The tests use `@happy-dom/global-registrator` and `test/dom.ts`, the same as in pull request 185.
+  - The tests of the panel are in `test/isolated`, and `test/isolated.test.ts` runs each file in a process of its own. In the same process, they made tests of `test/media-drop.test.tsx` fail: React and Radix keep state for the DOM they first load with. Bun has `--isolate`, but not as a setting in `bunfig.toml`, and the CI workflow runs `bun test`.
 - Other options: change the body in the store only when the new one is there (then a field with its own value saves the old text over the new one); Playwright.
 - Risk: medium
 - Undo: Revert this change.
