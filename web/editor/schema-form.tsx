@@ -1,6 +1,7 @@
 // The block form: Studio's own SchemaForm (web/studio/components/sections-editor, vendored unchanged), around the value
 // of one block against the schema of its `__resolveType`. This file only gives it what Studio's editor gives it: the
 // saved blocks (the decofile, with index stubs until loaded), the drill-down breadcrumb, a query client and toasts.
+import { BlocksSiteEditorProvider } from "@/components/sections-editor/blocks-site-editor";
 import { InlineBreadcrumb } from "@/components/sections-editor/inline-breadcrumb";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import type { ObjectFieldExpansionStore } from "@/components/sections-editor/object-field-expansion";
@@ -105,6 +106,9 @@ export function BlockForm({
         <OneToaster />
         <div className="flex min-w-0 flex-col gap-3">
           {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label="Form breadcrumb" backTitle="Back to the top" />}
+          {/* The Editor edits Blocks v8 sites only: without this the fields read a hidden list item as v7 does, so it shows
+              as open with no image and an empty required field, and the eye wraps it again (variant-pill.tsx does the same). */}
+          <BlocksSiteEditorProvider value>
           <NamedRuleSupport meta={meta}>
           <SchemaForm
             schema={schema}
@@ -121,6 +125,7 @@ export function BlockForm({
             expansion={place?.expansion}
           />
           </NamedRuleSupport>
+          </BlocksSiteEditorProvider>
         </div>
       </FormHostProvider>
     </QueryClientProvider>
