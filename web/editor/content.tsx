@@ -64,6 +64,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
+import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
@@ -252,7 +253,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
-      {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} />}
+      {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} />}
     </header>
   );
   const topbar = (
@@ -563,9 +564,8 @@ export function SectionListSkeleton() {
             <Skeleton className="size-4 shrink-0 rounded" />
             <Skeleton className="h-3.5 w-28" />
           </div>
-          <div className="flex h-[38px] items-end px-2 pb-1.5">
-            <Skeleton className="h-3 w-16" />
-          </div>
+          {/* The SEO row, then the sections right under it (no label), as a page shows them. */}
+          <div className="mx-2 my-1.5 border-t border-border" />
           <div className="space-y-1">
             {[60, 44, 72, 52, 64, 40, 56].map((w, i) => (
               <div key={i} className={editorRowClassName()}>
@@ -749,6 +749,14 @@ function BlockPanel({
     if (to === null) setScreen({ kind: "list" });
     else if (to !== screen.index) setScreen({ ...screen, index: to });
   }, [loaded?.rev, raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What the page's empty SEO fields inherit: the global SEO block, read here (never written to the page).
+  const globalSeoName = globalSeoBlock(savedBlocks, body.seo);
+  const globalSeoBody = globalSeoName ? ed.blocks[globalSeoName]?.body : undefined;
+  useEffect(() => {
+    if (globalSeoName && globalSeoBody === undefined) void ed.load([globalSeoName]).catch(() => {});
+  }, [globalSeoName, globalSeoBody === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inherited = useMemo(() => inheritedSeo(globalSeoBody), [globalSeoBody]);
+  const seoTitle = isPage ? effectiveSeoTitle(body.seo, inherited) : undefined;
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;
@@ -901,7 +909,7 @@ function BlockPanel({
         {panel(
           `${name}#seo`,
           own ? (
-            <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} />
+            <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={seo as Obj} onChange={(v) => save({ ...body, seo: v })} inherited={inherited} />
           ) : (
             <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={body} onChange={save} only={["seo"]} />
           ),
@@ -970,19 +978,29 @@ function BlockPanel({
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div key={reads} className="py-2">
             <div className="px-2">
-                            <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
-                <Settings01 size={16} className="shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-sm">{isPage ? tr("content.pageSettings") : tr("common.settings")}</span>
-                <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
-              </button>
-              {hasSeo && (
-                <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
-                  <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate text-sm">{tr("content.seo")}</span>
+              {/* A page's settings are in its "⋯" menu; a block that is not a page keeps the row. */}
+              {!isPage && (
+                <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "settings" })}>
+                  <Settings01 size={16} className="shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm">{tr("common.settings")}</span>
                   <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
                 </button>
               )}
-              <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>
+              {hasSeo && (
+                <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
+                  <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
+                  <span className="shrink-0 text-sm">{tr("content.seo")}</span>
+                  {seoTitle && (
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={seoTitle}>
+                      {seoTitle}
+                    </span>
+                  )}
+                  {!seoTitle && <span className="flex-1" />}
+                  <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
+                </button>
+              )}
+              {/* A page lists its sections right under SEO, as Studio's page editor does; another block keeps the label. */}
+              {isPage ? hasSeo && <div className="mx-2 my-1.5 border-t border-border" /> : <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>}
               <SectionList
                 listKey={name}
                 rawSections={raw}
