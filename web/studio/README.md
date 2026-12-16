@@ -35,6 +35,7 @@ Studio app modules the form imports, replaced by small modules at the same path 
 Edited copies (keep these changes when you copy the files again):
 
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
+- `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open.
 - `components/sections-editor/section-required-status.ts`: the warning of a section row follows saved blocks and lazy wrappers to the real section, and `unloadedSectionBlock` names the saved block that is not loaded on that way (the list loads it, `web/editor/list-blocks.ts`).
 - `components/sections-editor/{format-matcher.ts,matcher-picker.tsx,section-variant-list.tsx}`, `components/sections-editor/fields/multivariate-field-wrapper.tsx`: the `never` rule reads "Never" (not "Hidden"), and a renamed variant also shows what its rule does.
 - `components/sections-editor/fields/{image-field,file-field,media-transform-controls,media-filename}.ts(x)`, with the new `media-actions.tsx`, `uploading-overlay.tsx` and `lib/copy-text.ts`, and `i18n/en/sections-editor.ts` (`mediaActions.*`): no URL input in the form. The actions (replace, copy URL, options, remove) are over the preview, and the URL is in the picker dialog. `click-to-replace-overlay.tsx` is deleted. The `deco serve` file dialog is gone from the two fields (a drop still uses `useServeAssetUpload`).
