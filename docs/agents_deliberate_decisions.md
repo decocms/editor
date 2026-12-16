@@ -773,3 +773,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Studio's own publish does not check `base`, and Studio's parser does not know the field (it ignores unknown keys).
 - Undo: Revert this change. Draft files with `base` stay readable.
 - Status: open
+
+### 2026-12-16 · feat/array-row-dynamic-option-preview · List rows show their picker option
+
+- Agent: claude-opus-5-5
+- Context: Tavano asked that a list of `@options` picker values (product IDs) shows each product's name and photo in its row, in Studio and in this editor, as the old admin did. Studio has the same change in decocms/studio#9010. The details below were the agent's.
+- Decision:
+  - A list item is a picker value when the item is a `dynamic-options` field with `options`, or when its `titleBy` field (or, with no `titleBy` that is a plain key, its only field) is one.
+  - The row reads the loader's options with no search term. It uses the same query key as the closed picker, so the list and the pickers make one request together. A value that the loader does not return keeps the old label.
+  - The row image from the item's own data (`image`, `@image`) wins over the option image.
+  - The change is a copy of the Studio change: the files of `web/studio/components/sections-editor` stay equal to Studio's.
+- Other options: show the picker itself in each row, as the old admin did; ask the loader for each value with the value as the term (one request for each row).
+- Risk: low. A loader that ignores the empty term and returns a very long list is read once for the list.
+- Undo: Revert this change.
+- Status: open
