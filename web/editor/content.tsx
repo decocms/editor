@@ -18,7 +18,6 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
-import { DraftBar, DraftBarSkeleton, ViewOnlyNotice } from "./draft-bar";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
