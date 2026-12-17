@@ -306,6 +306,7 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
+  const [draftSlot, setDraftSlot] = useState<HTMLElement | null>(null); // the top bar's draft picker on phones
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
   const onCreate: OnCreate = (kind, org = route.org) => {
@@ -411,6 +412,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
             <span className="truncate font-medium">{siteName ?? "deco Editor"}</span>
             {route.site && <span className="shrink-0 text-muted-foreground">{SECTIONS.find((s) => s.id === route.section)?.label}</span>}
           </span>
+          <div ref={setDraftSlot} className="ml-auto flex min-w-0 shrink-0" />
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {!route.org ? (
@@ -421,7 +423,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
               api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
             />
           ) : route.org && route.site ? (
-            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} />
+            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} draftSlot={draftSlot} />
           ) : me.organizations.length === 0 ? (
             <Empty
               kind="none"
@@ -1048,7 +1050,7 @@ function useSites(org: string | null): Sites {
   return state.org === org ? state : (org && sitesCache.get(org)) || { org };
 }
 
-function SitePage({ org, site, section, go, person }: { org: string; site: string; section: Section; go(path: string): void; person: string }) {
+function SitePage({ org, site, section, go, person, draftSlot }: { org: string; site: string; section: Section; go(path: string): void; person: string; draftSlot: HTMLElement | null }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
   const narrow = useNarrow();
   useEffect(() => {
@@ -1064,7 +1066,7 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
     <SiteEditor access={state.access} host={host} person={person}>
       {/* 640px or less: focus mode, as in the MCP app (the tab bar and its drawers at the bottom). */}
       <FocusProvider on={narrow}>
-        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false}>
+        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false} draftSlot={draftSlot}>
           <SectionView
             access={state.access}
             host={host}

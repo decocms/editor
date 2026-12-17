@@ -7,6 +7,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/co
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronDown, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
+import { createPortal } from "react-dom";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
@@ -78,6 +79,7 @@ export function FocusFrame({
   section,
   onSection,
   title = true,
+  draftSlot,
   children,
 }: {
   sections: ReadonlyArray<{ id: string; label: string; icon: Icon }>;
@@ -85,6 +87,8 @@ export function FocusFrame({
   onSection(id: string): void;
   /** The section's title row; off where the page already has a header that switches sections (the standalone app). */
   title?: boolean;
+  /** Where the page's top bar takes the draft picker (the standalone app); the tab bar then drops its Draft item. */
+  draftSlot?: HTMLElement | null;
   children: ReactNode;
 }) {
   const f = useFocus();
@@ -103,7 +107,8 @@ export function FocusFrame({
         </button>
       )}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      {f.on && <TabBar section={section} />}
+      {f.on && <TabBar section={section} draftTab={!draftSlot} />}
+      {f.on && draftSlot && createPortal(<TopbarDraft section={section} />, draftSlot)}
       {f.on && (
         <FocusSheetFrame open={f.sheet === "sections"} title={tr("common.sections")}>
           <Group>
@@ -127,7 +132,29 @@ export function FocusFrame({
   );
 }
 
-function TabBar({ section }: { section: string }) {
+/** The draft picker in the page's top bar: the current draft's dot and name; opens the same drafts sheet as the tab. */
+function TopbarDraft({ section }: { section: string }) {
+  const f = useFocus();
+  const ed = useEditor();
+  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
+  const current = ed.draft ? shown.get(ed.draft.name) : undefined;
+  if (!focusSlots(section, { hasAction: false, canPublish: false }).draft || !current) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => f.setSheet("drafts")}
+      aria-label={tr("focus.draft2", { label: current.label })}
+      aria-expanded={f.sheet === "drafts"}
+      className="inline-flex h-8 max-w-[45vw] min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm focus-ring"
+    >
+      <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
+      <span className="min-w-0 truncate">{current.label}</span>
+      <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
+function TabBar({ section, draftTab = true }: { section: string; draftTab?: boolean }) {
   const f = useFocus();
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -143,9 +170,9 @@ function TabBar({ section }: { section: string }) {
         aria-label="Editor"
         className="flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]"
       >
-        <Tab label={slots.draft && current ? shortDraftName(current.label) : tr("focus.draft")} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? tr("focus.draft2", { label: current.label }) : tr("focus.draft")} onClick={() => f.setSheet("drafts")}>
+        {draftTab && <Tab label={slots.draft && current ? shortDraftName(current.label) : tr("focus.draft")} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? tr("focus.draft2", { label: current.label }) : tr("focus.draft")} onClick={() => f.setSheet("drafts")}>
           <span className={cn("size-3 rounded-full", slots.draft && current ? current.dot : "bg-muted-foreground")} />
-        </Tab>
+        </Tab>}
         <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
         </Tab>
