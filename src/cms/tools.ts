@@ -245,6 +245,15 @@ export const CMS_TOOLS = {
     input: z.strictObject({ schema: z.record(z.string(), z.unknown()), draft: z.optional(draft) }),
     request: (a) => ({ method: "PUT", path: a.draft !== undefined ? `drafts/${enc(a.draft)}/schema` : "schema", body: a.schema }),
   }),
+  watch_site: tool({
+    title: "Watch a site for changes",
+    description:
+      "Used by the editor's own page: a one-use ticket (30 seconds) that opens this site's watch channel, a WebSocket that says who changed which blocks (saves, publishes, rollbacks; names and versions, no content). Only deco Editor's own pages can open it.",
+    perm: PERMS.read,
+    annotations: READ,
+    input: z.strictObject({}),
+    request: () => ({ method: "GET", path: "watch" }),
+  }),
   list_site_tokens: tool({
     title: "List site tokens",
     description: "The site's tokens (key ids and dates only), which the site uses to send telemetry. Tokens are issued in deco Studio.",

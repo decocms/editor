@@ -1,6 +1,6 @@
 // MCP server (plain JSON-RPC over POST). deco Studio connects to it and renders the ui://sites/editor MCP app in a
 // sandboxed iframe; the app reaches data only through these tools, proxied by Studio, so the iframe needs no
-// connect-src and never holds a token.
+// connect-src for data and never holds a token.
 //
 // Who is acting (decided with the PO, 27/11):
 // - Every client connects through OAuth (src/connect.ts), so by default the tools act as the person who connected
@@ -15,7 +15,8 @@
 import bundledHtml from "../dist-mcp/index.html";
 import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
-import { hostingCall, monitorCall } from "./studio";
+import { hostingCall, monitorCall, selfTool } from "./studio";
+import { peopleOf } from "./site-status";
 import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
@@ -82,10 +83,10 @@ const TOOLS = [
   {
     name: "monitor_call",
     description:
-      "Read a v8 site's monitoring: path site/data (view summary|timeline|routes|upstreams|errors|releases, range 1h|24h|7d), site/events (logs and spans: range, kinds, levels, q, cursor), audience (view summary|timeline|pages|sources|countries|devices, range 24h|7d|30d), analytics/status, analytics/data (view vitals|overview|errors…).",
+      "Read a v8 site's monitoring: path site/data (view summary|timeline|routes|upstreams|errors|releases, range 1h|24h|7d), site/events (logs and spans: range, kinds, levels, q, cursor), audience (view summary|timeline|pages|sources|countries|devices, range 24h|7d|30d), analytics/status, analytics/data (view vitals|overview|errors…), people (the org's members by user id).",
     inputSchema: {
       ...siteArgs,
-      properties: { ...siteArgs.properties, path: { type: "string", enum: ["site/data", "site/events", "audience", "analytics/status", "analytics/data"] }, query: { type: "object", additionalProperties: { type: "string" } } },
+      properties: { ...siteArgs.properties, path: { type: "string", enum: ["site/data", "site/events", "audience", "analytics/status", "analytics/data", "people"] }, query: { type: "object", additionalProperties: { type: "string" } } },
       required: ["site", "path"],
     },
   },
@@ -254,6 +255,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   const writes = name === "upload_asset" || name === "delete_asset" || (name === "hosting_call" && String(args.method ?? "GET") !== "GET");
   requirePerm((await appAccess(env, needCred(), org, site)).grant, writes ? PERMS.draft : PERMS.read);
   const auth = needStudio();
+  // The org's members, for the names of who saved or published (the standalone app's `monitor/people`). An email only
+  // when there is no name to show.
+  if (name === "monitor_call" && args.path === "people") {
+    const people = [...peopleOf(await selfTool(env, org, auth, "ORGANIZATION_MEMBER_LIST", { limit: 1000 }))];
+    return { status: 200, body: { people: Object.fromEntries(people.map(([id, p]) => [id, p.name ? { ...p, email: null } : p])) } };
+  }
   if (name === "monitor_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
     const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`, needCred());

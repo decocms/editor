@@ -20,9 +20,9 @@ describe("GET /app", () => {
 
   test("CSP: Studio's srcdoc policy, frame-src for site previews, frame-ancestors only Studio", () => {
     const csp = appPage(new Request("https://editor.test/app"), env).headers.get("content-security-policy")!;
-    expect(csp).toBe(appPageCsp(studioOrigins(env)));
+    expect(csp).toBe(appPageCsp(studioOrigins(env), "https://editor.test"));
     expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("connect-src wss://editor.test;"); // the watch channel, and no fetch
     // Any https preview host: a site's own domain (paguemenos.vtex.app) is not on a fixed list.
     expect(APP_FRAME_SRC).toBe("https:");
     expect(csp).toContain("frame-src https:;");

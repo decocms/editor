@@ -114,7 +114,7 @@ const CASES: Array<[string, Record<string, unknown>, string, string, string]> = 
 
 describe("every tool", () => {
   test("the table covers every CMS tool, and each tool's permission is the gate's", () => {
-    expect([...CASES.map((c) => c[0]), "list_site_tokens", "push_schema"].sort()).toEqual(Object.keys(CMS_TOOLS).sort());
+    expect([...CASES.map((c) => c[0]), "list_site_tokens", "push_schema", "watch_site"].sort()).toEqual(Object.keys(CMS_TOOLS).sort());
     for (const [name, , method, path, perm] of CASES) {
       expect(CMS_TOOLS[name as keyof typeof CMS_TOOLS].perm).toBe(perm as never);
       expect(permOf(method, path)).toBe(perm as never);

@@ -16,6 +16,7 @@ import { Releases, ReleasesSkeleton } from "./editor/releases";
 import { SectionHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { EditorProvider, useEditor } from "./editor/store";
+import { watchOf } from "./editor/watch";
 import { OneToaster } from "./editor/toaster";
 import { ConflictDialog } from "./editor/conflict-dialog";
 import { RulesSkeleton, RulesView } from "./editor/rules";
@@ -54,6 +55,7 @@ export interface Host {
 /** The editing state (draft, schema, content) shared by every section of one site. */
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
+  const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
@@ -61,7 +63,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}

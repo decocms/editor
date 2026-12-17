@@ -7,6 +7,7 @@ import { ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
+import { openWatch } from "./cms/watch";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
@@ -217,6 +218,15 @@ api.get("/:org/:site/access", async (c) => {
   } catch (e) {
     return studioFail(c, e);
   }
+});
+
+/**
+ * The site's watch channel (src/cms/watch.ts), a WebSocket. Its credential is the ticket of the tool `watch_site`; the
+ * cookie is not read.
+ */
+api.get("/:org/:site/watch", (c) => {
+  const { org, site } = c.req.param();
+  return validSlugs(org, site) ? openWatch(c.req.raw, c.env, org, site) : c.json({ error: "bad_request" }, 400);
 });
 
 /**
