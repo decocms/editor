@@ -13,6 +13,7 @@ import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
 import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } from "./stale";
 import type { Watch } from "./watch";
+import { PresenceRoom } from "./presence";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -140,6 +141,8 @@ export interface EditorState {
    * and theirs).
    */
   resolveConflict(name: string, choice: Side | { blocks: Record<string, Side> }): Promise<void>;
+  /** Who else has the site open, and where this tab is (presence.ts). */
+  room: PresenceRoom;
   /** The loaded blocks that changed elsewhere since this tab read them (the watch channel). */
   stale: Record<string, StaleBlock>;
   /** The block has an edit of this tab that is not saved, or the draft's copy and live's are both changed. */
@@ -278,6 +281,8 @@ export function EditorProvider({
   /** name → the live version that the draft's copy started from as far as this tab knows, with its body when it read it. */
   const liveStart = useRef(new Map<string, { live: string | null; body?: unknown }>());
   const openedAt = useRef(new Map<string, number>());
+  const [room] = useState(() => new PresenceRoom());
+  useEffect(() => room.setDraft(draftName), [room, draftName]);
   const [you, setYou] = useState<string | null>(null);
   // A copy that this tab did not start: live as this tab first saw it under the copy.
   useEffect(() => {
@@ -693,19 +698,24 @@ export function EditorProvider({
       touch();
       if (read) await compare(authorOfChange(c));
     };
-    const close = watch({
+    const channel = watch({
+      onHere: (m) => room.hear(m),
+      onLost: () => room.lost(),
       onOpen(user) {
         me = user;
         setYou(user);
+        room.open(user, channel.say);
         inOrder(() => compare(null));
       },
       onChange: (c) => inOrder(() => onChange(c)),
     });
+    const stop = room.listen();
     return () => {
       ended = true;
-      close();
+      stop();
+      channel.close();
     };
-  }, [watch, client]); // oxlint-disable-line react-hooks/exhaustive-deps -- the rest are refs and setters
+  }, [watch, client, room]); // oxlint-disable-line react-hooks/exhaustive-deps -- the rest are refs and setters
 
   const edit = useCallback(
     (name: string, body: unknown) => {
@@ -1065,6 +1075,7 @@ export function EditorProvider({
         writeJournal();
         await flush();
       },
+      room,
       stale,
       needsChoice: (name) => stale[name]?.kind === "live" || pending.current.has(name) || sending.current.has(name),
       async staleVersions(name) {
@@ -1119,7 +1130,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

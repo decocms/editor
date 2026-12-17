@@ -1,16 +1,25 @@
 // The editor's end of the site's watch channel (src/cms/watch.ts): one WebSocket per open tab that says when a block
 // changed elsewhere. It only brings news. Without it (no channel here, no network, a page with no origin of its own)
 // the editor works as it did before, and says nothing about it.
-import { WATCH_PROTOCOL, WATCH_RENEW, WATCH_TICKET_PREFIX, type Change, type WatchMessage } from "../../src/cms/watch-messages";
+import { WATCH_PROTOCOL, WATCH_RENEW, WATCH_TICKET_PREFIX, type Change, type Presence, type TabMessage, type WatchMessage } from "../../src/cms/watch-messages";
 import { CmsError } from "./cms";
 
 export interface WatchHandlers {
   /** The channel is open (again): what changed before this moment was not told. `you`: this person's user id. */
   onOpen(you: string): void;
   onChange(change: Change): void;
+  /** The other open tabs: all of them when the channel opens, then one that moved or left. */
+  onHere?(m: { t: "all"; here: Presence[] } | { t: "here"; tab: Presence } | { t: "gone"; id: string }): void;
+  /** The channel closed. It can open again. */
+  onLost?(): void;
 }
-/** Opens the channel; the answer closes it. */
-export type Watch = (handlers: WatchHandlers) => () => void;
+export interface Watching {
+  close(): void;
+  /** Says where this tab is; dropped while the channel is closed. */
+  say(m: TabMessage): void;
+}
+/** Opens the channel. */
+export type Watch = (handlers: WatchHandlers) => Watching;
 
 /** A message keeps an idle connection open through proxies. The object's runtime answers it: the object stays asleep. */
 const PING_MS = 45_000;
@@ -44,6 +53,7 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
       if (ping) clearInterval(ping);
       ping = null;
       ws = null;
+      handlers.onLost?.();
     };
 
     const connect = async () => {
@@ -79,7 +89,10 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
         if (m.t === "hello") {
           tries = 0;
           handlers.onOpen(m.you);
+          handlers.onHere?.({ t: "all", here: m.here ?? [] });
         } else if (m.t === "saved" || m.t === "released") handlers.onChange(m);
+        else if (m.t === "here") handlers.onHere?.({ t: "here", tab: m });
+        else if (m.t === "gone") handlers.onHere?.(m);
       };
       socket.onclose = (e) => {
         if (socket !== ws) return;
@@ -113,7 +126,7 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
     document.addEventListener("visibilitychange", back);
     addEventListener("online", back);
     void connect();
-    return () => {
+    const close = () => {
       ended = true;
       document.removeEventListener("visibilitychange", back);
       removeEventListener("online", back);
@@ -122,5 +135,6 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
       drop();
       open?.close();
     };
+    return { close, say: (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m)) };
   };
 }

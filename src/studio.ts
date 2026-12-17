@@ -275,7 +275,7 @@ export async function cmsCall(
     const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
   }
-  if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), access.claims.exp);
+  if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), { exp: access.claims.exp, writes: access.grant.perms.has(PERMS.draft) });
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
   if (ownsSite(env, site)) {

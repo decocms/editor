@@ -853,3 +853,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. A deploy closes all the sockets, and the visible tabs connect again within seconds. If the channel fails, the editor works as before.
 - Undo: Revert this change. No stored data depends on it.
 - Status: open
+
+### 2026-12-17 · feat/draft-presence · People in a draft are shown, never locked
+
+- Agent: claude-opus-5-5
+- Context: Thais approved a mock that shows who else is in a draft, as information only. It uses the watch channel of feat/stale-notice, so it needs the same approval from Gimenes. The details below were the agent's.
+- Decision:
+  - The place of a person is kept only with the open socket. There is no table, no history and no log of who was where.
+  - Every person who may read the site sees the others in it, also the people who may only read.
+  - The limit for an idle person is 5 minutes. The page measures it.
+  - The list does not show the person to themselves (the mock had a "Você" row).
+  - The stale notice hides the note "also on this page": one notice at a time.
+  - The section is not outlined in the preview. The outline belongs to Studio's wireframe module, and it would need a new message there.
+  - The names of the members are read once for each page load and kept for 5 minutes, because more parts of the page show them now.
+- Other options: a lock on a section (Thais does not want it); storage of the last place of each person; an outline in the preview.
+- Risk: low. Without the channel nothing shows.
+- Undo: Revert this change. No stored data depends on it.
+- Status: open

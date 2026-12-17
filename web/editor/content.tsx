@@ -54,6 +54,8 @@ import { AddSectionModal } from "@/components/sections-editor/add-section-modal"
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
 import { newSectionIndex } from "@/components/sections-editor/parse-sections";
+import { bySection, usePlace, useRoom } from "./presence";
+import { SamePageNote, SectionPeople } from "./presence-ui";
 import { StaleNotice } from "./stale-notice";
 import { AddSectionButton, SectionList, type RawSection } from "@/components/sections-editor/section-list";
 import { PageHeaderInputs } from "@/components/sections-editor/sections-editor-panels";
@@ -676,6 +678,7 @@ export function BlockEditor(props: BlockEditorProps) {
   return (
     <>
       <StaleNotice name={props.name} isPage={props.isPage} variant={selectedPageVariant(props.variants ?? {}, props.name, isObj(body) ? body.sections : undefined)} className="mx-2 mt-2 shrink-0" />
+      {props.isPage && props.screen.kind === "list" && <SamePageNote name={props.name} className="mx-2 mt-2 shrink-0" />}
       <div className="contents" inert={held.reading}>
         <BlockPanel {...props} held={held} />
       </div>
@@ -743,6 +746,12 @@ function BlockPanel({
               ? tr("content.pageSettings")
               : tr("common.settings")
             : null;
+  // Where this tab is, for the others; and who is in each section of this list.
+  usePlace(ed.room, name, screen.kind === "section" && current && listed[screen.index] ? { i: screen.index, name: sectionDisplayLabel(listed[screen.index]!, raw?.[screen.index], ed.meta) } : null);
+  const inSections = bySection(
+    useRoom(ed.room).onPage(ed.draft?.name ?? null, name),
+    listed.map((p, i) => sectionDisplayLabel(p, raw?.[i], ed.meta)),
+  );
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
   // Someone else's sections were merged in (added, moved, removed): the open section is followed to its new place.
   const lastRaw = useRef({ rev: loaded?.rev ?? 0, raw });
@@ -1050,6 +1059,10 @@ function BlockPanel({
                 onAddSection={() => setAdding(true)}
                 onCopyLink={linkOf && pv === 0 ? (index) => copyLink(linkOf({ block: name, section: index })) : undefined}
                 readOnly={!ed.canWrite}
+                markOf={(index) => {
+                  const others = inSections.get(index);
+                  return others && <SectionPeople others={others} />;
+                }}
               />
             </div>
           </div>

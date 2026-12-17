@@ -953,4 +953,16 @@ export const editorEn = {
   "stale.otherFields": "Other page fields",
   "stale.sameContent": "The content is the same.",
   "stale.comparedWithDraft": "Compared with your draft:",
+  // presence (who else is in the draft)
+  "presence.inThisDraftNow": "In this draft now",
+  "presence.alsoHere": "Also in this draft: {names}",
+  "presence.inTheDraft": "In this draft",
+  "presence.editing": "{page}, editing {section}",
+  "presence.viewing": "{page}, looking at {section}",
+  "presence.alsoOnPage": "{who} is also on this page",
+  "presence.alsoOnPageMore": "{who} and {count} more are also on this page",
+  "presence.sameTime": "If you change {page} at the same time, the editor will ask you to choose a version.",
+  "presence.isEditing": "{who} is editing",
+  "presence.isViewing": "{who} is here",
+  "presence.peopleHere": "{count} people here",
 } as const;

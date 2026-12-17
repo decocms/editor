@@ -16,7 +16,8 @@
 // row that a `discard` is deleting. Publishes of different names stay concurrent; latest.json's `If-Match` orders them.
 //
 // Open tabs watch the site through WebSockets that this object holds with the hibernation API (./watch.ts): after a save,
-// a publish or a rollback, each one is told what changed. With no tab open, nothing is done.
+// a publish or a rollback, each one is told what changed. A tab says where its person is, and the others are told. With no
+// tab open, nothing is done.
 //
 // While a site is held on Studio's routes (CMS_EDITOR_SITES, see direct.ts) the Worker still sends its checked saves
 // here as a job on `/rpc` (./legacy.ts).
@@ -33,8 +34,8 @@ import { createDeliveryPurge, type DeliveryPurge } from "./studio/delivery-purge
 import { bareEtag, CACHE_SCHEMA, deliveryKeys, type DeliveryStore } from "./studio/delivery-store";
 import { createCmsRoutes, type CmsEnv, type CmsSite as CmsSiteContext } from "./studio/routes-cms";
 import type { CmsVia } from "./studio/shared";
-import { changeOf, WATCH_HEADER } from "./watch";
-import { WATCH_PROTOCOL, WATCH_RENEW, type WatchMessage } from "./watch-messages";
+import { changeOf, tabMessage, WATCH_HEADER } from "./watch";
+import { WATCH_PROTOCOL, WATCH_RENEW, type Place, type Presence, type WatchMessage } from "./watch-messages";
 
 /** What the Worker proved from the app token before it called the object (header `x-editor-ctx`, URI-encoded JSON). */
 export interface EditorContext {
@@ -83,19 +84,27 @@ const DEFAULT_SETTINGS: Omit<SiteSettingsRecord, "updatedAt"> = { previewServerU
 /** Sockets of one site and of one person at most: a tab has one, so more is a fault (or abuse). */
 const MAX_SOCKETS = 2_000;
 const MAX_SOCKETS_PER_PERSON = 50;
+/** A tab that says more than this in a minute is closed. */
+const MAX_MESSAGES_PER_MINUTE = 120;
 
 /** What a socket keeps through hibernation. */
 interface Watcher {
   user: string;
   /** Unix seconds: the end of the app token behind its ticket. */
   until: number;
-  /** Its ticket, used once. */
+  /** Its ticket, used once; it is also the socket's name for the other tabs (it opens nothing any more). */
   ticket: string;
+  writes: boolean;
+  /** Where the tab is, when it said so, and when its person last did something (unix seconds). */
+  place?: Place;
+  active?: number;
 }
 
 export class CmsSite {
   /** The tickets used here lately (with the open sockets' own, so a hibernation in between forgets none that matters). */
   private readonly usedTickets = new Set<string>();
+  /** Messages per socket in the running minute. */
+  private said = { minute: 0, count: new Map<string, number>() };
   private readonly table: DraftsTable;
   /** Per draft name: the tail of its queue of writes. */
   private readonly locks = new Map<string, Promise<unknown>>();
@@ -146,7 +155,7 @@ export class CmsSite {
 
   /** Opens a tab's socket. The Worker checked the ticket, the origin and the access (./watch.ts). */
   private watch(header: string, ctx: EditorContext): Response {
-    const [ticket = "", until] = header.split(".");
+    const [ticket = "", until, writes] = header.split(".");
     const open = this.state.getWebSockets();
     if (this.usedTickets.has(ticket) || open.some((ws) => watcherOf(ws)?.ticket === ticket)) return Response.json({ error: "This ticket was used.", code: "unauthenticated" }, { status: 401 });
     if (open.length >= MAX_SOCKETS || this.state.getWebSockets(ctx.userId).length >= MAX_SOCKETS_PER_PERSON) return Response.json({ error: "Too many open tabs.", code: "too_many" }, { status: 429 });
@@ -154,8 +163,8 @@ export class CmsSite {
     this.usedTickets.add(ticket);
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.state.acceptWebSocket(server, [ctx.userId]);
-    server.serializeAttachment({ user: ctx.userId, until: Number(until) || 0, ticket } satisfies Watcher);
-    tell(server, { t: "hello", you: ctx.userId });
+    server.serializeAttachment({ user: ctx.userId, until: Number(until) || 0, ticket, writes: writes === "1" } satisfies Watcher);
+    tell(server, { t: "hello", you: ctx.userId, here: open.flatMap((ws) => presenceOf(watcherOf(ws)) ?? []) });
     return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": WATCH_PROTOCOL } });
   }
 
@@ -174,10 +183,34 @@ export class CmsSite {
     return new Response(body, res);
   }
 
-  /** Tabs only listen: whatever one sends is dropped. */
-  webSocketMessage() {}
-  webSocketClose() {}
-  webSocketError() {}
+  /** A tab says where its person is: kept with its socket (no storage) and told to the others. Nothing else is read. */
+  webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    const w = watcherOf(ws);
+    if (!w) return;
+    const minute = Math.floor(Date.now() / 60_000);
+    if (this.said.minute !== minute) this.said = { minute, count: new Map() };
+    const count = (this.said.count.get(w.ticket) ?? 0) + 1;
+    this.said.count.set(w.ticket, count);
+    if (count > MAX_MESSAGES_PER_MINUTE) return ws.close(1008, "too many messages");
+    // Its token ended: it must prove its access again before it is heard.
+    if (w.until * 1000 <= Date.now()) return ws.close(WATCH_RENEW, "renew");
+    const m = tabMessage(raw);
+    if (!m) return;
+    const next: Watcher = { ...w, place: { draft: m.draft, page: m.page, section: m.section }, active: Math.floor(Date.now() / 1000) - m.idle };
+    ws.serializeAttachment(next);
+    const here = presenceOf(next);
+    if (here) this.tellOthers(ws, { t: "here", ...here });
+  }
+  webSocketClose(ws: WebSocket) {
+    const w = watcherOf(ws);
+    if (w?.place) this.tellOthers(ws, { t: "gone", id: w.ticket });
+  }
+  webSocketError(ws: WebSocket) {
+    this.webSocketClose(ws);
+  }
+  private tellOthers(from: WebSocket, message: WatchMessage) {
+    for (const ws of this.state.getWebSockets()) if (ws !== from) tell(ws, message);
+  }
 
   /** The site's settings: imported once from the token's seed when there are none yet; defaults until then. */
   private siteSettings(ctx: EditorContext): SiteSettingsRecord {
@@ -394,6 +427,9 @@ export class CmsSite {
 }
 
 const watcherOf = (ws: WebSocket) => ws.deserializeAttachment() as Watcher | null;
+
+const presenceOf = (w: Watcher | null): Presence | null =>
+  w?.place ? { id: w.ticket, user: w.user, writes: w.writes, ...w.place, idle: Math.max(0, Math.floor(Date.now() / 1000) - (w.active ?? 0)) } : null;
 
 /** Sends to a tab, or closes a socket whose app token ended: nothing is told without a token that is valid now. */
 function tell(ws: WebSocket, message: WatchMessage) {
