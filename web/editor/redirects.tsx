@@ -353,7 +353,7 @@ function Note({ icon, tone, children }: { icon: React.ReactNode; tone?: "warning
     <div
       className={cn(
         "flex shrink-0 items-start gap-2 border-b border-border px-4 py-2 text-xs",
-        tone === "error" ? "bg-destructive/10 text-destructive" : tone === "warning" ? "bg-warning/10 text-warning-foreground" : "text-muted-foreground",
+        tone === "error" ? "bg-destructive/10 text-destructive" : tone === "warning" ? "bg-warning/10 text-warning" : "text-muted-foreground",
       )}
     >
       <span className="mt-px shrink-0">{icon}</span>
@@ -485,7 +485,7 @@ function RuleRow({
           {warnings.map((w) => (
             <span
               key={w.kind}
-              className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]", isError(w) ? "bg-destructive/10 text-destructive" : "bg-warning/15 text-warning-foreground")}
+              className={cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]", isError(w) ? "bg-destructive/10 text-destructive" : "bg-warning/15 text-warning")}
             >
               <AlertTriangle size={11} />
               {warningText(w)}
