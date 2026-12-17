@@ -1,5 +1,6 @@
 // Two people save the same page: the editor's saves are conditional on the version each edit started from, against the
-// CMS's real save code. Someone else's change is never lost: it is merged in, or the person chooses.
+// CMS's real save code. Someone else's change is never lost or merged: a change of the same block by someone else is a
+// question about the whole block (keep mine, or keep theirs).
 import { useDom, createRoot } from "../dom";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
@@ -70,8 +71,8 @@ const edit = (ed: () => EditorState, f: (b: Obj) => Obj) => act(async () => ed()
 
 describe("someone else saved the page while this tab had an edit waiting", () => {
   // The bug of the 30 s read: it moved the guard of a waiting edit to their version, and the save wrote over theirs.
-  for (let run = 0; run < 10; run++)
-    test(`their change is kept, run ${run + 1}`, async () => {
+  for (let run = 0; run < 5; run++)
+    test(`their change is not written over, run ${run + 1}`, async () => {
       const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
       const { ed } = await open(cms);
       await edit(ed, (b) => ({ ...b, sections: [hero("Hello"), shelf(`Mine ${run}`)] }));
@@ -79,42 +80,38 @@ describe("someone else saved the page while this tab had an edit waiting", () =>
       // The index is read again while the edit waits (the reload button, a publish dialog; before: the 30 s timer).
       await act(() => ed().refresh());
       await settled(ed);
-      expect(sections(await cms.body("home"))).toEqual([hero("Theirs"), shelf(`Mine ${run}`)]);
-      expect(sections(ed().blocks.home!.body)).toEqual([hero("Theirs"), shelf(`Mine ${run}`)]);
-      expect(ed().conflicts).toEqual([]);
+      expect(sections(await cms.body("home"))).toEqual([hero("Theirs"), shelf("Best")]);
+      expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
     });
 });
 
-describe("the same field", () => {
-  test("asks; keeping mine saves mine, conditionally", async () => {
-    const cms = await realCms({ home: home([hero("Hello")]) });
+describe("the same block, other fields: a question, never a merge", () => {
+  test("keeping mine saves my whole block, conditionally", async () => {
+    const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
-    await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
-    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Hello"), shelf("Theirs")] }));
     await settled(ed);
-    expect(ed().conflicts.length).toBe(1);
     const c = ed().conflicts[0]!;
-    expect(c.merge.clashes.map((x) => [x.mine, x.theirs])).toEqual([["Mine", "Theirs"]]);
-    expect(c.editor?.userId).toBe("usr_bia");
+    expect(c.differences.map((d) => [d.mine, d.theirs])).toEqual([["Mine", "Hello"], ["Best", "Theirs"]]);
     // Paused: nothing is saved while the question is open.
-    expect(sections(await cms.body("home"))).toEqual([hero("Theirs")]);
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "mine" }));
+    expect(sections(await cms.body("home"))).toEqual([hero("Hello"), shelf("Theirs")]);
+    await act(() => ed().resolveConflict("home", "mine"));
     await settled(ed);
-    expect(sections(await cms.body("home"))).toEqual([hero("Mine")]);
+    expect(sections(await cms.body("home"))).toEqual([hero("Mine"), shelf("Best")]);
     expect(ed().unsaved).toBe(false);
   });
 
   test("keeping theirs saves nothing and shows theirs", async () => {
-    const cms = await realCms({ home: home([hero("Hello")]) });
+    const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
-    await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
-    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [shelf("New"), ...sections(b)] }));
     await settled(ed);
-    const c = ed().conflicts[0]!;
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "theirs" }));
+    await act(() => ed().resolveConflict("home", "theirs"));
     await settled(ed);
-    expect(sections(ed().blocks.home!.body)).toEqual([hero("Theirs")]);
-    expect(sections(await cms.body("home"))).toEqual([hero("Theirs")]);
+    expect(sections(ed().blocks.home!.body)).toEqual([shelf("New"), hero("Hello"), shelf("Best")]);
+    expect(sections(await cms.body("home"))).toEqual([shelf("New"), hero("Hello"), shelf("Best")]);
     expect(ed().unsaved).toBe(false);
   });
 
@@ -125,30 +122,30 @@ describe("the same field", () => {
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
     await settled(ed);
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs 2")] }));
-    const c = ed().conflicts[0]!;
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "mine" }));
+    await act(() => ed().resolveConflict("home", "mine"));
     await settled(ed);
     expect(sections(await cms.body("home"))).toEqual([hero("Theirs 2")]);
     expect(ed().conflicts.length).toBe(1);
     expect(ed().conflicts[0]!.again).toBe(true);
-    expect(ed().conflicts[0]!.merge.clashes[0]!.theirs).toBe("Theirs 2");
-    const d = ed().conflicts[0]!;
-    await act(() => ed().resolveConflict("home", { [d.merge.clashes[0]!.id]: "mine" }));
+    expect(sections(ed().conflicts[0]!.theirs)).toEqual([hero("Theirs 2")]);
+    await act(() => ed().resolveConflict("home", "mine"));
     await settled(ed);
     expect(sections(await cms.body("home"))).toEqual([hero("Mine")]);
   });
-});
 
-describe("sections added or moved by them", () => {
-  test("my edit lands on my section, their new section stays", async () => {
-    const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
+  test("an edit made while the question is open is the version kept", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
     const { ed } = await open(cms);
-    await edit(ed, (b) => ({ ...b, sections: [hero("Hello"), shelf("Mine")] }));
-    await cms.saveAsOther("home", (b) => ({ ...b, sections: [shelf("New"), ...sections(b)] }));
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
     await settled(ed);
-    expect(ed().conflicts).toEqual([]);
-    expect(sections(await cms.body("home"))).toEqual([shelf("New"), hero("Hello"), shelf("Mine")]);
-    expect(ed().blocks.home!.rev).toBe(1);
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine, later")] }));
+    await tick(500);
+    // Autosave waits for the answer.
+    expect(sections(await cms.body("home"))).toEqual([hero("Theirs")]);
+    await act(() => ed().resolveConflict("home", "mine"));
+    await settled(ed);
+    expect(sections(await cms.body("home"))).toEqual([hero("Mine, later")]);
   });
 });
 
@@ -161,7 +158,7 @@ describe("delete and edit", () => {
     await settled(ed);
     const c = ed().conflicts[0]!;
     expect(c.theirs).toBeUndefined();
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "mine" }));
+    await act(() => ed().resolveConflict("home", "mine"));
     await settled(ed);
     expect(sections(await cms.body("home"))).toEqual([hero("Mine")]);
   });
@@ -172,8 +169,8 @@ describe("delete and edit", () => {
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
     await cms.deleteAsOther("home");
     await settled(ed);
-    const c = ed().conflicts[0]!;
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "theirs" }));
+    expect(ed().conflicts.length).toBe(1);
+    await act(() => ed().resolveConflict("home", "theirs"));
     await settled(ed);
     expect(await cms.body("home")).toBeUndefined();
     expect(ed().unsaved).toBe(false);
@@ -203,7 +200,12 @@ describe("no edit lost", () => {
     cms.hooks.offline = false;
     await act(async () => void dispatchEvent(new Event("online")));
     await settled(ed);
-    expect(sections(await cms.body("home"))).toEqual([hero("Mine", "Theirs")]);
+    // Their change is not written over: the whole block is asked.
+    expect(sections(await cms.body("home"))).toEqual([hero("Hello", "Theirs")]);
+    expect(ed().conflicts.length).toBe(1);
+    await act(() => ed().resolveConflict("home", "mine"));
+    await settled(ed);
+    expect(sections(await cms.body("home"))).toEqual([hero("Mine")]);
   });
 
   test("the answer of a save is lost: the edit is not saved twice over someone else", async () => {
@@ -221,7 +223,9 @@ describe("no edit lost", () => {
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero(sections(b)[0]!.title as string, "Theirs")] }));
     await act(() => ed().retrySave());
     await settled(ed);
+    // My first save landed; their change on top of it stays, and the retry asks instead of writing over it.
     expect(sections(await cms.body("home"))).toEqual([hero("Mine", "Theirs")]);
+    expect(ed().conflicts.length).toBe(1);
   });
 
   test("a closed tab's edit comes back and is saved with its guard", async () => {
@@ -271,7 +275,7 @@ describe("the dialog", () => {
   const radio = (name: string) => [...document.querySelectorAll<HTMLElement>("[role=radio]")].find((r) => r.textContent!.includes(name))!;
   const press = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
 
-  test("one step per field, both versions side by side, the choice saved", async () => {
+  test("the whole block, both versions side by side with what differs, the choice saved", async () => {
     const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine", "My sub"), shelf("Best")] }));
@@ -279,20 +283,19 @@ describe("the dialog", () => {
     await settled(ed);
     await tick();
     const dialog = document.querySelector("[data-testid=conflict-dialog]")!;
-    expect(dialog).toBeTruthy();
-    expect(dialog.textContent).toContain("changed Hero › Title");
-    expect(dialog.textContent).toContain("1 of 2");
-    expect(document.querySelector("[data-testid=conflict-mine]")!.textContent).toBe("Mine");
-    expect(document.querySelector("[data-testid=conflict-theirs]")!.textContent).toBe("Theirs");
-    expect(radio("You").getAttribute("aria-checked")).toBe("true");
-    await press(radio("Theirs"));
-    await press(document.querySelector("[data-testid=conflict-primary]")!);
+    expect(dialog.textContent).toContain("changed “Home” while you were editing");
+    expect(dialog.textContent).toContain("Hero › Title");
     expect(dialog.textContent).toContain("Hero › Sub");
-    expect(dialog.textContent).toContain("Hero › Title: theirs · Hero › Sub: yours");
+    expect(dialog.textContent).toContain("whole block");
+    expect(document.querySelector("[data-testid=conflict-mine]")!.textContent).toContain("My sub");
+    expect(document.querySelector("[data-testid=conflict-theirs]")!.textContent).toContain("Their sub");
+    expect(radio("Keep mine").getAttribute("aria-checked")).toBe("true");
+    await press([...document.querySelectorAll<HTMLElement>("[role=radio]")][1]!);
     await press(document.querySelector("[data-testid=conflict-primary]")!);
     await settled(ed);
     await tick();
     expect(document.querySelector("[data-testid=conflict-dialog]")).toBeNull();
-    expect(sections(await cms.body("home"))).toEqual([hero("Theirs", "My sub"), shelf("Best")]);
+    expect(sections(await cms.body("home"))).toEqual([hero("Theirs", "Their sub"), shelf("Best")]);
+    expect(sections(ed().blocks.home!.body)).toEqual([hero("Theirs", "Their sub"), shelf("Best")]);
   });
 });

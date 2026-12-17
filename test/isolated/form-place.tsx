@@ -20,7 +20,11 @@ const page = (section: object) => ({ __resolveType: "page", name: "Home", path: 
 
 let view: Awaited<ReturnType<typeof mountContent>>;
 let cms: FakeCms;
-afterEach(() => view.unmount());
+afterEach(async () => {
+  await view.unmount();
+  // An edit left in a question (a conflict) stays in this browser for the next mount: each test starts clean.
+  localStorage.clear();
+});
 
 async function openSection(blocks: Record<string, Record<string, unknown>> = { home: page(LONG) }) {
   cms = new FakeCms(blocks, longMeta(6));

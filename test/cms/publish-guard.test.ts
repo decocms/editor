@@ -103,4 +103,14 @@ describe("publish guard", () => {
     const r = await t.rpc("acme", "b", "blocks.apply", { set: { header: { title: "x" } }, ifMatch: { header: null }, ifLive: { header: 3 } });
     expect(r.body.error?.code).toBe(-32602);
   });
+  it("two drafts that change different blocks both publish, and both changes are live", async () => {
+    const { t, publish } = await setup();
+    await t.rpc("acme", "a", "blocks.apply", { set: { header: { title: "from A" } }, ifMatch: { header: null } });
+    await t.rpc("acme", "b", "blocks.apply", { set: { footer: { t: "from B" } }, ifMatch: { footer: null } });
+    expect((await publish("a")).body.result).toBe("published");
+    const second = await publish("b");
+    expect(second.status).toBe(200);
+    expect(second.body.result).toBe("published");
+    expect((await t.rpc("acme", "seed", "blocks.list")).body.result.blocks).toMatchObject({ header: { title: "from A" }, footer: { t: "from B" } });
+  });
 });

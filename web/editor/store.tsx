@@ -8,7 +8,7 @@ import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
-import { mergeBlock, sameValue, type Choices, type Merge } from "./conflict";
+import { differences, sameValue, type Difference } from "./conflict";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
@@ -18,8 +18,6 @@ const CONFLICT = -32002;
 const UNAVAILABLE = -32008;
 /** Conflicts solved in a row without the person (their version moved again each time) before the save stops. */
 const MAX_REBASES = 5;
-/** Publishes tried again after merging a refusal without a question, before the person is asked. */
-const MAX_PUBLISH_MERGES = 3;
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: number } | { kind: "error"; message: string; conflict?: boolean };
 
@@ -34,15 +32,18 @@ export interface Loaded {
 /** A guard of a conditional save: the draft's version, null (the draft does not hold the block) or "tombstone". */
 export type Guard = string | null;
 
-/** Someone else changed a block that this tab also changed, and the two can't be merged without the person. */
+/**
+ * Someone else changed a block that this tab also changed. Never merged: the person keeps theirs or this tab's, whole
+ * (Gimenes, 2026-12-16: "same block (same json file) -> conflicts", for saves and publishes).
+ */
 export interface BlockConflict {
   name: string;
   /** This tab's version, not saved. */
   mine: unknown;
   /** Theirs, as the draft holds it now; undefined when they deleted the block. */
   theirs: unknown;
-  /** Both, merged where only one answer is possible; `clashes` are the questions. */
-  merge: Merge;
+  /** Where the two differ (information only; nothing is merged). */
+  differences: Difference[];
   /** Who saved theirs and when (unix seconds), when the server says. */
   editor: { userId: string; at: number } | null;
   /** Their version changed again since a first question about this block. */
@@ -124,13 +125,10 @@ export interface EditorState {
   reloadDraft(): Promise<void>;
   /** The blocks whose save waits for the person to choose between their version and someone else's. */
   conflicts: BlockConflict[];
-  /** Saves the choices for a conflict (`conflict.merge.resolve(choices)`), with a new conditional save. */
-  resolveConflict(name: string, choices: Choices): Promise<void>;
+  /** The answer to a conflict, for the whole block: "mine" saves this tab's version again (conditionally), "theirs" keeps theirs. */
+  resolveConflict(name: string, choice: "mine" | "theirs"): Promise<void>;
   /** Edits not saved yet, in this tab (waiting, in flight, failed or in a conflict). */
   unsaved: boolean;
-  /** Someone else's change was merged into an edit of this tab (shown once, then cleared). */
-  merged: { name: string; editor: { userId: string; at: number } | null } | null;
-  clearMerged(): void;
   /** Moves after every publish or rollback, so the releases list refetches. */
   releasesTick: number;
   /** A release was made or rolled back to: lists of releases reload. */
@@ -249,7 +247,6 @@ export function EditorProvider({
   const [conflicts, setConflicts] = useState<Record<string, BlockConflict>>({});
   const conflictsRef = useRef(conflicts);
   conflictsRef.current = conflicts;
-  const [merged, setMerged] = useState<EditorState["merged"]>(null);
   /** Blocks this tab already asked about: a new question about one says their version changed again. */
   const asked = useRef(new Set<string>());
   /** The last save failed (not a conflict): Retry sends what waits. */
@@ -312,7 +309,7 @@ export function EditorProvider({
     setIndex(idx);
     setChanges(ch.changes);
     // Drop loaded bodies that moved (someone else saved them); they reload on demand. A body with an edit of this tab
-    // stays, with its guard: its save finds their change and merges or asks.
+    // stays, with its guard: its save finds their change and asks.
     setBlocks((b) => {
       let changed = false;
       const next = { ...b };
@@ -551,20 +548,13 @@ export function EditorProvider({
       show(k, theirs, block?.version, false);
       return false;
     }
-    const merge = mergeBlock(base?.body, mine, theirs);
-    const known = base !== undefined && base.body !== undefined;
-    if (known && !noMoreRebases && merge.clashes.length === 0) {
-      const body = merge.resolve();
-      pending.current.set(k, body);
-      // Only the guard moved (theirs is what this edit started from): nothing to show.
-      const theirsChanged = !sameValue(base.body, theirs);
-      if (theirsChanged) {
-        show(k, body, block?.version, true);
-        setMerged({ name: k, editor });
-      }
+    // Only the guard moved (theirs is the body this edit started from: a lost answer of this tab's own save): saved
+    // again, as it is. Any other change of the block is a question about the whole block; nothing is merged.
+    if (base !== undefined && base.body !== undefined && !noMoreRebases && sameValue(base.body, theirs)) {
+      pending.current.set(k, mine);
       return true;
     }
-    const entry: BlockConflict = { name: k, mine, theirs, merge, editor, again: asked.current.has(k) || noMoreRebases, ...(live ? { live: live.version } : {}) };
+    const entry: BlockConflict = { name: k, mine, theirs, differences: differences(mine, theirs), editor, again: asked.current.has(k) || noMoreRebases, ...(live ? { live: live.version } : {}) };
     asked.current.add(k);
     conflictsRef.current = { ...conflictsRef.current, [k]: entry };
     setConflicts(conflictsRef.current);
@@ -826,37 +816,26 @@ export function EditorProvider({
         if (!d) return { revision: null, purgeFailed: false };
         // Never a publish without the edits on screen: they are saved first, or it stops.
         await settle();
-        let r: Awaited<ReturnType<CmsClient["publish"]>> | null = null;
-        // A refusal whose blocks all merge without a question is merged, saved and published again (a few times: live
-        // may move again meanwhile).
-        for (let attempt = 1; !r; attempt++) {
-          try {
-            r = await client.publish(d, message);
-          } catch (e) {
-            // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
-            if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
-            // Another draft published blocks this draft also changed: nothing went live.
-            const found = e instanceof CmsError && e.code === "publish_conflict" ? ((e.data as { conflicts?: PublishConflict[] } | undefined)?.conflicts ?? []) : [];
-            if (!found.length) throw e;
-            const asked: Record<string, BlockConflict> = {};
-            const labels: string[] = [];
-            for (const c of found) {
-              labels.push(blockLabel(c.name, c.theirs ?? c.mine));
-              if (!("theirs" in c) && !("mine" in c)) continue;
-              held.current.set(c.name, { body: c.theirs, guard: c.draftVersion, live: c.live });
-              const conflict: BlockConflict = { name: c.name, mine: c.mine, theirs: c.theirs, merge: mergeBlock(c.baseBlock, c.mine, c.theirs), editor: null, again: false, live: c.live, publish: true };
-              // Each change on other values: both kept, with no question.
-              if (attempt < MAX_PUBLISH_MERGES && c.baseBlock !== undefined && conflict.merge.clashes.length === 0) {
-                await keepPublishChoice(d, conflict, conflict.merge.resolve());
-                setMerged({ name: c.name, editor: null });
-              } else asked[c.name] = conflict;
-            }
-            if (Object.keys(asked).length || found.some((c) => !("theirs" in c) && !("mine" in c))) {
-              conflictsRef.current = { ...conflictsRef.current, ...asked };
-              setConflicts(conflictsRef.current);
-              throw new CmsError(tr("conflict.publishRefused", { blocks: labels.join(", ") }), (e as CmsError).status, (e as CmsError).code, (e as CmsError).data);
-            }
+        let r: Awaited<ReturnType<CmsClient["publish"]>>;
+        try {
+          r = await client.publish(d, message);
+        } catch (e) {
+          // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
+          if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
+          // Another draft published blocks this draft also changed: nothing went live. Each one is a question about
+          // the whole block, never merged.
+          const found = e instanceof CmsError && e.code === "publish_conflict" ? ((e.data as { conflicts?: PublishConflict[] } | undefined)?.conflicts ?? []) : [];
+          if (!found.length) throw e;
+          const asked: Record<string, BlockConflict> = {};
+          for (const c of found) {
+            if (!("theirs" in c) && !("mine" in c)) continue;
+            held.current.set(c.name, { body: c.theirs, guard: c.draftVersion, live: c.live });
+            asked[c.name] = { name: c.name, mine: c.mine, theirs: c.theirs, differences: differences(c.mine, c.theirs), editor: null, again: false, live: c.live, publish: true };
           }
+          conflictsRef.current = { ...conflictsRef.current, ...asked };
+          setConflicts(conflictsRef.current);
+          const labels = found.map((c) => blockLabel(c.name, c.theirs ?? c.mine));
+          throw new CmsError(tr("conflict.publishRefused", { blocks: labels.join(", ") }), (e as CmsError).status, (e as CmsError).code, (e as CmsError).data);
         }
         if (r.result === "published") releasesChanged();
         await refresh();
@@ -909,13 +888,15 @@ export function EditorProvider({
         await refresh();
       },
       conflicts: Object.values(conflicts),
-      async resolveConflict(name, choices) {
+      async resolveConflict(name, choice) {
         const c = conflictsRef.current[name];
         if (!c) return;
         const { [name]: _, ...rest } = conflictsRef.current;
         conflictsRef.current = rest;
         setConflicts(rest);
-        const body = c.merge.resolve(choices);
+        // Mine: an edit made while the question was open (autosave waits for the answer) is the newer version of mine.
+        const body = choice === "mine" ? (c.publish ? c.mine : pending.current.has(name) ? pending.current.get(name) : c.mine) : c.theirs;
+        if (choice === "theirs") pending.current.delete(name);
         const h = held.current.get(name);
         if (c.publish) {
           const d = draftRef.current;
@@ -947,8 +928,6 @@ export function EditorProvider({
         await flush();
       },
       unsaved,
-      merged,
-      clearMerged: () => setMerged(null),
       releasesTick,
       releasesChanged,
       previewOf(path) {
@@ -961,7 +940,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, merged, unsavedTick],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
