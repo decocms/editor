@@ -358,7 +358,7 @@ function draftWhen(d: DraftRow): string {
 }
 
 /** How and when a draft was made: "Studio · 2 days ago". */
-function draftNote(d: DraftRow): string {
+export function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
 }
 

@@ -6,11 +6,14 @@ import { tr, trn } from "@/i18n/use-t.ts";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
+import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
+import { draftNote, previewHostOf } from "./draft-bar";
+import { useMonitorTransport } from "./monitor";
+import { authorLabel, usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
 import { PublishDialog } from "./publish-dialog";
 import { editCycleRunning, useEditor } from "./store";
@@ -196,7 +199,7 @@ function TabBar({ section, draftTab = true }: { section: string; draftTab?: bool
           </span>
         </Tab>
       </nav>
-      <DraftSheet />
+      <DraftSheet from={draftTab ? "bottom" : "top"} />
       <PublishDialog open={f.sheet === "review"} onOpenChange={(v) => f.setSheet(v ? "review" : null)} sheet />
     </>
   );
@@ -222,42 +225,69 @@ function Tab({ label, on, off, aria, onClick, children }: { label: string; on?: 
 }
 
 /** The current draft and the others, with New draft: the drafts menu of DraftBar, as a sheet. */
-function DraftSheet() {
+function DraftSheet({ from }: { from: "top" | "bottom" }) {
   const f = useFocus();
   const ed = useEditor();
   const [q, setQ] = useState("");
+  const open = f.sheet === "drafts";
+  // Who made each draft: the org's members, read only while the sheet is open.
+  const monitor = useMonitorTransport();
+  const people = usePeople(open ? monitor : null);
   const list = ed.drafts ?? [];
   const all = ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list;
   const shown = useMemo(() => displayDrafts(all, ed.labels), [all, ed.labels]);
   const needle = q.trim().toLowerCase();
-  const rows = all
-    .filter((d) => !needle || `${shown.get(d.name)?.label ?? ""} ${d.name}`.toLowerCase().includes(needle))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const match = (d: (typeof all)[number]) => !needle || `${shown.get(d.name)?.label ?? ""} ${d.name}`.toLowerCase().includes(needle);
+  const current = ed.draft && match(ed.draft) ? all.find((d) => d.name === ed.draft!.name) : undefined;
+  const others = all.filter((d) => d.name !== ed.draft?.name && match(d)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const count = ed.changes ? Object.keys(ed.changes).length : 0;
+  const live = ed.draft?.previewUrl ? `${new URL(ed.draft.previewUrl).origin}/?__draft=off` : null;
   const close = () => {
     setQ("");
     f.setSheet(null);
   };
+  // The desktop menu's line (how · when · preview host), with who made it in front.
+  const sub = (d: (typeof all)[number]) => [authorLabel(d.createdBy, people), draftNote(d), previewHostOf(d)].filter(Boolean).join(" · ");
+  const row = (d: (typeof all)[number], chip?: number) => {
+    const s = shown.get(d.name);
+    return (
+      <Row
+        key={d.name}
+        selected={d.name === ed.draft?.name}
+        onClick={() => {
+          if (d.name !== ed.draft?.name) ed.selectDraft(d.name);
+          close();
+        }}
+      >
+        <span className={cn("size-2.5 shrink-0 rounded-full", s?.dot)} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate">{s?.label ?? d.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{sub(d)}</span>
+        </span>
+        {!!chip && <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{chip}</span>}
+      </Row>
+    );
+  };
   return (
-    <FocusSheetFrame open={f.sheet === "drafts"} title={tr("common.drafts")} onClose={close}>
+    <FocusSheetFrame open={open} title={tr("common.drafts")} onClose={close} from={from}>
       {all.length > 8 && <SearchField value={q} onChange={setQ} placeholder={tr("common.searchDrafts")} />}
+      {live && !needle && (
+        <Group>
+          <a href={live} target="_blank" rel="noreferrer" className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-[15px] active:bg-accent">
+            <span className="size-2.5 shrink-0 rounded-full bg-success" />
+            <span className="flex-1">
+              {tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{tr("draftBar.live")}</span>
+            </span>
+            <LinkExternal01 size={16} className="shrink-0 text-muted-foreground" />
+          </a>
+        </Group>
+      )}
+      {current && <SheetLabel>{tr("draftBar.currentDraft2")}</SheetLabel>}
+      {current && <Group>{row(current, count)}</Group>}
+      <SheetLabel>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</SheetLabel>
       <Group>
-        {rows.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{tr("common.noneMatch")}</p>}
-        {rows.map((d) => {
-          const s = shown.get(d.name);
-          return (
-            <Row
-              key={d.name}
-              selected={d.name === ed.draft?.name}
-              onClick={() => {
-                if (d.name !== ed.draft?.name) ed.selectDraft(d.name);
-                close();
-              }}
-            >
-              <span className={cn("size-2.5 shrink-0 rounded-full", s?.dot)} />
-              <span className="min-w-0 flex-1 truncate">{s?.label ?? d.name}</span>
-            </Row>
-          );
-        })}
+        {others.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
+        {others.map((d) => row(d))}
       </Group>
       <Group>
         <Row
@@ -274,14 +304,19 @@ function DraftSheet() {
   );
 }
 
+/** A small caption over a group (iOS). */
+function SheetLabel({ children }: { children: ReactNode }) {
+  return <p className="-mb-2 px-4 text-xs text-muted-foreground uppercase">{children}</p>;
+}
+
 /** A bottom sheet of focus mode: grabber, title, Done, a scrolling body. Closing it clears the open sheet. `bare`: the
  * body is the caller's (the block form), tall, and only the grabber drags, so the form's own gestures work. */
-export function FocusSheetFrame({ open, title, onClose, bare, children }: { open: boolean; title: string; onClose?(): void; bare?: boolean; children: ReactNode }) {
+export function FocusSheetFrame({ open, title, onClose, bare, from = "bottom", children }: { open: boolean; title: string; onClose?(): void; bare?: boolean; from?: "top" | "bottom"; children: ReactNode }) {
   const f = useFocus();
   const close = () => (onClose ? onClose() : f.setSheet(null));
   return (
-    <Drawer open={open} onOpenChange={(v) => !v && close()} handleOnly={bare} repositionInputs={false}>
-      <DrawerContent className={cn("pb-[env(safe-area-inset-bottom)]", bare ? "h-[88dvh] bg-background" : "bg-muted")}>
+    <Drawer open={open} onOpenChange={(v) => !v && close()} handleOnly={bare} repositionInputs={false} direction={from}>
+      <DrawerContent className={cn(from === "top" ? "pt-[env(safe-area-inset-top)]" : "pb-[env(safe-area-inset-bottom)]", bare ? "h-[88dvh] bg-background" : "bg-muted")}>
         <DrawerHeader className="relative py-3">
           <DrawerTitle className="truncate px-14 text-center text-[17px]">{title}</DrawerTitle>
           <button type="button" onClick={close} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
