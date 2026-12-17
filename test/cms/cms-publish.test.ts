@@ -310,6 +310,24 @@ describe("publishCmsDraft", () => {
     expect((await readDraftFile(delivery.store, SITE, draft.slug, "a")).file?.operation).toBe("set");
   });
 
+  it("a publish of another draft on a different block lands during this one's attempt: the retry publishes both", async () => {
+    const { deps, draft, seed, delivery } = setup();
+    await seed({ a: { v: 1 }, b: { v: 1 } });
+    await seedDraftFile(delivery.store, SITE, draft.slug, "a", { ...setFile({ v: 2 }), base: blockVersion({ v: 1 }) });
+    let races = 0;
+    deps.beforeLatestWrite = async (attempt) => {
+      if (attempt !== 1) return;
+      races++;
+      await seed({ a: { v: 1 }, b: { v: 3 } });
+    };
+    const result = await publishCmsDraft(deps, draft, "");
+    expect(races).toBe(1);
+    expect(result.result).toBe("published");
+    const live = (await readLatest(delivery.store, SITE))!.latest.blocks;
+    expect(live.a!.version).toBe(blockVersion({ v: 2 }));
+    expect(live.b!.version).toBe(blockVersion({ v: 3 }));
+  });
+
   it("answers ProductionMovedError after the third lost race, keeping the draft", async () => {
     const { deps, draft, save, seed, delivery } = setup();
     await seed({ a: { v: 1 } });

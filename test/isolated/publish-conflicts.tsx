@@ -1,5 +1,6 @@
 // Two drafts change the same page and both publish: the second publish must not overwrite the first one's change
-// unseen. Against the CMS's real save and publish code.
+// unseen, and is never merged: the same block is a question about the whole block. Different blocks publish freely.
+// Against the CMS's real save and publish code.
 import { useDom, createRoot } from "../dom";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
@@ -70,31 +71,36 @@ const edit = (ed: () => EditorState, f: (b: Obj) => Obj) => act(async () => ed()
 
 const publish = (ed: () => EditorState) => failure(() => ed().publish(""));
 
+const footer = (text: string) => ({ __resolveType: "site/sections/Footer.tsx", text });
+
 describe("another draft published the page since this draft changed it", () => {
-  test("changes to other values: both are kept, and live has both", async () => {
+  test("other values of the same block: still a question, nothing merged; keeping mine publishes mine whole", async () => {
     const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
     await settled(ed);
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Hello"), shelf("Theirs")] }));
+    expect(((await publish(ed)) as { code?: string } | null)?.code).toBe("publish_conflict");
+    expect(sections(await cms.live("home"))).toEqual([hero("Hello"), shelf("Theirs")]);
+    const c = ed().conflicts[0]!;
+    expect(c.publish).toBe(true);
+    expect(c.differences.map((d) => [d.mine, d.theirs])).toEqual([["Mine", "Hello"], ["Best", "Theirs"]]);
+    await act(() => ed().resolveConflict("home", "mine"));
+    await settled(ed);
     expect(await publish(ed)).toBeNull();
-    expect(sections(await cms.live("home"))).toEqual([hero("Mine"), shelf("Theirs")]);
+    expect(sections(await cms.live("home"))).toEqual([hero("Mine"), shelf("Best")]);
   });
 
-  test("the same value: the publish stops and asks; keeping mine publishes mine", async () => {
+  test("the same value: the publish stops and asks; the dialog says live changed", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
     const { ed } = await open(cms);
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
     await settled(ed);
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
-    const err = (await publish(ed)) as { code?: string } | null;
-    expect(err?.code).toBe("publish_conflict");
-    expect(sections(await cms.live("home"))).toEqual([hero("Theirs")]);
-    const c = ed().conflicts[0]!;
-    expect(c.publish).toBe(true);
-    expect(c.merge.clashes.map((x) => [x.mine, x.theirs])).toEqual([["Mine", "Theirs"]]);
+    await publish(ed);
+    await tick();
     expect(document.querySelector('[data-testid="conflict-dialog"]')?.textContent).toContain("changed on the live site");
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "mine" }));
+    await act(() => ed().resolveConflict("home", "mine"));
     await settled(ed);
     expect(await publish(ed)).toBeNull();
     expect(sections(await cms.live("home"))).toEqual([hero("Mine")]);
@@ -107,25 +113,38 @@ describe("another draft published the page since this draft changed it", () => {
     await settled(ed);
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
     await publish(ed);
-    const c = ed().conflicts[0]!;
-    await act(() => ed().resolveConflict("home", { [c.merge.clashes[0]!.id]: "theirs" }));
+    await act(() => ed().resolveConflict("home", "theirs"));
     await settled(ed);
     expect(ed().changes).toEqual({});
     expect(await publish(ed)).toBeNull();
     expect(sections(await cms.live("home"))).toEqual([hero("Theirs")]);
   });
 
-  test("a save built on the live copy that another publish replaced merges with it, and live keeps both", async () => {
+  test("a save built on the live copy that another publish replaced: asked, not merged", async () => {
     const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
-    // Read from live (the draft does not hold it); then another draft publishes a change to it.
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Hello"), shelf("Theirs")] }));
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
     await settled(ed);
-    expect(ed().conflicts).toEqual([]);
-    expect(sections(await cms.body("home"))).toEqual([hero("Mine"), shelf("Theirs")]);
-    expect(sections(ed().blocks.home!.body)).toEqual([hero("Mine"), shelf("Theirs")]);
+    expect(ed().conflicts.map((c) => c.live !== undefined)).toEqual([true]);
+    expect(await cms.body("home")).toEqual(await cms.live("home"));
+    await act(() => ed().resolveConflict("home", "mine"));
+    await settled(ed);
     expect(await publish(ed)).toBeNull();
-    expect(sections(await cms.live("home"))).toEqual([hero("Mine"), shelf("Theirs")]);
+    expect(sections(await cms.live("home"))).toEqual([hero("Mine"), shelf("Best")]);
+  });
+});
+
+describe("different blocks", () => {
+  test("two drafts change different blocks: both publish, no question, both changes live", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]), footer: footer("Old") });
+    const { ed } = await open(cms);
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine")] }));
+    await settled(ed);
+    await cms.publishAsOther("footer", (b) => ({ ...b, text: "Theirs" }));
+    expect(await publish(ed)).toBeNull();
+    expect(ed().conflicts).toEqual([]);
+    expect(sections(await cms.live("home"))).toEqual([hero("Mine")]);
+    expect(await cms.live("footer")).toEqual(footer("Theirs"));
   });
 });

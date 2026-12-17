@@ -1,18 +1,18 @@
-// The question after a refused save: someone else changed the same values of a block. One step per value, their version
-// and this person's side by side (stacked when narrow), the whole card the choice; nothing of the block is saved until
-// they answer. Adapted from deco Studio's form conflict dialog (decocms/studio, form-conflict-dialog.tsx) with the
-// editor's components. When the two changes touch different values, the store merges them and this file says so.
+// The question after a refused save or publish: someone else changed a block that this person also changed. Nothing is
+// merged: they keep their version of the whole block, or the other one (Gimenes, 2026-12-16). Where the two differ is
+// shown as information, the values side by side (stacked when narrow). Nothing of the block is saved until they answer.
+// Adapted from deco Studio's form conflict dialog (decocms/studio, form-conflict-dialog.tsx) with the editor's components.
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { getSectionDisplayTitle } from "@/components/sections-editor/section-title";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
-import { Fragment, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { blockLabel } from "./cms";
-import { defaultChoice, type Choice, type Choices, type Clash, type Step } from "./conflict";
+import type { Step } from "./conflict";
 import { diffWords, previewValue, type DiffPart, type ValuePreview } from "./conflict-preview";
 import { useMonitorTransport } from "./monitor";
 import { usePeople, type Person } from "./people";
@@ -65,119 +65,94 @@ function relative(at: number): string {
   return a < 60 ? rtf.format(s, "second") : a < 3600 ? rtf.format(Math.round(s / 60), "minute") : a < 86400 ? rtf.format(Math.round(s / 3600), "hour") : rtf.format(Math.round(s / 86400), "day");
 }
 
-/** The open question, one block at a time, and the note after a merge without one. */
+/** The open question, one block at a time: keep this tab's version of the whole block, or theirs. */
 export function ConflictDialog() {
   const ed = useEditor();
   const people = usePeople(useMonitorTransport());
-  const merged = ed.merged;
-  const clearMerged = ed.clearMerged;
-  useEffect(() => {
-    if (!merged) return;
-    const who = merged.editor ? firstName(people.get(merged.editor.userId)) : null;
-    const block = blockLabel(merged.name, ed.blocks[merged.name]?.body);
-    toast.info(tr("conflict.mergedTitle", { who: who ?? tr("conflict.someoneElse"), block }), { description: tr("conflict.mergedBody") });
-    clearMerged();
-  }, [merged]); // eslint-disable-line react-hooks/exhaustive-deps
   const c = ed.conflicts[0];
   if (!c) return null;
-  return <ConflictSteps key={`${c.name}#${c.merge.clashes.map((x) => x.id).join()}#${String(c.again)}`} conflict={c} people={people} />;
+  return <BlockChoice key={`${c.name}#${String(c.again)}#${String(c.live)}`} conflict={c} people={people} />;
 }
 
-function ConflictSteps({ conflict, people }: { conflict: BlockConflict; people: Map<string, Person> }) {
+function BlockChoice({ conflict, people }: { conflict: BlockConflict; people: Map<string, Person> }) {
   const ed = useEditor();
-  const clashes = conflict.merge.clashes;
-  const [choices, setChoices] = useState<Choices>(() => Object.fromEntries(clashes.map((c) => [c.id, defaultChoice(c)])));
-  const [step, setStep] = useState(0);
+  const [choice, setChoice] = useState<"mine" | "theirs">("mine");
   const [saving, setSaving] = useState(false);
-  const at = Math.min(step, clashes.length - 1);
-  const clash = clashes[at]!;
-  const many = clashes.length > 1;
-  const last = at === clashes.length - 1;
   const person = conflict.editor ? people.get(conflict.editor.userId) : undefined;
   const who = firstName(person);
   const block = blockLabel(conflict.name, conflict.theirs ?? conflict.mine);
   const deleted = conflict.theirs === undefined;
+  const mineDeleted = conflict.mine === undefined;
   const root = conflict.theirs ?? conflict.mine;
-  const { label, schema } = clashLabel(clash.path, root, ed.meta, block);
-  const name = who ?? tr("conflict.someoneElse");
   // Theirs is live's: another draft published it (a refused publish, or a save built on an older live version).
   const fromLive = conflict.live !== undefined;
+  const name = who ?? tr("conflict.someoneElse");
   const title = fromLive
     ? tr(deleted ? "conflict.liveDeletedTitle" : "conflict.liveTitle", { block })
-    : deleted
-      ? tr("conflict.deletedTitle", { who: name, block })
-      : tr(many ? "conflict.alsoChanged" : "conflict.changedWhileEditing", { who: name, label });
-  const pick = (choice: Choice) => setChoices((c) => ({ ...c, [clash.id]: choice }));
-  const apply = async (picked: Choices = choices) => {
+    : tr(deleted ? "conflict.deletedTitle" : "conflict.changedBlockTitle", { who: name, block });
+  const description = fromLive ? tr("conflict.liveDesc") : deleted ? tr("conflict.descDeleted") : tr("conflict.descBlock");
+  const saved = fromLive ? tr("conflict.livePublished") : conflict.editor ? tr("conflict.savedWhen", { when: relative(conflict.editor.at) }) : tr("conflict.alreadySaved");
+  const them = { name: fromLive ? tr("conflict.liveSide") : person?.name?.trim() || person?.email || tr("conflict.someoneElse"), image: person?.image ?? undefined, known: !fromLive && !!person };
+  const apply = async () => {
     setSaving(true);
     try {
-      await ed.resolveConflict(conflict.name, picked);
+      await ed.resolveConflict(conflict.name, choice);
     } catch (e) {
       toast.error(tr("draftBar.couldNotSave"), { description: e instanceof Error ? e.message : String(e) });
     } finally {
       setSaving(false);
     }
   };
-  const all = (choice: Choice) => Object.fromEntries(clashes.map((c) => [c.id, choice]));
-  const description = fromLive && !(many && last)
-    ? tr("conflict.liveDesc")
-    : deleted
-    ? tr("conflict.descDeleted")
-    : many && last
-      ? <Summary clashes={clashes} choices={choices} root={root} meta={ed.meta} block={block} who={fromLive ? tr("conflict.liveSide") : who} />
-      : tr("conflict.descChoose");
-  const saved = fromLive ? tr("conflict.livePublished") : conflict.editor ? tr("conflict.savedWhen", { when: relative(conflict.editor.at) }) : tr("conflict.alreadySaved");
+  const onKey = (e: KeyboardEvent<HTMLElement>) => {
+    const by = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const next = choice === "mine" ? "theirs" : "mine";
+    setChoice(next);
+    e.currentTarget.querySelector<HTMLElement>(`[data-testid="conflict-${next}"]`)?.closest<HTMLElement>('[role="radio"]')?.focus();
+  };
+  const theirAvatar = them.known ? <Avatar url={them.image} fallback={them.name} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
+  const rows = conflict.differences.map((d) => ({ d, ...clashLabel(d.path, root, ed.meta, block) }));
+  const side = (s: "mine" | "theirs") =>
+    (s === "theirs" ? deleted : mineDeleted) ? (
+      <span className="italic text-muted-foreground">{tr("conflict.deleted")}</span>
+    ) : rows.length === 0 ? null : (
+      <span className="flex flex-col gap-1">
+        {rows.slice(0, 4).map(({ d, label, schema }, i) => {
+          const [m, t] = [previewValue(d.mine, schema), previewValue(d.theirs, schema)];
+          const diff = m.kind === "text" && t.kind === "text" ? diffWords(m.text, t.text) : null;
+          return (
+            <span key={i} className="flex min-w-0 flex-col">
+              <span className="text-xs text-muted-foreground">{label}</span>
+              {diff ? <DiffText parts={diff[s]} /> : <Preview preview={s === "mine" ? m : t} />}
+            </span>
+          );
+        })}
+        {rows.length > 4 && <span className="text-xs text-muted-foreground">{trn("conflict.moreDifferences", rows.length - 4)}</span>}
+      </span>
+    );
   return (
     <AlertDialog open>
       <AlertDialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" data-testid="conflict-dialog" onEscapeKeyDown={(e) => e.preventDefault()}>
-        <div className="flex min-w-0 flex-col gap-3">
-          {many && (
-            <div className="flex items-center justify-between gap-3">
-              <div role="group" aria-label={tr("conflict.fields")} className="-m-1 flex flex-wrap items-center">
-                {clashes.map((x, i) => (
-                  <button key={x.id} type="button" aria-label={clashLabel(x.path, root, ed.meta, block).label} aria-current={i === at ? "step" : undefined} onClick={() => setStep(i)} className="group cursor-pointer rounded-full p-1">
-                    <span className="block h-2 w-2 rounded-full bg-border transition-[width,background-color] group-hover:bg-muted-foreground/60 group-aria-[current=step]:w-5 group-aria-[current=step]:bg-foreground" />
-                  </button>
-                ))}
-              </div>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{tr("conflict.stepOf", { step: at + 1, count: clashes.length })}</span>
-            </div>
-          )}
-          <AlertDialogHeader className="text-left">
-            <AlertDialogTitle>{title}</AlertDialogTitle>
-            <AlertDialogDescription>{description}</AlertDialogDescription>
-          </AlertDialogHeader>
-        </div>
+        <AlertDialogHeader className="text-left">
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
         <div className="-mx-2 flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-1">
           {conflict.again && <p role="status" className="text-sm text-muted-foreground">{tr("conflict.changedAgain")}</p>}
-          <Cards
-            clash={clash}
-            schema={schema}
-            choice={choices[clash.id] ?? defaultChoice(clash)}
-            onChoose={pick}
-            deleted={deleted}
-            them={{ name: fromLive ? tr("conflict.liveSide") : person?.name?.trim() || person?.email || tr("conflict.someoneElse"), image: person?.image ?? undefined, known: !fromLive && !!person, meta: saved }}
-            mineMeta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")}
-          />
+          <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
+            <Card checked={choice === "mine"} onChoose={() => setChoice("mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.keepMine")} meta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")} side="mine">
+              {side("mine")}
+            </Card>
+            <Card checked={choice === "theirs"} onChoose={() => setChoice("theirs")} avatar={theirAvatar} who={fromLive ? tr("conflict.takeLive") : tr("conflict.keepTheirs", { name: them.name })} meta={saved} side="theirs">
+              {side("theirs")}
+            </Card>
+          </div>
+          {rows.length > 0 && <p className="text-xs text-muted-foreground">{tr("conflict.wholeBlock")}</p>}
         </div>
-        <AlertDialogFooter className={cn("items-center gap-2", (many || conflict.publish) && "flex-row flex-wrap justify-between sm:justify-between")}>
-          {conflict.publish && (
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" data-testid="conflict-keep-all-mine" disabled={saving} onClick={(e) => e.detail <= 1 && void apply(all("mine"))}>
-                {tr("conflict.keepAllMine")}
-              </Button>
-              <Button type="button" variant="outline" data-testid="conflict-take-all-live" disabled={saving} onClick={(e) => e.detail <= 1 && void apply(all("theirs"))}>
-                {tr("conflict.takeAllLive")}
-              </Button>
-            </div>
-          )}
-          {many && (
-            <Button type="button" variant="outline" disabled={at === 0} onClick={() => setStep(at - 1)}>
-              {tr("common.back")}
-            </Button>
-          )}
-          <Button type="button" data-testid="conflict-primary" disabled={saving} onClick={many && !last ? () => setStep(at + 1) : (e) => e.detail <= 1 && void apply()}>
-            {tr(many && !last ? "conflict.next" : "conflict.ok")}
+        <AlertDialogFooter className="items-center gap-2">
+          <Button type="button" data-testid="conflict-primary" disabled={saving} onClick={(e) => e.detail <= 1 && void apply()}>
+            {tr("conflict.ok")}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -185,56 +160,7 @@ function ConflictSteps({ conflict, people }: { conflict: BlockConflict; people: 
   );
 }
 
-function Summary({ clashes, choices, root, meta, block, who }: { clashes: Clash[]; choices: Choices; root: unknown; meta: LiveMeta | null; block: string; who: string | null }) {
-  const word = (c: Clash) => ({ mine: tr("conflict.yours"), theirs: who ? tr("conflict.theirsNamed", { name: who }) : tr("conflict.theirs"), both: tr("conflict.both") })[choices[c.id] ?? defaultChoice(c)];
-  return (
-    <span data-testid="conflict-summary">
-      {clashes.map((c, i) => (
-        <Fragment key={c.id}>
-          {i > 0 && " · "}
-          {`${clashLabel(c.path, root, meta, block).label}: `}
-          <span className="font-medium text-foreground">{word(c)}</span>
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-function Cards({ clash, schema, choice, onChoose, deleted, them, mineMeta }: { clash: Clash; schema: SchemaProperty | null; choice: Choice; onChoose(c: Choice): void; deleted: boolean; them: { name: string; image?: string; known: boolean; meta: string }; mineMeta: string }) {
-  const listSchema = clash.items ? ({ type: "array", items: schema?.items ?? undefined } as SchemaProperty) : schema;
-  const [mine, theirs] = [previewValue(clash.mine, listSchema), previewValue(clash.theirs, listSchema)];
-  const diff = mine.kind === "text" && theirs.kind === "text" ? diffWords(mine.text, theirs.text) : null;
-  const value = (side: "mine" | "theirs") => (diff ? <DiffText parts={diff[side]} /> : <Preview preview={side === "mine" ? mine : theirs} />);
-  const onKey = (e: KeyboardEvent<HTMLElement>) => {
-    const by = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[e.key];
-    if (!by) return;
-    const radios = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
-    const i = radios.indexOf(document.activeElement as HTMLElement);
-    if (i < 0) return;
-    e.preventDefault();
-    const next = radios[(i + by + radios.length) % radios.length];
-    next?.focus();
-    next?.click();
-  };
-  const theirAvatar = them.known ? <Avatar url={them.image} fallback={them.name} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
-  return (
-    <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
-      <Card checked={choice === "mine"} onChoose={() => onChoose("mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.you")} meta={mineMeta} side="mine">
-        {value("mine")}
-      </Card>
-      <Card checked={choice === "theirs"} onChoose={() => onChoose("theirs")} avatar={theirAvatar} who={them.name} meta={them.meta} side="theirs">
-        {deleted ? <span className="italic text-muted-foreground">{tr("conflict.deleted")}</span> : value("theirs")}
-      </Card>
-      {clash.canKeepBoth && (
-        <Card checked={choice === "both"} onChoose={() => onChoose("both")} avatar={null} who={tr("conflict.keepBoth")} meta={tr("conflict.keepBothMeta")} side="both" wide>
-          {null}
-        </Card>
-      )}
-    </div>
-  );
-}
-
-function Card({ checked, onChoose, avatar, who, meta, side, wide, children }: { checked: boolean; onChoose(): void; avatar: ReactNode; who: string; meta: string; side: string; wide?: boolean; children: ReactNode }) {
+function Card({ checked, onChoose, avatar, who, meta, side, children }: { checked: boolean; onChoose(): void; avatar: ReactNode; who: string; meta: string; side: string; children: ReactNode }) {
   const id = useId();
   return (
     <button
@@ -248,7 +174,6 @@ function Card({ checked, onChoose, avatar, who, meta, side, wide, children }: { 
       className={cn(
         "grid w-full min-w-0 cursor-pointer items-start gap-3 rounded-xl border bg-background p-3 text-left transition-[border-color,box-shadow,background-color] outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
         avatar ? "grid-cols-[auto_minmax(0,1fr)]" : "grid-cols-1",
-        wide && "sm:col-span-2",
         checked ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
       )}
     >

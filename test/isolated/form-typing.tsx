@@ -97,12 +97,13 @@ describe("no edit is lost", () => {
   });
 });
 
-describe("the focus when someone else's change is merged in", () => {
-  /** Edits field1 (waits to be saved), then another person saves field2: the save merges and the form starts again. */
+describe("the focus when someone else's change comes in", () => {
+  /** Another person saves field2; the draft is read again and the form starts again from their version. */
   async function merge(cms: FakeCms, view: Awaited<ReturnType<typeof mountContent>>, mine: Record<string, unknown> = {}) {
-    cms.saveAsOther("home", page({ ...LONG, ...mine, field2: "theirs" }));
-    await act(async () => view.ed().edit("home", page({ ...LONG, ...mine, field1: "mine" })));
     await tick(600);
+    cms.saveAsOther("home", page({ ...LONG, ...mine, field2: "theirs" }));
+    await act(() => view.ed().refresh());
+    await tick(100);
     expect(byId("field2")?.value).toBe("theirs");
   }
 

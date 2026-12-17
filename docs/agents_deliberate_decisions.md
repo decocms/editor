@@ -787,3 +787,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A loader that ignores the empty term and returns a very long list is read once for the list.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · fix/publish-block-conflict · The same block is a conflict, never a merge
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that a change of the same block (the same JSON file) by someone else is a conflict, on publish (deco.chat room c520c345ecef, thread fd4160c2, message 3987) and on save (message 3989): a merge of lists is not trivial. This replaces the merges of fix/save-conflicts and fix/publish-guard. The details below were the agent's.
+- Decision:
+  - Save and publish never merge. The conflict dialog asks about the whole block: keep mine, or keep theirs (on publish: take the live version). Where the two differ is shown as information (up to 4 values on each card, at most 20 compared).
+  - A refused save whose other version is the body this tab started from (only the guard moved, for example a lost answer of this tab's own save) is saved again without a question: nobody else changed the block.
+  - An edit made while the question is open is the version that "keep mine" saves. Autosave of that block waits for the answer.
+  - Different blocks still publish with no question. Draft files without `base` are not checked, as before.
+- Other options: merge different fields and ask only about the same field (the previous behavior); a per-value dialog without a merge.
+- Risk: low. More questions than before when two people edit different sections of one page.
+- Undo: Revert this change.
+- Status: open
