@@ -19,5 +19,5 @@ export function FilePickerDialog({
   /** The upload the dialog runs, started in it or by a drop on the field. */
   upload: AssetUpload;
 }) {
-  return <AssetPicker open={open} onOpenChange={onOpenChange} onPick={onSelect} imagesOnly={mode === "image"} value={value} upload={upload} />;
+  return <AssetPicker open={open} onOpenChange={onOpenChange} onPick={onSelect} only={mode === "image" ? "image" : undefined} value={value} upload={upload} />;
 }

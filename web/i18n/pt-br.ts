@@ -73,6 +73,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.cancelUpload": "Cancelar envio",
   "assets.chooseAFile": "Escolher um arquivo",
   "assets.chooseAFileToKeepThe": "Escolha um arquivo {format} para manter o mesmo formato.",
+  "assets.chooseAVideo": "Escolher um vídeo",
   "assets.chooseAnImage": "Escolher uma imagem",
   "assets.chooseAnother": "Escolher outro",
   "assets.chooseFile": "Escolher arquivo",
@@ -97,6 +98,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.dropFilesHereOrUseUpload": "Solte arquivos aqui ou use Enviar.",
   "assets.dropImages": "Solte imagens ou clique para enviar",
   "assets.dropToUpload": "Solte para enviar",
+  "assets.dropVideos": "Solte vídeos ou clique para enviar",
   "assets.file": "arquivo",
   "assets.fileDeleted": "Arquivo excluído",
   "assets.fileReplaced": "Arquivo substituído",
@@ -117,8 +119,11 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.noFilesYet": "Nenhum arquivo ainda",
   "assets.noImagesInTheFilesLoaded": "Nenhuma imagem nos arquivos carregados até agora.",
   "assets.noImagesYet": "Nenhuma imagem ainda",
+  "assets.noVideosInTheFilesLoaded": "Nenhum vídeo nos arquivos carregados até agora.",
+  "assets.noVideosYet": "Nenhum vídeo ainda",
   "assets.notAvailableHere": "Os assets não estão disponíveis aqui.",
   "assets.onlyImageFilesAreAcceptedHere": "Só arquivos de imagem são aceitos aqui.",
+  "assets.onlyVideoFilesAreAcceptedHere": "Só arquivos de vídeo são aceitos aqui.",
   "assets.pagesMayShowTheOldFile": "As páginas podem mostrar o arquivo antigo até o cache delas expirar.",
   "assets.pickAnotherFilterOrLoadMore": "Escolha outro filtro ou carregue mais arquivos.",
   "assets.replace": "Substituir",
@@ -146,6 +151,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.useThisFile": "Usar este arquivo",
   "assets.useUrl": "Usar URL",
   "assets.videos": "Vídeos",
+  "assets.videoUrl": "URL do vídeo",
   "assets.wait": "Esperar",
 
   // blog
@@ -766,6 +772,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // siteWidget
   "siteWidget.frameTitle": "{label}: editor do site",
+  "siteWidget.loading": "Carregando o editor do site…",
   "siteWidget.unavailable": "O editor do site para este campo não carregou. Use o formulário abaixo.",
   // standalone
   "standalone.aNewSiteInNameIt": "Um novo site em {orgName}: dê um nome e depois conecte o repositório.",
