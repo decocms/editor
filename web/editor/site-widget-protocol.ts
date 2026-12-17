@@ -2,7 +2,9 @@
 // above the field's default form. Only JSON crosses; the editor never runs site code. The constants and message shapes
 // are a copy of `@decocms/blocks/protocol` (`src/protocol/widget.ts`), version 1: change both together.
 import type { SchemaProperty } from "@/components/sections-editor/resolve-schema";
-import { schemaValueProblem } from "./schema-value";
+import { schemaValueProblem, stableJson } from "./schema-value";
+
+export { stableJson };
 
 export const WIDGET_PROTOCOL_VERSION = 1;
 export const WIDGET_PATH_PREFIX = "/deco/widgets/";
@@ -88,11 +90,6 @@ export function parseWidgetMessage(data: unknown): WidgetToEditorMessage | null 
   }
 }
 
-/** JSON with sorted object keys: equal values give equal strings. `undefined` (no value) has its own string. */
-export function stableJson(value: unknown): string {
-  if (value === undefined) return "undefined";
-  return JSON.stringify(value, (_key, v: unknown) => (isRecord(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
-}
 
 /** What one framed widget sees of its field, and what it tells it. */
 export interface WidgetSessionOptions {
@@ -156,7 +153,7 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
       return;
     }
     if (new TextEncoder().encode(json).length > WIDGET_MAX_VALUE_BYTES) return log(`change dropped: the value is larger than ${WIDGET_MAX_VALUE_BYTES} bytes`);
-    const problem = schemaValueProblem(opts.schema, next);
+    const problem = schemaValueProblem(opts.schema, next, value);
     if (problem) return log("change dropped: the value does not match the field's schema", problem);
     widgetHas = json;
     value = next;
