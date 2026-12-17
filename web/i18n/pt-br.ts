@@ -223,6 +223,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "content.sectionVariantsRemoved": "Variantes da seção removidas",
   "content.selectedTemplateNoLongerExists": "O modelo selecionado não existe mais.",
   "content.seo": "SEO",
+  "content.editSeo": "Editar SEO",
   "content.setOneInSettingsToSee": "Defina um em Configurações para ver os rascunhos enquanto edita.",
   "content.showMore": "Mostrar mais ({count})",
   "content.theStoreAnswersByItselfCreate": "A loja responde {path} por conta própria. Crie uma página neste caminho para editar aqui.",

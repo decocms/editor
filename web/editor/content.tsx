@@ -15,7 +15,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, CreditCardSearch, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
@@ -27,7 +27,7 @@ import { appendPageVariantSections } from "@/components/sections-editor/page-var
 import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepIndex, updateMultivariateSectionVariantValue } from "@/components/sections-editor/section-variants";
 import { isLazyResolveType } from "@/components/sections-editor/section-lazy";
 import { readVariantValue } from "@/components/sections-editor/variant-shape";
-import { AddVariantPill, VariantManager, VariantPill } from "./variant-pill";
+import { AddVariantPill, SeoPill, VariantManager, VariantPill } from "./variant-pill";
 import {
   forcedVariantsOf,
   pageMultivariate,
@@ -564,12 +564,7 @@ export function SectionListSkeleton() {
     <div className="flex min-h-0 flex-1 flex-col" aria-hidden>
       <div className="min-h-0 flex-1 overflow-hidden py-2">
         <div className="px-2">
-          <div className={editorRowClassName()}>
-            <Skeleton className="size-4 shrink-0 rounded" />
-            <Skeleton className="h-3.5 w-28" />
-          </div>
-          {/* The SEO row, then the sections right under it (no label), as a page shows them. */}
-          <div className="mx-2 my-1.5 border-t border-border" />
+          {/* The sections with no label, as a page shows them. */}
           <div className="space-y-1">
             {[60, 44, 72, 52, 64, 40, 56].map((w, i) => (
               <div key={i} className={editorRowClassName()}>
@@ -778,6 +773,9 @@ function BlockPanel({
   // Undo for "Remove all": the body as it was.
   const undoable = (message: string, before: Obj) => toast.success(message, { action: { label: tr("content.undo"), onClick: () => save(before) } });
 
+  // SEO (the header's button opens it): the page's `seo` value. A section of its own (SeoV2…) gets its own form; otherwise the field in the page's form.
+  const seoSchema = resolveSchema(typeof body.__resolveType === "string" ? body.__resolveType : "", meta)?.properties?.seo;
+  const hasSeo = !!seoSchema || body.seo !== undefined;
   // The header's one variant control: the page's at the panel's root, the open section's inside it.
   const pageVariants = () => {
     if (!raw || !isPage) return null;
@@ -838,7 +836,12 @@ function BlockPanel({
   const control = drilled
     ? null
     : screen.kind === "list"
-      ? pageVariants()
+      ? (
+          <>
+            {isPage && hasSeo && <SeoPill title={seoTitle} onOpen={() => setScreen({ kind: "seo" })} />}
+            {pageVariants()}
+          </>
+        )
       : screen.kind === "section" && !screen.manage && !sharedKey
         ? sectionVariants(screen.index)
         : null;
@@ -914,8 +917,6 @@ function BlockPanel({
   }
 
   // SEO: the page's `seo` value. A section of its own (SeoV2…) gets its own form; otherwise the field in the page's form.
-  const seoSchema = resolveSchema(typeof body.__resolveType === "string" ? body.__resolveType : "", meta)?.properties?.seo;
-  const hasSeo = !!seoSchema || body.seo !== undefined;
   if (screen.kind === "seo" && hasSeo) {
     const seo = body.seo;
     const own = isObj(seo) && typeof seo.__resolveType === "string" && !!resolveSchema(seo.__resolveType, meta);
@@ -1002,21 +1003,8 @@ function BlockPanel({
                   <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
                 </button>
               )}
-              {hasSeo && (
-                <button type="button" className={cn(editorRowClassName(), "w-full text-left")} onClick={() => setScreen({ kind: "seo" })}>
-                  <CreditCardSearch size={16} className="shrink-0 text-muted-foreground" />
-                  <span className="shrink-0 text-sm">{tr("content.seo")}</span>
-                  {seoTitle && (
-                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={seoTitle}>
-                      {seoTitle}
-                    </span>
-                  )}
-                  {!seoTitle && <span className="flex-1" />}
-                  <ChevronRight size={14} className="shrink-0 text-muted-foreground" />
-                </button>
-              )}
-              {/* A page lists its sections right under SEO, as Studio's page editor does; another block keeps the label. */}
-              {isPage ? hasSeo && <div className="mx-2 my-1.5 border-t border-border" /> : <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>}
+              {/* A page lists its sections with no label, as Studio's page editor does; another block keeps the label. */}
+              {!isPage && <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>}
               <SectionList
                 listKey={name}
                 rawSections={raw}

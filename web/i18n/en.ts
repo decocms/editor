@@ -222,6 +222,7 @@ export const editorEn = {
   "content.sectionVariantsRemoved": "Section variants removed",
   "content.selectedTemplateNoLongerExists": "Selected template no longer exists.",
   "content.seo": "SEO",
+  "content.editSeo": "Edit SEO",
   "content.setOneInSettingsToSee": "Set one in Settings to see drafts as you edit.",
   "content.showMore": "Show more ({count})",
   "content.theStoreAnswersByItselfCreate": "The store answers {path} by itself. Create a page at this path to edit it here.",
