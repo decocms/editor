@@ -9,6 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
+import { mergeBlocks, type Side } from "./block-merge";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
@@ -44,6 +45,10 @@ export interface BlockConflict {
   theirs: unknown;
   /** Where the two differ (information only; nothing is merged). */
   differences: Difference[];
+  /** The version both started from, when known: it tells, block by block, who changed what (`mergeBlocks`). */
+  base?: unknown;
+  /** Who published live's version (a refused publish), when live's release says. */
+  published?: { userId: string; draft?: string; at: number };
   /** Who saved theirs and when (unix seconds), when the server says. */
   editor: { userId: string; at: number } | null;
   /** Their version changed again since a first question about this block. */
@@ -126,7 +131,11 @@ export interface EditorState {
   /** The blocks whose save waits for the person to choose between their version and someone else's. */
   conflicts: BlockConflict[];
   /** The answer to a conflict, for the whole block: "mine" saves this tab's version again (conditionally), "theirs" keeps theirs. */
-  resolveConflict(name: string, choice: "mine" | "theirs"): Promise<void>;
+  /**
+   * The answer to a conflict: the whole of one side, or one side per block (`mergeBlocks` choices over mine, the start
+   * and theirs).
+   */
+  resolveConflict(name: string, choice: Side | { blocks: Record<string, Side> }): Promise<void>;
   /** Edits not saved yet, in this tab (waiting, in flight, failed or in a conflict). */
   unsaved: boolean;
   /** Moves after every publish or rollback, so the releases list refetches. */
@@ -554,7 +563,7 @@ export function EditorProvider({
       pending.current.set(k, mine);
       return true;
     }
-    const entry: BlockConflict = { name: k, mine, theirs, differences: differences(mine, theirs), editor, again: asked.current.has(k) || noMoreRebases, ...(live ? { live: live.version } : {}) };
+    const entry: BlockConflict = { name: k, mine, theirs, differences: differences(mine, theirs), ...(base?.body !== undefined ? { base: base.body } : {}), editor, again: asked.current.has(k) || noMoreRebases, ...(live ? { live: live.version } : {}) };
     asked.current.add(k);
     conflictsRef.current = { ...conflictsRef.current, [k]: entry };
     setConflicts(conflictsRef.current);
@@ -830,7 +839,7 @@ export function EditorProvider({
           for (const c of found) {
             if (!("theirs" in c) && !("mine" in c)) continue;
             held.current.set(c.name, { body: c.theirs, guard: c.draftVersion, live: c.live });
-            asked[c.name] = { name: c.name, mine: c.mine, theirs: c.theirs, differences: differences(c.mine, c.theirs), editor: null, again: false, live: c.live, publish: true };
+            asked[c.name] = { name: c.name, mine: c.mine, theirs: c.theirs, differences: differences(c.mine, c.theirs), ...(c.base !== null && c.baseBlock !== undefined ? { base: c.baseBlock } : {}), ...(c.published ? { published: c.published } : {}), editor: null, again: false, live: c.live, publish: true };
           }
           conflictsRef.current = { ...conflictsRef.current, ...asked };
           setConflicts(conflictsRef.current);
@@ -895,8 +904,10 @@ export function EditorProvider({
         conflictsRef.current = rest;
         setConflicts(rest);
         // Mine: an edit made while the question was open (autosave waits for the answer) is the newer version of mine.
-        const body = choice === "mine" ? (c.publish ? c.mine : pending.current.has(name) ? pending.current.get(name) : c.mine) : c.theirs;
-        if (choice === "theirs") pending.current.delete(name);
+        const mine = c.publish ? c.mine : pending.current.has(name) ? pending.current.get(name) : c.mine;
+        // Block by block: the choices over the three versions (a block without one keeps its preset, else mine).
+        const body = typeof choice === "object" ? mergeBlocks(c.base, mine, c.theirs).compose(choice.blocks) : choice === "mine" ? mine : c.theirs;
+        if (!sameValue(body, mine)) pending.current.delete(name);
         const h = held.current.get(name);
         if (c.publish) {
           const d = draftRef.current;
@@ -970,6 +981,8 @@ export interface PublishConflict {
   mine?: unknown;
   theirs?: unknown;
   draftVersion: string;
+  /** Who published live's version, from its release (absent when unknown). */
+  published?: { userId: string; draft?: string; at: number };
 }
 
 type JournalRow = { name: string; body: unknown; base: unknown; guard: Guard; live?: string | null };

@@ -801,3 +801,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. More questions than before when two people edit different sections of one page.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-17 · feat/conflict-per-block · Conflicts block by block, one at a time
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that the detection stays (a conditional R2 write on save and on publish), that "mine" is always mine, and that the person resolves a conflict block by block, where a block is each JSON object with `__resolveType` (deco.chat room c520c345ecef, thread b581b0f8, messages 4173, 4184: screen "C", one block at a time). The details below were the agent's.
+- Decision:
+  - A block's own content is its fields without the blocks inside it (a block field, or a list of blocks, also inside plain objects). Blocks in a list of plain values (for example a loader inside a carousel image) are content of the block above them. Fields outside any block belong to the block above them; the file is the root block.
+  - Items of a list of blocks are matched with the start by `matchItems`. A weak match counts as a conflict (the whole item is asked) only when both sides changed the item's own content and the item is not the only candidate between two strong matches. Without this exception, every edit of a section with one or two fields is a weak match.
+  - For matching, an item is its own content with each block inside it replaced by that block's type. So a wrapper (`Lazy` around a shelf) is the same item when only the block inside it changed.
+  - The order of a list is a separate choice only when both sides moved items. An item that one side kept goes after the item before it on that side.
+  - When the start is unknown (a draft file without `base`, or no held body), every difference is asked.
+  - The dialog always opens, also when no block needs a choice: it shows the review (each changed block, who changed it, the version that stays) before the save. Nothing is saved without the person.
+  - A refused publish reads the live release's `meta.json` once to name who published it and from which draft (instead of "another draft").
+- Other options: list or side-by-side screens (A, B in the mockup); ask about one-sided changes too; save one-sided changes without the review.
+- Risk: medium. The composed body is new code; a wrong match in a list can put a section in the wrong place. The review shows every changed block before the save.
+- Undo: Revert this change.
+- Status: open
