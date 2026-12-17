@@ -1,20 +1,20 @@
 // The notice over a block that changed elsewhere since this tab opened it: who and when, what changed, and the way to
-// the version of now. It only warns: every edit stays possible, and a save over someone's change still asks
+// the version of now. Over a page it also tells about the saved blocks the page uses (a global section): one notice. It only warns: every edit stays possible, and a save over someone's change still asks
 // (conflict-dialog.tsx). See store.tsx, `stale`.
 import { Button } from "@decocms/ui/components/button.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle } from "@untitledui/icons";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { localeTag, tr } from "@/i18n/use-t.ts";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { sectionDisplayLabel } from "@/components/sections-editor/section-title";
 import type { RawSection } from "@/components/sections-editor/section-types";
-import { decofileWithStubs } from "./cms";
+import { blockLabel, decofileWithStubs } from "./cms";
 import { sectionListLabel } from "./variants";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople, type Person } from "./people";
-import { pageChanges, type PageChanges, type StaleBlock } from "./stale";
+import { pageChanges, usedBlocks, type PageChanges, type StaleBlock } from "./stale";
 import { useEditor } from "./store";
 
 /** "08:50", with the day when it is not today. */
@@ -42,20 +42,37 @@ export function staleDetail(s: StaleBlock, people: Map<string, Person>): string 
 type Read = { state: "reading" } | { state: "failed" } | { state: "done"; changes: PageChanges | null; exact: boolean };
 
 export function StaleNotice({ name, isPage, variant = 0, className }: { name: string; isPage: boolean; variant?: number; className?: string }) {
-  const s = useEditor().stale[name];
+  const list = useStaleOf(name, isPage);
   // A newer change elsewhere is another notice: the list of what changed is read again.
-  return s ? <Notice key={`${name}#${String(s.version)}`} name={name} stale={s} isPage={isPage} variant={variant} className={className} /> : null;
+  return list.length ? <Notice key={[name, ...list.map((s) => `${s.name}#${String(s.version)}`)].join("|")} name={name} list={list} isPage={isPage} variant={variant} className={className} /> : null;
 }
 
-function Notice({ name, stale, isPage, variant, className }: { name: string; stale: StaleBlock; isPage: boolean; variant: number; className?: string }) {
+type Named = StaleBlock & { name: string };
+
+/** What is stale in an open block: itself first and, for a page, the saved blocks it uses. */
+export function useStaleOf(name: string, isPage: boolean): Named[] {
+  const { stale, index, blocks } = useEditor();
+  return useMemo(() => {
+    if (!Object.keys(stale).length) return [];
+    const names = isPage && index ? [name, ...usedBlocks(name, index, blocks)] : [name];
+    return names.flatMap((n) => (stale[n] ? [{ ...stale[n], name: n }] : []));
+  }, [stale, index, blocks, name, isPage]);
+}
+
+function Notice({ name, list, isPage, variant, className }: { name: string; list: Named[]; isPage: boolean; variant: number; className?: string }) {
   const ed = useEditor();
   const people = usePeople(useMonitorTransport());
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [busy, setBusy] = useState(false);
-  const choose = ed.canWrite && ed.needsChoice(name);
+  const own = list[0]!.name === name;
+  const used = own ? list.slice(1) : list;
+  // Who and when: the newest change.
+  const last = list.reduce((a, b) => ((b.at ?? 0) > (a.at ?? 0) ? b : a));
+  /** The blocks where the person has to choose a version. */
+  const choose = ed.canWrite ? list.filter((s) => ed.needsChoice(s.name)) : [];
   useEffect(() => {
-    if (!open) return;
+    if (!open || !own) return;
     let live = true;
     setRead({ state: "reading" });
     ed.staleVersions(name).then(
@@ -69,7 +86,7 @@ function Notice({ name, stale, isPage, variant, className }: { name: string; sta
   const act = async () => {
     setBusy(true);
     try {
-      if (choose) await ed.compareStale(name);
+      if (choose.length) for (const s of choose) await ed.compareStale(s.name);
       else {
         await ed.updatePage();
         toast.success(tr(isPage ? "stale.updatedPage" : "stale.updatedBlock"));
@@ -85,12 +102,12 @@ function Notice({ name, stale, isPage, variant, className }: { name: string; sta
       <AlertTriangle size={16} className="mt-px shrink-0 text-warning" />
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium text-foreground">{tr(isPage ? "stale.pageTitle" : "stale.blockTitle")}</p>
-        <p className="text-muted-foreground">{staleDetail(stale, people)}</p>
-        {choose && <p className="mt-1 text-muted-foreground">{tr(stale.kind === "live" ? "stale.draftHasOwn" : "stale.notSaved")}</p>}
-        {open && <Changes read={read} />}
+        <p className="text-muted-foreground">{staleDetail({ ...last, openedAt: ed.openedAt(name) }, people)}</p>
+        {choose[0] && <p className="mt-1 text-muted-foreground">{tr(choose[0].kind === "live" ? "stale.draftHasOwn" : "stale.notSaved")}</p>}
+        {open && <Changes read={own ? read : null} used={used} />}
         <div className="mt-2 flex flex-wrap gap-1.5">
           <Button size="sm" className="text-xs" disabled={busy} onClick={() => void act()}>
-            {tr(choose ? "stale.compare" : isPage ? "stale.updatePage" : "stale.updateBlock")}
+            {tr(choose.length ? "stale.compare" : isPage ? "stale.updatePage" : "stale.updateBlock")}
           </Button>
           <Button size="sm" variant="outline" className="text-xs" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             {tr(open ? "stale.hideChanges" : "stale.seeChanges")}
@@ -101,11 +118,13 @@ function Notice({ name, stale, isPage, variant, className }: { name: string; sta
   );
 }
 
-function Changes({ read }: { read: Read }) {
+/** `read`: what changed in the block itself (null: it did not). `used`: the saved blocks it uses that changed, by name. */
+function Changes({ read, used }: { read: Read | null; used: Named[] }) {
   const ed = useEditor();
-  if (read.state !== "done") return <p className="mt-2 text-muted-foreground">{tr(read.state === "failed" ? "stale.couldNotRead" : "stale.reading")}</p>;
-  const { changes, exact } = read;
-  if (!changes) return <p className="mt-2">{tr("stale.deleted")}</p>;
+  if (read && read.state !== "done") return <p className="mt-2 text-muted-foreground">{tr(read.state === "failed" ? "stale.couldNotRead" : "stale.reading")}</p>;
+  if (read && !read.changes) return <p className="mt-2">{tr("stale.deleted")}</p>;
+  const changes = read?.changes ?? { sections: [], fields: false };
+  const exact = read?.exact ?? true;
   const decofile = decofileWithStubs(Object.keys(ed.index?.entries ?? {}), ed.blocks, ed.index);
   /** The name that the list of sections gives it. */
   const nameOf = (item: unknown): string => {
@@ -124,6 +143,12 @@ function Changes({ read }: { read: Read }) {
             <dd className="min-w-0 truncate text-foreground">{nameOf(c.item)}</dd>
           </div>
         ))}
+        {used.map((s) => (
+          <div key={s.name} className="contents">
+            <dt className="text-muted-foreground">{tr(s.kind === "copy" && s.version === null ? "stale.removed" : "stale.changed")}</dt>
+            <dd className="min-w-0 truncate text-foreground">{blockLabel(s.name)}</dd>
+          </div>
+        ))}
         {changes.fields && (
           <div className="contents">
             <dt className="text-muted-foreground">{tr("stale.changed")}</dt>
@@ -131,7 +156,7 @@ function Changes({ read }: { read: Read }) {
           </div>
         )}
       </dl>
-      {!changes.sections.length && !changes.fields && <p>{tr("stale.sameContent")}</p>}
+      {!changes.sections.length && !changes.fields && !used.length && <p>{tr("stale.sameContent")}</p>}
     </div>
   );
 }

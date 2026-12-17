@@ -8,6 +8,7 @@ import { blockLabel } from "./cms";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, authorOf, usePeople, type Person } from "./people";
 import { useRoom, type Other } from "./presence";
+import { useStaleOf } from "./stale-notice";
 import { useEditor } from "./store";
 
 const SHOWN = 3;
@@ -97,7 +98,8 @@ function RowFaces({ others }: { others: Other[] }) {
 export function SamePageNote({ name, className }: { name: string; className?: string }) {
   const ed = useEditor();
   const others = useRoom(ed.room).onPage(ed.draft?.name ?? null, name);
-  return others.length && !ed.stale[name] ? <Note name={name} others={others} className={className} /> : null;
+  const stale = useStaleOf(name, true);
+  return others.length && !stale.length ? <Note name={name} others={others} className={className} /> : null;
 }
 function Note({ name, others, className }: { name: string; others: Other[]; className?: string }) {
   const ed = useEditor();

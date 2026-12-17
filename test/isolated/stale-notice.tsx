@@ -225,3 +225,118 @@ describe("a page that changed elsewhere", () => {
     expect(t.ed().blocks.home).toBeUndefined();
   });
 });
+
+describe("a saved block that the page uses changed elsewhere", () => {
+  const ref = (name: string) => ({ __resolveType: name });
+  const menu = (title: string) => ({ __resolveType: "site/sections/Menu.tsx", title });
+  /** The page uses Header Night, which uses Main Menu. Only the page is loaded. */
+  const site = () => realCms({ home: home([ref("Header%20Night"), hero("Hello")]), "Header%20Night": { ...hero("Night"), menu: ref("Main Menu") }, "Main Menu": menu("Menu"), Unused: shelf("Unused") });
+  const versionIn = async (cms: Awaited<ReturnType<typeof realCms>>, name: string) => (await cms.client("usr_bia").blocks("ana-1", [name])).versions[name]!;
+  const savedOf = (name: string, version: string | null, by = "usr_bia"): Change => ({ t: "saved", draft: "ana-1", blocks: { [name]: version }, by, at });
+
+  test("saved in this draft: the page's notice names it, and the update reads it again", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    expect(t.ed().blocks["Header%20Night"]).toBeUndefined();
+    await cms.saveAsOther("Header%20Night", (b) => ({ ...b, title: "New night" }));
+    await t.say(savedOf("Header%20Night", await versionIn(cms, "Header%20Night")));
+    expect(notice()).toContain("This page changed since you opened it");
+    expect(notice()).toContain("Someone saved at");
+    expect(notice()).toContain("You opened it at");
+    await press("See what changed");
+    expect(notice()).toContain("ChangedHeader Night");
+    await press("Update page");
+    expect(notice()).toBeNull();
+    await t.reconnect();
+    expect(notice()).toBeNull();
+    await act(() => t.ed().load(["Header%20Night"]));
+    expect((t.ed().blocks["Header%20Night"]!.body as Obj).title).toBe("New night");
+  });
+
+  test("published from another draft, nested, with the page's own change: one notice with both", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    await cms.publishAsOther("Main Menu", () => menu("New menu"));
+    await t.say(released());
+    expect(notice()).toContain("Someone published at");
+    await cms.publishAsOther("home", (b) => ({ ...b, sections: [ref("Header%20Night"), hero("Theirs")] }));
+    await t.say(released());
+    expect(document.querySelectorAll('[data-testid="stale-notice"]')).toHaveLength(1);
+    await press("See what changed");
+    expect(notice()).toMatch(/Changed.*Hero.*ChangedMain Menu/);
+    await press("Update page");
+    expect(notice()).toBeNull();
+  });
+
+  test("a block that the page does not use is no news", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    await cms.publishAsOther("Unused", (b) => ({ ...b, title: "Other" }));
+    await t.say(released());
+    expect(notice()).toBeNull();
+  });
+
+  test("deleted elsewhere, then found by the comparison after a lost connection", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    await cms.deleteAsOther("Main Menu");
+    await t.reconnect();
+    await press("See what changed");
+    expect(notice()).toContain("RemovedMain Menu");
+    await press("Update page");
+    expect(notice()).toBeNull();
+  });
+
+  test("this tab's own save and discard of it: no notice", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    await act(() => t.ed().load(["Header%20Night"]));
+    await act(async () => t.ed().edit("Header%20Night", { ...hero("Mine"), menu: ref("Main Menu") }));
+    for (let i = 0; i < 60 && t.ed().unsaved; i++) await tick(10);
+    await t.say(savedOf("Header%20Night", await versionIn(cms, "Header%20Night"), "usr_ana"));
+    expect(notice()).toBeNull();
+    const shown: Array<string | null> = [];
+    const watching = setInterval(() => shown.push(notice()), 1);
+    const done = t.ed().discardChanges(["Header%20Night"]);
+    await t.say(savedOf("Header%20Night", null, "usr_ana"));
+    await done;
+    await tick(60);
+    clearInterval(watching);
+    expect(shown.filter(Boolean)).toEqual([]);
+  });
+
+  test("an edit of it that is not saved: Compare versions, about that block", async () => {
+    const cms = await site();
+    const t = await open(cms);
+    await act(() => t.ed().load(["Header%20Night"]));
+    cms.hooks.offline = true;
+    await act(async () => t.ed().edit("Header%20Night", { ...hero("Mine"), menu: ref("Main Menu") }));
+    await tick(400);
+    await cms.saveAsOther("Header%20Night", (b) => ({ ...b, title: "Theirs" }));
+    await t.say(savedOf("Header%20Night", await versionIn(cms, "Header%20Night")));
+    cms.hooks.offline = false;
+    expect(notice()).toContain("You have an edit that is not saved yet");
+    expect(notice()).not.toContain("Update page");
+    await press("Compare versions");
+    expect(t.ed().conflicts).toMatchObject([{ name: "Header%20Night", mine: { title: "Mine" }, theirs: { title: "Theirs" } }]);
+    expect(notice()).toBeNull();
+    await act(() => t.ed().resolveConflict("Header%20Night", "mine"));
+    await tick(40);
+    expect(((await cms.body("Header%20Night")) as Obj).title).toBe("Mine");
+    expect(notice()).toBeNull();
+  });
+
+  test("the draft has its own copy of it and live moved: the question a publish would ask", async () => {
+    const cms = await site();
+    await cms.saveAsOther("Header%20Night", (b) => ({ ...b, title: "Draft" }));
+    const t = await open(cms); // the draft's copy is there, and not loaded in this tab
+    await cms.publishAsOther("Header%20Night", (b) => ({ ...b, title: "Live" }));
+    await t.say(released());
+    expect(notice()).toContain("Your draft also changed it");
+    await press("Compare versions");
+    expect(t.ed().conflicts).toMatchObject([{ name: "Header%20Night", publish: true, mine: { title: "Draft" }, theirs: { title: "Live" } }]);
+    await act(() => t.ed().resolveConflict("Header%20Night", "mine"));
+    await tick(60);
+    expect(notice()).toBeNull();
+  });
+});

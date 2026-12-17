@@ -871,3 +871,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Without the channel nothing shows.
 - Undo: Revert this change. No stored data depends on it.
 - Status: open
+
+### 2026-12-17 · feat/stale-global-sections · The page notice covers its saved blocks
+
+- Agent: claude-opus-5-5
+- Context: A test on demo-storefront found a gap. The home page was open in one tab, another tab changed a global section of it, and the home page showed no notice. Thais asked for one notice, with the name of the section.
+- Decision:
+  - "Uses" means each saved block that the page names, at any depth: sections, variants, and also matchers and loaders. The page changes when one of them changes.
+  - A block that is not loaded has no version of its own in the tab. The version in the tab's index is used, so no body is read for this.
+  - "See what changed" gives only the name of the saved block, not the fields that changed in it.
+  - When a block needs a choice (an edit that is not saved, or a copy in the draft), the button of the notice is "Compare versions" first. "Update page" comes back after the choice if more blocks are old.
+  - To open a global section reads its version of now. Then the notice goes away and the preview gets the draft's new pointer.
+  - The global SEO block that a page inherits without a reference to it gives no notice.
+- Other options: a notice for each block (too much on screen); a read of all the bodies to list the fields (more requests for each change).
+- Risk: low. One more conditional index read when a tab connects with no block loaded.
+- Undo: Revert this change. No stored data depends on it.
+- Status: open

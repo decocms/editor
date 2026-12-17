@@ -1,6 +1,6 @@
 // What changed in a page elsewhere, section by section, and which version a tab would read now (web/editor/stale.ts).
 import { expect, test } from "bun:test";
-import { liveMoved, pageChanges, versionNow } from "../web/editor/stale";
+import { liveMoved, pageChanges, usedBlocks, versionNow } from "../web/editor/stale";
 
 const s = (type: string, title = type) => ({ __resolveType: `site/sections/${type}.tsx`, title, size: 1, tone: "a" });
 const page = (sections: unknown, more: object = {}) => ({ __resolveType: "page", name: "Home", path: "/", sections, ...more });
@@ -33,4 +33,22 @@ test("the draft's copy wins over live's, and a deleted block has no version", ()
 test("live moved under the draft's copy, unless live is now that copy", () => {
   const c = (version: string, baseVersion: string | null) => ({ kind: "set" as const, version, baseVersion });
   expect([liveMoved(c("d", "l2"), "l1"), liveMoved(c("d", "l1"), "l1"), liveMoved(c("d", "d"), "l1"), liveMoved(undefined, "l1")]).toEqual([true, false, false, false]);
+});
+test("the saved blocks a page uses: in its sections, variants and fields, and nested in other saved blocks", () => {
+  const ref = (name: string) => ({ __resolveType: name });
+  const index = {
+    entries: {
+      home: { version: "1" },
+      Header: { version: "1", meta: { refs: ["Menu"] } }, // not loaded: the index says what it uses
+      Menu: { version: "1", meta: { refs: ["Header"] } }, // a cycle ends
+      Sale: { version: "1" },
+      Shelf: { version: "1" },
+      Other: { version: "1", meta: { refs: ["Menu"] } },
+    },
+  };
+  const variants = { __resolveType: "website/flags/multivariate.ts", variants: [{ value: [ref("Header"), s("Hero")] }, { rule: ref("Sale"), value: [] }] };
+  const blocks = { home: { body: page(variants, { seo: { products: ref("Shelf") } }) } };
+  expect(usedBlocks("home", index, blocks).sort()).toEqual(["Header", "Menu", "Sale", "Shelf"]);
+  // The loaded body wins over the index: a section that this tab just added or removed counts.
+  expect(usedBlocks("Other", index, { Other: { body: page([ref("Shelf")]) } })).toEqual(["Shelf"]);
 });
