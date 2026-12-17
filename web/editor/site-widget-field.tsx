@@ -79,7 +79,7 @@ export function SiteWidgetField({ field, name, src, children }: { field: FieldPr
           ref={frame}
           src={src}
           title={tr("siteWidget.frameTitle", { label: field.label || name })}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          sandbox="allow-scripts allow-same-origin allow-forms"
           loading="lazy"
           onLoad={loaded}
           style={{ height }}
