@@ -143,8 +143,11 @@ export interface EditorState {
   resolveConflict(name: string, choice: Side | { blocks: Record<string, Side> }): Promise<void>;
   /** Who else has the site open, and where this tab is (presence.ts). */
   room: PresenceRoom;
-  /** The loaded blocks that changed elsewhere since this tab read them (the watch channel). */
+  /** The blocks that changed elsewhere since this tab read them, or since it read the index for one it did not load (the
+   * watch channel). */
   stale: Record<string, StaleBlock>;
+  /** When this tab read the block (ms); null: not loaded. */
+  openedAt(name: string): number | null;
   /** The block has an edit of this tab that is not saved, or the draft's copy and live's are both changed. */
   needsChoice(name: string): boolean;
   /** A stale block as this tab started from it, and as it is now (undefined: deleted). `exact`: the first is the start
@@ -274,7 +277,7 @@ export function EditorProvider({
   // `live`: the live version `body` was read at, for a block the draft did not hold (a save sends it as `ifLive`, so a
   // publish of another draft since is a conflict, not a silent overwrite).
   const held = useRef(new Map<string, { body: unknown; guard: Guard; live?: string | null }>());
-  /** name → what the server has now, for a loaded block that changed elsewhere: its version (null: deleted) and author. */
+  /** name → what the server has now, for a block that changed elsewhere: its version (null: deleted) and author. */
   const seen = useRef(new Map<string, Author & { version: string | null }>());
   /** The same for live's version under a copy of the draft. */
   const seenLive = useRef(new Map<string, Author & { version: string | null }>());
@@ -371,11 +374,14 @@ export function EditorProvider({
     });
     return true;
   }, []);
-  const refresh = useCallback(async () => {
+  /** The refresh in flight: news waits for it, so what this tab just wrote is in its index. */
+  const refreshing = useRef<Promise<void> | null>(null);
+  const refresh = useCallback((): Promise<void> => {
     const name = draftRef.current;
-    if (!name) return;
-    const [idx, ch] = await readIndex(name);
-    apply(name, idx, ch);
+    if (!name) return Promise.resolve();
+    const run = readIndex(name).then(([idx, ch]) => void apply(name, idx, ch));
+    refreshing.current = run;
+    return run;
   }, [readIndex, apply]);
 
   useEffect(() => {
@@ -447,6 +453,10 @@ export function EditorProvider({
         }
         return next;
       });
+      // Newer than this tab's index (it changed elsewhere): the form shows it, so the preview follows.
+      if (idx && want.some((k) => k in r.blocks && idx.entries[k] && versionNow(idx, k) !== r.versions[k])) {
+        client.getDraft(name).then((d) => draftRef.current === name && setDraft(d), () => {});
+      }
     },
     [client, blocks],
   );
@@ -649,6 +659,19 @@ export function EditorProvider({
     return h.guard === "tombstone" ? null : (h.guard ?? h.live ?? undefined);
   };
 
+  /** The same for any block: one that is not loaded is as old as this tab's index. */
+  const shownVersion = (k: string): string | null | undefined => {
+    if (held.current.has(k)) return heldVersion(k);
+    const idx = indexRef.current;
+    return idx?.entries[k] ? versionNow(idx, k) : undefined;
+  };
+  /** Waits for what this tab itself writes and reads again. */
+  const ownDone = async () => {
+    await client.settled();
+    await refreshing.current?.catch(() => {});
+    await client.settled();
+  };
+
   // The watch channel. One piece of news at a time, after this tab's own writes answered: the versions it holds are
   // then the ones it wrote, so its own news changes nothing.
   useEffect(() => {
@@ -659,18 +682,18 @@ export function EditorProvider({
     const inOrder = (run: () => Promise<void>) => {
       queue = queue.then(() => (ended ? undefined : run())).catch(() => {}); // no news is as before
     };
-    /** Reads the index once (conditional) and compares the loaded blocks with it. */
+    /** Reads the index once (conditional) and compares this tab's blocks with it. */
     const compare = async (author: Author | null) => {
       for (let round = 0; round < 3; round++) {
         const name = draftRef.current;
-        if (!name || !indexRef.current || held.current.size === 0) return;
+        if (!name || !indexRef.current) return;
         const writes = client.writes;
         const [idx, { changes: ch }] = await client.indexAndChanges(name);
-        await client.settled();
+        await ownDone();
         if (ended || draftRef.current !== name) return;
         if (client.writes !== writes) continue; // this tab wrote meanwhile: the read can be older than that
-        for (const k of held.current.keys()) {
-          const [has, now] = [heldVersion(k), versionNow(idx, k)];
+        for (const k of new Set([...held.current.keys(), ...Object.keys(indexRef.current?.entries ?? {})])) {
+          const [has, now] = [shownVersion(k), versionNow(idx, k)];
           const editor = idx.draft[k]?.editor;
           const known = author ?? (editor ? { by: editor.userId, at: Number(editor.at) || null, how: "saved" as const } : { by: null, at: null, how: null });
           if (has === undefined || has === now) seen.current.delete(k);
@@ -684,15 +707,15 @@ export function EditorProvider({
       }
     };
     const onChange = async (c: ChannelChange) => {
-      await client.settled();
+      await ownDone();
       if (ended || (c.t === "saved" && c.draft !== draftRef.current)) return;
       if (c.t === "released" || !c.blocks) return compare(authorOfChange(c));
       let read = false;
       for (const [k, v] of Object.entries(c.blocks)) {
-        if (!held.current.has(k)) continue;
+        if (shownVersion(k) === undefined && !held.current.has(k)) continue; // new to this tab
         if (v === null) read = true;
         // An own save that a later one of this tab already replaced.
-        else if (v === heldVersion(k) || (c.by === me && client.wrote.has(v))) seen.current.delete(k);
+        else if (v === shownVersion(k) || (c.by === me && client.wrote.has(v))) seen.current.delete(k);
         else seen.current.set(k, { ...authorOfChange(c), version: v });
       }
       touch();
@@ -809,8 +832,8 @@ export function EditorProvider({
   const staleNow: Record<string, StaleBlock> = {};
   for (const [kind, from] of [["live", seenLive.current], ["copy", seen.current]] as const) {
     for (const [k, s] of from) {
-      if (!blocks[k] || conflicts[k]) continue;
-      const has = heldVersion(k);
+      if (conflicts[k]) continue;
+      const has = shownVersion(k);
       if (kind === "copy" ? has !== undefined && has !== s.version : true) staleNow[k] = { ...s, kind, openedAt: openedAt.current.get(k) ?? null, you: !!s.by && s.by === you };
     }
   }
@@ -1077,6 +1100,7 @@ export function EditorProvider({
       },
       room,
       stale,
+      openedAt: (name) => openedAt.current.get(name) ?? null,
       needsChoice: (name) => stale[name]?.kind === "live" || pending.current.has(name) || sending.current.has(name),
       async staleVersions(name) {
         const d = draftRef.current;

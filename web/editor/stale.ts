@@ -1,4 +1,4 @@
-// Which loaded blocks are older than what the server has now, from the news of the watch channel (./watch.ts). It only
+// Which blocks of this tab are older than what the server has now, from the news of the watch channel (./watch.ts). It only
 // tells: the conditional save and the publish check still decide (store.tsx).
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 import type { Change, ContentIndex } from "./cms";
@@ -31,6 +31,32 @@ export function versionNow(index: Pick<ContentIndex, "entries" | "draft">, name:
   const d = index.draft[name];
   if (d) return d.operation === "delete" ? null : d.version;
   return index.entries[name]?.version ?? null;
+}
+
+/**
+ * The saved blocks that `name` uses, each once: in its sections, their variants and fields, and in the saved blocks those
+ * use. A loaded body says it itself (with the edits of this tab); for the rest, the index does (`meta.refs`).
+ */
+export function usedBlocks(name: string, index: Pick<ContentIndex, "entries">, blocks: Record<string, { body: unknown }>): string[] {
+  const found = new Set([name]);
+  const add = (v: unknown) => {
+    if (typeof v === "string" && Object.hasOwn(index.entries, v)) found.add(v);
+  };
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!v || typeof v !== "object") return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "__resolveType") add(x);
+      else walk(x);
+    }
+  };
+  // The set grows while it is read: a block is followed once, so a cycle ends.
+  for (const k of found) {
+    if (blocks[k]) walk(blocks[k].body);
+    else index.entries[k]?.meta?.refs?.forEach(add);
+  }
+  found.delete(name);
+  return [...found];
 }
 
 export const authorOfChange = (c: ChannelChange): Author => ({ by: c.by, at: c.at, how: c.t === "saved" ? "saved" : c.draft === null ? "restored" : "published" });

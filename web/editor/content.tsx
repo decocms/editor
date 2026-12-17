@@ -67,7 +67,7 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
@@ -511,10 +511,18 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 }
 
+/** Tells the panel which saved block has its own form open, so the panel shows that block's notice and no other. */
+const OpenBlock = createContext<(name: string | null) => void>(() => {});
+
 /** A saved block's own form (a global section): loads it, a skeleton meanwhile. */
 function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; savedBlocks: string[]; meta: LiveMeta; assetBase: string | null }) {
   const ed = useEditor();
   const { block, reading, reads } = useHeldBlock(name);
+  const setOpenBlock = useContext(OpenBlock);
+  useEffect(() => {
+    setOpenBlock(name);
+    return () => setOpenBlock(null);
+  }, [name, setOpenBlock]);
   if (!isObj(block?.body))
     return (
       <div className="p-4">
@@ -523,7 +531,6 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
     );
   return (
     <div className="contents" inert={reading}>
-      <StaleNotice name={name} isPage={false} className="mx-2 mt-2 shrink-0" />
       <FormPanel reads={reads}>
         <LinkScopeProvider block={name}>
           <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
@@ -676,14 +683,22 @@ export function BlockEditor(props: BlockEditorProps) {
   // While the block is read again (someone else changed it), the panel stays as it was, without taking edits: they would
   // be made on the old body.
   const body = held.block?.body;
+  const [openBlock, setOpenBlock] = useState<string | null>(null);
+  // One notice: the open global section's own, else the page's (which also tells about the saved blocks it uses).
+  const ed = useEditor();
+  const own = openBlock && ed.stale[openBlock] ? openBlock : null;
   return (
-    <>
-      <StaleNotice name={props.name} isPage={props.isPage} variant={selectedPageVariant(props.variants ?? {}, props.name, isObj(body) ? body.sections : undefined)} className="mx-2 mt-2 shrink-0" />
+    <OpenBlock.Provider value={setOpenBlock}>
+      {own ? (
+        <StaleNotice name={own} isPage={false} className="mx-2 mt-2 shrink-0" />
+      ) : (
+        <StaleNotice name={props.name} isPage={props.isPage} variant={selectedPageVariant(props.variants ?? {}, props.name, isObj(body) ? body.sections : undefined)} className="mx-2 mt-2 shrink-0" />
+      )}
       {props.isPage && props.screen.kind === "list" && <SamePageNote name={props.name} className="mx-2 mt-2 shrink-0" />}
       <div className="contents" inert={held.reading}>
         <BlockPanel {...props} held={held} />
       </div>
-    </>
+    </OpenBlock.Provider>
   );
 }
 
