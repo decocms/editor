@@ -15,6 +15,7 @@ import { draftNote, previewHostOf } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
+import { DraftPeople, RowPeople } from "./presence-ui";
 import { PublishDialog } from "./publish-dialog";
 import { editCycleRunning, useEditor } from "./store";
 
@@ -143,17 +144,20 @@ function TopbarDraft({ section }: { section: string }) {
   const current = ed.draft ? shown.get(ed.draft.name) : undefined;
   if (!focusSlots(section, { hasAction: false, canPublish: false }).draft || !current) return null;
   return (
-    <button
-      type="button"
-      onClick={() => f.setSheet("drafts")}
-      aria-label={tr("focus.draft2", { label: current.label })}
-      aria-expanded={f.sheet === "drafts"}
-      className="inline-flex h-8 max-w-[45vw] min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm focus-ring"
-    >
-      <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
-      <span className="min-w-0 truncate">{current.label}</span>
-      <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
-    </button>
+    <span className="flex min-w-0 items-center gap-1">
+      <DraftPeople />
+      <button
+        type="button"
+        onClick={() => f.setSheet("drafts")}
+        aria-label={tr("focus.draft2", { label: current.label })}
+        aria-expanded={f.sheet === "drafts"}
+        className="inline-flex h-8 max-w-[45vw] min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm focus-ring"
+      >
+        <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
+        <span className="min-w-0 truncate">{current.label}</span>
+        <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+      </button>
+    </span>
   );
 }
 
@@ -264,6 +268,7 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
           <span className="truncate">{s?.label ?? d.name}</span>
           <span className="truncate text-xs text-muted-foreground">{sub(d)}</span>
         </span>
+        <RowPeople draft={d.name} />
         {!!chip && <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{chip}</span>}
       </Row>
     );

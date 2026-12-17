@@ -866,6 +866,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The stale notice hides the note "also on this page": one notice at a time.
   - The section is not outlined in the preview. The outline belongs to Studio's wireframe module, and it would need a new message there.
   - The names of the members are read once for each page load and kept for 5 minutes, because more parts of the page show them now.
+  - On a phone the stale notice shows over the preview while the panel is closed. A person who only looks at the preview there counts as in the draft, not as on the page.
 - Other options: a lock on a section (Thais does not want it); storage of the last place of each person; an outline in the preview.
 - Risk: low. Without the channel nothing shows.
 - Undo: Revert this change. No stored data depends on it.

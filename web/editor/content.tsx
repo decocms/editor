@@ -372,6 +372,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   if (focused)
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {selected && focus.sheet !== "edit" && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} />}
         <DraftPreview
           path={previewPath}
           nonce={nonce}
@@ -684,6 +685,13 @@ export function BlockEditor(props: BlockEditorProps) {
       </div>
     </>
   );
+}
+
+/** The stale notice over the preview, on a phone: the page's panel is a closed sheet there. Loads the page, so that this
+ * tab knows which version it has. */
+function PreviewNotice({ name, isPage, variants }: { name: string; isPage: boolean; variants: BlockEditorProps["variants"] }) {
+  const body = useHeldBlock(name).block?.body;
+  return <StaleNotice name={name} isPage={isPage} variant={selectedPageVariant(variants ?? {}, name, isObj(body) ? body.sections : undefined)} className="mx-2 mt-2 shrink-0" />;
 }
 
 interface BlockEditorProps {

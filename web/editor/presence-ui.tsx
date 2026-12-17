@@ -1,9 +1,9 @@
 // Who else is here (presence.ts): the avatars beside the draft button, the note over a page that someone else has open,
 // and the mark of a section that someone is in. Information only.
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { tr } from "@/i18n/use-t.ts";
+import { PersonAvatar } from "../avatars.tsx";
 import { blockLabel } from "./cms";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, authorOf, usePeople, type Person } from "./people";
@@ -18,8 +18,8 @@ const firstName = (o: Other, people: Map<string, Person>) => nameOf(o, people).s
 
 function Face({ other, people, size = "xs", className }: { other: Other; people: Map<string, Person>; size?: "2xs" | "xs" | "sm"; className?: string }) {
   const person = authorOf(other.user, people);
-  if (!person) return <Avatar url="icon://user" fallback="" muted shape="circle" size={size} className={className} />;
-  return <Avatar url={person.image ?? undefined} fallback={nameOf(other, people)} shape="circle" size={size} className={className} />;
+  if (!person) return <PersonAvatar image="icon://user" name="" muted size={size} className={className} />;
+  return <PersonAvatar image={person.image} name={nameOf(other, people)} size={size} className={className} />;
 }
 
 /** Up to three faces, then "+2". */
@@ -59,7 +59,7 @@ function PeoplePopover({ others }: { others: Other[] }) {
           <Faces others={others} people={people} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-1.5" data-testid="draft-people-list">
+      <PopoverContent align="end" collisionPadding={8} className="w-72 p-1.5" data-testid="draft-people-list">
         <p className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">{tr("presence.inThisDraftNow")}</p>
         <ul className="max-h-72 overflow-y-auto">
           {others.map((o) => (
