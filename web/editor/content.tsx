@@ -1216,6 +1216,21 @@ export function stepBar(s: BarState, busy: boolean, now: number, grace = PREVIEW
   return now - since >= grace ? { on: false, idleSince: null } : since === s.idleSince ? s : { on: true, idleSince: since };
 }
 
+/** Whether the bar is on, for a preview that is `pending` or not. The idle time and its end come from one reading of the
+ * clock: a second one in the timer can fall short of the grace (React runs an updater later than the effect that sets
+ * it), and with no other timer the bar, "Saving…" and the disabled Publish stayed until the next edit. */
+export function usePreviewBar(pending: boolean): boolean {
+  const [bar, setBar] = useState<BarState>({ on: false, idleSince: null });
+  useEffect(() => {
+    const now = Date.now();
+    setBar((b) => stepBar(b, pending, now));
+    if (pending) return;
+    const t = setTimeout(() => setBar((b) => stepBar(b, false, now + PREVIEW_BAR_GRACE_MS)), PREVIEW_BAR_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [pending]);
+  return bar.on;
+}
+
 /** Studio's preview pending bar (apps/web/src/components/sandbox/preview/preview-progress-bar.tsx): a thin brand-lime
  * ramp at the top of the preview, over the page and out of the layout. */
 export function PreviewProgressBar() {
@@ -1370,17 +1385,11 @@ export function DraftPreview({
     return () => clearTimeout(t);
   }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   // One edit is one bar: it stays mounted through the gaps between save, swap and reload, so its ramp never restarts.
-  const [bar, setBar] = useState<BarState>({ on: false, idleSince: null });
   const pending = busy && !stuck;
-  useEffect(() => {
-    setBar((b) => stepBar(b, pending, Date.now()));
-    if (pending) return;
-    const t = setTimeout(() => setBar((b) => stepBar(b, false, Date.now())), PREVIEW_BAR_GRACE_MS);
-    return () => clearTimeout(t);
-  }, [pending]);
+  const barOn = usePreviewBar(pending);
   // The toolbar (Saving…, Publish) reads the same cycle, so it ends with the bar.
   // Only a cycle a save started: a page navigation or a manual reload runs the bar but is not an edit.
-  const cycle = bar.on || pending;
+  const cycle = barOn || pending;
   const fromSave = useRef(false);
   if (!cycle) fromSave.current = false;
   else if (ed.save.kind === "saving") fromSave.current = true;
