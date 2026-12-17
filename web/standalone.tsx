@@ -740,42 +740,27 @@ function SiteCard({
   );
 }
 
-/**
- * The rail's look, while the team picks one (thread 8ea9258c): "compact" (icons only, the name in a tooltip) or
- * "labels" (a small name under each icon). `?rail=labels` or `?rail=compact` sets it for this browser.
- */
-type RailStyle = "compact" | "labels";
-function railStyle(): RailStyle {
-  const q = new URLSearchParams(location.search).get("rail");
-  if (q === "labels" || q === "compact") localStorage.setItem("editor.rail", q);
-  return localStorage.getItem("editor.rail") === "labels" ? "labels" : "compact";
-}
-
-/** A rail item: an 18px icon, with its name under it ("labels") or in a tooltip ("compact"). */
-function RailItem({ label, icon, active, href, onClick, look }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void; look: RailStyle }) {
-  const el = (
-    <a
-      href={href}
-      aria-current={active ? "page" : undefined}
-      aria-label={look === "compact" ? label : undefined}
-      onClick={(e) => {
-        e.preventDefault();
-        onClick();
-      }}
-      className={cn(
-        "flex shrink-0 items-center justify-center rounded-lg transition-colors focus-ring",
-        look === "compact" ? "size-9" : "w-full flex-col gap-0.5 px-0.5 py-1.5",
-        active ? "bg-sidebar-accent text-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
-      )}
-    >
-      {icon}
-      {look === "labels" && <span className={cn("w-full truncate text-center text-[10px] leading-tight", active && "font-medium")}>{label}</span>}
-    </a>
-  );
-  if (look === "labels") return el;
+/** A rail item: an 18px icon, its name in a tooltip (thread 8ea9258c: icons only, picked over names under the icons). */
+function RailItem({ label, icon, active, href, onClick }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{el}</TooltipTrigger>
+      <TooltipTrigger asChild>
+        <a
+          href={href}
+          aria-current={active ? "page" : undefined}
+          aria-label={label}
+          onClick={(e) => {
+            e.preventDefault();
+            onClick();
+          }}
+          className={cn(
+            "flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors focus-ring",
+            active ? "bg-sidebar-accent text-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+          )}
+        >
+          {icon}
+        </a>
+      </TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
   );
@@ -852,11 +837,8 @@ function Rail({
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
 }) {
-  // With labels, the longest in Portuguese ("Configurações", "Monitoramento") need a wider rail.
-  const locale = useLocale();
-  const [look] = useState(railStyle);
   return (
-    <aside className={cn("flex shrink-0 flex-col items-center", look === "compact" ? "w-14" : locale === "pt-BR" ? "w-[84px]" : "w-[72px]")}>
+    <aside className="flex w-14 shrink-0 flex-col items-center">
       <div className="flex shrink-0 justify-center pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} selector={selector} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
@@ -869,7 +851,6 @@ function Rail({
               <Fragment key={s.id}>
                 {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-6 shrink-0 bg-border" />}
                 <RailItem
-                  look={look}
                   label={s.label}
                   active={s.id === route.section}
                   href={`/${route.org}/${route.site}/${s.id}`}
