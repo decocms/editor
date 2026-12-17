@@ -26,6 +26,7 @@ import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { blockLabel, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
+import { redirectsDigest } from "./redirects-data";
 import { useEditor } from "./store";
 
 /** Studio's MAX_TITLE_LENGTH for the release note. */
@@ -94,6 +95,17 @@ export function changeDigest(change: PublishChange, sides: Sides | undefined): s
   if (!sides) return [];
   const before = sides.before ?? {};
   const after = sides.after ?? {};
+  // The redirects block: its rules, added, changed and deleted (./redirects.tsx).
+  const rules = change.kind === "block" ? redirectsDigest(sides.before, sides.after) : null;
+  if (rules) {
+    const parts = [
+      rules.added && trn("redirects.digestAdded", rules.added),
+      rules.changed && trn("redirects.digestChanged", rules.changed),
+      rules.deleted && trn("redirects.digestDeleted", rules.deleted),
+      rules.reordered && tr("redirects.digestReordered"),
+    ].filter((p): p is string => !!p);
+    return parts.length ? [parts.join(" · ")] : [];
+  }
   const sectionsOf = (b: Record<string, unknown>) => (Array.isArray(b.sections) ? (b.sections as unknown[]) : null);
   if (change.status === "new" && change.kind === "page") {
     const n = sectionsOf(after)?.length ?? 0;

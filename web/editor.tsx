@@ -7,7 +7,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Save01, Settings01, Activity, Server01 } from "@untitledui/icons";
+import { Beaker02, Calendar, Edit05, File06, FlipForward, Image01, LayoutAlt01, Rocket01, Save01, Settings01, Activity, Server01 } from "@untitledui/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
@@ -19,6 +19,7 @@ import { EditorProvider, useEditor } from "./editor/store";
 import { OneToaster } from "./editor/toaster";
 import { ConflictDialog } from "./editor/conflict-dialog";
 import { RulesSkeleton, RulesView } from "./editor/rules";
+import { RedirectsSkeleton, RedirectsView } from "./editor/redirects";
 import { BlogSkeleton, BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorTabs, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./editor/assets";
@@ -77,7 +78,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
-// The sections of a site: CMS (editor, content, assets, releases, experiments, calendar, blog), Monitoring, Hosting, Settings.
+// The sections of a site: CMS (editor, content, redirects, assets, releases, experiments, calendar, blog), Monitoring, Hosting, Settings.
 export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; ready?: boolean }> = [
   { id: "editor", get label() {
       return tr("common.preview");
@@ -85,6 +86,9 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
   { id: "content", get label() {
       return tr("common.content");
     }, icon: File06, ready: true },
+  { id: "redirects", get label() {
+      return tr("redirects.title");
+    }, icon: FlipForward, ready: true },
   { id: "assets", get label() {
       return tr("editor.assets");
     }, icon: Image01, ready: true },
@@ -110,7 +114,7 @@ export const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: Icon; re
       return tr("common.settings");
     }, icon: Settings01, ready: true },
 ] as const;
-export type Section = "editor" | "content" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
+export type Section = "editor" | "content" | "redirects" | "releases" | "experiments" | "calendar" | "blog" | "assets" | "monitoring" | "hosting" | "settings";
 export const isSection = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
 /** A section from the URL; `/preview` was the old name of the Editor. */
 export const sectionOf = (s: string | undefined): Section => (s === "preview" ? "editor" : isSection(s) ? s : "editor");
@@ -145,6 +149,7 @@ export function SectionView({
     return (
 <ContentBrowser />
     );
+  if (section === "redirects") return <RedirectsView />;
   if (section === "experiments" || section === "calendar")
     return (
       <RulesView kind={section === "experiments" ? "experiments" : "campaigns"} />
@@ -335,6 +340,8 @@ export function SectionSkeleton({ section }: { section: Section }) {
       return <EditorSkeleton mode="editor" />;
     case "content":
       return <ContentBrowserSkeleton />;
+    case "redirects":
+      return <RedirectsSkeleton />;
     case "releases":
       return <ReleasesSkeleton />;
     case "experiments":

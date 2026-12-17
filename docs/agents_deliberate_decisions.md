@@ -787,3 +787,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A loader that ignores the empty term and returns a very long list is read once for the list.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-16 · feat/redirects-section · Redirects section details
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked for the Redirects screen of the room app `editor-redirects` (variant A, inline edit), without CSV import and without "new" tags (deco.chat room c520c345ecef, thread 1b53502c, message 3993). The details below were the agent's.
+- Decision:
+  - A new rule goes to the top of the list, as in the app (it wins over a duplicate below it). Text cells save when they lose the focus or on Enter, not on each key: each save sends the whole block.
+  - A changed rule is written in the flat v8 form (`from`, `to`, `permanent`, `status` only for 308 and 302, `discardQueryParameters`). An unchanged rule keeps its stored form (v7's `{ redirect: {…} }` too).
+  - The per-rule states (added, changed, deleted) compare with live by source, in order. Production is a view switch in the section (the live side of `changes.get`), because the draft pill's Production item only opens the live site.
+  - Content hides every block of type `redirects` instead of listing its rules, so `Redirects#N` never opens the generic form.
+  - "No Redirects block" offers "Create Redirects" (an empty block in the draft) and no "Copy prompt": the editor itself sets it up.
+  - The table draws 300 rows at once; search finds the rest.
+- Other options: add new rules at the end; save on each key; show deleted rules only in Publish; keep a link to the section in Content's types.
+- Risk: low. Two people who change redirects in the same draft conflict on the whole block.
+- Undo: Revert this change.
+- Status: open

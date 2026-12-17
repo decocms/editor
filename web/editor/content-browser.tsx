@@ -28,6 +28,7 @@ import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
+import { REDIRECTS_RESOLVE_TYPE } from "./redirects-data";
 import { useEditor } from "./store";
 
 /** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
@@ -76,6 +77,9 @@ export function ContentBrowser() {
     const blocks: Record<string, unknown> = {};
     for (const [n, e] of Object.entries(ed.index.entries)) {
       if (ed.index.draft[n]?.operation === "delete") continue;
+      // The redirects block has its own section (./redirects.tsx). Here its index stub (no body, no rules) made the
+      // type vanish, and a loaded body listed its rules as entries (`Redirects#0`) that opened the generic form.
+      if (e.meta?.type === REDIRECTS_RESOLVE_TYPE) continue;
       blocks[n] = ed.blocks[n]?.body ?? { __resolveType: e.meta?.type, ...(e.meta?.path ? { path: e.meta.path } : {}) };
     }
     return buildContentTypes({ blocks, meta: ed.meta, changes: ed.changes ?? null });
