@@ -113,6 +113,12 @@ export interface SchemaProperty {
    * {@link resolveSchemaRef}.
    */
   recursiveRef?: string;
+  /**
+   * The site's own editor for this value (`@widget <name>` on the field or its
+   * type), shown by `SiteWidgetField`. Any string survives here; the form
+   * checks the name.
+   */
+  widget?: string;
 }
 
 export type SchemaAnyOfRef = NonNullable<SchemaProperty["anyOfRefs"]>[number];
@@ -613,8 +619,27 @@ function buildSchema(
     if (!byContext) built.set(v, (byContext = new Map()));
     const key = `${depth}\0${[...seen].sort().join("\0")}`;
     let out = byContext.get(key);
-    if (!out) byContext.set(key, (out = buildPropertyUncached(v, depth, seen)));
+    if (!out) {
+      out = buildPropertyUncached(v, depth, seen);
+      const widget = widgetAnnotation(v);
+      if (widget !== undefined) out = { ...out, widget };
+      byContext.set(key, out);
+    }
     return out;
+  };
+  // `@widget` on the field, else on its type: the `$ref`'s definition, or the one non-null branch of `T | null`.
+  const widgetAnnotation = (v: RawSchema, hops = 0): string | undefined => {
+    if (typeof v.widget === "string") return v.widget;
+    const def = unwrapRefAliases(v);
+    if (typeof def.widget === "string") return def.widget;
+    const union = def.anyOf ?? def.oneOf;
+    if (hops > 0 || !Array.isArray(union)) return undefined;
+    const branches = (union as RawSchema[]).filter(
+      (b) => !(b.type === "null" || b.type === null),
+    );
+    return branches.length === 1
+      ? widgetAnnotation(branches[0]!, hops + 1)
+      : undefined;
   };
   const buildPropertyUncached = (
     v: RawSchema,

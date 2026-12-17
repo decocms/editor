@@ -30,6 +30,11 @@ import { LocationField } from "./fields/location-field";
 import { MapField } from "./fields/map-field";
 import { MultivariateFieldWrapper } from "./fields/multivariate-field-wrapper";
 import {
+  SiteWidgetField,
+  siteWidgetOf,
+  withoutWidget,
+} from "../../../editor/site-widget-field";
+import {
   cachedResolveSchema,
   expandRecursiveSchema,
   fillDepthCappedBranches,
@@ -367,6 +372,21 @@ function renderFieldBody(fieldProps: FieldProps): ReactNode {
       );
     }
     return null;
+  }
+
+  // `@widget <name>` → the site's own editor in a frame, over the field's default form (deco Editor).
+  const siteWidget = siteWidgetOf(schema, value, props.previewBaseUrl);
+  if (siteWidget) {
+    return (
+      <SiteWidgetField
+        key={`${props.path}#${siteWidget.src}`}
+        field={props}
+        name={siteWidget.name}
+        src={siteWidget.src}
+      >
+        {renderField({ ...props, schema: withoutWidget(schema) })}
+      </SiteWidgetField>
+    );
   }
 
   // inline-union → branch selector for plain "A or B" data unions (Location | Map)

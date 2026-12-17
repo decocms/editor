@@ -818,3 +818,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The composed body is new code; a wrong match in a list can put a section in the wrong place. The review shows every changed block before the save.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-17 · feat/site-widgets · Site widgets: the editor side
+
+- Agent: claude-opus-5-5
+- Context: Gimenes approved site widgets (an iframe on the site's origin, `@widget <name>`, the route `/deco/widgets/:name`). The shared spec gives the protocol, the trust rules and the fallback. The details below were the agent's.
+- Decision:
+  - The field is ours (`web/editor/site-widget-field.tsx`). The vendored `renderField` calls it after the block-ref, multivariate and loader cases, before `inline-union` and the format checks. A value with `__resolveType` gets no widget. A `@widget` on a section's own props (the root of the form) is not shown.
+  - View-only mode comes from `FormHost.readOnly` (`!canWrite`), because the iframe is not a form control that the disabled `fieldset` turns off.
+  - The 8 s wait for `ready` starts at the iframe's `load` event, not when the field is drawn. The iframe is `loading="lazy"`: below the fold it loads only when it is seen.
+  - The check of a `change` is a small structural check of the form's dialect (`web/editor/schema-value.ts`), not JSON Schema. It checks JSON only, `type`, `enum`, required keys, known properties, array items and inline unions. `null` passes at any place, because the dialect drops `| null`. Extra keys pass. A block-ref or `anyOf` takes any JSON value. A value over 1 MiB as JSON is dropped.
+  - A dropped `change` gets no `init` back. A widget that answers each `init` with the same bad value would loop.
+  - `init` sends the resolved form schema (`SchemaProperty` without `widget`), not the raw JSON Schema of the site.
+  - A `ready` with another widget name is dropped. A second `ready` (the frame loaded again) gets `init` again. An `error` after `ready` also hides the iframe.
+  - The field's `@widget` wins over its type's. A type's `@widget` is read through a `$ref` and through the one branch of `T | null`.
+- Other options: count the 8 s from the first draw; validate with zod or a JSON Schema library against the raw schema; send `init` again after a dropped change; show the widget for the root props above the whole form.
+- Risk: low. Only fields with a valid `widget` change, and they keep their default form.
+- Undo: Revert this change.
+- Status: open

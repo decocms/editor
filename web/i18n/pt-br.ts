@@ -764,6 +764,9 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "settingsLink.openSettings": "Abrir Configurações",
   "settingsLink.setYourSitesPreviewUrlTo": "Defina a URL de preview do seu site para ver as páginas aqui.",
 
+  // siteWidget
+  "siteWidget.frameTitle": "{label}: editor do site",
+  "siteWidget.unavailable": "O editor do site para este campo não carregou. Use o formulário abaixo.",
   // standalone
   "standalone.aNewSiteInNameIt": "Um novo site em {orgName}: dê um nome e depois conecte o repositório.",
   "standalone.account": "Conta",
