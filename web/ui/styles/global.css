@@ -100,11 +100,10 @@
 
 /** A surface drawn INSIDE another one — a well, a nested list, a code block.
  *  It recedes rather than lifts: no shadow, just the paper showing through. */
-/** A frosted panel for modals, popovers and search: translucent white over a
- *  blurred page, with a light rim and a long soft shadow. */
+/** The panel for modals, popovers and search. Editor: solid, no blur (the glass effect is off until it is redesigned
+ *  as one style; Studio's copy keeps var(--glass) with backdrop-filter: blur(32px)). */
 @utility glass {
-  background-color: var(--glass);
-  backdrop-filter: blur(32px);
+  background-color: var(--popover);
   box-shadow:
     inset 0 0 0 1px var(--glass-rim),
     var(--glass-shadow);

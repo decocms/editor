@@ -3,8 +3,7 @@
 // org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
 // "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
 import { tr, trn } from "@/i18n/use-t.ts";
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
-import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
+import { OrgAvatar, SiteMark } from "./avatars.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -117,7 +116,7 @@ export function OrgSiteBar({
         <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)}>
           {leading}
           <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={tr("selector.switchOrganization", { name: org ? orgName : tr("selector.pickAnOrganization") })}>
-            {org ? <Avatar url={o?.logo ?? undefined} fallback={orgName} size="2xs" className="shrink-0 rounded" /> : null}
+            {org ? <OrgAvatar logo={o?.logo} name={orgName} size="2xs" className="shrink-0" /> : null}
             <span className={cn("truncate", !org && "text-muted-foreground")}>{org ? orgName : tr("selector.organizations")}</span>
             <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
           </button>
@@ -125,7 +124,7 @@ export function OrgSiteBar({
             <>
               <span className="shrink-0 text-muted-foreground/50">/</span>
               <button type="button" className={cn(crumb, open === "site" && "bg-accent", compact ? "max-w-[45%]" : "max-w-72")} onClick={() => setOpen("site")} aria-label={tr("selector.switchSite", { name: site ? (siteTitle ?? site) : tr("selector.pickASite") })}>
-                {site && <SiteAvatar icon={siteIcon} title={siteTitle ?? site} org={o ?? { name: orgName }} size="xs" className="rounded-md" />}
+                {site && <SiteMark icon={siteIcon} title={siteTitle ?? site} size="xs" />}
                 <span className={cn("truncate", !site && "text-muted-foreground")}>{site ? (siteTitle ?? site) : tr("common.selectASite")}</span>
                 <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
               </button>
@@ -235,11 +234,11 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
                 className={cn("flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm", i === hl ? "bg-accent text-accent-foreground" : "text-foreground", current && "font-medium")}
               >
                 {x.kind === "org" ? (
-                  <Avatar url={x.org.logo ?? undefined} fallback={x.org.name} size="xs" className="shrink-0 rounded-md" />
+                  <OrgAvatar logo={x.org.logo} name={x.org.name} size="xs" className="shrink-0" />
                 ) : x.kind === "site" ? (
-                  <SiteAvatar icon={x.site.icon} title={x.site.title} org={orgOf(x.org)} size="xs" surface="popover" className="rounded-md" />
+                  <SiteMark icon={x.site.icon} title={x.site.title} org={org ? null : orgOf(x.org)} size="xs" surface="popover" />
                 ) : (
-                  <SiteAvatar title={x.recent.title} org={orgOf(x.recent.org)} size="xs" surface="popover" className="rounded-md" />
+                  <SiteMark title={x.recent.title} org={org ? null : orgOf(x.recent.org)} size="xs" surface="popover" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{x.kind === "org" ? x.org.name : x.kind === "site" ? x.site.title : x.recent.title}</span>
                 {x.kind === "recent" && <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">{orgName(x.recent.org)}</span>}
@@ -284,7 +283,7 @@ export function OrgCard({ org, href, onOpen, compact }: { org: SelectorOrg; href
   return (
     <a href={href ?? `/${org.slug}`} onClick={(e) => plainClick(e, onOpen)} className={cn(CARD, compact ? "px-3 py-2.5" : "p-4")}>
       <span className="flex min-w-0 items-center gap-3">
-        <Avatar url={org.logo ?? undefined} fallback={org.name} size={compact ? "sm" : "base"} className="shrink-0 rounded-lg" />
+        <OrgAvatar logo={org.logo} name={org.name} size={compact ? "sm" : "base"} className="shrink-0" />
         <span className="flex min-w-0 flex-col">
           <span className="truncate font-medium text-foreground">{org.name}</span>
           <span className="truncate text-xs text-muted-foreground">{org.slug}</span>
@@ -299,7 +298,7 @@ export function SiteCard({ site: s, org, sub, href, onOpen, compact }: { site: S
   return (
     <a href={href ?? "#"} onClick={(e) => plainClick(e, onOpen)} className={cn(CARD, compact ? "px-3 py-2.5" : "p-4", !s.site && "bg-muted/30")}>
       <span className="flex min-w-0 items-center gap-3">
-        <SiteAvatar icon={s.icon} title={s.title} org={org} size={compact ? "sm" : "base"} className="rounded-lg" />
+        <SiteMark icon={s.icon} title={s.title} org={org} size={compact ? "sm" : "base"} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium text-foreground">{s.title}</span>
           <span className="truncate text-xs text-muted-foreground">{sub ?? (s.url ? host_(s.url) : (s.site ?? ""))}</span>
@@ -413,7 +412,7 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
     <div className={cn("mx-auto flex w-full flex-col gap-4", compact ? "px-3.5 py-4" : "max-w-5xl px-6 py-10")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Avatar url={o?.logo ?? undefined} fallback={name} size={compact ? "sm" : "md"} className="shrink-0 rounded-lg" />
+          <OrgAvatar logo={o?.logo} name={name} size={compact ? "sm" : "md"} className="shrink-0" />
           <div className="flex min-w-0 flex-col">
             <h1 className="truncate font-semibold text-foreground">{name}</h1>
             <p className="text-xs text-muted-foreground">{sites.items ? trn("selector.sites", splitSites(sites.items).sites.length) : tr("common.loadingSites")}</p>
@@ -444,7 +443,7 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
       ) : list.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">{tr("common.noSitesMatch", { query })}</p>
       ) : (
-        <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} org={o ?? { name }} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
+        <SiteGrid items={list} compact={compact} showAll={!!q} render={(s) => <SiteCard site={s} href={s.site ? `/${org}/${s.site}/editor` : undefined} onOpen={() => api.openSite(org, s)} compact={compact} />} />
       )}
     </div>
   );

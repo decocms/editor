@@ -27,7 +27,7 @@ import { appendPageVariantSections } from "@/components/sections-editor/page-var
 import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepIndex, updateMultivariateSectionVariantValue } from "@/components/sections-editor/section-variants";
 import { isLazyResolveType } from "@/components/sections-editor/section-lazy";
 import { readVariantValue } from "@/components/sections-editor/variant-shape";
-import { AddVariantPill, SeoPill, VariantManager, VariantPill } from "./variant-pill";
+import { AddVariantPill, PILL_ICON_OUTLINE, SeoPill, VariantManager, VariantPill } from "./variant-pill";
 import {
   forcedVariantsOf,
   pageMultivariate,
@@ -258,7 +258,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
-      {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} />}
+      {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} className={PILL_ICON_OUTLINE} />}
     </header>
   );
   const topbar = (
@@ -853,8 +853,8 @@ function BlockPanel({
     : screen.kind === "list"
       ? (
           <>
-            {isPage && hasSeo && <SeoPill title={seoTitle} onOpen={() => setScreen({ kind: "seo" })} />}
             {pageVariants()}
+            {isPage && hasSeo && <SeoPill title={seoTitle} onOpen={() => setScreen({ kind: "seo" })} />}
           </>
         )
       : screen.kind === "section" && !screen.manage && !sharedKey

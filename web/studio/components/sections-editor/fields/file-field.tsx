@@ -147,7 +147,7 @@ export function FileField({
         )}
 
         {isDragging && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/10 backdrop-blur-[1px]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-primary/10">
             <span className="rounded-md bg-background px-3 py-1.5 text-xs font-medium shadow-soft">
               {t("sectionsEditor.fileField.dropToUpload")}
             </span>
