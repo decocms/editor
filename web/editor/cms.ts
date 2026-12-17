@@ -163,8 +163,26 @@ export class CmsClient {
     this.cache = new ConditionalCache(scope);
   }
 
+  /** This tab's writes that did not answer yet, how many there were, and the versions they wrote. */
+  private readonly writing = new Set<Promise<unknown>>();
+  writes = 0;
+  readonly wrote = new Set<string>();
+  /** Resolves when no write of this tab is in flight, and what waited for it ran. */
+  async settled(): Promise<void> {
+    while (this.writing.size) await Promise.allSettled(this.writing);
+    await new Promise((r) => setTimeout(r));
+  }
+
   private async json<T>(tool: CmsToolName, args: Record<string, unknown> = {}): Promise<T> {
-    const r = await this.call(tool, args);
+    const sent = this.call(tool, args);
+    const calls = (tool === "content_rpc" ? args.calls : []) as Array<{ method: string }>;
+    if (tool === "publish" || tool === "rollback" || calls.some((c) => c.method === "blocks.apply" || c.method === "changes.discard")) {
+      this.writes++;
+      this.writing.add(sent);
+      const done = () => this.writing.delete(sent);
+      sent.then(done, done);
+    }
+    const r = await sent;
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string; data?: unknown };
       throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code, b.data);
@@ -172,6 +190,8 @@ export class CmsClient {
     return r.body as T;
   }
 
+  /** A one-use ticket of the site's watch channel (./watch.ts). */
+  watchTicket = () => this.json<{ ticket: string }>("watch_site");
   listDrafts = () => this.json<{ drafts: DraftRow[] }>("list_drafts").then((r) => r.drafts);
   createDraft = (name: string) => this.json<DraftResource & { created: boolean }>("create_draft", { draft: name });
   getDraft = (name: string) => this.json<DraftResource>("get_draft", { draft: name });
@@ -193,6 +213,7 @@ export class CmsClient {
       const a = results?.[i];
       if (!a) return new CmsError(tr("cms.noAnswer"), 502);
       if (a.error) return new CmsError(a.error.message, 200, a.error.code, a.error.data);
+      if (calls[i]!.method === "blocks.apply") for (const v of Object.values((a.result as { versions?: Record<string, string> } | undefined)?.versions ?? {})) this.wrote.add(v);
       return a.result;
     });
   }

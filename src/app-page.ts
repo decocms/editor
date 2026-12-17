@@ -24,8 +24,12 @@ export function studioOrigins(env: Pick<Env, "STUDIO_ORIGIN">): string[] {
  */
 export const APP_FRAME_SRC = "https:";
 
-/** The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors. */
-export function appPageCsp(ancestors: string[]): string {
+/**
+ * The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors
+ * and one connection: a WebSocket to this Worker's own origin (the watch channel, src/cms/watch.ts). No fetch is
+ * allowed: data still comes only from tool calls that Studio proxies.
+ */
+export function appPageCsp(ancestors: string[], origin: string): string {
   return [
     "default-src 'none'",
     "script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
@@ -33,7 +37,7 @@ export function appPageCsp(ancestors: string[]): string {
     "img-src * data: blob:",
     "media-src * data: blob:",
     "font-src data:",
-    "connect-src 'none'",
+    `connect-src ${origin.replace(/^http/, "ws")}`,
     `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",
@@ -49,7 +53,7 @@ export function appPage(request: Request, env: Pick<Env, "STUDIO_ORIGIN">): Resp
   return new Response(html, {
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": appPageCsp(ancestors),
+      "content-security-policy": appPageCsp(ancestors, new URL(request.url).origin),
       "cache-control": "no-cache",
       "x-content-type-options": "nosniff",
       "referrer-policy": "strict-origin-when-cross-origin",

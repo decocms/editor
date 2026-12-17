@@ -835,4 +835,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: count the 8 s from the first draw; validate with zod or a JSON Schema library against the raw schema; send `init` again after a dropped change; show the widget for the root props above the whole form.
 - Risk: low. Only fields with a valid `widget` change, and they keep their default form.
 - Undo: Revert this change.
+
+### 2026-12-17 · feat/stale-notice · A watch channel tells tabs what changed
+
+- Agent: claude-opus-5-5
+- Context: Thais approved a mock with a notice for a page that changed after the person opened it. Gimenes removed the read every 30 seconds, so a timer is not possible. This change adds a WebSocket for each open tab. It is a new piece with a possible cost, so Gimenes must approve it before the merge. The details below were the agent's.
+- Decision:
+  - The site's existing Durable Object holds the sockets with the hibernation API. There is no new class, binding or migration.
+  - The credential of a socket is a one-use ticket from a tool (`watch_site`), not the session cookie. The same path then works for the standalone app and for the app inside Studio. The cookie opens nothing.
+  - A socket gets no message after its app token ends. The next message closes it, and the tab asks for a new ticket. So a person who lost access gets no more news after at most 5 minutes, as on the CMS routes.
+  - A message has names, versions, the user id and the time, and no content.
+  - The notice is only information. Autosave does not stop on a stale page: the save is refused as before, and the conflict dialog opens.
+  - "Compare versions" for a draft with its own copy asks the question that a publish would ask. When this tab does not know the start of that copy, the dialog asks about every difference.
+  - `/app` can now open a WebSocket to its own Worker (`connect-src`). It still cannot fetch.
+  - `monitor_call` answers `people` (the organization's members), as the standalone route does, so the app inside Studio can show names. It sends an email only when there is no name.
+- Other options: a read on a timer (removed before); server-sent events (they keep the object awake); the session cookie on the upgrade (it does not work inside Studio); a check only when the tab gets the focus (the person learns too late).
+- Risk: medium. A deploy closes all the sockets, and the visible tabs connect again within seconds. If the channel fails, the editor works as before.
+- Undo: Revert this change. No stored data depends on it.
 - Status: open

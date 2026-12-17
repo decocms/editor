@@ -54,6 +54,7 @@ import { AddSectionModal } from "@/components/sections-editor/add-section-modal"
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
 import { cloneSection, suggestBlockId, validateBlockId } from "@/components/sections-editor/page-sections";
 import { newSectionIndex } from "@/components/sections-editor/parse-sections";
+import { StaleNotice } from "./stale-notice";
 import { AddSectionButton, SectionList, type RawSection } from "@/components/sections-editor/section-list";
 import { PageHeaderInputs } from "@/components/sections-editor/sections-editor-panels";
 import { appendSectionVariant, hideSection, showSection } from "@/components/sections-editor/section-variants";
@@ -519,6 +520,7 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
     );
   return (
     <div className="contents" inert={reading}>
+      <StaleNotice name={name} isPage={false} className="mx-2 mt-2 shrink-0" />
       <FormPanel reads={reads}>
         <LinkScopeProvider block={name}>
           <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
@@ -670,10 +672,14 @@ export function BlockEditor(props: BlockEditorProps) {
   const held = useHeldBlock(props.name);
   // While the block is read again (someone else changed it), the panel stays as it was, without taking edits: they would
   // be made on the old body.
+  const body = held.block?.body;
   return (
-    <div className="contents" inert={held.reading}>
-      <BlockPanel {...props} held={held} />
-    </div>
+    <>
+      <StaleNotice name={props.name} isPage={props.isPage} variant={selectedPageVariant(props.variants ?? {}, props.name, isObj(body) ? body.sections : undefined)} className="mx-2 mt-2 shrink-0" />
+      <div className="contents" inert={held.reading}>
+        <BlockPanel {...props} held={held} />
+      </div>
+    </>
   );
 }
 

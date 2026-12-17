@@ -6,6 +6,7 @@ import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppC
 import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
 import { withStudioDrafts } from "./cms/studio-drafts";
+import { watchTicket } from "./cms/watch";
 import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
@@ -208,8 +209,8 @@ export async function projects(env: Env, org: string, auth: StudioAuth, f: typeo
   return (out.items ?? []).flatMap((raw) => toProject(raw) ?? []);
 }
 
-/** The CMS routes this app answers, below `cms/`, besides the owned sites' routes (`permOf`): the list of site tokens. */
-export const cmsRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && (permOf(method, path) !== null || (method === "GET" && path === "site-tokens"));
+/** The CMS routes this app answers, below `cms/`, besides the owned sites' routes (`permOf`): the list of site tokens, and the ticket of the watch channel. */
+export const cmsRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && (permOf(method, path) !== null || (method === "GET" && (path === "site-tokens" || path === "watch")));
 
 /**
  * A CMS path's segments must be plain names: no `.`/`..`, no backslash, no encoded backslash. The route
@@ -274,6 +275,7 @@ export async function cmsCall(
     const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
   }
+  if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), access.claims.exp);
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
   if (ownsSite(env, site)) {
