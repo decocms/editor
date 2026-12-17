@@ -275,7 +275,7 @@ describe("the dialog", () => {
   const radio = (name: string) => [...document.querySelectorAll<HTMLElement>("[role=radio]")].find((r) => r.textContent!.includes(name))!;
   const press = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
 
-  test("the whole block, both versions side by side with what differs, the choice saved", async () => {
+  test("a block both changed: one step, nothing chosen, the whole block of one side; then review and save", async () => {
     const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const { ed } = await open(cms);
     await edit(ed, (b) => ({ ...b, sections: [hero("Mine", "My sub"), shelf("Best")] }));
@@ -284,18 +284,43 @@ describe("the dialog", () => {
     await tick();
     const dialog = document.querySelector("[data-testid=conflict-dialog]")!;
     expect(dialog.textContent).toContain("changed “Home” while you were editing");
+    expect(dialog.textContent).toContain("Block 1 of 1");
     expect(dialog.textContent).toContain("Hero › Title");
     expect(dialog.textContent).toContain("Hero › Sub");
-    expect(dialog.textContent).toContain("whole block");
+    expect(dialog.textContent).toContain("the whole block");
     expect(document.querySelector("[data-testid=conflict-mine]")!.textContent).toContain("My sub");
     expect(document.querySelector("[data-testid=conflict-theirs]")!.textContent).toContain("Their sub");
-    expect(radio("Keep mine").getAttribute("aria-checked")).toBe("true");
+    // Nothing is chosen for the person: no "keep mine" by default.
+    expect([...document.querySelectorAll("[role=radio]")].map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+    expect(document.querySelector<HTMLButtonElement>("[data-testid=conflict-primary]")!.disabled).toBe(true);
+    await press(radio("Use"));
     await press([...document.querySelectorAll<HTMLElement>("[role=radio]")][1]!);
+    await press(document.querySelector("[data-testid=conflict-primary]")!);
+    expect(document.querySelector("[data-testid=conflict-review]")).not.toBeNull();
     await press(document.querySelector("[data-testid=conflict-primary]")!);
     await settled(ed);
     await tick();
     expect(document.querySelector("[data-testid=conflict-dialog]")).toBeNull();
     expect(sections(await cms.body("home"))).toEqual([hero("Theirs", "Their sub"), shelf("Best")]);
     expect(sections(ed().blocks.home!.body)).toEqual([hero("Theirs", "Their sub"), shelf("Best")]);
+  });
+
+  test("block by block: the block only they changed comes with their version; mine stays for the one I chose", async () => {
+    const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
+    const { ed } = await open(cms);
+    await edit(ed, (b) => ({ ...b, sections: [hero("Mine", "My sub"), shelf("Best")] }));
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs", "Their sub"), shelf("Their shelf")] }));
+    await settled(ed);
+    await tick();
+    await press(radio("Use mine"));
+    await press(document.querySelector("[data-testid=conflict-primary]")!);
+    const review = document.querySelector("[data-testid=conflict-review]")!;
+    expect(review.textContent).toContain("You both changed it");
+    expect(review.textContent).toContain("Only");
+    await press(document.querySelector("[data-testid=conflict-primary]")!);
+    await settled(ed);
+    await tick();
+    expect(document.querySelector("[data-testid=conflict-dialog]")).toBeNull();
+    expect(sections(await cms.body("home"))).toEqual([hero("Mine", "My sub"), shelf("Their shelf")]);
   });
 });

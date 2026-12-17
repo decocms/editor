@@ -116,6 +116,11 @@ export interface PublishConflict {
   theirs?: unknown;
   /** The draft file's `version` as a save's `ifMatch` names it ("tombstone" for a delete). */
   draftVersion: string;
+  /**
+   * Who published live's release (its meta.json): the person's user id, the draft's name, and when (unix seconds).
+   * For the question the person sees; absent when the meta cannot be read.
+   */
+  published?: { userId: string; draft?: string; at: number };
 }
 
 /**
@@ -569,7 +574,22 @@ export async function publishCmsDraft(
           : {}),
       });
     }
-    if (moved.length > 0) throw new PublishConflictError(moved);
+    if (moved.length > 0) {
+      // Who made live move: named in the question (not "another draft"). Read only when there is a conflict.
+      const meta = base
+        ? await readRevisionMeta(store, site, base.latest.revision).catch(() => null)
+        : null;
+      if (meta) {
+        const at = Math.floor(Date.parse(meta.publishedAt) / 1000);
+        const published = {
+          userId: meta.author,
+          ...(meta.draft ? { draft: meta.draft } : {}),
+          at: Number.isFinite(at) ? at : 0,
+        };
+        for (const c of moved) c.published = published;
+      }
+      throw new PublishConflictError(moved);
+    }
     const blocks = await composeIndex(baseBlocks, sets, deletes, {
       readBody: (version) => readBlockBody(store, site, version),
       baseMetaVersion: base ? metaVersionOf(base.latest) : META_VERSION,

@@ -1,6 +1,7 @@
-// The question after a refused save or publish: someone else changed a block that this person also changed. Nothing is
-// merged: they keep their version of the whole block, or the other one (Gimenes, 2026-12-16). Where the two differ is
-// shown as information, the values side by side (stacked when narrow). Nothing of the block is saved until they answer.
+// The question after a refused save or publish: someone else changed a file that this person also changed. Each object
+// with `__resolveType` in it is a block of its own (Gimenes, 2026-12-17): the blocks both changed are asked one at a
+// time, with nothing chosen; a block only one side changed comes with that side. No field is merged: an answer takes the
+// whole block of one side. Nothing of the file is saved until they answer.
 // Adapted from deco Studio's form conflict dialog (decocms/studio, form-conflict-dialog.tsx) with the editor's components.
 import { Avatar } from "@decocms/ui/components/avatar.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
@@ -8,10 +9,11 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { getSectionDisplayTitle } from "@/components/sections-editor/section-title";
 import { resolveSchema, type LiveMeta, type SchemaProperty } from "@/components/sections-editor/resolve-schema";
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { blockLabel } from "./cms";
+import { mergeBlocks, partDifferences, type BlockPart, type Side } from "./block-merge";
 import type { Step } from "./conflict";
 import { diffWords, previewValue, type DiffPart, type ValuePreview } from "./conflict-preview";
 import { useMonitorTransport } from "./monitor";
@@ -25,7 +27,7 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
 const titleOfKey = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 
 /** A list item by what the form calls it: a section's title, a saved block's name, else its position. */
-function itemLabel(item: unknown, index: number, meta: LiveMeta | null): string {
+export function itemLabel(item: unknown, index: number, meta: LiveMeta | null): string {
   if (isObj(item) && typeof item.__resolveType === "string") {
     const rt = item.__resolveType;
     if (!rt.includes("/")) return blockLabel(rt);
@@ -65,38 +67,55 @@ function relative(at: number): string {
   return a < 60 ? rtf.format(s, "second") : a < 3600 ? rtf.format(Math.round(s / 60), "minute") : a < 86400 ? rtf.format(Math.round(s / 3600), "hour") : rtf.format(Math.round(s / 86400), "day");
 }
 
-/** The open question, one block at a time: keep this tab's version of the whole block, or theirs. */
+/** The open question, one file at a time; inside it, one block at a time. */
 export function ConflictDialog() {
   const ed = useEditor();
   const people = usePeople(useMonitorTransport());
   const c = ed.conflicts[0];
   if (!c) return null;
-  return <BlockChoice key={`${c.name}#${String(c.again)}#${String(c.live)}`} conflict={c} people={people} />;
+  return <BlockSteps key={`${c.name}#${String(c.again)}#${String(c.live)}`} conflict={c} people={people} />;
 }
 
-function BlockChoice({ conflict, people }: { conflict: BlockConflict; people: Map<string, Person> }) {
+/**
+ * Screen "C" (Gimenes, 2026-12-17): the blocks both sides changed, one by one, with nothing chosen; then every block that
+ * changed, the ones only one side changed already with that side, and the save of the result.
+ */
+function BlockSteps({ conflict, people }: { conflict: BlockConflict; people: Map<string, Person> }) {
   const ed = useEditor();
-  const [choice, setChoice] = useState<"mine" | "theirs">("mine");
+  const merge = useMemo(() => mergeBlocks(conflict.base, conflict.mine, conflict.theirs), [conflict]);
+  const [choices, setChoices] = useState<Record<string, Side>>({});
+  const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
-  const person = conflict.editor ? people.get(conflict.editor.userId) : undefined;
+  const fromLive = conflict.live !== undefined;
+  const userId = fromLive ? conflict.published?.userId : conflict.editor?.userId;
+  const person = userId ? people.get(userId) : undefined;
   const who = firstName(person);
   const block = blockLabel(conflict.name, conflict.theirs ?? conflict.mine);
-  const deleted = conflict.theirs === undefined;
-  const mineDeleted = conflict.mine === undefined;
   const root = conflict.theirs ?? conflict.mine;
-  // Theirs is live's: another draft published it (a refused publish, or a save built on an older live version).
-  const fromLive = conflict.live !== undefined;
-  const name = who ?? tr("conflict.someoneElse");
+  const deleted = conflict.theirs === undefined;
+  const when = fromLive ? conflict.published?.at : conflict.editor?.at;
+  const theirName = fromLive ? (who ?? tr("conflict.liveSide")) : (person?.name?.trim() || person?.email || tr("conflict.someoneElse"));
   const title = fromLive
-    ? tr(deleted ? "conflict.liveDeletedTitle" : "conflict.liveTitle", { block })
-    : tr(deleted ? "conflict.deletedTitle" : "conflict.changedBlockTitle", { who: name, block });
-  const description = fromLive ? tr("conflict.liveDesc") : deleted ? tr("conflict.descDeleted") : tr("conflict.descBlock");
-  const saved = fromLive ? tr("conflict.livePublished") : conflict.editor ? tr("conflict.savedWhen", { when: relative(conflict.editor.at) }) : tr("conflict.alreadySaved");
-  const them = { name: fromLive ? tr("conflict.liveSide") : person?.name?.trim() || person?.email || tr("conflict.someoneElse"), image: person?.image ?? undefined, known: !fromLive && !!person };
+    ? who
+      ? tr(deleted ? "conflict.publishedDeletedTitle" : "conflict.publishedTitle", { who, block })
+      : tr(deleted ? "conflict.liveDeletedTitle" : "conflict.liveTitle", { block })
+    : tr(deleted ? "conflict.deletedTitle" : "conflict.changedBlockTitle", { who: who ?? tr("conflict.someoneElse"), block });
+  const description = fromLive
+    ? conflict.published?.draft
+      ? tr("conflict.liveDescDraft", { draft: conflict.published.draft, when: relative(conflict.published.at) })
+      : tr("conflict.liveDesc")
+    : tr("conflict.descBlock");
+  const asked = merge.asked;
+  const reviewing = step >= asked.length;
+  const part = asked[step];
+  const sideOf = (p: BlockPart): Side | undefined => choices[p.id] ?? p.preset;
+  const choose = (p: BlockPart, s: Side) => setChoices((c) => ({ ...c, [p.id]: s }));
+  const labelOf = (p: BlockPart) => (p.change === "order" ? tr("conflict.order", { list: clashLabel(p.path, root, ed.meta, block).label }) : clashLabel(p.path, root, ed.meta, block).label);
   const apply = async () => {
     setSaving(true);
     try {
-      await ed.resolveConflict(conflict.name, choice);
+      const blocks = Object.fromEntries(merge.parts.map((p) => [p.id, sideOf(p) ?? "mine"]));
+      await ed.resolveConflict(conflict.name, { blocks });
     } catch (e) {
       toast.error(tr("draftBar.couldNotSave"), { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -105,32 +124,14 @@ function BlockChoice({ conflict, people }: { conflict: BlockConflict; people: Ma
   };
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     const by = ({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 } as Record<string, number>)[e.key];
-    if (!by) return;
+    if (!by || !part) return;
     e.preventDefault();
-    const next = choice === "mine" ? "theirs" : "mine";
-    setChoice(next);
+    const next: Side = choices[part.id] === "mine" ? "theirs" : "mine";
+    choose(part, next);
     e.currentTarget.querySelector<HTMLElement>(`[data-testid="conflict-${next}"]`)?.closest<HTMLElement>('[role="radio"]')?.focus();
   };
-  const theirAvatar = them.known ? <Avatar url={them.image} fallback={them.name} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
-  const rows = conflict.differences.map((d) => ({ d, ...clashLabel(d.path, root, ed.meta, block) }));
-  const side = (s: "mine" | "theirs") =>
-    (s === "theirs" ? deleted : mineDeleted) ? (
-      <span className="italic text-muted-foreground">{tr("conflict.deleted")}</span>
-    ) : rows.length === 0 ? null : (
-      <span className="flex flex-col gap-1">
-        {rows.slice(0, 4).map(({ d, label, schema }, i) => {
-          const [m, t] = [previewValue(d.mine, schema), previewValue(d.theirs, schema)];
-          const diff = m.kind === "text" && t.kind === "text" ? diffWords(m.text, t.text) : null;
-          return (
-            <span key={i} className="flex min-w-0 flex-col">
-              <span className="text-xs text-muted-foreground">{label}</span>
-              {diff ? <DiffText parts={diff[s]} /> : <Preview preview={s === "mine" ? m : t} />}
-            </span>
-          );
-        })}
-        {rows.length > 4 && <span className="text-xs text-muted-foreground">{trn("conflict.moreDifferences", rows.length - 4)}</span>}
-      </span>
-    );
+  const theirAvatar = person ? <Avatar url={person.image ?? undefined} fallback={theirName} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
+  const theirMeta = fromLive ? (when ? tr("conflict.publishedWhen", { when: relative(when) }) : tr("conflict.livePublished")) : when ? tr("conflict.savedWhen", { when: relative(when) }) : tr("conflict.alreadySaved");
   return (
     <AlertDialog open>
       <AlertDialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" data-testid="conflict-dialog" onEscapeKeyDown={(e) => e.preventDefault()}>
@@ -140,23 +141,126 @@ function BlockChoice({ conflict, people }: { conflict: BlockConflict; people: Ma
         </AlertDialogHeader>
         <div className="-mx-2 flex min-h-0 flex-col gap-3 overflow-y-auto px-2 py-1">
           {conflict.again && <p role="status" className="text-sm text-muted-foreground">{tr("conflict.changedAgain")}</p>}
-          <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
-            <Card checked={choice === "mine"} onChoose={() => setChoice("mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.keepMine")} meta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")} side="mine">
-              {side("mine")}
-            </Card>
-            <Card checked={choice === "theirs"} onChoose={() => setChoice("theirs")} avatar={theirAvatar} who={fromLive ? tr("conflict.takeLive") : tr("conflict.keepTheirs", { name: them.name })} meta={saved} side="theirs">
-              {side("theirs")}
-            </Card>
-          </div>
-          {rows.length > 0 && <p className="text-xs text-muted-foreground">{tr("conflict.wholeBlock")}</p>}
+          {asked.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs text-muted-foreground" data-testid="conflict-step">
+                {reviewing ? tr("conflict.reviewStep") : tr("conflict.step", { n: step + 1, total: asked.length })}
+              </span>
+              <div className="flex gap-1" aria-hidden>
+                {asked.map((p, i) => (
+                  <span key={p.id} className={cn("h-1 flex-1 rounded-full", i === step ? "bg-foreground" : choices[p.id] ? "bg-primary" : "bg-muted")} />
+                ))}
+              </div>
+            </div>
+          )}
+          {part && !reviewing ? (
+            <>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium" data-testid="conflict-block">{labelOf(part)}</span>
+                <span className="text-xs text-muted-foreground">{tr("conflict.bothChanged", { name: theirName })}</span>
+              </div>
+              <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
+                <Card checked={choices[part.id] === "mine"} onChoose={() => choose(part, "mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.useMine")} meta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")} side="mine">
+                  <PartSide part={part} side="mine" root={root} block={block} />
+                </Card>
+                <Card checked={choices[part.id] === "theirs"} onChoose={() => choose(part, "theirs")} avatar={theirAvatar} who={fromLive && !who ? tr("conflict.useLive") : tr("conflict.useTheirs", { name: theirName })} meta={theirMeta} side="theirs">
+                  <PartSide part={part} side="theirs" root={root} block={block} />
+                </Card>
+              </div>
+            </>
+          ) : (
+            <Review parts={merge.parts} sideOf={sideOf} labelOf={labelOf} theirName={theirName} onFlip={(p) => (p.by === "both" ? setStep(asked.indexOf(p)) : choose(p, sideOf(p) === "mine" ? "theirs" : "mine"))} />
+          )}
         </div>
         <AlertDialogFooter className="items-center gap-2">
-          <Button type="button" data-testid="conflict-primary" disabled={saving} onClick={(e) => e.detail <= 1 && void apply()}>
-            {tr("conflict.ok")}
-          </Button>
+          {step > 0 && (
+            <Button type="button" variant="outline" data-testid="conflict-back" onClick={() => setStep((s) => s - 1)}>
+              {tr("conflict.previous")}
+            </Button>
+          )}
+          {!reviewing ? (
+            <Button type="button" data-testid="conflict-primary" disabled={!part || !choices[part.id]} onClick={() => setStep((s) => s + 1)}>
+              {step + 1 < asked.length ? tr("conflict.next") : tr("conflict.review")}
+            </Button>
+          ) : (
+            <Button type="button" data-testid="conflict-primary" disabled={saving || asked.some((p) => !choices[p.id])} onClick={(e) => e.detail <= 1 && void apply()}>
+              {tr("conflict.save")}
+            </Button>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+/** One version of a part: where it differs from the other, or that it is not there. */
+function PartSide({ part, side, root, block }: { part: BlockPart; side: Side; root: unknown; block: string }) {
+  const ed = useEditor();
+  const value = side === "mine" ? part.mine : part.theirs;
+  if (value === undefined) return <span className="italic text-muted-foreground">{tr(part.change === "add" ? "conflict.notAdded" : "conflict.deleted")}</span>;
+  if (part.change === "order") {
+    const items = Array.isArray(value) ? value : [];
+    return (
+      <span className="flex flex-col">
+        {items.map((item, i) => (
+          <span key={i} className="truncate">{`${i + 1}. ${itemLabel(item, i, ed.meta)}`}</span>
+        ))}
+      </span>
+    );
+  }
+  const rows = partDifferences(part).map((d) => ({ d, ...clashLabel([...part.path, ...d.path], root, ed.meta, block) }));
+  if (rows.length === 0) return null;
+  return (
+    <span className="flex flex-col gap-1">
+      {rows.slice(0, 4).map(({ d, label, schema }, i) => {
+        const [m, t] = [previewValue(d.mine, schema), previewValue(d.theirs, schema)];
+        const diff = m.kind === "text" && t.kind === "text" ? diffWords(m.text, t.text) : null;
+        return (
+          <span key={i} className="flex min-w-0 flex-col">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            {diff ? <DiffText parts={diff[side]} /> : <Preview preview={side === "mine" ? m : t} />}
+          </span>
+        );
+      })}
+      {rows.length > 4 && <span className="text-xs text-muted-foreground">{trn("conflict.moreDifferences", rows.length - 4)}</span>}
+    </span>
+  );
+}
+
+/** Every block that changed and the version that stays; a click changes it (a question goes back to its step). */
+function Review({ parts, sideOf, labelOf, theirName, onFlip }: { parts: BlockPart[]; sideOf(p: BlockPart): Side | undefined; labelOf(p: BlockPart): string; theirName: string; onFlip(p: BlockPart): void }) {
+  return (
+    <div className="flex flex-col gap-2" data-testid="conflict-review">
+      <p className="text-sm text-muted-foreground">{tr("conflict.reviewDesc", { name: theirName })}</p>
+      <ul className="flex flex-col divide-y rounded-lg border">
+        {parts.map((p) => {
+          const s = sideOf(p);
+          const who = p.by === "mine" ? tr("conflict.you") : theirName;
+          const by =
+            p.by === "both"
+              ? tr("conflict.byBoth")
+              : p.change === "add"
+                ? tr("conflict.addedBy", { name: who })
+                : p.change === "delete"
+                  ? tr("conflict.deletedBy", { name: who })
+                  : p.by === "mine"
+                    ? tr("conflict.byYou")
+                    : tr("conflict.byThem", { name: theirName });
+          return (
+            <li key={p.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-medium">{labelOf(p)}</span>
+                <span className="text-xs text-muted-foreground">{by}</span>
+              </span>
+              <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs", s === "mine" ? "border-primary text-primary" : "border-warning text-foreground")}>{s === "mine" ? tr("conflict.keptMine") : tr("conflict.keptTheirs", { name: theirName })}</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => onFlip(p)}>
+                {tr("conflict.change")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

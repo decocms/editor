@@ -310,6 +310,16 @@ describe("publishCmsDraft", () => {
     expect((await readDraftFile(delivery.store, SITE, draft.slug, "a")).file?.operation).toBe("set");
   });
 
+  it("a refused publish names who published live's version, and from which draft", async () => {
+    const { deps, draft, delivery } = setup();
+    await seedRelease(delivery.store, SITE, newRevisionId(clock++), { a: { v: 1 } });
+    await seedDraftFile(delivery.store, SITE, draft.slug, "a", { ...setFile({ v: 2 }), base: blockVersion({ v: 1 }) });
+    await seedRelease(delivery.store, SITE, newRevisionId(clock++), { a: { v: 3 } }, { author: "usr_bruno", draft: "Natal" });
+    const error = (await publishCmsDraft(deps, draft, "").catch((e) => e)) as PublishConflictError;
+    expect(error).toBeInstanceOf(PublishConflictError);
+    expect(error.conflicts[0]!.published).toEqual({ userId: "usr_bruno", draft: "Natal", at: Date.parse("2026-11-03T12:00:00.000Z") / 1000 });
+  });
+
   it("a publish of another draft on a different block lands during this one's attempt: the retry publishes both", async () => {
     const { deps, draft, seed, delivery } = setup();
     await seed({ a: { v: 1 }, b: { v: 1 } });
