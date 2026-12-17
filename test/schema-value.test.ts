@@ -14,9 +14,28 @@ const pins: SchemaProperty = {
 const banner: SchemaProperty = { type: "object", required: ["image"], properties: { image: { type: "string", format: "image-uri" }, pins } };
 
 describe("schemaValueProblem", () => {
-  test("a value that fits has no problem; extra keys are kept", () => {
-    expect(schemaValueProblem(banner, { image: "/a.png", pins: [{ x: 1, y: 2.5, product: "p", size: "m" }], note: "x" })).toBeNull();
+  test("a value that fits has no problem", () => {
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [{ x: 1, y: 2.5, product: "p", size: "m" }] })).toBeNull();
     expect(schemaValueProblem(pins, [])).toBeNull();
+  });
+  test("a key that the schema does not list passes only when the field already has it there", () => {
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [], note: "x" })).toBe("value.note: not a field of this type");
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [{ x: 1, y: 2, z: 3 }] })).toBe("value.pins[0].z: not a field of this type");
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [], note: "y" }, { image: "/b.png", note: "x" })).toBeNull();
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [{ x: 1, y: 2, z: 4 }] }, { pins: [{ x: 0, y: 0, z: 3 }] })).toBeNull();
+    // An object whose schema lists no properties (a map, a depth-capped type) takes any key.
+    expect(schemaValueProblem({ type: "object" }, { anything: 1 })).toBeNull();
+  });
+  test("a block (__resolveType) passes only when the same block is in the field's value", () => {
+    const loader = { __resolveType: "site/loaders/x.ts", id: 1 };
+    expect(schemaValueProblem({ type: "block-ref" }, loader)).toBe("value: a block reference (__resolveType) that the field does not have");
+    expect(schemaValueProblem({ type: "block-ref" }, loader, loader)).toBeNull();
+    expect(schemaValueProblem({ type: "block-ref" }, { ...loader, id: 2 }, loader)).toBe("value: a block reference (__resolveType) that the field does not have");
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [], __resolveType: "Header" })).toBe("value: a block reference (__resolveType) that the field does not have");
+    expect(schemaValueProblem(banner, { image: "/a.png", pins: [{ x: 1, y: 2, __resolveType: "site/loaders/x.ts" }] })).toBe("value.pins[0]: a block reference (__resolveType) that the field does not have");
+    expect(schemaValueProblem(undefined, { a: [{ b: { __resolveType: "x" } }] })).toBe("value.a[0].b: a block reference (__resolveType) that the field does not have");
+    // The field's own block, moved inside the value, stays.
+    expect(schemaValueProblem(undefined, { b: [loader] }, { a: loader })).toBeNull();
   });
   test("types", () => {
     expect(schemaValueProblem({ type: "string" }, 1)).toBe("value: not a string");
@@ -49,7 +68,6 @@ describe("schemaValueProblem", () => {
     expect(schemaValueProblem({ type: "block-ref" }, { at: new Date(0) })).toBe("value.at: not JSON");
     expect(schemaValueProblem({ type: "object" }, new Map())).toBe("value: not JSON");
     expect(schemaValueProblem(undefined, [1, { a: 2n }])).toBe("value[1].a: not JSON");
-    expect(schemaValueProblem({ type: "block-ref" }, { __resolveType: "site/loaders/x.ts" })).toBeNull();
   });
   test("an inline union: some branch fits, with its discriminators", () => {
     const union: SchemaProperty = {
