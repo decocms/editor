@@ -3,7 +3,7 @@
 // time, with nothing chosen; a block only one side changed comes with that side. No field is merged: an answer takes the
 // whole block of one side. Nothing of the file is saved until they answer.
 // Adapted from deco Studio's form conflict dialog (decocms/studio, form-conflict-dialog.tsx) with the editor's components.
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { PersonAvatar } from "../avatars.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -130,7 +130,7 @@ function BlockSteps({ conflict, people }: { conflict: BlockConflict; people: Map
     choose(part, next);
     e.currentTarget.querySelector<HTMLElement>(`[data-testid="conflict-${next}"]`)?.closest<HTMLElement>('[role="radio"]')?.focus();
   };
-  const theirAvatar = person ? <Avatar url={person.image ?? undefined} fallback={theirName} shape="circle" size="sm" className="text-xs" /> : <Avatar url="icon://user" fallback="" muted shape="circle" size="sm" />;
+  const theirAvatar = person ? <PersonAvatar image={person.image} name={theirName} size="sm" className="text-xs" /> : <PersonAvatar image="icon://user" name="" muted size="sm" />;
   const theirMeta = fromLive ? (when ? tr("conflict.publishedWhen", { when: relative(when) }) : tr("conflict.livePublished")) : when ? tr("conflict.savedWhen", { when: relative(when) }) : tr("conflict.alreadySaved");
   return (
     <AlertDialog open>
@@ -160,7 +160,7 @@ function BlockSteps({ conflict, people }: { conflict: BlockConflict; people: Map
                 <span className="text-xs text-muted-foreground">{tr("conflict.bothChanged", { name: theirName })}</span>
               </div>
               <div role="radiogroup" aria-label={tr("conflict.versionToKeep")} className="grid gap-2 sm:grid-cols-2" onKeyDown={onKey}>
-                <Card checked={choices[part.id] === "mine"} onChoose={() => choose(part, "mine")} avatar={<Avatar fallback={tr("conflict.you")} shape="circle" size="sm" className="text-xs" />} who={tr("conflict.useMine")} meta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")} side="mine">
+                <Card checked={choices[part.id] === "mine"} onChoose={() => choose(part, "mine")} avatar={<PersonAvatar name={tr("conflict.you")} size="sm" className="text-xs" />} who={tr("conflict.useMine")} meta={conflict.publish ? tr("conflict.inDraft") : tr("conflict.notSavedYet")} side="mine">
                   <PartSide part={part} side="mine" root={root} block={block} />
                 </Card>
                 <Card checked={choices[part.id] === "theirs"} onChoose={() => choose(part, "theirs")} avatar={theirAvatar} who={fromLive && !who ? tr("conflict.useLive") : tr("conflict.useTheirs", { name: theirName })} meta={theirMeta} side="theirs">

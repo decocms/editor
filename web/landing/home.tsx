@@ -2,8 +2,7 @@
 // organization" cards, then the recent sites and the orgs as cards (web/selector.tsx). And the first-run wizard for a person without an
 // organization (see wizard.tsx).
 import { tr } from "@/i18n/use-t.ts";
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
-import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
+import { OrgAvatar, SiteMark } from "../avatars.tsx";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@decocms/ui/components/command.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -122,7 +121,7 @@ function NewSiteCard({ orgs, onPick }: { orgs: HomeOrg[]; onPick(org: string): v
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("home.createTheSiteIn")}</DropdownMenuLabel>
         {orgs.map((o) => (
           <DropdownMenuItem key={o.id} onSelect={() => onPick(o.slug)}>
-            <Avatar url={o.logo ?? undefined} fallback={o.name} size="2xs" className="shrink-0 rounded" />
+            <OrgAvatar logo={o.logo} name={o.name} size="2xs" className="shrink-0" />
             <span className="truncate">{o.name}</span>
           </DropdownMenuItem>
         ))}
@@ -162,7 +161,7 @@ function SearchDialog({ orgs, api, onOpenChange }: { orgs: HomeOrg[]; api: Landi
           <CommandGroup heading={tr("common.sites")}>
             {siteHits.map((h) => (
               <CommandItem key={`${h.org.slug}/${h.site.id}`} value={`site:${h.org.slug}/${h.site.id}`} onSelect={() => pick(() => api.openSite(h.org.slug, h.site))}>
-                <SiteAvatar icon={(h.site as HomeSite).icon} title={h.site.title} org={h.org as HomeOrg} size="xs" surface="popover" className="rounded-md" />
+                <SiteMark icon={(h.site as HomeSite).icon} title={h.site.title} org={h.org as HomeOrg} size="xs" surface="popover" />
                 <span className="min-w-0 flex-1 truncate">{h.site.title}</span>
                 <span className="shrink-0 truncate text-xs text-muted-foreground">{h.org.name}</span>
               </CommandItem>
@@ -173,7 +172,7 @@ function SearchDialog({ orgs, api, onOpenChange }: { orgs: HomeOrg[]; api: Landi
           <CommandGroup heading={tr("selector.organizations")}>
             {orgHits.map((h) => (
               <CommandItem key={h.org.slug} value={`org:${h.org.slug}`} onSelect={() => pick(() => api.go(`/${h.org.slug}`))}>
-                <Avatar url={(h.org as HomeOrg).logo ?? undefined} fallback={h.org.name} size="xs" className="shrink-0 rounded-md" />
+                <OrgAvatar logo={(h.org as HomeOrg).logo} name={h.org.name} size="xs" className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{h.org.name}</span>
                 {!sites.has(h.org.slug) && loading && <Spinner className="size-3 text-muted-foreground" />}
               </CommandItem>

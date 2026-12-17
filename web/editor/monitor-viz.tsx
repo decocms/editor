@@ -2,7 +2,7 @@
 // Vitals gauges and the timeline with release flags. Plain SVG, animated with `motion`. Every animation is skipped
 // when the person asks for reduced motion (and on the server, so a static render shows the final values).
 import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { PersonAvatar } from "../avatars.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
@@ -310,7 +310,7 @@ export const MARKER_TOP = 0.4;
 /** The author's avatar, or initials on a muted circle when the release has no named author. */
 function FlagFace({ f, className }: { f: Flag; className?: string }) {
   return f.author ? (
-    <Avatar shape="circle" url={f.image ?? undefined} fallback={f.author} size="2xs" className={cn("size-5 shrink-0", className)} />
+    <PersonAvatar image={f.image} name={f.author} size="2xs" className={cn("size-5 shrink-0", className)} />
   ) : (
     <span className={cn("grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground", className)}>{f.initial}</span>
   );

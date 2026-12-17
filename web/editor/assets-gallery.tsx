@@ -219,7 +219,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
           )}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
-            <div className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full border border-border bg-background/80 p-1.5 shadow-lg backdrop-blur-xl">
+            <div className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full border border-border bg-background p-1.5 shadow-lg">
               <button type="button" disabled={busy} onClick={pickFiles} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-left text-sm text-muted-foreground disabled:opacity-60">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
                   <Plus size={16} />

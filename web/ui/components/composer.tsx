@@ -387,7 +387,7 @@ function ComposerDropZone({
     <div
       data-slot="composer-drop-zone"
       className={cn(
-        "bg-card/90 text-muted-foreground absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-2xl text-sm font-medium shadow-[inset_0_0_0_1.5px_var(--input)] backdrop-blur-sm",
+        "bg-card text-muted-foreground absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-2xl text-sm font-medium shadow-[inset_0_0_0_1.5px_var(--input)]",
         className,
       )}
       {...props}

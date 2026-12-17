@@ -21,8 +21,7 @@ function setThemeChoice(theme: Theme) {
   localStorage.setItem(THEME_KEY, theme);
   applyTheme(theme);
 }
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
-import { SiteAvatar } from "@decocms/ui/components/site-avatar.tsx";
+import { OrgAvatar, PersonAvatar, SiteMark } from "./avatars.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import {
   DropdownMenu,
@@ -34,16 +33,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@decocms/ui/components/dropdown-menu.tsx";
+import { Sheet, SheetContent, SheetTitle } from "@decocms/ui/components/sheet.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Building02, Calendar, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
+import { Building02, Calendar, ChevronSelectorVertical, Edit03, Globe01, Plus, UploadCloud01, LogOut01, Menu01, Moon01, SearchSm, Sun } from "@untitledui/icons";
 import { toast } from "sonner";
 import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { pageTitle } from "./title";
+import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
 import { checkSize } from "./editor/asset-utils";
 import { Home } from "./landing/home";
@@ -386,21 +387,30 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   }
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
-      <div className={cn("fixed inset-0 z-40 bg-black/30 md:hidden", menuOpen ? "block" : "hidden")} onClick={() => setMenuOpen(false)} />
-      <div
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex bg-sidebar transition-transform md:static md:translate-x-0",
-          menuOpen ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
+      <div className="hidden md:flex">
         <Rail me={me} route={route} sites={sites} go={nav} selector={selector} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
       </div>
+      <MobileNav
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        me={me}
+        route={route}
+        sites={sites}
+        go={nav}
+        onSwitch={() => {
+          setMenuOpen(false);
+          setSwitcherOpen(true);
+        }}
+      />
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
           <Button variant="ghost" size="icon-sm" aria-label={tr("standalone.openTheMenu")} onClick={() => setMenuOpen(true)}>
             <Menu01 size={18} />
           </Button>
-          <span className="truncate text-sm font-medium">{siteName ?? "deco Editor"}</span>
+          <span className="flex min-w-0 items-baseline gap-1.5 truncate text-sm">
+            <span className="truncate font-medium">{siteName ?? "deco Editor"}</span>
+            {route.site && <span className="shrink-0 text-muted-foreground">{SECTIONS.find((s) => s.id === route.section)?.label}</span>}
+          </span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {!route.org ? (
@@ -471,7 +481,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10 md:py-16">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Avatar url={o?.logo ?? undefined} fallback={name ?? "?"} size="md" className="shrink-0" />
+            <OrgAvatar logo={o?.logo} name={name ?? "?"} size="md" className="shrink-0" />
             <div className="flex flex-col">
               <h1 className="text-xl font-semibold text-foreground">{name}</h1>
               <p className="text-sm text-muted-foreground">
@@ -505,7 +515,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
           <SiteGrid
             items={list}
             showAll={!!q}
-            render={(x) => <SiteCard org={org!} orgInfo={o ?? { name: name ?? org! }} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />}
+            render={(x) => <SiteCard org={org!} site={x} status={x.site ? statuses?.get(x.site) : undefined} loading={!statuses && !!x.site} go={go} />}
           />
         )}
       </div>
@@ -637,7 +647,6 @@ function SiteCardSkeleton() {
 /** A site on the org home: name and address, then its state (draft, last publish, health, next campaign). */
 function SiteCard({
   org,
-  orgInfo,
   site: s,
   status,
   loading,
@@ -645,7 +654,6 @@ function SiteCard({
 }: {
   org: string;
   /** The org's name and logo, for the badge on the site's avatar. */
-  orgInfo: { name: string; logo?: string | null };
   site: SiteItem;
   status: SiteStatus | undefined;
   loading: boolean;
@@ -664,7 +672,7 @@ function SiteCard({
         className={cn(SITE_CARD_BODY, "rounded-xl focus-ring")}
       >
         <div className="flex min-w-0 items-center gap-3">
-          <SiteAvatar icon={s.icon} title={s.title} org={orgInfo} size="base" />
+          <SiteMark icon={s.icon} title={s.title} size="base" />
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="flex items-center gap-2">
               <span className="truncate font-medium text-foreground">{s.title}</span>
@@ -700,7 +708,7 @@ function SiteCard({
                   {status.published.by && (
                     <>
                       <span className="shrink-0">{tr("standalone.by")}</span>
-                      <Avatar shape="circle" url={status.published.by.image ?? undefined} fallback={who(status.published.by)} size="2xs" className="shrink-0" />
+                      <PersonAvatar image={status.published.by.image} name={who(status.published.by)} size="2xs" className="shrink-0" />
                       <span className="min-w-0 truncate">{who(status.published.by)}</span>
                     </>
                   )}
@@ -730,35 +738,97 @@ function SiteCard({
   );
 }
 
-/** A rail item: a big icon with a small label under it. */
-function RailItem({ label, icon, active, href, onClick, tooltip }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void; tooltip?: string }) {
+/**
+ * The rail's look, while the team picks one (thread 8ea9258c): "compact" (icons only, the name in a tooltip) or
+ * "labels" (a small name under each icon). `?rail=labels` or `?rail=compact` sets it for this browser.
+ */
+type RailStyle = "compact" | "labels";
+function railStyle(): RailStyle {
+  const q = new URLSearchParams(location.search).get("rail");
+  if (q === "labels" || q === "compact") localStorage.setItem("editor.rail", q);
+  return localStorage.getItem("editor.rail") === "labels" ? "labels" : "compact";
+}
+
+/** A rail item: an 18px icon, with its name under it ("labels") or in a tooltip ("compact"). */
+function RailItem({ label, icon, active, href, onClick, look }: { label: string; icon: ReactNode; active?: boolean; href: string; onClick(): void; look: RailStyle }) {
   const el = (
     <a
       href={href}
       aria-current={active ? "page" : undefined}
+      aria-label={look === "compact" ? label : undefined}
       onClick={(e) => {
         e.preventDefault();
         onClick();
       }}
       className={cn(
-        "flex w-full shrink-0 flex-col items-center gap-1 rounded-lg px-0.5 py-1.5 transition-colors",
-        active
-          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-          : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+        "flex shrink-0 items-center justify-center rounded-lg transition-colors focus-ring",
+        look === "compact" ? "size-9" : "w-full flex-col gap-0.5 px-0.5 py-1.5",
+        active ? "bg-sidebar-accent text-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
       )}
     >
-      <span className={cn("flex h-8 w-10 items-center justify-center", active && "text-foreground")}>
-        {icon}
-      </span>
-      <span className={cn("w-full truncate text-center text-[10px] leading-tight", active && "font-medium")}>{label}</span>
+      {icon}
+      {look === "labels" && <span className={cn("w-full truncate text-center text-[10px] leading-tight", active && "font-medium")}>{label}</span>}
     </a>
   );
-  if (!tooltip) return el;
+  if (look === "labels") return el;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{el}</TooltipTrigger>
-      <TooltipContent side="right">{tooltip}</TooltipContent>
+      <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** The site's sections on a phone: a drawer from the left with the site on top, one row per section, and the account. */
+function MobileNav({ open, onOpenChange, me, route, sites, go, onSwitch }: { open: boolean; onOpenChange(open: boolean): void; me: Me; route: Route; sites: Sites; go(path: string): void; onSwitch(): void }) {
+  const org = me.organizations.find((o) => o.slug === route.org);
+  const current = route.site ? sites.items?.find((s) => s.site === route.site) : undefined;
+  const orgName = org?.name ?? route.org ?? tr("common.organization");
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="left" hideCloseButton className="w-[min(300px,85vw)] gap-0 bg-sidebar p-0 md:hidden">
+        <SheetTitle className="sr-only">{tr("standalone.openTheMenu")}</SheetTitle>
+        <button type="button" onClick={onSwitch} className="flex min-w-0 items-center gap-3 border-b border-border px-4 py-3 text-left focus-ring">
+          {current ? <SiteMark icon={current.icon} title={current.title} size="sm" /> : route.org ? <OrgAvatar logo={org?.logo} name={orgName} size="sm" /> : <span className="flex size-8 items-center justify-center rounded-[0.625rem] bg-muted text-muted-foreground"><Building02 size={16} /></span>}
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium">{current?.title ?? (route.org ? orgName : tr("common.organizationsAndSites"))}</span>
+            {route.org && <span className="truncate text-xs text-muted-foreground">{orgName}</span>}
+          </span>
+          <ChevronSelectorVertical size={16} className="shrink-0 text-muted-foreground" />
+        </button>
+        <nav aria-label={route.site ? tr("common.site") : tr("common.sites")} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+          {route.site &&
+            SECTIONS.map((s) => {
+              const href = `/${route.org}/${route.site}/${s.id}`;
+              const active = s.id === route.section;
+              return (
+                <Fragment key={s.id}>
+                  {s.id === "monitoring" && <div role="separator" className="mx-2 my-1.5 h-px shrink-0 bg-border" />}
+                  <a
+                    href={href}
+                    aria-current={active ? "page" : undefined}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      go(href);
+                    }}
+                    className={cn("flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors focus-ring", active ? "bg-sidebar-accent font-medium text-foreground" : "text-sidebar-foreground/80 hover:bg-sidebar-accent")}
+                  >
+                    <s.icon size={18} className={active ? "text-foreground" : "text-muted-foreground"} />
+                    {s.label}
+                  </a>
+                </Fragment>
+              );
+            })}
+        </nav>
+        <div className="flex items-center gap-3 border-t border-border px-4 py-3">
+          <AccountMenu me={me} side="top" />
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium">{me.name || me.email}</span>
+            <span className="truncate text-xs text-muted-foreground">{me.email}</span>
+          </span>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -780,10 +850,11 @@ function Rail({
   switcherOpen: boolean;
   onSwitcherOpen(open: boolean): void;
 }) {
-  // The longest labels in Portuguese ("Configurações", "Monitoramento") need a wider rail.
+  // With labels, the longest in Portuguese ("Configurações", "Monitoramento") need a wider rail.
   const locale = useLocale();
+  const [look] = useState(railStyle);
   return (
-    <aside className={cn("flex shrink-0 flex-col items-center", locale === "pt-BR" ? "w-[84px]" : "w-[72px]")}>
+    <aside className={cn("flex shrink-0 flex-col items-center", look === "compact" ? "w-14" : locale === "pt-BR" ? "w-[84px]" : "w-[72px]")}>
       <div className="flex shrink-0 justify-center pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} selector={selector} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
@@ -794,13 +865,14 @@ function Rail({
         {route.site
           ? SECTIONS.map((s) => (
               <Fragment key={s.id}>
-                {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-8 shrink-0 bg-border" />}
+                {s.id === "monitoring" && <div role="separator" className="my-1.5 h-px w-6 shrink-0 bg-border" />}
                 <RailItem
+                  look={look}
                   label={s.label}
                   active={s.id === route.section}
                   href={`/${route.org}/${route.site}/${s.id}`}
                   onClick={() => go(`/${route.org}/${route.site}/${s.id}`)}
-                  icon={<s.icon size={20} />}
+                  icon={<s.icon size={18} />}
                 />
               </Fragment>
             ))
@@ -814,7 +886,7 @@ function Rail({
 }
 
 /** The account menu: who is signed in, the theme, the language, sign out. */
-function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
+function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" | "top" }) {
   const locale = useLocale();
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
   const flipTheme = () => {
@@ -828,7 +900,7 @@ function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" }) {
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <button className="flex size-9 items-center justify-center rounded-full focus-ring" aria-label={tr("standalone.account")}>
-              <Avatar shape="circle" fallback={me.name || me.email} size="sm" />
+              <PersonAvatar name={me.name || me.email} size="sm" />
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -882,16 +954,16 @@ function Switcher({ me, route, sites, selector, open, onOpen }: { me: Me; route:
             <button
               type="button"
               aria-label={tr("standalone.switchOrganizationOrSite", { label })}
-              className="flex size-11 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
+              className="flex size-10 items-center justify-center rounded-xl transition-colors hover:bg-sidebar-accent focus-ring data-[state=open]:bg-sidebar-accent"
             >
               {current ? (
-                <SiteAvatar icon={current.icon} title={current.title} org={org ?? { name: orgName }} size="sm" surface="sidebar" className="rounded-lg" />
+                <SiteMark icon={current.icon} title={current.title} size="sm" />
               ) : !route.org ? (
                 <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                   <Building02 size={16} />
                 </span>
               ) : (
-                <Avatar url={org?.logo ?? undefined} fallback={orgName} size="sm" className="rounded-lg" />
+                <OrgAvatar logo={org?.logo} name={orgName} size="sm" />
               )}
             </button>
           </PopoverTrigger>
@@ -978,6 +1050,7 @@ function useSites(org: string | null): Sites {
 
 function SitePage({ org, site, section, go, person }: { org: string; site: string; section: Section; go(path: string): void; person: string }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
+  const narrow = useNarrow();
   useEffect(() => {
     host.access(org, site).then(
       (access) => setState({ access }),
@@ -989,13 +1062,18 @@ function SitePage({ org, site, section, go, person }: { org: string; site: strin
     return <SectionSkeleton section={section} />;
   return (
     <SiteEditor access={state.access} host={host} person={person}>
-      <SectionView
-        access={state.access}
-        host={host}
-        section={section}
-        onSection={(s) => go(`/${org}/${site}/${s}`)}
-        onAccess={(access) => setState({ access })}
-      />
+      {/* 640px or less: focus mode, as in the MCP app (the tab bar and its drawers at the bottom). */}
+      <FocusProvider on={narrow}>
+        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false}>
+          <SectionView
+            access={state.access}
+            host={host}
+            section={section}
+            onSection={(s) => go(`/${org}/${site}/${s}`)}
+            onAccess={(access) => setState({ access })}
+          />
+        </FocusFrame>
+      </FocusProvider>
     </SiteEditor>
   );
 }

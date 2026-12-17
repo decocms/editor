@@ -77,18 +77,21 @@ export function FocusFrame({
   sections,
   section,
   onSection,
+  title = true,
   children,
 }: {
   sections: ReadonlyArray<{ id: string; label: string; icon: Icon }>;
   section: string;
   onSection(id: string): void;
+  /** The section's title row; off where the page already has a header that switches sections (the standalone app). */
+  title?: boolean;
   children: ReactNode;
 }) {
   const f = useFocus();
   const label = sections.find((s) => s.id === section)?.label ?? section;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {f.on && (
+      {f.on && title && (
         <button
           type="button"
           onClick={() => f.setSheet("sections")}
@@ -138,7 +141,7 @@ function TabBar({ section }: { section: string }) {
     <>
       <nav
         aria-label="Editor"
-        className="flex shrink-0 bg-background/80 pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)] backdrop-blur-xl backdrop-saturate-150"
+        className="flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]"
       >
         <Tab label={slots.draft && current ? shortDraftName(current.label) : tr("focus.draft")} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? tr("focus.draft2", { label: current.label }) : tr("focus.draft")} onClick={() => f.setSheet("drafts")}>
           <span className={cn("size-3 rounded-full", slots.draft && current ? current.dot : "bg-muted-foreground")} />
@@ -251,7 +254,7 @@ export function FocusSheetFrame({ open, title, onClose, bare, children }: { open
   const close = () => (onClose ? onClose() : f.setSheet(null));
   return (
     <Drawer open={open} onOpenChange={(v) => !v && close()} handleOnly={bare} repositionInputs={false}>
-      <DrawerContent className={cn("pb-[env(safe-area-inset-bottom)]", bare ? "h-[88dvh] bg-background" : "bg-muted backdrop-blur-xl")}>
+      <DrawerContent className={cn("pb-[env(safe-area-inset-bottom)]", bare ? "h-[88dvh] bg-background" : "bg-muted")}>
         <DrawerHeader className="relative py-3">
           <DrawerTitle className="truncate px-14 text-center text-[17px]">{title}</DrawerTitle>
           <button type="button" onClick={close} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
