@@ -194,6 +194,18 @@ describe("a widget session", () => {
     // bad change would otherwise loop.
     expect(w.posted.length).toBe(1);
   });
+  test("a block reference or a key that the field does not have is dropped; the field's own block can stay", () => {
+    const loader = { __resolveType: "site/loaders/x.ts", id: 1 };
+    const w = session({ schema: { type: "array", items: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, link: { type: "block-ref" } } } } }, [{ x: 1, y: 2, link: loader }]);
+    w.ready();
+    w.send({ type: WIDGET_MESSAGE.change, value: [{ x: 1, y: 2, link: loader, __resolveType: "site/loaders/x.ts" }] });
+    w.send({ type: WIDGET_MESSAGE.change, value: [{ x: 1, y: 2, link: { ...loader, id: 2 } }] });
+    w.send({ type: WIDGET_MESSAGE.change, value: [{ x: 1, y: 2, link: loader, note: "x" }] });
+    expect(w.changes).toEqual([]);
+    expect(w.logs.filter((l) => l.includes("does not match")).length).toBe(3);
+    w.send({ type: WIDGET_MESSAGE.change, value: [{ x: 5, y: 6, link: loader }] });
+    expect(w.changes).toEqual([[{ x: 5, y: 6, link: loader }]]);
+  });
   test("an oversized or cyclic value is dropped", () => {
     const w = session({ schema: { type: "string" } }, "");
     w.ready();
@@ -339,7 +351,7 @@ describe("the field in the form", () => {
   test("the frame on the site's origin, with the sandbox, then the default form", async () => {
     const { frame } = await mount();
     expect(frame?.getAttribute("src")).toBe(SRC);
-    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms allow-popups");
+    expect(frame?.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms");
     expect(frame?.getAttribute("loading")).toBe("lazy");
     expect(frame?.getAttribute("title")).toBe("Pins: the site's editor");
     expect(frame?.style.height).toBe("240px");
