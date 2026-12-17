@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentType } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { GripVertical } from "lucide-react";
 import { SORTABLE_DROP_ANIMATION } from "@/lib/dnd-drop-animation.ts";
@@ -295,6 +295,7 @@ function SortableSectionItem({
   onDetach,
   onCopyLink,
   readOnly = false,
+  mark,
 }: {
   section: ParsedSection;
   raw: RawSection | undefined;
@@ -315,6 +316,8 @@ function SortableSectionItem({
   onCopyLink?: () => void;
   /** deco Editor: view only (no editor:draft.write): no hide toggle, no actions menu, no drag. */
   readOnly?: boolean;
+  /** deco Editor: shown at the row's end, on a tinted row (someone else is in this section). */
+  mark?: ReactNode;
 }) {
   const t = useT();
   const compact = useNewBlocksEditor();
@@ -359,6 +362,7 @@ function SortableSectionItem({
         "touch-none transition-colors",
         isDragging ? "cursor-grabbing" : "cursor-pointer",
         sectionRowClassName(section, selected, compact),
+        !!mark && "bg-brand-purple-tint/60 dark:bg-brand-purple/15",
       )}
     >
       <SectionRowContent
@@ -367,6 +371,7 @@ function SortableSectionItem({
         meta={meta}
         decofile={decofile}
       />
+      {mark}
 
       {!compact && enableAsyncRender && (
         <Tooltip>
@@ -616,6 +621,7 @@ export function SectionList({
   onAddSection,
   canAddSection = true,
   readOnly = false,
+  markOf,
 }: {
   listKey: string;
   rawSections: RawSection[];
@@ -639,6 +645,8 @@ export function SectionList({
   canAddSection?: boolean;
   /** deco Editor: view only; the rows only open their section. */
   readOnly?: boolean;
+  /** deco Editor: the `mark` of the row at `index`, or null. */
+  markOf?: (index: number) => ReactNode;
 }) {
   const t = useT();
   const compact = useNewBlocksEditor();
@@ -750,6 +758,7 @@ export function SectionList({
               return (
                 <SortableSectionItem
                   readOnly={readOnly}
+                  mark={markOf?.(entry.index)}
                   key={entry.id}
                   sortableId={entry.id}
                   section={section}

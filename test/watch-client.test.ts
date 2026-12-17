@@ -53,7 +53,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 async function start(ticket: () => Promise<{ ticket: string }> = async () => ({ ticket: `t${++asked}` })) {
-  close = watchOf("https://editor.test", "acme-org", "acme", ticket, FakeSocket as never)!({ onOpen: (you) => log.push(`open ${you}`), onChange: (c) => log.push(c.t) });
+  close = watchOf("https://editor.test", "acme-org", "acme", ticket, FakeSocket as never)!({ onOpen: (you) => log.push(`open ${you}`), onChange: (c) => log.push(c.t) }).close;
   await flush();
 }
 

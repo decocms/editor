@@ -56,12 +56,12 @@ function site() {
   const send = (path: string, init: RequestInit, who: string, more: Record<string, string> = {}) => object.fetch(new Request(`https://cms-site/acme/${path}`, { ...init, headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx(who))), ...more } }));
   const post = async (path: string, body: unknown, who: string) => (await send(path, { method: "POST", body: JSON.stringify(body) }, who, { "content-type": "application/json" })).json() as Promise<any>;
   let n = 0;
-  const watch = async (who: string, until = Date.now() / 1000 + 300, ticket = `t${++n}`) => {
-    const res = await send("watch", {}, who, { [WATCH_HEADER]: `${ticket}.${Math.floor(until)}` });
+  const watch = async (who: string, until = Date.now() / 1000 + 300, ticket = `t${++n}`, writes = true) => {
+    const res = await send("watch", {}, who, { [WATCH_HEADER]: `${ticket}.${Math.floor(until)}.${writes ? 1 : 0}` });
     return { res, socket: res.ok ? sockets.at(-1)! : null };
   };
   const save = (who: string, body: object, ifMatch: string | null = null) => post("drafts/d1/rpc", [{ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { home: body }, ifMatch: { home: ifMatch } } }], who);
-  return { post, watch, save, sockets };
+  return { object, post, watch, save, sockets };
 }
 const changes = (s: Socket | null) => s!.sent.filter((m) => m.t !== "hello");
 
@@ -69,7 +69,7 @@ describe("a site's open tabs", () => {
   test("the first message says who the token says this is", async () => {
     const { res, socket } = await site().watch("usr_ana");
     expect(res.headers.get("sec-websocket-protocol")).toBe(WATCH_PROTOCOL);
-    expect(socket!.sent).toEqual([{ t: "hello", you: "usr_ana" }]);
+    expect(socket!.sent).toEqual([{ t: "hello", you: "usr_ana", here: [] }]);
   });
 
   test("a save, a publish and a rollback reach every tab; a refused save and a read reach none", async () => {
@@ -110,5 +110,56 @@ describe("a site's open tabs", () => {
     await s.save("usr_ana", { name: "Home" });
     expect(changes(socket)).toEqual([]);
     expect(socket!.closed).toBe(WATCH_RENEW);
+  });
+});
+
+describe("who is here", () => {
+  const here = (over: object = {}) => JSON.stringify({ t: "here", draft: "d1", page: "home", section: { i: 2, name: "Hero" }, idle: 0, ...over });
+  const say = (s: ReturnType<typeof site>, ws: Socket | null, m: string) => s.object.webSocketMessage(ws as never, m);
+
+  test("a tab says where it is: the others learn it, with the identity of its token, and a new tab gets all of them", async () => {
+    const s = site();
+    const [ana, bia] = [await s.watch("usr_ana"), await s.watch("usr_bia")];
+    // The identity in a message counts for nothing.
+    say(s, ana.socket, here({ user: "usr_boss", writes: false, id: "x" }));
+    const told = { id: "t1", user: "usr_ana", writes: true, draft: "d1", page: "home", section: { i: 2, name: "Hero" }, idle: 0 };
+    expect(changes(bia.socket)).toEqual([{ t: "here", ...told }]);
+    expect(changes(ana.socket)).toEqual([]);
+    const lia = await s.watch("usr_lia", undefined, undefined, false);
+    expect(lia.socket!.sent[0]).toEqual({ t: "hello", you: "usr_lia", here: [told] });
+    say(s, lia.socket, here());
+    expect(changes(bia.socket).at(-1)).toMatchObject({ user: "usr_lia", writes: false });
+  });
+
+  test("a tab that closes is gone for the others", async () => {
+    const s = site();
+    const [ana, bia] = [await s.watch("usr_ana"), await s.watch("usr_bia")];
+    say(s, ana.socket, here());
+    ana.socket!.closed = 1001;
+    s.object.webSocketClose(ana.socket as never);
+    expect(changes(bia.socket).at(-1)).toEqual({ t: "gone", id: "t1" });
+  });
+
+  test("a socket writes nothing, and anything that is not a place is dropped", async () => {
+    const s = site();
+    const [ana, bia] = [await s.watch("usr_ana"), await s.watch("usr_bia")];
+    for (const m of ["", "no json", "[]", JSON.stringify({ t: "saved", draft: "d1", blocks: { home: "v" } }), JSON.stringify({ t: "released" }), here({ page: "x".repeat(5_000) })]) say(s, ana.socket, m);
+    expect(changes(bia.socket)).toEqual([]);
+  });
+
+  test("a tab whose token ended is not heard: it must renew", async () => {
+    const s = site();
+    const [ana, bia] = [await s.watch("usr_ana"), await s.watch("usr_bia")];
+    ana.socket!.serializeAttachment({ ...ana.socket!.deserializeAttachment(), until: 1 });
+    say(s, ana.socket, here());
+    expect(ana.socket!.closed).toBe(WATCH_RENEW);
+    expect(changes(bia.socket)).toEqual([]);
+  });
+
+  test("a tab that says too much is closed", async () => {
+    const s = site();
+    const { socket } = await s.watch("usr_ana");
+    for (let i = 0; i < 130 && socket!.closed === null; i++) say(s, socket, here());
+    expect(socket!.closed).toBe(1008);
   });
 });

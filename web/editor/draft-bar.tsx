@@ -35,6 +35,7 @@ import { displayDrafts, dotClass } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
+import { DraftPeople, RowPeople } from "./presence-ui";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -43,7 +44,14 @@ import { Empty } from "./empty";
  * (newest first; ⋮ on each row, click-only, to rename or delete), New draft. A failed save or a conflict shows as a toast with
  * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
-  return useEditor().canWrite ? <WritableDraftBar /> : <ViewOnlyPill />;
+  const canWrite = useEditor().canWrite;
+  const focusOn = useFocus().on;
+  return (
+    <>
+      {!focusOn && <DraftPeople />}
+      {canWrite ? <WritableDraftBar /> : <ViewOnlyPill />}
+    </>
+  );
 }
 
 /** For a person who may only read the site (no editor:draft.write): no publish, no drafts menu, and why. */
@@ -193,6 +201,7 @@ function WritableDraftBar() {
             <span className="min-w-0 truncate">{label}</span>
             {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
           </span>
+          <RowPeople draft={d.name} />
           {chip !== null && (
             <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">{chip}</span>
           )}

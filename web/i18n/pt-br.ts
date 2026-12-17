@@ -954,4 +954,16 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "stale.otherFields": "Outros campos da página",
   "stale.sameContent": "O conteúdo é o mesmo.",
   "stale.comparedWithDraft": "Em comparação com seu rascunho:",
+  // presence (quem mais está no rascunho)
+  "presence.inThisDraftNow": "Neste rascunho agora",
+  "presence.alsoHere": "Também neste rascunho: {names}",
+  "presence.inTheDraft": "Neste rascunho",
+  "presence.editing": "{page}, editando {section}",
+  "presence.viewing": "{page}, vendo {section}",
+  "presence.alsoOnPage": "{who} também está nesta página",
+  "presence.alsoOnPageMore": "{who} e mais {count} também estão nesta página",
+  "presence.sameTime": "Se vocês mudarem a {page} ao mesmo tempo, o editor vai pedir para escolher uma versão.",
+  "presence.isEditing": "{who} está editando",
+  "presence.isViewing": "{who} está aqui",
+  "presence.peopleHere": "{count} pessoas aqui",
 };

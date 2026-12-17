@@ -37,13 +37,25 @@ export async function readPeople(call: MonitorTransport): Promise<Map<string, Pe
   return new Map();
 }
 
+/** One read of the members for every part of the page that shows a name, for 5 minutes. A failed read is not kept. */
+const reads = new WeakMap<MonitorTransport, { at: number; people: Promise<Map<string, Person>> }>();
+const KEEP_MS = 5 * 60_000;
+function sharedPeople(call: MonitorTransport): Promise<Map<string, Person>> {
+  const had = reads.get(call);
+  if (had && Date.now() - had.at < KEEP_MS) return had.people;
+  const people = readPeople(call);
+  reads.set(call, { at: Date.now(), people });
+  people.catch(() => reads.get(call)?.people === people && reads.delete(call));
+  return people;
+}
+
 /** The org's members by user id; empty until read, without a transport, or when unreadable (`onError` is told). */
 export function usePeople(call: MonitorTransport | null, onError?: (e: unknown) => void): Map<string, Person> {
   const [people, setPeople] = useState<Map<string, Person>>(() => new Map());
   useEffect(() => {
     if (!call) return;
     let live = true;
-    readPeople(call).then(
+    sharedPeople(call).then(
       (m) => live && setPeople(m),
       (e: unknown) => live && onError?.(e),
     );

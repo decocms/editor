@@ -14,11 +14,11 @@ import { b64url, hmac, safeEqual } from "../session";
 import { fail, ownsSite } from "./direct";
 import { CTX_HEADER, type EditorContext } from "./site-object";
 import { TOMBSTONE_VERSION } from "@decocms/blocks-npm/protocol";
-import { WATCH_PROTOCOL, WATCH_TICKET_PREFIX, type Change } from "./watch-messages";
+import { MAX_TAB_MESSAGE, WATCH_PROTOCOL, WATCH_TICKET_PREFIX, type Change, type TabMessage } from "./watch-messages";
 
 /** How long a ticket may open a socket. */
 export const TICKET_LIFE_S = 30;
-/** Set only by the Worker on the request that opens a socket: `<ticket id>.<until, unix seconds>`. */
+/** Set only by the Worker on the request that opens a socket: `<ticket id>.<until, unix seconds>.<1 when the person may write>`. */
 export const WATCH_HEADER = "x-editor-watch";
 /** A change of more blocks than this names none: the tab compares. */
 const MAX_NAMES = 200;
@@ -31,6 +31,8 @@ interface Ticket {
   exp: number;
   /** Unix seconds: the end of the app token that the ticket came from. */
   until: number;
+  /** The token has editor:draft.write (only shown to others: a socket writes nothing). */
+  writes: boolean;
   id: string;
 }
 
@@ -41,12 +43,12 @@ const decode = (s: string): unknown => JSON.parse(new TextDecoder().decode(Uint8
 
 const nowS = () => Math.floor(Date.now() / 1000);
 
-/** The answer of `watch_site`. The caller verified the app token (editor:site.read); `until` is the token's end. */
-export async function watchTicket(env: Env, org: string, site: string, ctx: EditorContext, until: number): Promise<Response> {
+/** The answer of `watch_site`. The caller verified the app token (editor:site.read); `token`: its end, and whether it may write. */
+export async function watchTicket(env: Env, org: string, site: string, ctx: EditorContext, token: { exp: number; writes: boolean }): Promise<Response> {
   if (!ownsSite(env, site)) return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: there is no watch channel.");
   if (!env.DELIVERY || !env.CMS_SITE || !env.SESSION_SECRET) return fail(503, "storage_unconfigured", "This deco Editor has no watch channel here.");
   // Nothing of the settings goes along: the socket reads none.
-  const ticket: Ticket = { org, site, ctx: { ...ctx, seed: null, settingsWriter: false }, exp: nowS() + TICKET_LIFE_S, until, id: crypto.randomUUID() };
+  const ticket: Ticket = { org, site, ctx: { ...ctx, seed: null, settingsWriter: false }, exp: nowS() + TICKET_LIFE_S, until: token.exp, writes: token.writes, id: crypto.randomUUID() };
   const payload = encode(ticket);
   return Response.json({ ticket: `${payload}.${await sign(env, payload)}` }, { headers: { "cache-control": "no-store" } });
 }
@@ -75,7 +77,7 @@ export async function openWatch(request: Request, env: Env, org: string, site: s
   if (!ownsSite(env, site) || !env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no watch channel here.");
   const ns = env.CMS_SITE;
   return ns.get(ns.idFromName(site), { locationHint: "enam" }).fetch(`https://cms-site/${encodeURIComponent(site)}/watch`, {
-    headers: { upgrade: "websocket", [CTX_HEADER]: encodeURIComponent(JSON.stringify(ticket.ctx)), [WATCH_HEADER]: `${ticket.id}.${ticket.until}` },
+    headers: { upgrade: "websocket", [CTX_HEADER]: encodeURIComponent(JSON.stringify(ticket.ctx)), [WATCH_HEADER]: `${ticket.id}.${ticket.until}.${ticket.writes ? 1 : 0}` },
   });
 }
 
@@ -116,4 +118,27 @@ export function changeOf(method: string, path: string, request: string | null, a
   const blocks = writtenBlocks(JSON.parse(request), answer);
   if (!blocks) return null;
   return { t: "saved", draft: decodeURIComponent(id!), blocks: Object.keys(blocks).length > MAX_NAMES ? null : blocks, by, at };
+}
+
+/** A tab's message, with only the known fields, cut to length; null when it is not one. */
+export function tabMessage(raw: unknown): TabMessage | null {
+  if (typeof raw !== "string" || raw.length > MAX_TAB_MESSAGE) return null;
+  let m: Record<string, unknown>;
+  try {
+    m = rec(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+  if (m.t !== "here") return null;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v ? v.slice(0, max) : null);
+  const s = rec(m.section);
+  const name = text(s.name, 120);
+  const i = Number(s.i);
+  return {
+    t: "here",
+    draft: text(m.draft, 255),
+    page: text(m.page, 512),
+    section: name && Number.isInteger(i) && i >= 0 && i < 10_000 ? { i, name } : null,
+    idle: Math.min(86_400, Math.max(0, Math.floor(Number(m.idle)) || 0)),
+  };
 }

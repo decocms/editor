@@ -88,7 +88,7 @@ describe("the ticket", () => {
     expect(new URL(opened[0]!.url).pathname).toBe("/acme/watch");
     const ctx = JSON.parse(decodeURIComponent(opened[0]!.headers.get("x-editor-ctx")!));
     expect(ctx).toMatchObject({ userId: "usr_ana", owner: { id: "org_1", slug: "acme-org" }, settingsWriter: false });
-    expect(opened[0]!.headers.get(WATCH_HEADER)).toMatch(/^[0-9a-f-]{36}\.\d+$/);
+    expect(opened[0]!.headers.get(WATCH_HEADER)).toMatch(/^[0-9a-f-]{36}\.\d+\.0$/);
   });
 
   test("nobody signed in, and a person without access to the site, get none", async () => {

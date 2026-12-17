@@ -13,5 +13,28 @@ export type Change =
   /** The live site changed: a publish of `draft`, or a rollback (null). */
   | { t: "released"; draft: string | null; by: string; at: number };
 
-/** `hello` is first: who this socket is, as the token says. */
-export type WatchMessage = { t: "hello"; you: string } | Change;
+/** Where a tab is: its draft, the block it has open (a page) and the section in it (position and label). */
+export interface Place {
+  draft: string | null;
+  page: string | null;
+  section: { i: number; name: string } | null;
+}
+
+/** An open tab, as the others see it. `user` and `writes` come from the verified token, the place from the tab. */
+export interface Presence extends Place {
+  /** The tab's socket. */
+  id: string;
+  user: string;
+  /** May change the site's drafts (else the person only looks). */
+  writes: boolean;
+  /** Seconds since the person last did something there. */
+  idle: number;
+}
+
+/** `hello` is first: who this socket is, as the token says, and the other tabs. */
+export type WatchMessage = { t: "hello"; you: string; here: Presence[] } | Change | ({ t: "here" } & Presence) | { t: "gone"; id: string };
+
+/** What a tab may say: where it is. Nothing else is read from a socket. */
+export type TabMessage = { t: "here"; idle: number } & Place;
+/** A tab's message is at most this long (characters). */
+export const MAX_TAB_MESSAGE = 2_048;
