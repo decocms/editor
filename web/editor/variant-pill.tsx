@@ -11,7 +11,7 @@ import { buildMatcherBlockReference } from "@/components/sections-editor/matcher
 import { updateVariantRule, type MultivariateWrapper } from "@/components/sections-editor/fields/media-variants";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronDown, Plus, Settings01, Trash01 } from "@untitledui/icons";
+import { ChevronDown, CreditCardSearch, Plus, Settings01, Trash01 } from "@untitledui/icons";
 import { toast } from "sonner";
 import { NamedRuleSupport } from "./named-rules";
 import { FormProviders } from "./schema-form";
@@ -23,13 +23,26 @@ function LiveDot({ live }: { live: boolean }) {
   return <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", live ? "bg-success shadow-[0_0_6px] shadow-success" : "bg-muted-foreground/50")} />;
 }
 
+/** The header's outline pill: "+ variant" and "SEO" share it. */
+const PILL_OUTLINE = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground";
+
+/** "SEO": opens the page's SEO form, as Studio's "Edit SEO"; the tooltip shows the page's effective title. */
+export function SeoPill({ title, onOpen }: { title?: string; onOpen(): void }) {
+  return (
+    <button type="button" onClick={onOpen} className={PILL_OUTLINE} title={title ? `${tr("content.seo")}: ${title}` : tr("content.editSeo")} aria-label={tr("content.editSeo")}>
+      <CreditCardSearch className="size-3.5" />
+      {tr("content.seo")}
+    </button>
+  );
+}
+
 /** "+ variant": the slot's control when the page or section has no variants. */
 export function AddVariantPill({ onAdd }: { onAdd(): void }) {
   return (
     <button
       type="button"
       onClick={onAdd}
-      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-dashed border-border px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
+      className={PILL_OUTLINE}
     >
       <Plus className="size-3.5" />
       {tr("variantPill.variant")}
