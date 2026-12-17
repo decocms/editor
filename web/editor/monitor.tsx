@@ -6,7 +6,7 @@ import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { SectionHeader } from "./ui/section";
 import { Segmented } from "./ui/segmented";
-import { Avatar } from "@decocms/ui/components/avatar.tsx";
+import { PersonAvatar } from "../avatars.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
@@ -315,7 +315,7 @@ function ReleaseCard({ flag, points, range }: { flag: Flag; points: Point[]; ran
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         {flag.author ? (
-          <Avatar shape="circle" url={flag.image ?? undefined} fallback={flag.author} size="xs" className="shrink-0" />
+          <PersonAvatar image={flag.image} name={flag.author} size="xs" className="shrink-0" />
         ) : (
           <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold text-muted-foreground">{flag.initial}</span>
         )}

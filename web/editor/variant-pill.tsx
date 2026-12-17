@@ -26,6 +26,9 @@ function LiveDot({ live }: { live: boolean }) {
 /** The header's outline pill: "+ variant" and "SEO" share it. */
 const PILL_OUTLINE = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground";
 
+/** The header's "⋯" in the same outline, as a round icon button. */
+export const PILL_ICON_OUTLINE = "size-7 rounded-full border border-border bg-background text-muted-foreground hover:border-foreground/30 hover:bg-background hover:text-foreground";
+
 /** "SEO": opens the page's SEO form, as Studio's "Edit SEO"; the tooltip shows the page's effective title. */
 export function SeoPill({ title, onOpen }: { title?: string; onOpen(): void }) {
   return (
