@@ -763,6 +763,9 @@ export const editorEn = {
   "settingsLink.openSettings": "Open Settings",
   "settingsLink.setYourSitesPreviewUrlTo": "Set your site's preview URL to see pages here.",
 
+  // siteWidget
+  "siteWidget.frameTitle": "{label}: the site's editor",
+  "siteWidget.unavailable": "The site's editor for this field did not load. Use the form below.",
   // standalone
   "standalone.aNewSiteInNameIt": "A new site in {orgName}: name it, then connect its repository.",
   "standalone.account": "Account",

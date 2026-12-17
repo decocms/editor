@@ -34,10 +34,11 @@ function useFormHostValue(assetBase: string | null): FormHost {
   const ed = useEditor();
   const load = useStableCallback(ed.load);
   const loaded = Object.keys(ed.blocks).join("\n");
+  const readOnly = !ed.canWrite;
   return useMemo(() => {
     const names = new Set(loaded.split("\n"));
-    return { assetBase, loaded: (n) => names.has(n), load };
-  }, [assetBase, loaded, load]);
+    return { assetBase, loaded: (n) => names.has(n), load, readOnly };
+  }, [assetBase, loaded, load, readOnly]);
 }
 
 /** What Studio's form pieces read around them here (a query client, the asset host), for one used outside BlockForm. */
