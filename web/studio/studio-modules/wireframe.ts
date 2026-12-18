@@ -262,6 +262,19 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   let label = "";
   let framePending = false;
   let clickSeq = 0;
+  /**
+   * The section a `wireframe:scroll-to` is still moving to. A refresh that
+   * starts during that smooth scroll must keep the destination, not the
+   * offset halfway there (the section above it).
+   */
+  let scrollTarget: number | null = null;
+  const dropScrollTarget = () => {
+    scrollTarget = null;
+  };
+  addEventListener("scrollend", dropScrollTarget, { passive: true });
+  for (const type of ["wheel", "touchmove", "keydown"] as const) {
+    addEventListener(type, dropScrollTarget, { capture: true, passive: true });
+  }
 
   const isTopLevel = (el: Element) =>
     !el.parentElement?.closest(SECTION_SELECTOR);
@@ -449,12 +462,26 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     if (phase === "start") {
       swapping = true;
       hide();
+      // Heading to a section: its place is kept below, once the new content is in.
+      if (scrollTarget !== null) {
+        scrollHold?.release();
+        scrollHold = null;
+        return;
+      }
       // A refresh that supersedes another keeps the offset already held.
       if (!scrollHold?.renew()) scrollHold = holdScroll(scrollX, scrollY);
       return;
     }
     if (phase !== "end") return;
     swapping = false;
+    if (scrollTarget !== null) {
+      const target = scrollTarget;
+      requestAnimationFrame(() => {
+        if (scrollTarget !== target) return;
+        editableSections()[target]?.scrollIntoView({ behavior: "instant", block: "start" });
+        scrollTarget = null;
+      });
+    }
     scrollHold?.settle();
     // The old body went with the old document.
     if (active) doc.body.append(outline, badge);
@@ -510,10 +537,10 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       case "wireframe:scroll-to": {
         if (!Number.isInteger(message.sectionIndex)) return;
         scrollHold?.release();
-        editableSections()[message.sectionIndex]?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
+        const section = editableSections()[message.sectionIndex];
+        if (!section) return;
+        scrollTarget = message.sectionIndex;
+        section.scrollIntoView({ behavior: "smooth", block: "start" });
         return;
       }
       case "wireframe:sections": {
