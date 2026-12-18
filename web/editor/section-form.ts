@@ -10,6 +10,7 @@ import {
 import {
   resolveSchema,
   type LiveMeta,
+  type SchemaProperty,
 } from "@/components/sections-editor/resolve-schema";
 import { isLazyResolveType } from "@/components/sections-editor/section-lazy";
 import { updateMultivariateSectionVariantValue } from "@/components/sections-editor/section-variants";
@@ -179,8 +180,16 @@ export function previewEditOf(
     Object.hasOwn(x.decofile ?? {}, rt)
   )
     return null;
-  const schema = resolveSchema(rt, x.meta);
-  if (!schema) return null;
+  const resolved = resolveSchema(rt, x.meta);
+  if (!resolved) return null;
+  // The page edits the props without `__resolveType` (the editor keeps it on write), so the check must not ask for
+  // it: a v8 section's schema lists it as a required property.
+  const { __resolveType: _rtSchema, ...propsSchema } = resolved.properties ?? {};
+  const schema: SchemaProperty = {
+    ...resolved,
+    ...(resolved.properties ? { properties: propsSchema } : {}),
+    ...(resolved.required ? { required: resolved.required.filter((k) => k !== "__resolveType") } : {}),
+  };
   const { __resolveType: _rt, ...props } = value;
   const block = form.kind === "saved" ? form.key : x.page;
   return {
