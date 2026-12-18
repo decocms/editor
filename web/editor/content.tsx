@@ -158,6 +158,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   }, [ed.index, pages, withPreview]);
   // The selected section for the page's own editor in the preview: while the pane shows its form (not JSON).
   const editIndex = withPreview && (focused || dock) && !json && screen.kind === "section" ? screen.index : null;
+  const draftNow = useRef<string | null>(null);
+  draftNow.current = ed.draft?.name ?? null;
   const previewEdit = useMemo<PreviewEditState>(() => {
     if (editIndex === null || !selected || !ed.meta) return null;
     // The page is read again (someone else changed it): the page keeps its edit until it is back.
@@ -175,6 +177,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       meta: ed.meta,
       blocks: ed.blocks,
       edit: ed.edit,
+      draftNow: () => draftNow.current,
     });
   }, [editIndex, selected, pageBody, active, pageVariant, variantSel, decofile, ed.meta, ed.draft?.name, ed.blocks, ed.edit]);
   // The picker's rows: again when a page or the changes do, not on each edit (a site can have thousands of pages).

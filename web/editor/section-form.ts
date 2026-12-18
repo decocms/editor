@@ -114,6 +114,8 @@ export interface PreviewEditInput {
   blocks: Record<string, { body: unknown } | undefined>;
   /** The store's edit: the same autosave and conflict handling as the panel's forms. */
   edit(name: string, body: unknown): void;
+  /** The store's draft when a change comes: a change of the edit of another draft is not written into this one. */
+  draftNow?(): string | null;
   log?(message: string): void;
 }
 
@@ -186,6 +188,10 @@ export function previewEditOf(
     manifestKey: rt,
     props,
     schema,
-    apply: (next) => write({ __resolveType: rt, ...next }),
+    apply: (next) => {
+      if (x.draftNow && x.draftNow() !== x.draft)
+        return log("change dropped: the draft changed");
+      write({ __resolveType: rt, ...next });
+    },
   };
 }

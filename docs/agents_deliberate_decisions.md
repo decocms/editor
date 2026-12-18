@@ -917,6 +917,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - While the page or the saved block is read again (someone else changed it), the page keeps its edit and its changes are dropped (logged).
   - Both preview frames (on screen, and loading behind it) are trusted, each at the origin of its own address. Each document that said `ready` gets `start`, `update` and `stop`.
   - Another section of the same page: `start` only (it replaces the edit). Another page or draft: `stop`, then `start`. A change of view-only mode or locale: a new `start`.
+  - The page flushes its debounced change on `stop` or a new `start`, after the editor ended that edit. A change for the ended section, 400 ms or less after, is saved to it once (checked as any change). After a change of draft or page it is dropped, and a write never goes to a draft other than the one of its edit.
   - `error` from the page is logged only; the editor does not send `stop`.
   - `ready` with more than 1000 keys, or a key longer than 512 characters, is a wrong shape.
   - The asset picker lock is shared with site widgets: one picker in the tab.

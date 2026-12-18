@@ -188,6 +188,8 @@ export interface PreviewEditOptions {
   ): Promise<string | null>;
   userActive?(): boolean;
   log?(message: string, detail?: unknown): void;
+  /** The clock, in ms (`Date.now` when absent). */
+  now?(): number;
 }
 
 export interface PreviewEditSession {
@@ -209,11 +211,18 @@ interface Doc {
   frame: NonNullable<EditFrame["window"]>;
   origin: string;
   keys: Set<string>;
-  /** The target (id, scope) that the document edits, after its `start`. */
-  started: { id: string; scope: string } | null;
+  /** The target that the document edits, after its `start`. */
+  started: EditTarget | null;
   /** The props that the document has, as `stableJson`: the last ones sent or received. */
   has: string | null;
+  /** The edit that a `stop` or a new `start` ended, and when: the page flushes its last change on that. `save`: false
+   * when the draft or the page changed (the flush would go to another place: it is dropped). */
+  ended: { target: EditTarget; at: number; save: boolean } | null;
 }
+
+/** The page debounces a change by 400 ms and flushes it on `stop` or a new `start`: a change for the section that just
+ * ended, this soon after, is that flush. A change of the new edit needs an action and the debounce first. */
+export const EDIT_FLUSH_GRACE_MS = 400;
 
 export function createPreviewEditSession(
   opts: PreviewEditOptions,
@@ -222,6 +231,7 @@ export function createPreviewEditSession(
     opts.log ??
     ((message: string, detail?: unknown) =>
       console.warn(`[preview edit] ${message}`, detail ?? ""));
+  const now = opts.now ?? (() => Date.now());
   let { readOnly, locale } = opts;
   let target: EditTarget | null = null;
   /** The target's block is being read again: changes are dropped, the page keeps its edit. */
@@ -236,7 +246,9 @@ export function createPreviewEditSession(
   const post = (doc: Doc, message: EditorToPageEditMessage) =>
     doc.frame.postMessage(message, doc.origin);
   const start = (doc: Doc, t: EditTarget) => {
-    doc.started = { id: t.id, scope: t.scope };
+    if (doc.started && doc.started.id !== t.id)
+      doc.ended = { target: doc.started, at: now(), save: true };
+    doc.started = t;
     doc.has = stableJson(t.props);
     post(doc, {
       type: EDIT_MESSAGE.start,
@@ -249,8 +261,10 @@ export function createPreviewEditSession(
       capabilities: [...EDIT_CAPABILITIES],
     });
   };
-  const stop = (doc: Doc) => {
+  /** `save`: the page's last change of the edit may still be saved (same draft and page). */
+  const stop = (doc: Doc, save: boolean) => {
     if (!doc.started) return;
+    doc.ended = { target: doc.started, at: now(), save };
     doc.started = null;
     doc.has = null;
     assets.cancel("the edit stopped", doc);
@@ -260,8 +274,10 @@ export function createPreviewEditSession(
   const sync = (doc: Doc) => {
     const t = target;
     const offered = t && doc.keys.has(t.manifestKey) ? t : null;
-    if (!offered) return stop(doc);
+    if (!offered) return stop(doc, true);
     if (doc.started?.id === offered.id) {
+      // The newest props and write (the page's body of this render).
+      doc.started = offered;
       const json = stableJson(offered.props);
       if (json === doc.has) return;
       doc.has = json;
@@ -271,8 +287,9 @@ export function createPreviewEditSession(
         props: offered.props,
       });
     }
-    // Another draft or page: the old edit ends first. Another section of the same page: `start` replaces it.
-    if (doc.started && doc.started.scope !== offered.scope) stop(doc);
+    // Another draft or page: the old edit ends first, and its flush would go to the wrong place. Another section of the
+    // same page: `start` replaces it.
+    if (doc.started && doc.started.scope !== offered.scope) stop(doc, false);
     start(doc, offered);
   };
   /** Forgets the documents of frames that went away. */
@@ -287,12 +304,30 @@ export function createPreviewEditSession(
 
   const change = (doc: Doc, sectionIndex: number, value: Obj) => {
     const t = target;
-    if (!t || doc.started?.id !== t.id)
-      return log("change dropped: no edit started");
-    if (sectionIndex !== t.sectionIndex)
+    const current =
+      t && doc.started?.id === t.id && sectionIndex === t.sectionIndex
+        ? t
+        : null;
+    const ended =
+      doc.ended &&
+      doc.ended.target.sectionIndex === sectionIndex &&
+      now() - doc.ended.at <= EDIT_FLUSH_GRACE_MS
+        ? doc.ended
+        : null;
+    // The page's flush of the edit that just ended comes before any change of the new one.
+    if (ended) doc.ended = null;
+    if (ended && !ended.save)
+      return log(
+        "change dropped: it is the last change of an edit in another draft or page",
+      );
+    const into = ended?.target ?? current;
+    if (!into) {
+      if (!t || doc.started?.id !== t.id)
+        return log("change dropped: no edit started");
       return log(
         `change dropped: section ${sectionIndex} is not the one in edit (${t.sectionIndex})`,
       );
+    }
     if (readOnly) return log("change dropped: the editor is view only");
     if (held)
       return log("change dropped: the section's block is being read again");
@@ -307,20 +342,23 @@ export function createPreviewEditSession(
         `change dropped: the value is larger than ${EDIT_MAX_VALUE_BYTES} bytes`,
       );
     // The page sent back what the section has: nothing to save.
-    if (json === stableJson(t.props)) {
-      doc.has = json;
+    if (json === stableJson(into.props)) {
+      if (into === current) doc.has = json;
       return;
     }
-    const problem = schemaValueProblem(t.schema, value, t.props);
+    const problem = schemaValueProblem(into.schema, value, into.props);
     if (problem)
       return log(
         "change dropped: the value does not match the section's schema",
         problem,
       );
-    doc.has = json;
-    // The next change is checked against this one, before the store's render brings it back.
-    target = { ...t, props: value };
-    t.apply(value);
+    if (into === current) {
+      doc.has = json;
+      // The next change is checked against this one, before the store's render brings it back.
+      target = { ...current, props: value };
+      doc.started = target;
+    }
+    into.apply(value);
   };
 
   return {
@@ -351,6 +389,7 @@ export function createPreviewEditSession(
           keys: new Set(message.keys),
           started: null,
           has: null,
+          ended: null,
         };
         docs.set(frame.window, doc);
         return sync(doc);

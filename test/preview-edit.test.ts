@@ -14,6 +14,7 @@ import {
 import { editFrames } from "../web/editor/content";
 import {
   createPreviewEditSession,
+  EDIT_FLUSH_GRACE_MS,
   EDIT_MAX_VALUE_BYTES,
   EDIT_MESSAGE,
   parseEditMessage,
@@ -67,8 +68,10 @@ function setup(opts: Partial<PreviewEditOptions> = {}) {
   const picks: { accept: string; end(url: string | null): Promise<void> }[] =
     [];
   let frames = [{ window: frame, origin: SITE }];
+  const clock = { t: 1000 };
   const s = createPreviewEditSession({
     frames: () => frames,
+    now: () => clock.t,
     locale: "pt-BR",
     readOnly: false,
     userActive: () => true,
@@ -112,6 +115,7 @@ function setup(opts: Partial<PreviewEditOptions> = {}) {
   const types = () => posted.map((p) => p.message.type);
   const setFrames = (next: typeof frames) => void (frames = next);
   return {
+    clock,
     s,
     frame,
     posted,
@@ -436,6 +440,64 @@ describe("change", () => {
   });
 });
 
+describe("the page's flush when an edit ends", () => {
+  test("after a stop, the last change of the ended edit is still saved, once, in time", () => {
+    const e = setup();
+    const writes: unknown[] = [];
+    e.s.setTarget(e.target({ apply: (v) => void writes.push(v) }));
+    e.ready();
+    e.s.setTarget(null);
+    e.clock.t += EDIT_FLUSH_GRACE_MS;
+    e.change({ title: "Last keys" });
+    e.change({ title: "Again" });
+    expect(writes).toEqual([{ title: "Last keys" }]);
+    expect(e.logs).toContain("change dropped: no edit started");
+  });
+  test("too late: dropped", () => {
+    const e = setup();
+    e.s.setTarget(e.target());
+    e.ready();
+    e.s.setTarget(null);
+    e.clock.t += EDIT_FLUSH_GRACE_MS + 1;
+    e.change({ title: "Late" });
+    expect(e.applied).toEqual([]);
+  });
+  test("after a start of another section, the flush goes to the section that ended", () => {
+    const e = setup();
+    const old: unknown[] = [];
+    e.s.setTarget(e.target({ apply: (v) => void old.push(v) }));
+    e.ready();
+    e.s.setTarget(e.target({ id: "section 4", sectionIndex: 4 }));
+    e.change({ title: "Flushed" }, 2);
+    expect(old).toEqual([{ title: "Flushed" }]);
+    expect(e.applied).toEqual([]);
+    // The flush is checked as any change.
+    e.s.setTarget(e.target({ id: "section 2 again" }));
+    e.s.setTarget(e.target({ id: "section 4 again", sectionIndex: 4 }));
+    e.change({ title: "Flushed", evil: 1 }, 2);
+    expect(old.length).toBe(1);
+  });
+  test("after a draft or page change, the flush is dropped (it would go to another place)", () => {
+    const e = setup();
+    e.s.setTarget(e.target());
+    e.ready();
+    e.s.setTarget(e.target({ id: "other draft", scope: "draft2\u0000home" }));
+    e.change({ title: "Old draft" });
+    // The new edit has the same section index: a change this soon is the old edit's flush, not saved anywhere.
+    expect(e.applied).toEqual([]);
+    expect(e.logs).toContain("change dropped: it is the last change of an edit in another draft or page");
+    e.clock.t += EDIT_FLUSH_GRACE_MS + 1;
+    e.change({ title: "New draft" });
+    expect(e.applied).toEqual([{ title: "New draft" }]);
+    const e2 = setup();
+    e2.s.setTarget(e2.target());
+    e2.ready();
+    e2.s.setTarget(e2.target({ id: "other page", scope: "draft\u0000about", sectionIndex: 5 }));
+    e2.change({ title: "Old page" });
+    expect(e2.applied).toEqual([]);
+  });
+});
+
 describe("update", () => {
   test("only when the section changed outside the page (loop guard)", () => {
     const e = setup();
@@ -655,6 +717,14 @@ describe("the section a page index maps to", () => {
         },
       ],
     ]);
+  });
+  test("a change that comes after the draft changed is not written", () => {
+    let draft = "d1";
+    const { x, writes } = input([cards], { draftNow: () => draft });
+    const t = edited(x);
+    draft = "d2";
+    t.apply({ title: "Old draft" });
+    expect(writes).toEqual([]);
   });
   test("a lazy block: the section in its value, written back in it", () => {
     const { x, writes } = input([{ __resolveType: "lazy", value: cards }]);
