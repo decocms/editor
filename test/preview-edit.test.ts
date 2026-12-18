@@ -698,6 +698,23 @@ describe("the section a page index maps to", () => {
     return t;
   };
 
+  test("a v8 section with a short module key (no slash) is editable; a saved block name is loaded as that block", () => {
+    const v8meta = {
+      manifest: { blocks: { sections: { "journal-cards": { $ref: "#/definitions/Props" } } } },
+      schema: (meta as { schema: unknown }).schema,
+    } as never;
+    const short = { __resolveType: "journal-cards", title: "Riverbank." };
+    const { x, writes } = input([short], { meta: v8meta });
+    const t = edited(x);
+    expect([t.manifestKey, t.props]).toEqual(["journal-cards", { title: "Riverbank." }]);
+    t.apply({ title: "River" });
+    expect(writes).toEqual([
+      ["pages-home", { name: "Home", path: "/", sections: [{ __resolveType: "journal-cards", title: "River" }] }],
+    ]);
+    // A name that is a saved block in the decofile is that block, loaded first, not a module.
+    const named = { __resolveType: "journal-cards" };
+    expect(previewEditOf(input([named], { meta: v8meta, decofile: { "journal-cards": cards } }).x)).toEqual({ load: "journal-cards" });
+  });
   test("a section: its own props, written in place with its __resolveType", () => {
     const { x, writes } = input([hero, cards]);
     const t = edited({ ...x, index: 1 });
