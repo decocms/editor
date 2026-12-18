@@ -715,6 +715,23 @@ describe("the section a page index maps to", () => {
     const named = { __resolveType: "journal-cards" };
     expect(previewEditOf(input([named], { meta: v8meta, decofile: { "journal-cards": cards } }).x)).toEqual({ load: "journal-cards" });
   });
+  test("the check schema drops a required __resolveType (a v8 section lists it)", () => {
+    const v8meta = {
+      manifest: { blocks: { sections: { "journal-cards": { $ref: "#/definitions/V8" } } } },
+      schema: {
+        definitions: {
+          V8: {
+            type: "object",
+            required: ["__resolveType", "title"],
+            properties: { __resolveType: { type: "string" }, title: { type: "string" } },
+          },
+        },
+      },
+    } as never;
+    const t = edited(input([{ __resolveType: "journal-cards", title: "A" }], { meta: v8meta }).x);
+    expect(t.schema.required).toEqual(["title"]);
+    expect(t.schema.properties?.__resolveType).toBeUndefined();
+  });
   test("a section: its own props, written in place with its __resolveType", () => {
     const { x, writes } = input([hero, cards]);
     const t = edited({ ...x, index: 1 });
