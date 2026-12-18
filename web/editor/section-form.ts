@@ -169,12 +169,14 @@ export function previewEditOf(
     write = (next) => outer({ ...wrapper, section: next });
   }
   const rt = value.__resolveType;
-  // Only a section module: not a saved block's name, a variants block or a wrapper.
+  // Only a section module: not a saved block's name, a variants block or a wrapper. A v8 module key is short
+  // (`journal-cards`), so a saved block is told apart by being in the decofile, not by the shape of the name.
   if (
     typeof rt !== "string" ||
-    !rt.includes("/") ||
+    !rt ||
     isLazyResolveType(rt) ||
-    isVariantsBlockType(rt, true)
+    isVariantsBlockType(rt, true) ||
+    Object.hasOwn(x.decofile ?? {}, rt)
   )
     return null;
   const schema = resolveSchema(rt, x.meta);
