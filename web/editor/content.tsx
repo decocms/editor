@@ -10,7 +10,6 @@ import type { WireframeSectionKind } from "@/studio-modules/messages";
 import { parseSections } from "@/components/sections-editor/parse-sections";
 import { sectionDisplayLabel } from "@/components/sections-editor/section-title";
 import { resolveSchema, type LiveMeta } from "@/components/sections-editor/resolve-schema";
-import { isLazyWrapper, unwrapLazy, wrapLazy } from "@/components/sections-editor/lazy-value";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -24,8 +23,7 @@ import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
 import type { ParsedSection } from "@/components/sections-editor/parse-sections";
 import { appendPageVariantSections } from "@/components/sections-editor/page-variants";
-import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepIndex, updateMultivariateSectionVariantValue } from "@/components/sections-editor/section-variants";
-import { isLazyResolveType } from "@/components/sections-editor/section-lazy";
+import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepIndex } from "@/components/sections-editor/section-variants";
 import { readVariantValue } from "@/components/sections-editor/variant-shape";
 import { AddVariantPill, PILL_ICON_OUTLINE, SeoPill, VariantManager, VariantPill } from "./variant-pill";
 import {
@@ -77,6 +75,9 @@ import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
 import { useListBlocks } from "./list-blocks";
 import { FormPanel, useHeldBlock, type HeldBlock } from "./form-panel";
+import { previewEditOf, sectionFormOf, withSectionAt } from "./section-form";
+import { usePreviewEdit, type PreviewEditState } from "./preview-edit";
+import type { EditFrame } from "./preview-edit-protocol";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
 import { useEditor } from "./store";
@@ -155,6 +156,30 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       .map(([name, e]) => ({ name, type: e.meta?.type ?? "" }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [ed.index, pages, withPreview]);
+  // The selected section for the page's own editor in the preview: while the pane shows its form (not JSON).
+  const editIndex = withPreview && (focused || dock) && !json && screen.kind === "section" ? screen.index : null;
+  const draftNow = useRef<string | null>(null);
+  draftNow.current = ed.draft?.name ?? null;
+  const previewEdit = useMemo<PreviewEditState>(() => {
+    if (editIndex === null || !selected || !ed.meta) return null;
+    // The page is read again (someone else changed it): the page keeps its edit until it is back.
+    if (!isObj(pageBody) || !active) return "hold";
+    return previewEditOf({
+      draft: ed.draft?.name ?? null,
+      page: selected,
+      body: pageBody,
+      pv: pageVariant,
+      raw: active.raw,
+      parsed: active.parsed,
+      index: editIndex,
+      variants: variantSel,
+      decofile,
+      meta: ed.meta,
+      blocks: ed.blocks,
+      edit: ed.edit,
+      draftNow: () => draftNow.current,
+    });
+  }, [editIndex, selected, pageBody, active, pageVariant, variantSel, decofile, ed.meta, ed.draft?.name, ed.blocks, ed.edit]);
   // The picker's rows: again when a page or the changes do, not on each edit (a site can have thousands of pages).
   const openName = blockLabel(selected ?? "", pageBody);
   const pickerPages = useMemo(
@@ -381,6 +406,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           sections={active?.wire ?? null}
           editing
           focus={screen.kind === "section" ? screen.index : null}
+          edit={previewEdit}
           onPick={(index) => {
             setJson(false);
             setScreen({ kind: "section", index });
@@ -445,6 +471,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             sections={active?.wire ?? null}
             editing={dock}
             focus={screen.kind === "section" ? screen.index : null}
+            edit={previewEdit}
             onPick={(index) => {
               setDock(true);
               setJson(false);
@@ -806,7 +833,8 @@ function BlockPanel({
   const save = (next: Obj) => !reading && ed.edit(name, next);
   const saveSections = (next: RawSection[]) => save({ ...body, sections: withPageSectionsAt(body.sections, pv, next) });
   const at = (i: number) => (raw && parsed[i] ? { r: raw[i]!, p: parsed[i]! } : null);
-  const replace = (i: number, next: RawSection) => raw && saveSections(raw.map((s, j) => (j === i ? next : s)));
+  const replace = (i: number, next: RawSection) => raw && save(withSectionAt(body, pv, raw, i, next));
+  const writeSection = (i: number, next: RawSection | null) => (next ? replace(i, next) : void toast.error(tr("content.thisChangeCantBeSaved")));
   const title = blockLabel(name, body);
   // Undo for "Remove all": the body as it was.
   const undoable = (message: string, before: Obj) => toast.success(message, { action: { label: tr("content.undo"), onClick: () => save(before) } });
@@ -915,41 +943,33 @@ function BlockPanel({
     if (mv) {
       const key = sectionVariantKey(name, pv, i);
       const sv = selectedSectionVariant(variants, name, pv, i, mv);
-      const writeMv = (next: unknown) => {
-        const out = withSectionMultivariate(r, current, next);
-        if (!out) return void toast.error(tr("content.thisChangeCantBeSaved"));
-        replace(i, out);
-      };
+      const writeMv = (next: unknown) => writeSection(i, withSectionMultivariate(r, current, next));
       if (screen.manage)
         return (
           <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
             <VariantManager key={reads} listKey={`${name}#${pv}#${i}`} value={mv} index={sv} onIndex={(n) => setVariant(key, n)} onChange={writeMv} meta={meta} decofile={decofile} assetBase={assetBase} onSaveBlock={(k, b) => ed.edit(k, b)} />
           </ScrollArea>
         );
-      // The picked variant's section; a Lazy render wrapper inside it is written back by Studio's helper.
-      const value = readVariantValue(mv.variants[sv]);
-      const v = isObj(value) ? value : {};
-      const lazyRender = typeof v.__resolveType === "string" && isLazyResolveType(v.__resolveType) && isObj(v.section);
-      const inner = (lazyRender ? v.section : v) as Obj;
-      const savedKey = typeof inner.__resolveType === "string" && !inner.__resolveType.includes("/") && inner.__resolveType in decofile ? inner.__resolveType : null;
+      // The picked variant's section (sectionFormOf): a saved block of its own, or a value in the page.
+      const form = sectionFormOf(r, current, sv, decofile);
       return (
         <>
           {slot}
-          {savedKey && <GlobalNote />}
-          {savedKey ? (
-            <SavedBlockForm key={`${name}#${pv}#${i}#${sv}#${savedKey}`} name={savedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
+          {form.kind === "saved" && <GlobalNote />}
+          {form.kind === "saved" ? (
+            <SavedBlockForm key={`${name}#${pv}#${i}#${sv}#${form.key}`} name={form.key} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
           ) : (
-            panel(`${name}#${pv}#${i}#${sv}`, linkable(i, sv, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(next) => writeMv(updateMultivariateSectionVariantValue(mv, sv, next))} />))
+            panel(`${name}#${pv}#${i}#${sv}`, linkable(i, sv, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={form.value} onChange={(next) => writeSection(i, form.toRaw(next))} />))
           )}
         </>
       );
     }
-    const lazy = isLazyWrapper(r);
-    const inner = (lazy ? unwrapLazy(r) : r) as Obj;
+    const form = sectionFormOf(r, current, 0, decofile);
+    if (form.kind === "saved") return null;
     return (
       <>
         {slot}
-        {panel(`${name}#${pv}#${i}`, linkable(i, 0, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={inner} onChange={(v) => replace(i, (lazy ? wrapLazy(v) : v) as RawSection)} />))}
+        {panel(`${name}#${pv}#${i}`, linkable(i, 0, <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={form.value} onChange={(v) => writeSection(i, form.toRaw(v))} />))}
       </>
     );
   }
@@ -1287,6 +1307,21 @@ export function PreviewProgressBar() {
  * holds its controls (size, reload, open). */
 export type WireSections = { labels: string[]; kinds: WireframeSectionKind[]; keys: (string[] | null)[] };
 
+/** The preview's frames for the page's own editor: each window, at the origin of the address it loaded. */
+export function editFrames(pairs: [HTMLIFrameElement | null, PreviewFrame | null][]): EditFrame[] {
+  const out: EditFrame[] = [];
+  for (const [el, frame] of pairs) {
+    const win = el?.contentWindow;
+    if (!win || !frame) continue;
+    try {
+      out.push({ window: win, origin: new URL(frame.url).origin });
+    } catch {
+      // An address that is not a URL: nothing there to trust.
+    }
+  }
+  return out;
+}
+
 /** The draft preview. A v8 page that trusts our origin loads Studio's modules from us through its Studio channel: the
  * wireframe (outlines on hover; a click picks the section; the page scrolls to the section picked in the panel) and
  * the HTML swap (a save shows in place, without reloading the frame). A page without the channel just loads. */
@@ -1300,8 +1335,11 @@ export function DraftPreview({
   variants = NO_VARIANTS,
   onPick,
   onLink,
+  edit = null,
 }: {
   path: string;
+  /** The selected section for the page's own editor (preview-edit.tsx); null: none. */
+  edit?: PreviewEditState;
   /** Variants the preview shows whatever their rules (the ones the panel edits). */
   variants?: readonly ForcedVariant[];
   nonce?: number;
@@ -1323,6 +1361,8 @@ export function DraftPreview({
   const live = useRef({ src, sections, editing, focus, onPick, onLink });
   live.current = { src, sections, editing, focus, onPick, onLink };
   const hostRef = useRef<StudioChannelHost | null>(null);
+  /** The section that the page's own editor edits now (preview-edit.tsx). */
+  const editingRef = useRef<() => number | null>(() => null);
   // An HTML swap asked for and not yet ended (or failed: the reload that follows takes over).
   const [swapping, setSwapping] = useState(false);
   // The shown frame's key once its document loaded.
@@ -1348,6 +1388,8 @@ export function DraftPreview({
       onWireframe: (m) => {
         const { focus: open, onPick: pick, onLink: follow } = live.current;
         if (m.type === "wireframe:hover") return;
+        // The page edits the open section itself: a click on a link in it is the person editing its text, not leaving.
+        if (m.type === "wireframe:link" && m.sectionIndex !== null && m.sectionIndex === open && editingRef.current() === open) return;
         // Banners and cards are links as a whole: the first click selects their section, a click in the open one follows.
         if (m.type === "wireframe:link" && (m.sectionIndex === null || m.sectionIndex === open)) follow?.(m.href);
         else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
@@ -1382,6 +1424,14 @@ export function DraftPreview({
   // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
   // loaded: the preview never blanks, and the old page stays readable for the second or two the new one takes.
   const [frames, setFrames] = useState<PreviewFrames>({ shown: null, incoming: null });
+  // The page's own editor of the selected section talks to both frames: the one on screen, and the one loading behind it.
+  const framesNow = useRef(frames);
+  framesNow.current = frames;
+  const pageEdit = usePreviewEdit(() => editFrames([
+    [frameRef.current, framesNow.current.shown],
+    [incomingRef.current, framesNow.current.incoming],
+  ]), edit);
+  editingRef.current = pageEdit.editing;
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1490,6 +1540,7 @@ export function DraftPreview({
   );
   return (
     <div ref={setBox} className={PREVIEW_AREA}>
+      {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
       {fit ? (
         // The page's desktop layout, scaled to the panel: the wireframe runs inside the frame, in its own coordinates,

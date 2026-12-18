@@ -904,3 +904,25 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A widget gets only a URL that the person picked, with a user gesture where the browser can tell.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-18 · feat/edit-in-preview · Edit in the preview: editor choices
+
+- Agent: claude-opus-5-5
+- Context: Tavano decided the edit inside the preview (Addendum 2 of the shared spec: `deco:edit:*`, `data-deco-section-index`). The spec does not say the details below.
+- Decision:
+  - The wireframe tags sections only while it is active. It tags again on the next frame after a DOM change (a lazy section renders late). It keeps the tags during an HTML swap and sets them again at its end, so a router refresh does not remove the tag of the section in edit.
+  - The page gets `start` only while the pane shows the section's form: not in JSON mode, not with the pane hidden. A hidden section and a section with no schema get no `start`.
+  - A `website/sections/Rendering/Lazy.tsx` wrapper gives the page the section inside it; the pane's form shows the wrapper, as before. A saved (global) section writes the saved block, as its form does; the editor loads the block first.
+  - The panel's section form now writes through `sectionFormOf` and `withSectionAt` (`web/editor/section-form.ts`), the same code as the edit in the preview. The behavior of the form does not change.
+  - While the page or the saved block is read again (someone else changed it), the page keeps its edit and its changes are dropped (logged).
+  - Both preview frames (on screen, and loading behind it) are trusted, each at the origin of its own address. Each document that said `ready` gets `start`, `update` and `stop`.
+  - Another section of the same page: `start` only (it replaces the edit). Another page or draft: `stop`, then `start`. A change of view-only mode or locale: a new `start`.
+  - The page flushes its debounced change on `stop` or a new `start`, after the editor ended that edit. A change for the ended section, 400 ms or less after, is saved to it once (checked as any change). After a change of draft or page it is dropped, and a write never goes to a draft other than the one of its edit.
+  - `error` from the page is logged only; the editor does not send `stop`.
+  - `ready` with more than 1000 keys, or a key longer than 512 characters, is a wrong shape.
+  - The asset picker lock is shared with site widgets: one picker in the tab.
+  - While the page edits the open section, a click on a link in it is not followed (the person edits the link's text).
+- Other options: tags always on; a restart (`stop` + `start`) on every change of target; trust only the newest frame (edits typed during a reload were lost); the pane's form for the Lazy wrapper's own props; a `stop` on `error`.
+- Risk: low. The edit runs only for sections that the site marks with `Edit`, and every change goes through the schema check and the normal save.
+- Undo: Revert this change.
+- Status: open

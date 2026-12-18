@@ -22,6 +22,10 @@
  * inside a section are its own (a Lazy's inner section, a block rendering
  * another block's markup), so they never count as sections of the page.
  *
+ * While active, each aligned section carries its index as
+ * `data-deco-section-index` (`tagSections`), so the site's own code can find
+ * "section i" when the editor edits it inside the preview (deco Editor).
+ *
  * It moved here from the script Studio injected into the page
  * (`cms-editor-script.ts`, which v7 sites keep).
  */
@@ -64,6 +68,32 @@ const COLORS: Record<
     active: "rgba(34,197,94,0.20)",
   },
 };
+
+/** The attribute that names an aligned section's index in the page's sections array (deco Editor). */
+export const SECTION_INDEX_ATTR = "data-deco-section-index";
+
+/**
+ * Puts each section's index (`sections`, indexed like the page's sections
+ * array; null: not in the DOM) on its element, and removes the attribute from
+ * every other element under `root`. Writes only what differs.
+ */
+export function tagSections(
+  root: ParentNode,
+  sections: readonly (Element | null)[],
+): void {
+  const want = new Map<Element, string>();
+  sections.forEach((el, i) => {
+    if (el && !want.has(el)) want.set(el, String(i));
+  });
+  for (const el of Array.from(root.querySelectorAll(`[${SECTION_INDEX_ATTR}]`))) {
+    if (!want.has(el)) el.removeAttribute(SECTION_INDEX_ATTR);
+  }
+  for (const [el, index] of want) {
+    if (el.getAttribute(SECTION_INDEX_ATTR) !== index) {
+      el.setAttribute(SECTION_INDEX_ATTR, index);
+    }
+  }
+}
 
 /** A saved offset older than this belongs to an earlier visit, not to the document being replaced. */
 const SCROLL_MAX_AGE_MS = 10_000;
@@ -261,6 +291,24 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     return index < 0 ? null : { section: found, index };
   };
 
+  /**
+   * Tags the aligned sections while the panel edits the page (the editor's
+   * sections are known), else clears every tag. Again on the next frame after
+   * the DOM changes: a lazy section renders late, a site re-renders its own.
+   */
+  let tagFrame = 0;
+  const retag = () => {
+    cancelAnimationFrame(tagFrame);
+    tagFrame = 0;
+    tagSections(doc, active && candidates.length ? editableSections() : []);
+  };
+  const observer =
+    typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver(() => {
+          if (!tagFrame && !swapping) tagFrame = requestAnimationFrame(retag);
+        });
+
   const displayKey = (section: Element) => {
     const key = section.getAttribute("data-manifest-key") || "section";
     if (LAZY_KEYS.some((lazy) => key.endsWith(lazy))) {
@@ -411,6 +459,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     // The old body went with the old document.
     if (active) doc.body.append(outline, badge);
     hover(null);
+    // A swapped document's sections are new elements; a router's re-render keeps them (and their tags) until now.
+    retag();
   };
 
   const activate = () => {
@@ -423,6 +473,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     doc.addEventListener("submit", onSubmit, true);
     addEventListener("scroll", onReflow, { capture: true, passive: true });
     addEventListener("resize", onReflow, { passive: true });
+    observer?.observe(doc.documentElement, { childList: true, subtree: true });
+    retag();
   };
 
   const deactivate = () => {
@@ -437,6 +489,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     doc.removeEventListener("submit", onSubmit, true);
     removeEventListener("scroll", onReflow, { capture: true });
     removeEventListener("resize", onReflow);
+    observer?.disconnect();
+    retag();
   };
 
   let scrollHold = keepScroll();
@@ -466,6 +520,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         labels = Array.isArray(message.labels) ? message.labels : [];
         kinds = Array.isArray(message.kinds) ? message.kinds : [];
         candidates = Array.isArray(message.keys) ? message.keys : [];
+        retag();
         if (!hovered) return;
         const index = editableSections().indexOf(hovered);
         hoveredIndex = index < 0 ? null : index;
