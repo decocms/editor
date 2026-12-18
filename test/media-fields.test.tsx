@@ -79,9 +79,10 @@ describe("the picker dialog", () => {
     for (const url of ["https://x.com/a.pdf", "/a.pdf", "{{ file }}", "blob:https://x.com/1"]) expect(acceptsUrl(url)).toBe(true);
     expect(acceptsUrl(" ")).toBe(false);
   });
-  test("an image field lists only images", () => {
-    const files: Asset[] = ["a.png", "b.pdf", "c.mp4", "d.SVG"].map((key) => ({ key, size: 1, lastModified: null, publicUrl: DIR + key }));
-    expect(pickable(files, true).map((f) => f.key)).toEqual(["a.png", "d.SVG"]);
+  test("an image field lists only images; a widget's video request only videos", () => {
+    const files: Asset[] = ["a.png", "b.pdf", "c.mp4", "d.SVG", "e.MOV"].map((key) => ({ key, size: 1, lastModified: null, publicUrl: DIR + key }));
+    expect(pickable(files, "image").map((f) => f.key)).toEqual(["a.png", "d.SVG"]);
+    expect(pickable(files, "video").map((f) => f.key)).toEqual(["c.mp4", "e.MOV"]);
     expect(pickable(files)).toEqual(files);
   });
 });

@@ -1,6 +1,6 @@
 // Site widgets: a field's own editor, served by the site at `/deco/widgets/<name>` on the preview's origin and framed
-// above the field's default form. Only JSON crosses; the editor never runs site code. The constants and message shapes
-// are a copy of `@decocms/blocks/protocol` (`src/protocol/widget.ts`), version 1: change both together.
+// in place of the field's default form. Only JSON crosses; the editor never runs site code. The constants and message
+// shapes are a copy of `@decocms/blocks/protocol` (`src/protocol/widget.ts`), version 1: change both together.
 import type { SchemaProperty } from "@/components/sections-editor/resolve-schema";
 import { schemaValueProblem, stableJson } from "./schema-value";
 
@@ -15,7 +15,14 @@ export const WIDGET_MESSAGE = Object.freeze({
   change: "deco:widget:change",
   resize: "deco:widget:resize",
   error: "deco:widget:error",
+  pickAsset: "deco:widget:pick-asset",
+  asset: "deco:widget:asset",
 } as const);
+/** What this editor can do for a widget, in each `init`: a widget asks for an asset only when `init` says it can. */
+export const WIDGET_CAPABILITIES = ["pick-asset"] as const;
+export const WIDGET_ASSET_KINDS = ["image", "video", "file"] as const;
+export type WidgetAssetKind = (typeof WIDGET_ASSET_KINDS)[number];
+const REQUEST_ID_MAX = 64;
 
 /** No `ready` in this time after the frame loaded: the field hides the widget and keeps its default form. */
 export const WIDGET_READY_TIMEOUT_MS = 8000;
@@ -35,6 +42,7 @@ export interface WidgetInitMessage {
   schema: unknown;
   locale: string;
   readOnly: boolean;
+  capabilities?: string[];
 }
 export interface WidgetChangeMessage {
   type: typeof WIDGET_MESSAGE.change;
@@ -48,8 +56,19 @@ export interface WidgetErrorMessage {
   type: typeof WIDGET_MESSAGE.error;
   message: string;
 }
-export type WidgetToEditorMessage = WidgetReadyMessage | WidgetChangeMessage | WidgetResizeMessage | WidgetErrorMessage;
-export type EditorToWidgetMessage = WidgetInitMessage;
+export interface WidgetPickAssetMessage {
+  type: typeof WIDGET_MESSAGE.pickAsset;
+  requestId: string;
+  accept: WidgetAssetKind;
+}
+export interface WidgetAssetMessage {
+  type: typeof WIDGET_MESSAGE.asset;
+  requestId: string;
+  /** The URL that the editor's own image or file field would store; null when nothing was picked. */
+  url: string | null;
+}
+export type WidgetToEditorMessage = WidgetReadyMessage | WidgetChangeMessage | WidgetResizeMessage | WidgetErrorMessage | WidgetPickAssetMessage;
+export type EditorToWidgetMessage = WidgetInitMessage | WidgetAssetMessage;
 
 /** The schema's widget name when it is a valid one, else null (the field keeps its default form only). */
 export function widgetName(schema: SchemaProperty): string | null {
@@ -72,6 +91,17 @@ export function widgetUrl(previewBaseUrl: string, name: string): string | null {
 export const clampWidgetHeight = (height: number): number => Math.min(WIDGET_HEIGHT.max, Math.max(WIDGET_HEIGHT.min, Math.round(height)));
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isAssetKind = (v: unknown): v is WidgetAssetKind => WIDGET_ASSET_KINDS.some((k) => k === v);
+
+/** True unless the browser says that the person did not just act (a click or a key, also inside the widget's frame:
+ * activation goes up to the frame's ancestors). A browser without `navigator.userActivation` is not asked. */
+export function userIsActive(): boolean {
+  const activation = typeof navigator === "undefined" ? undefined : (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+  return activation ? activation.isActive : true;
+}
+
+/** One asset picker for widgets at a time in this tab, whatever widget asked. */
+let assetPickerOpen = false;
 
 /** A message from a widget, by its `type`; null for anything else (another protocol, a wrong shape, another version). */
 export function parseWidgetMessage(data: unknown): WidgetToEditorMessage | null {
@@ -85,6 +115,10 @@ export function parseWidgetMessage(data: unknown): WidgetToEditorMessage | null 
       return typeof data.height === "number" && Number.isFinite(data.height) ? { type: data.type, height: data.height } : null;
     case WIDGET_MESSAGE.error:
       return typeof data.message === "string" ? { type: data.type, message: data.message } : null;
+    case WIDGET_MESSAGE.pickAsset:
+      return typeof data.requestId === "string" && data.requestId.length >= 1 && data.requestId.length <= REQUEST_ID_MAX && isAssetKind(data.accept)
+        ? { type: data.type, requestId: data.requestId, accept: data.accept }
+        : null;
     default:
       return null;
   }
@@ -104,8 +138,15 @@ export interface WidgetSessionOptions {
   readOnly: boolean;
   onChange(value: unknown): void;
   onHeight(px: number): void;
-  /** The widget is not usable: the field hides it and keeps its default form. */
+  /** The widget answered `ready`: the field shows it in place of its loading state. */
+  onReady(): void;
+  /** The widget is not usable: the field hides it and shows its default form. */
   onFail(reason: "timeout" | "error"): void;
+  /** Opens the editor's asset picker; the URL picked, or null when the person closes it. The picker closes when
+   * `signal` aborts (the session already answered null). */
+  pickAsset(accept: WidgetAssetKind, signal: AbortSignal): Promise<string | null>;
+  /** Whether the person just acted (`userIsActive` when absent). */
+  userActive?(): boolean;
   log?(message: string, detail?: unknown): void;
 }
 
@@ -118,6 +159,8 @@ export interface WidgetSession {
   setLocale(locale: string): void;
   /** The wait for `ready` ended. */
   timeout(): void;
+  /** The field goes away: an open picker closes, and its request is answered null. */
+  close(): void;
   readonly state: "waiting" | "ready" | "failed";
 }
 
@@ -132,9 +175,45 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
 
   const init = () => {
     widgetHas = stableJson(value);
-    opts.post({ type: WIDGET_MESSAGE.init, version: WIDGET_PROTOCOL_VERSION, value, schema: opts.schema, locale, readOnly }, origin);
+    opts.post({ type: WIDGET_MESSAGE.init, version: WIDGET_PROTOCOL_VERSION, value, schema: opts.schema, locale, readOnly, capabilities: [...WIDGET_CAPABILITIES] }, origin);
+  };
+  const answer = (requestId: string, url: string | null) => opts.post({ type: WIDGET_MESSAGE.asset, requestId, url }, origin);
+  /** The request whose picker is open. Each valid request gets exactly one answer. */
+  let pending: { requestId: string; abort: AbortController } | null = null;
+  const endPick = (url: string | null) => {
+    if (!pending) return;
+    const { requestId } = pending;
+    pending = null;
+    assetPickerOpen = false;
+    answer(requestId, url);
+  };
+  /** Closes an open picker with null: the widget turned view only, loaded again, failed, or its field went away. */
+  const cancelPick = (why: string) => {
+    if (!pending) return;
+    log(`pick-asset answered null: ${why}`);
+    pending.abort.abort();
+    endPick(null);
+  };
+  const pick = ({ requestId, accept }: WidgetPickAssetMessage) => {
+    if (pending?.requestId === requestId) return log("pick-asset dropped: this request is open");
+    const refused =
+      state !== "ready" ? "no init yet" : readOnly ? "the editor is view only" : assetPickerOpen ? "a picker is open" : !(opts.userActive ?? userIsActive)() ? "no user gesture" : null;
+    if (refused) {
+      log(`pick-asset answered null: ${refused}`);
+      return answer(requestId, null);
+    }
+    const abort = new AbortController();
+    pending = { requestId, abort };
+    assetPickerOpen = true;
+    opts
+      .pickAsset(accept, abort.signal)
+      .catch(() => null)
+      .then((url) => {
+        if (pending?.abort === abort) endPick(url);
+      });
   };
   const fail = (reason: "timeout" | "error") => {
+    cancelPick("the widget failed");
     state = "failed";
     opts.onFail(reason);
   };
@@ -169,11 +248,16 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
       const frame = opts.frame();
       if (!frame || event.source !== frame || event.origin !== origin) return;
       const message = parseWidgetMessage(event.data);
-      if (!message) return;
+      if (!message) {
+        if (isRecord(event.data) && event.data.type === WIDGET_MESSAGE.pickAsset) log("pick-asset dropped: wrong shape", event.data);
+        return;
+      }
       switch (message.type) {
         case WIDGET_MESSAGE.ready:
           if (message.name !== opts.name) return log(`ready dropped: it names the widget "${message.name}"`);
+          cancelPick("the widget loaded again");
           state = "ready";
+          opts.onReady();
           return init();
         case WIDGET_MESSAGE.error:
           log("error", message.message);
@@ -182,6 +266,8 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
           return opts.onHeight(clampWidgetHeight(message.height));
         case WIDGET_MESSAGE.change:
           return change(message.value);
+        case WIDGET_MESSAGE.pickAsset:
+          return pick(message);
       }
     },
     sync(next) {
@@ -191,6 +277,7 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
     setReadOnly(next) {
       if (next === readOnly) return;
       readOnly = next;
+      if (readOnly) cancelPick("the editor is view only");
       if (state === "ready") init();
     },
     setLocale(next) {
@@ -200,6 +287,9 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
     },
     timeout() {
       if (state === "waiting") fail("timeout");
+    },
+    close() {
+      cancelPick("the field closed");
     },
   };
 }

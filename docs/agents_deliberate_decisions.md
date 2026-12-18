@@ -822,7 +822,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ### 2026-12-17 · feat/site-widgets · Site widgets: the editor side
 
 - Agent: claude-opus-5-5
-- Context: Gimenes approved site widgets (an iframe on the site's origin, `@widget <name>`, the route `/deco/widgets/:name`). The shared spec gives the protocol, the trust rules and the fallback. The details below were the agent's.
+- Context: Gimenes approved site widgets (an iframe on the site's origin, `@widget <name>`, the route `/deco/widgets/:name`). The shared spec gives the protocol, the trust rules and the fallback. Tavano decided on 2026-12-17 that the widget always replaces the field's default form; the form shows only when the widget fails (feat/widget-replaces-form). The details below were the agent's.
 - Decision:
   - The field is ours (`web/editor/site-widget-field.tsx`). The vendored `renderField` calls it after the block-ref, multivariate and loader cases, before `inline-union` and the format checks. A value with `__resolveType` gets no widget. A `@widget` on a section's own props (the root of the form) is not shown.
   - View-only mode comes from `FormHost.readOnly` (`!canWrite`), because the iframe is not a form control that the disabled `fieldset` turns off.
@@ -832,8 +832,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - `init` sends the resolved form schema (`SchemaProperty` without `widget`), not the raw JSON Schema of the site.
   - A `ready` with another widget name is dropped. A second `ready` (the frame loaded again) gets `init` again. An `error` after `ready` also hides the iframe.
   - The field's `@widget` wins over its type's. A type's `@widget` is read through a `$ref` and through the one branch of `T | null`.
+  - While the widget loads, the iframe loads under a loading state of its start height (transparent, not hidden): a lazy iframe that is not drawn would not load.
 - Other options: count the 8 s from the first draw; validate with zod or a JSON Schema library against the raw schema; send `init` again after a dropped change; show the widget for the root props above the whole form.
-- Risk: low. Only fields with a valid `widget` change, and they keep their default form.
+- Risk: medium. Only fields with a valid `widget` change. A widget that does not edit a part of the value leaves that part with no editor; the JSON mode, agents and the CLI still edit it.
 - Undo: Revert this change.
 
 ### 2026-12-17 · feat/stale-notice · A watch channel tells tabs what changed
@@ -886,4 +887,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: a notice for each block (too much on screen); a read of all the bodies to list the fields (more requests for each change).
 - Risk: low. One more conditional index read when a tab connects with no block loaded.
 - Undo: Revert this change. No stored data depends on it.
+- Status: open
+
+### 2026-12-17 · feat/widget-replaces-form · A site widget asks for an asset
+
+- Agent: claude-opus-5-5
+- Context: Tavano decided that a widget can ask the editor's asset picker for a URL (Addendum 1 B of the shared spec, `pick-asset` and `asset`). The coordinator clarified that each valid request gets exactly one answer. The details below were the agent's.
+- Decision:
+  - The picker is `AssetPicker` (`web/editor/assets.tsx`), the dialog of the image and file fields, with upload. It got a `video` kind (lists and uploads only videos), used only by widgets. The video field keeps its picker for any file.
+  - The lock "one picker open" is for widgets only, in the module (one tab). A field's own picker is modal, so a click in a widget cannot happen while it is open.
+  - A request before `ready` gets `null`. A second request with the id of the open request is dropped (logged), so that id gets one answer.
+  - An open picker closes with `null` when the editor turns view only, the widget sends `ready` again (the frame loaded again), the widget fails, or the field goes away.
+  - The editor sends `capabilities: ["pick-asset"]` in each `init`, also without asset storage: the picker then has the URL form only.
+  - The URL is not checked against the field's schema when it is sent; the `change` that follows is checked as before.
+- Other options: the video field's picker for any file for a `video` request; a lock shared with the fields' pickers; the capability only with asset storage.
+- Risk: low. A widget gets only a URL that the person picked, with a user gesture where the browser can tell.
+- Undo: Revert this change.
 - Status: open

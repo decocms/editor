@@ -72,6 +72,7 @@ export const editorEn = {
   "assets.cancelUpload": "Cancel upload",
   "assets.chooseAFile": "Choose a file",
   "assets.chooseAFileToKeepThe": "Choose a {format} file to keep the same format.",
+  "assets.chooseAVideo": "Choose a video",
   "assets.chooseAnImage": "Choose an image",
   "assets.chooseAnother": "Choose another",
   "assets.chooseFile": "Choose file",
@@ -96,6 +97,7 @@ export const editorEn = {
   "assets.dropFilesHereOrUseUpload": "Drop files here or use Upload.",
   "assets.dropImages": "Drop images or click to upload",
   "assets.dropToUpload": "Drop to upload",
+  "assets.dropVideos": "Drop videos or click to upload",
   "assets.file": "file",
   "assets.fileDeleted": "File deleted",
   "assets.fileReplaced": "File replaced",
@@ -116,8 +118,11 @@ export const editorEn = {
   "assets.noFilesYet": "No files yet",
   "assets.noImagesInTheFilesLoaded": "No images in the files loaded so far.",
   "assets.noImagesYet": "No images yet",
+  "assets.noVideosInTheFilesLoaded": "No videos in the files loaded so far.",
+  "assets.noVideosYet": "No videos yet",
   "assets.notAvailableHere": "Assets are not available here.",
   "assets.onlyImageFilesAreAcceptedHere": "Only image files are accepted here.",
+  "assets.onlyVideoFilesAreAcceptedHere": "Only video files are accepted here.",
   "assets.pagesMayShowTheOldFile": "Pages may show the old file until their cache expires.",
   "assets.pickAnotherFilterOrLoadMore": "Pick another filter or load more files.",
   "assets.replace": "Replace",
@@ -145,6 +150,7 @@ export const editorEn = {
   "assets.useThisFile": "Use this file",
   "assets.useUrl": "Use URL",
   "assets.videos": "Videos",
+  "assets.videoUrl": "Video URL",
   "assets.wait": "Wait",
 
   // blog
@@ -765,6 +771,7 @@ export const editorEn = {
 
   // siteWidget
   "siteWidget.frameTitle": "{label}: the site's editor",
+  "siteWidget.loading": "Loading the site's editor…",
   "siteWidget.unavailable": "The site's editor for this field did not load. Use the form below.",
   // standalone
   "standalone.aNewSiteInNameIt": "A new site in {orgName}: name it, then connect its repository.",
