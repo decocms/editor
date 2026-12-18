@@ -100,8 +100,70 @@ export function userIsActive(): boolean {
   return activation ? activation.isActive : true;
 }
 
-/** One asset picker for widgets at a time in this tab, whatever widget asked. */
+/** One asset picker for widgets (and the preview's edit) at a time in this tab, whatever frame asked. */
 let assetPickerOpen = false;
+
+/** A frame's request for an asset: `pick-asset` of a widget or of the preview's edit. */
+export interface AssetRequest {
+  requestId: string;
+  accept: WidgetAssetKind;
+}
+
+export interface AssetRequestsOptions {
+  /** Opens the editor's asset picker; the URL picked, or null when the person closes it. The picker closes when
+   * `signal` aborts (the request was already answered null). */
+  pickAsset(accept: WidgetAssetKind, signal: AbortSignal): Promise<string | null>;
+  /** Whether the person just acted (`userIsActive` when absent). */
+  userActive?(): boolean;
+  log(message: string, detail?: unknown): void;
+}
+
+export interface AssetRequests {
+  /** One request. `blocked` is why the frame may not ask now (answered null), else null. `answer` sends the one answer;
+   * `owner` names who asked, for `cancel`. */
+  pick(request: AssetRequest, blocked: string | null, answer: (url: string | null) => void, owner?: unknown): void;
+  /** Closes an open picker with null (of `owner` only, when given). */
+  cancel(why: string, owner?: unknown): void;
+}
+
+/** The asset requests of one frame (or of the frames of one preview): one picker per tab, one answer per valid request,
+ * null when refused, cancelled or closed. */
+export function createAssetRequests(opts: AssetRequestsOptions): AssetRequests {
+  /** The request whose picker is open. */
+  let pending: { requestId: string; abort: AbortController; answer: (url: string | null) => void; owner: unknown } | null = null;
+  const end = (url: string | null) => {
+    if (!pending) return;
+    const { answer } = pending;
+    pending = null;
+    assetPickerOpen = false;
+    answer(url);
+  };
+  return {
+    pick({ requestId, accept }, blocked, answer, owner) {
+      if (pending?.requestId === requestId && pending.owner === owner) return opts.log("pick-asset dropped: this request is open");
+      const refused = blocked ?? (assetPickerOpen ? "a picker is open" : !(opts.userActive ?? userIsActive)() ? "no user gesture" : null);
+      if (refused) {
+        opts.log(`pick-asset answered null: ${refused}`);
+        return answer(null);
+      }
+      const abort = new AbortController();
+      pending = { requestId, abort, answer, owner };
+      assetPickerOpen = true;
+      opts
+        .pickAsset(accept, abort.signal)
+        .catch(() => null)
+        .then((url) => {
+          if (pending?.abort === abort) end(url);
+        });
+    },
+    cancel(why, owner) {
+      if (!pending || (owner !== undefined && pending.owner !== owner)) return;
+      opts.log(`pick-asset answered null: ${why}`);
+      pending.abort.abort();
+      end(null);
+    },
+  };
+}
 
 /** A message from a widget, by its `type`; null for anything else (another protocol, a wrong shape, another version). */
 export function parseWidgetMessage(data: unknown): WidgetToEditorMessage | null {
@@ -177,41 +239,13 @@ export function createWidgetSession(opts: WidgetSessionOptions, initialValue: un
     widgetHas = stableJson(value);
     opts.post({ type: WIDGET_MESSAGE.init, version: WIDGET_PROTOCOL_VERSION, value, schema: opts.schema, locale, readOnly, capabilities: [...WIDGET_CAPABILITIES] }, origin);
   };
-  const answer = (requestId: string, url: string | null) => opts.post({ type: WIDGET_MESSAGE.asset, requestId, url }, origin);
-  /** The request whose picker is open. Each valid request gets exactly one answer. */
-  let pending: { requestId: string; abort: AbortController } | null = null;
-  const endPick = (url: string | null) => {
-    if (!pending) return;
-    const { requestId } = pending;
-    pending = null;
-    assetPickerOpen = false;
-    answer(requestId, url);
-  };
+  const assets = createAssetRequests({ pickAsset: opts.pickAsset, userActive: opts.userActive, log });
   /** Closes an open picker with null: the widget turned view only, loaded again, failed, or its field went away. */
-  const cancelPick = (why: string) => {
-    if (!pending) return;
-    log(`pick-asset answered null: ${why}`);
-    pending.abort.abort();
-    endPick(null);
-  };
-  const pick = ({ requestId, accept }: WidgetPickAssetMessage) => {
-    if (pending?.requestId === requestId) return log("pick-asset dropped: this request is open");
-    const refused =
-      state !== "ready" ? "no init yet" : readOnly ? "the editor is view only" : assetPickerOpen ? "a picker is open" : !(opts.userActive ?? userIsActive)() ? "no user gesture" : null;
-    if (refused) {
-      log(`pick-asset answered null: ${refused}`);
-      return answer(requestId, null);
-    }
-    const abort = new AbortController();
-    pending = { requestId, abort };
-    assetPickerOpen = true;
-    opts
-      .pickAsset(accept, abort.signal)
-      .catch(() => null)
-      .then((url) => {
-        if (pending?.abort === abort) endPick(url);
-      });
-  };
+  const cancelPick = (why: string) => assets.cancel(why);
+  const pick = (request: WidgetPickAssetMessage) =>
+    assets.pick(request, state !== "ready" ? "no init yet" : readOnly ? "the editor is view only" : null, (url) =>
+      opts.post({ type: WIDGET_MESSAGE.asset, requestId: request.requestId, url }, origin),
+    );
   const fail = (reason: "timeout" | "error") => {
     cancelPick("the widget failed");
     state = "failed";
