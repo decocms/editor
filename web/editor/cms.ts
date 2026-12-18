@@ -197,7 +197,7 @@ export class CmsClient {
   getDraft = (name: string) => this.json<DraftResource>("get_draft", { draft: name });
   deleteDraft = (name: string) => this.json<{ discarded: true }>("delete_draft", { draft: name });
   /** Rename or recolor a draft (its display name; the draft's own name never changes). */
-  labelDraft = (name: string, patch: { label?: string; color?: string }) => this.json<DraftRow>("update_draft", { draft: name, ...patch });
+  labelDraft = (name: string, patch: { label?: string; color?: string; previewServerUrl?: string | null }) => this.json<DraftRow>("update_draft", { draft: name, ...patch });
   publish = (name: string, message: string) =>
     this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message });
   rollback = (revision: string, message: string) => this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("rollback", { revision, message });

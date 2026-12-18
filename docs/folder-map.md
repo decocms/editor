@@ -14,6 +14,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/env.ts` | The Worker's bindings and `studioOrigin`. |
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access (from the app token and the site's settings), preview address, the CMS gate (`cmsCall`, called only by `src/cms/tools.ts` and `siteAccess`). |
 | `src/cms/` | The hosted CMS of the owned sites: the typed CMS tools that the UI, agents and the CLI call (`tools.ts`), the permission per route and the call to the site's object (`direct.ts`), the site's settings (`settings.ts`), the per-site Durable Object that runs the routes (`site-object.ts`), its drafts index in SQLite (`drafts-table.ts`), the R2 store (`r2-store.ts`), the path of the sites on hold (`legacy.ts`), and Studio's hosted CMS code and routes, vendored (`studio/`, see its README). |
+| `src/pull-requests.ts` | The site's open pull requests and their deploy previews, read with Studio's change-request tools (Advanced → Pull requests in the drafts menu). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |

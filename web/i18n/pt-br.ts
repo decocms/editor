@@ -269,6 +269,20 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "deletePage.variantsGo": "As variantes dela vão junto; as campanhas e os experimentos que elas usam ficam.",
   "deletePage.willBeRemoved": "\"{name}\" ({path}) será removida do seu rascunho.",
 
+  // pullRequests
+  "pullRequests.advanced": "Avançado",
+  "pullRequests.title": "Pull requests abertos",
+  "pullRequests.loading": "Carregando pull requests…",
+  "pullRequests.couldNotLoad": "Não foi possível carregar os pull requests.",
+  "pullRequests.none": "Nenhum pull request aberto.",
+  "pullRequests.opening": "Abrindo o pull request #{number}…",
+  "pullRequests.opened": "Rascunho no pull request #{number}",
+  "pullRequests.hostsPending": "O preview mostra o rascunho em cerca de um minuto.",
+  "pullRequests.building": "O preview deste pull request está sendo gerado. Tente de novo quando estiver pronto.",
+  "pullRequests.failed": "O deploy do preview deste pull request falhou.",
+  "pullRequests.noPreview": "Este pull request não tem preview de deploy.",
+  "pullRequests.openOnGit": "Abrir pull request",
+  "pullRequests.couldNotOpen": "Não foi possível abrir o pull request",
   // draftBar
   "draftBar.conflict": "Conflito",
   "draftBar.couldNotDeleteTheDraft": "Não foi possível excluir o rascunho",

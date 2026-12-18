@@ -268,6 +268,20 @@ export const editorEn = {
   "deletePage.variantsGo": "Its variants go with it; the campaigns and experiments they use stay.",
   "deletePage.willBeRemoved": "\"{name}\" ({path}) will be removed from your draft.",
 
+  // pullRequests
+  "pullRequests.advanced": "Advanced",
+  "pullRequests.title": "Open pull requests",
+  "pullRequests.loading": "Loading pull requests…",
+  "pullRequests.couldNotLoad": "Couldn't load the pull requests.",
+  "pullRequests.none": "No open pull requests.",
+  "pullRequests.opening": "Opening pull request #{number}…",
+  "pullRequests.opened": "Draft on pull request #{number}",
+  "pullRequests.hostsPending": "The preview shows the draft in about a minute.",
+  "pullRequests.building": "The preview of this pull request is building. Try again when it is ready.",
+  "pullRequests.failed": "The preview of this pull request failed to deploy.",
+  "pullRequests.noPreview": "This pull request has no deploy preview.",
+  "pullRequests.openOnGit": "Open pull request",
+  "pullRequests.couldNotOpen": "Couldn't open the pull request",
   // draftBar
   "draftBar.conflict": "Conflict",
   "draftBar.couldNotDeleteTheDraft": "Could not delete the draft",

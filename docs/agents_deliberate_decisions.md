@@ -926,3 +926,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The edit runs only for sections that the site marks with `Edit`, and every change goes through the schema check and the normal save.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-18 · igor/pr-preview-drafts · Pull request drafts under Advanced in the drafts menu
+
+- Agent: claude-opus-5-5
+- Context: Igor asked for Studio v7's option to preview a pull request's code together with CMS changes (the branch picker's Advanced → PRs tab). v8 drafts already have their own `previewServerUrl`.
+- Decision:
+  - The drafts menu gets an "Advanced" sub menu with the open pull requests of the site's repository (Studio's `CHANGE_REQUEST_LIST_OPEN`, at most 50, forks left out, as in v7). There are no Branches or Local tabs: in v7 they boot a code sandbox or a tunnel, which v8 does not have.
+  - A pick reads the preview (`CHANGE_REQUEST_STATE`, then `CHANGE_REQUEST_DEPLOYMENT`, as v7's `pullRequestHasPreview`) and opens the person's draft named "PR #N: title" with `previewServerUrl` = the preview's origin. The same label opens the same draft again (its address is set again, so a new deploy URL is taken). A title change makes a new draft.
+  - Only https previews on Studio's preview hosts (`isTrustedPreviewHost`, copied) are used. Without a ready preview, a toast says building, failed or none, with a link to the pull request. v7 opened a code sandbox there; that is out of scope.
+  - One reader for both entry points: `GET /api/:org/:site/pull-requests[?branch=]` and the MCP tool `pull_requests`; site read access (the app token), and Studio checks its own roles.
+- Other options: a Studio-style "PRs" tab inside the draft list; a draft name from the branch (v7) instead of the person's prefix (v8 names drafts per person); polling the build state.
+- Risk: low. Reads only; the draft change is the existing `update_draft`.
+- Undo: Revert this change.
+- Status: open
