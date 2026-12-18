@@ -50,6 +50,7 @@ Edited copies (keep these changes when you copy the files again):
 
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page).
 - `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open.
+- `studio-modules/wireframe.ts`: while active, each aligned section has `data-deco-section-index="<i>"` (`tagSections`), for the edit inside the preview (`web/editor/preview-edit-protocol.ts`). The tags are set again after an alignment, an HTML swap and a DOM change (next frame), and removed on deactivate.
 - `components/sections-editor/section-required-status.ts`: the warning of a section row follows saved blocks and lazy wrappers to the real section, and `unloadedSectionBlock` names the saved block that is not loaded on that way (the list loads it, `web/editor/list-blocks.ts`).
 - `components/sections-editor/resolve-schema.ts`: our `enumNames`, the memo of `buildProperty`, with the cycle guards of decocms/studio#8887, and the `widget` key (`@widget <name>` of the field, of its `$ref` type, or of the one branch of `T | null`).
 - `components/sections-editor/schema-form.tsx`: `renderField` shows `SiteWidgetField` (`web/editor/site-widget-field.tsx`) for a field with a valid `widget` when `previewBaseUrl` is set, before the `inline-union` and format checks.
