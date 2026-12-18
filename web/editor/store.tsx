@@ -115,6 +115,9 @@ export interface EditorState {
   labels: DraftLabel[];
   /** Give a draft a new display name (its own name never changes). */
   renameDraft(name: string, label: string): Promise<void>;
+  /** Open the person's draft named `label` previewed on `previewServerUrl` (a pull request's deploy preview), made when
+   * there is none. False when the site does not accept drafts on that address yet (it does within about a minute). */
+  openPreviewDraft(label: string, previewServerUrl: string): Promise<boolean>;
   /** Delete a draft and its label. Deleting the open draft opens the person's newest other draft (or a new one). */
   deleteDraft(name: string): Promise<void>;
   load(names: string[]): Promise<void>;
@@ -902,6 +905,24 @@ export function EditorProvider({
           setLabels(before);
           throw e;
         }
+      },
+      async openPreviewDraft(label, previewServerUrl) {
+        await settle();
+        const list = drafts ?? [];
+        const shown = displayDrafts(list, labels);
+        let name = list.find((d) => d.name.startsWith(`${prefix}-`) && shown.get(d.name)?.label === label)?.name;
+        if (!name) {
+          await creatingDraft(async () => {
+            const res = await client.createDraft(nextDraftName(prefix));
+            setDrafts([...list.filter((d) => d.name !== res.name), res]);
+            name = res.name;
+          });
+        }
+        const row = (await client.labelDraft(name!, { label, previewServerUrl, ...(shown.has(name!) ? {} : { color: nextDraftColor(list.length) }) })) as DraftRow & { previewHosts?: { ok?: boolean } };
+        takeLabel(row);
+        setDrafts((ds) => (ds ?? []).map((d) => (d.name === row.name ? { ...d, previewServerUrl: row.previewServerUrl ?? null } : d)));
+        setDraft(await client.getDraft(name!));
+        return row.previewHosts?.ok !== false;
       },
       async deleteDraft(name) {
         const open = draftRef.current === name;

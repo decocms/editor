@@ -30,6 +30,7 @@ import { LinkSiteProvider } from "./editor/content-link";
 import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
+import { PullRequestsProvider, type PullRequestsTransport } from "./editor/pull-requests";
 import { useFocusAction } from "./editor/focus";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -48,6 +49,8 @@ export interface Host {
   monitor(org: string, site: string): MonitorTransport;
   /** The site's hosting (Studio's Hosting routes). */
   hosting(org: string, site: string): HostingTransport;
+  /** The site's open pull requests, or with `branch` one's deploy preview (src/pull-requests.ts). */
+  pullRequests: PullRequestsTransport;
   /** Open an http(s) address outside the editor (a new browser tab; inside Studio, through the host). */
   openLink(url: string): void;
 }
@@ -59,6 +62,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
+  const pullRequests = useMemo(() => ({ call: (branch?: string) => host.pullRequests(access.org.slug, access.site, branch), openLink: host.openLink }), [host, access.org.slug, access.site]);
   const linkSite = useMemo(() => ({ org: access.org.slug, site: access.site }), [access.org.slug, access.site]);
   return (
     <PromptSiteProvider value={promptSite}>
@@ -66,7 +70,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
       <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
-            {children}
+            <PullRequestsProvider value={pullRequests}>{children}</PullRequestsProvider>
             <ConflictDialog />
           </MonitorProvider>
           <OneToaster />

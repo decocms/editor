@@ -52,6 +52,7 @@ import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
 import { SiteGrid, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
+import type { PullRequestsAnswer } from "./editor/pull-requests";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
@@ -184,6 +185,13 @@ const host: Host = {
     return { status: r.status, body: await r.json().catch(() => null) };
   },
   openLink: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
+  pullRequests: async (org, site, branch) => {
+    const r = await fetch(`${base(org, site)}/pull-requests${branch ? `?${new URLSearchParams({ branch })}` : ""}`);
+    if (r.status === 401) login();
+    const b = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
+    if (!r.ok) throw new Error(b.message || b.error || `HTTP ${r.status}`);
+    return b as PullRequestsAnswer;
+  },
   hosting: (org, site) => async (method, path, body, query) => {
     const q = query ? new URLSearchParams(query) : null;
     const r = await fetch(`${base(org, site)}/hosting/${path}${q?.size ? `?${q}` : ""}`, {

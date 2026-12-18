@@ -36,6 +36,7 @@ import { editCycleRunning, useEditor } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
+import { PullRequestsMenu } from "./pull-requests";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -334,6 +335,7 @@ function WritableDraftBar() {
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> {tr("common.newDraft")}
           </DropdownMenuItem>
+          <PullRequestsMenu />
         </DropdownMenuContent>
       </DropdownMenu>
       <PublishDialog open={open} onOpenChange={setOpen} />

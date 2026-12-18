@@ -50,6 +50,7 @@ const host: Host = {
   saveSettings: async (org, site, patch) => (await call<{ settings: SiteSettings }>("update_site_settings", { org, site, ...patch })).settings,
   monitor: (org, site) => (path, query) => call<{ status: number; body: unknown }>("monitor_call", { org, site, path, query }),
   openLink: (url) => void app.openLink({ url }),
+  pullRequests: (org, site, branch) => call("pull_requests", { org, site, ...(branch ? { branch } : {}) }),
   hosting: (org, site) => (method, path, body, query) =>
     call<{ status: number; body: unknown }>("hosting_call", { org, site, method, path, ...(query ? { query } : {}), ...(body !== undefined ? { body } : {}) }),
   assets: (org, site) => ({

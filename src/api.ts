@@ -9,6 +9,7 @@ import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person 
 import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
+import { pullRequestsCall } from "./pull-requests";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -441,6 +442,22 @@ api.get("/:org/:site/monitor/*", async (c) => {
   try {
     await appAccess(c.env, s.cred, org, site);
     return await monitorCall(c.env, org, site, s.studio, path, url.search, s.cred);
+  } catch (e) {
+    return studioFail(c, e);
+  }
+});
+
+/** Open pull requests of the site's repository (GET /api/:org/:site/pull-requests), or one's deploy preview (`?branch=`).
+ * Read with the person's Studio session (src/pull-requests.ts); needs read access to the site. */
+api.get("/:org/:site/pull-requests", async (c) => {
+  const { org, site } = c.req.param();
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated" }, 401);
+  try {
+    await appAccess(c.env, s.cred, org, site);
+    c.header("cache-control", "no-store");
+    return c.json(await pullRequestsCall(c.env, org, site, s.studio, c.req.query("branch") ?? null));
   } catch (e) {
     return studioFail(c, e);
   }

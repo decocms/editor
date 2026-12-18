@@ -16,6 +16,7 @@ import bundledHtml from "../dist-mcp/index.html";
 import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
 import { hostingCall, monitorCall, selfTool } from "./studio";
+import { pullRequestsCall } from "./pull-requests";
 import { peopleOf } from "./site-status";
 import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
@@ -105,6 +106,12 @@ const TOOLS = [
       },
       required: ["site", "method", "path"],
     },
+  },
+  {
+    name: "pull_requests",
+    description:
+      "List the open pull requests of a v8 site's repository (its own branches, up to 50), or with `branch` read that pull request's deploy preview: state ready|building|failed|none, url (only on a known preview host) and htmlUrl. To preview a draft on a pull request's code, set the draft's previewServerUrl to that url (update_draft).",
+    inputSchema: { ...siteArgs, properties: { ...siteArgs.properties, branch: { type: "string", description: "Head branch of the pull request whose preview to read." } } },
   },
   {
     name: "list_assets",
@@ -221,7 +228,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     if (!siteName) throw new Error("name is required (at most 255 characters).");
     return { org, site: await createSite(env, org, auth, { name: siteName }, await projects(env, org, auth)) };
   }
-  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call", "pull_requests"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   let org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && !org) {
     // Outside Studio with no org: open the person's only org, or hand the app the list to pick from (the picker then
@@ -266,6 +273,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`, needCred());
     return { status: res.status, body: await res.json().catch(() => null) };
   }
+  if (name === "pull_requests") return pullRequestsCall(env, org, site, auth, typeof args.branch === "string" && args.branch ? args.branch : null);
   if (name === "hosting_call") {
     const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
     const res = await hostingCall(env, org, site, auth, String(args.method ?? "GET"), String(args.path ?? ""), `?${query}`, args.body);
