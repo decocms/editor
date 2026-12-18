@@ -9,6 +9,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/session.ts` | The session cookie and the KV records of sessions. |
 | `src/connect.ts` | The OAuth provider in front of `/mcp`, and the consent page (`/authorize`). |
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
+| `src/frame-guard.ts` | The headers that refuse framing: for the Worker's HTML answers and for `dist/_headers`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/app-token.ts` | Studio's app token: local verification (Studio's key set, claims, org, site, permission per route) and the exchange of a Studio OAuth token for one (cached per token, org and site). |
 | `src/env.ts` | The Worker's bindings and `studioOrigin`. |

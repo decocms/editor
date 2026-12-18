@@ -4,6 +4,7 @@ import { appPage } from "./app-page";
 import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
+import { denyFraming } from "./frame-guard";
 import { handleMcp } from "./mcp";
 
 export { CmsSite } from "./cms/site-object";
@@ -20,7 +21,7 @@ app.get("/.well-known/health", (c) => c.json({ ok: true }));
 // Everything else is the SPA (assets with single-page-application fallback).
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
-const appHandler: ExportedHandler<Env> = { fetch: (request, env, ctx) => app.fetch(request, env, ctx) };
+const appHandler: ExportedHandler<Env> = { fetch: async (request, env, ctx) => denyFraming(await app.fetch(request, env, ctx)) };
 
 // /mcp goes through the OAuth provider (src/connect.ts); so do /authorize, /oauth/* and the discovery documents.
 export default {
