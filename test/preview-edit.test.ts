@@ -14,6 +14,7 @@ import {
 import { editFrames } from "../web/editor/content";
 import {
   createPreviewEditSession,
+  EDIT_CAPABILITIES,
   EDIT_FLUSH_GRACE_MS,
   EDIT_MAX_VALUE_BYTES,
   EDIT_MESSAGE,
@@ -96,7 +97,10 @@ function setup(opts: Partial<PreviewEditOptions> = {}) {
     manifestKey: KEY,
     props,
     schema,
-    apply: (next) => void applied.push(next),
+    apply: (next) => {
+      applied.push(next);
+      return null;
+    },
     ...over,
   });
   const send = (
@@ -274,7 +278,7 @@ describe("start", () => {
           props,
           locale: "pt-BR",
           readOnly: false,
-          capabilities: ["pick-asset"],
+          capabilities: ["pick-asset", "change-ack"],
         },
       },
     ]);
@@ -444,7 +448,7 @@ describe("the page's flush when an edit ends", () => {
   test("after a stop, the last change of the ended edit is still saved, once, in time", () => {
     const e = setup();
     const writes: unknown[] = [];
-    e.s.setTarget(e.target({ apply: (v) => void writes.push(v) }));
+    e.s.setTarget(e.target({ apply: (v) => (writes.push(v), null) }));
     e.ready();
     e.s.setTarget(null);
     e.clock.t += EDIT_FLUSH_GRACE_MS;
@@ -465,7 +469,7 @@ describe("the page's flush when an edit ends", () => {
   test("after a start of another section, the flush goes to the section that ended", () => {
     const e = setup();
     const old: unknown[] = [];
-    e.s.setTarget(e.target({ apply: (v) => void old.push(v) }));
+    e.s.setTarget(e.target({ apply: (v) => (old.push(v), null) }));
     e.ready();
     e.s.setTarget(e.target({ id: "section 4", sectionIndex: 4 }));
     e.change({ title: "Flushed" }, 2);
@@ -495,6 +499,311 @@ describe("the page's flush when an edit ends", () => {
     e2.s.setTarget(e2.target({ id: "other page", scope: "draft\u0000about", sectionIndex: 5 }));
     e2.change({ title: "Old page" });
     expect(e2.applied).toEqual([]);
+  });
+});
+
+describe("change acknowledgement (change-ack)", () => {
+  const started = (over: Partial<EditTarget> = {}) => {
+    const e = setup();
+    e.s.setTarget(e.target(over));
+    e.ready();
+    e.posted.length = 0;
+    return e;
+  };
+  const acked = (
+    e: ReturnType<typeof setup>,
+    value: unknown,
+    over: Record<string, unknown> = {},
+  ) =>
+    e.send({
+      type: EDIT_MESSAGE.change,
+      sectionIndex: 2,
+      value,
+      changeId: "c1",
+      manifestKey: KEY,
+      ...over,
+    });
+  const rejected = (reason: string, p: unknown = props) => ({
+    origin: SITE,
+    message: { type: "deco:edit:rejected", changeId: "c1", reason, props: p },
+  });
+
+  test("the editor lists both capabilities in each start", () => {
+    expect([...EDIT_CAPABILITIES]).toEqual(["pick-asset", "change-ack"]);
+    const e = setup();
+    e.s.setTarget(e.target());
+    e.ready();
+    const start = e.posted[0]?.message;
+    expect(start?.type === EDIT_MESSAGE.start && start.capabilities).toEqual([
+      "pick-asset",
+      "change-ack",
+    ]);
+  });
+  test("the protocol reads changeId and manifestKey, and refuses a wrong one", () => {
+    expect(
+      parseEditMessage({
+        type: EDIT_MESSAGE.change,
+        sectionIndex: 0,
+        value: {},
+        changeId: "c".repeat(64),
+        manifestKey: KEY,
+      }),
+    ).toEqual({
+      type: "deco:edit:change",
+      sectionIndex: 0,
+      value: {},
+      changeId: "c".repeat(64),
+      manifestKey: KEY,
+    });
+    expect(
+      parseEditMessage({
+        type: EDIT_MESSAGE.error,
+        sectionIndex: 1,
+        message: "no node",
+        manifestKey: KEY,
+      }),
+    ).toEqual({
+      type: "deco:edit:error",
+      sectionIndex: 1,
+      message: "no node",
+      manifestKey: KEY,
+    });
+    const change = { type: EDIT_MESSAGE.change, sectionIndex: 0, value: {} };
+    for (const bad of [
+      { ...change, changeId: "" },
+      { ...change, changeId: "c".repeat(65) },
+      { ...change, changeId: 1 },
+      { ...change, changeId: null },
+      { ...change, manifestKey: "" },
+      { ...change, manifestKey: "k".repeat(513) },
+      { ...change, manifestKey: 1 },
+      { type: EDIT_MESSAGE.error, sectionIndex: 0, message: "x", manifestKey: 2 },
+    ])
+      expect(parseEditMessage(bad)).toBeNull();
+  });
+  test("saved: the change went to the section's write, answered once to the frame's origin", () => {
+    const e = started();
+    acked(e, { title: "New" });
+    expect(e.applied).toEqual([{ title: "New" }]);
+    expect(e.posted).toEqual([
+      { origin: SITE, message: { type: "deco:edit:saved", changeId: "c1" } },
+    ]);
+  });
+  test("saved: the same props as the section has (nothing to write)", () => {
+    const e = started();
+    acked(e, { posts: [{ title: "One" }], title: "Journal" });
+    expect(e.applied).toEqual([]);
+    expect(e.types()).toEqual(["deco:edit:saved"]);
+  });
+  test("saved: the page's flush of the edit that just ended goes to that section", () => {
+    const e = started();
+    const old: unknown[] = [];
+    e.s.setTarget(e.target({ apply: (v) => (old.push(v), null) }));
+    e.s.setTarget(e.target({ id: "section 4", sectionIndex: 4 }));
+    e.posted.length = 0;
+    acked(e, { title: "Flushed" });
+    expect(old).toEqual([{ title: "Flushed" }]);
+    expect(e.types()).toEqual(["deco:edit:saved"]);
+  });
+  test("rejected: view only", () => {
+    const e = started();
+    e.s.setReadOnly(true);
+    e.posted.length = 0;
+    acked(e, { title: "Viewer" });
+    expect(e.applied).toEqual([]);
+    expect(e.posted).toEqual([rejected("the editor is view only")]);
+  });
+  test("rejected: no edit in progress", () => {
+    const e = setup();
+    e.ready();
+    acked(e, { title: "Before" });
+    expect(e.posted).toEqual([rejected("no edit started", {})]);
+    const e2 = started();
+    e2.s.setTarget(null);
+    e2.clock.t += EDIT_FLUSH_GRACE_MS + 1;
+    e2.posted.length = 0;
+    acked(e2, { title: "After stop" });
+    expect(e2.applied).toEqual([]);
+    // The ended edit's props: the page shows them again if it still has that section.
+    expect(e2.posted).toEqual([rejected("no edit started")]);
+  });
+  test("rejected: another section index than the one in edit, outside the flush grace", () => {
+    const e = started();
+    acked(e, { title: "Other" }, { sectionIndex: 3 });
+    expect(e.applied).toEqual([]);
+    expect(e.posted).toEqual([
+      rejected("section 3 is not the one in edit (2)"),
+    ]);
+    // After the grace, the ended section's change is rejected with that section's props.
+    e.s.setTarget(
+      e.target({ id: "section 4", sectionIndex: 4, props: { title: "Four" } }),
+    );
+    e.clock.t += EDIT_FLUSH_GRACE_MS + 1;
+    e.posted.length = 0;
+    acked(e, { title: "Late" });
+    expect(e.posted).toEqual([rejected("section 2 is not the one in edit (4)")]);
+  });
+  test("rejected: the change names another module than the section in edit", () => {
+    const e = started();
+    acked(e, { title: "Hero's" }, { manifestKey: "site/sections/Hero.tsx" });
+    expect(e.applied).toEqual([]);
+    expect(e.posted).toEqual([
+      rejected(
+        `wrong section: site/sections/Hero.tsx is not the module of section 2 (${KEY})`,
+      ),
+    ]);
+    // Without a changeId (no answer asked), a wrong module is dropped too, with no answer.
+    e.posted.length = 0;
+    e.send({
+      type: EDIT_MESSAGE.change,
+      sectionIndex: 2,
+      value: { title: "Hero's" },
+      manifestKey: "site/sections/Hero.tsx",
+    });
+    expect(e.applied).toEqual([]);
+    expect(e.posted).toEqual([]);
+  });
+  test("rejected: larger than 1 MiB, not JSON, the schema", () => {
+    const e = started();
+    acked(e, { title: "x".repeat(EDIT_MAX_VALUE_BYTES) });
+    acked(e, { ...props, evil: 1 });
+    acked(e, { ...props, __resolveType: "site/loaders/x.ts" });
+    acked(e, { title: 1n });
+    expect(e.applied).toEqual([]);
+    const reasons = e.posted.map((p) =>
+      p.message.type === EDIT_MESSAGE.rejected ? p.message.reason : p.message.type,
+    );
+    expect(reasons[0]).toBe(
+      `the value is larger than ${EDIT_MAX_VALUE_BYTES} bytes`,
+    );
+    expect(reasons[1]).toStartWith(
+      "the value does not match the section's schema (",
+    );
+    expect(reasons[2]).toStartWith(
+      "the value does not match the section's schema (",
+    );
+    expect(reasons[3]).toBe("the value is not JSON");
+    expect(
+      e.posted.every(
+        (p) =>
+          p.origin === SITE &&
+          p.message.type === EDIT_MESSAGE.rejected &&
+          p.message.changeId === "c1" &&
+          p.message.props === props,
+      ),
+    ).toBe(true);
+  });
+  test("rejected: while the section's block is read again", () => {
+    const e = started();
+    e.s.setTarget("hold");
+    acked(e, { title: "Mine" });
+    expect(e.posted).toEqual([
+      rejected("the section's block is being read again"),
+    ]);
+  });
+  test("rejected: the flush of an edit in another draft", () => {
+    const e = started();
+    e.s.setTarget(
+      e.target({ id: "other draft", scope: "d2\u0000home", props: { title: "D2" } }),
+    );
+    e.posted.length = 0;
+    acked(e, { title: "Old draft" });
+    expect(e.applied).toEqual([]);
+    expect(e.posted).toEqual([
+      rejected("it is the last change of an edit in another draft or page", {
+        title: "D2",
+      }),
+    ]);
+  });
+  test("rejected: the write refused it (the draft changed); the section keeps its props", () => {
+    let refuse: string | null = "the draft changed";
+    const e = started({ apply: () => refuse });
+    acked(e, { title: "New" });
+    expect(e.posted).toEqual([rejected("the draft changed")]);
+    // The next change is checked against the props the section still has, and an update brings the page back.
+    refuse = null;
+    e.posted.length = 0;
+    acked(e, { ...props }, { changeId: "c2" });
+    expect(e.posted).toEqual([
+      { origin: SITE, message: { type: "deco:edit:saved", changeId: "c2" } },
+    ]);
+  });
+  test("rejected props are the latest accepted ones, without __resolveType", () => {
+    const e = started();
+    acked(e, { title: "Accepted" }, { changeId: "c0" });
+    acked(e, { title: 3 });
+    expect(e.posted.at(-1)?.message).toMatchObject({
+      type: "deco:edit:rejected",
+      changeId: "c1",
+      props: { title: "Accepted" },
+    });
+  });
+  test("a wrong shape or a change before ready that asks for an answer gets rejected", () => {
+    const e = setup();
+    e.s.setTarget(e.target());
+    acked(e, { title: "Early" });
+    expect(e.posted).toEqual([rejected("no ready yet", {})]);
+    e.ready();
+    e.posted.length = 0;
+    acked(e, ["not", "an", "object"]);
+    expect(e.posted).toEqual([rejected("wrong shape")]);
+    expect(e.logs).toContain("deco:edit:change dropped: wrong shape");
+  });
+  test("each answer goes to the frame that sent the change, at its origin", () => {
+    const e = setup();
+    const posted2: Posted[] = [];
+    const other = frameOf(posted2);
+    const ORIGIN2 = "https://preview.deco.site";
+    e.setFrames([
+      { window: e.frame, origin: SITE },
+      { window: other, origin: ORIGIN2 },
+    ]);
+    e.s.setTarget(e.target());
+    e.ready();
+    e.ready([KEY], { source: other, origin: ORIGIN2 });
+    e.posted.length = 0;
+    posted2.length = 0;
+    e.send(
+      {
+        type: EDIT_MESSAGE.change,
+        sectionIndex: 2,
+        value: { title: "From the other" },
+        changeId: "c9",
+        manifestKey: KEY,
+      },
+      { source: other, origin: ORIGIN2 },
+    );
+    expect(e.posted).toEqual([]);
+    expect(posted2).toEqual([
+      { origin: ORIGIN2, message: { type: "deco:edit:saved", changeId: "c9" } },
+    ]);
+  });
+  test("old shape (no changeId): saved and dropped changes get no answer, as before", () => {
+    const e = started();
+    e.change({ title: "New" });
+    e.change({ title: 3 });
+    e.change({ title: "Other" }, 3);
+    e.s.setReadOnly(true);
+    e.posted.length = 0;
+    e.change({ title: "Viewer" });
+    expect(e.applied).toEqual([{ title: "New" }]);
+    expect(e.posted).toEqual([]);
+    expect(e.logs).toEqual([
+      "change dropped: the value does not match the section's schema",
+      "change dropped: section 3 is not the one in edit (2)",
+      "change dropped: the editor is view only",
+    ]);
+  });
+  test("an error with the section's module is logged, and the edit stays", () => {
+    const e = started();
+    e.send({
+      type: EDIT_MESSAGE.error,
+      sectionIndex: 2,
+      message: "no element",
+      manifestKey: KEY,
+    });
+    expect(e.logs).toContain("the page cannot edit section 2");
+    expect(e.posted).toEqual([]);
   });
 });
 
@@ -687,7 +996,6 @@ describe("the section a page index maps to", () => {
       meta,
       blocks: {},
       edit: (name, b) => void writes.push([name, b]),
-      log: () => {},
       ...over,
     };
     return { x, writes };
@@ -740,7 +1048,7 @@ describe("the section a page index maps to", () => {
       KEY,
       { title: "Journal" },
     ]);
-    t.apply({ title: "New" });
+    expect(t.apply({ title: "New" })).toBeNull();
     expect(writes).toEqual([
       [
         "pages-home",
@@ -757,7 +1065,7 @@ describe("the section a page index maps to", () => {
     const { x, writes } = input([cards], { draftNow: () => draft });
     const t = edited(x);
     draft = "d2";
-    t.apply({ title: "Old draft" });
+    expect(t.apply({ title: "Old draft" })).toBe("the draft changed");
     expect(writes).toEqual([]);
   });
   test("a lazy block: the section in its value, written back in it", () => {

@@ -21,13 +21,17 @@ export const EDIT_MESSAGE = Object.freeze({
   error: "deco:edit:error",
   pickAsset: "deco:edit:pick-asset",
   asset: "deco:edit:asset",
+  saved: "deco:edit:saved",
+  rejected: "deco:edit:rejected",
 } as const);
 const EDIT_PREFIX = "deco:edit:";
-/** What this editor can do for the page's edit, in each `start`. */
-export const EDIT_CAPABILITIES = ["pick-asset"] as const;
+/** What this editor can do for the page's edit, in each `start`. `change-ack`: each `change` with a `changeId` gets one
+ * `saved` or `rejected`. */
+export const EDIT_CAPABILITIES = ["pick-asset", "change-ack"] as const;
 /** A larger value (as JSON) is not saved: the CMS refuses a block over 1 MiB anyway. */
 export const EDIT_MAX_VALUE_BYTES = WIDGET_MAX_VALUE_BYTES;
 const REQUEST_ID_MAX = 64;
+const CHANGE_ID_MAX = 64;
 /** More keys than a page has sections: a `ready` with more is not a page's. */
 const KEYS_MAX = 1000;
 const KEY_MAX = 512;
@@ -44,11 +48,16 @@ export interface EditChangeMessage {
   type: typeof EDIT_MESSAGE.change;
   sectionIndex: number;
   value: Obj;
+  /** Only from a page that got `change-ack`: the editor answers it with one `saved` or `rejected`. */
+  changeId?: string;
+  /** The section's module, as in `start`: a change for another module is not saved. */
+  manifestKey?: string;
 }
 export interface EditErrorMessage {
   type: typeof EDIT_MESSAGE.error;
   sectionIndex: number;
   message: string;
+  manifestKey?: string;
 }
 export interface EditPickAssetMessage {
   type: typeof EDIT_MESSAGE.pickAsset;
@@ -78,6 +87,18 @@ export interface EditAssetMessage {
   requestId: string;
   url: string | null;
 }
+/** The change went to the section's write (a later failure of the draft's save shows as the editor's save error). */
+export interface EditSavedMessage {
+  type: typeof EDIT_MESSAGE.saved;
+  changeId: string;
+}
+/** The change was dropped: the page shows `props` again (the section's props that the editor has, no `__resolveType`). */
+export interface EditRejectedMessage {
+  type: typeof EDIT_MESSAGE.rejected;
+  changeId: string;
+  reason: string;
+  props: Obj;
+}
 export type PageToEditorEditMessage =
   | EditReadyMessage
   | EditChangeMessage
@@ -87,7 +108,9 @@ export type EditorToPageEditMessage =
   | EditStartMessage
   | EditUpdateMessage
   | EditStopMessage
-  | EditAssetMessage;
+  | EditAssetMessage
+  | EditSavedMessage
+  | EditRejectedMessage;
 
 const isRecord = (v: unknown): v is Obj =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -95,6 +118,13 @@ const isIndex = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const isAssetKind = (v: unknown): v is WidgetAssetKind =>
   WIDGET_ASSET_KINDS.some((k) => k === v);
+const isKey = (v: unknown): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= KEY_MAX;
+const isChangeId = (v: unknown): v is string =>
+  typeof v === "string" && v.length >= 1 && v.length <= CHANGE_ID_MAX;
+/** An optional field: absent, or valid. */
+const optional = <T>(v: unknown, is: (v: unknown) => v is T): v is T | undefined =>
+  v === undefined || is(v);
 
 /** A message of the page's edit, by its `type`; null for anything else (another protocol, a wrong shape, another
  * version). */
@@ -111,31 +141,37 @@ export function parseEditMessage(
         keys.length > KEYS_MAX
       )
         return null;
-      if (
-        !keys.every(
-          (k): k is string =>
-            typeof k === "string" && k.length > 0 && k.length <= KEY_MAX,
-        )
-      )
-        return null;
+      if (!keys.every(isKey)) return null;
       return { type: data.type, version: data.version, keys: [...keys] };
     }
-    case EDIT_MESSAGE.change:
-      return isIndex(data.sectionIndex) && isRecord(data.value)
+    case EDIT_MESSAGE.change: {
+      const { changeId, manifestKey } = data;
+      return isIndex(data.sectionIndex) &&
+        isRecord(data.value) &&
+        optional(changeId, isChangeId) &&
+        optional(manifestKey, isKey)
         ? {
             type: data.type,
             sectionIndex: data.sectionIndex,
             value: data.value,
+            ...(changeId === undefined ? {} : { changeId }),
+            ...(manifestKey === undefined ? {} : { manifestKey }),
           }
         : null;
-    case EDIT_MESSAGE.error:
-      return isIndex(data.sectionIndex) && typeof data.message === "string"
+    }
+    case EDIT_MESSAGE.error: {
+      const { manifestKey } = data;
+      return isIndex(data.sectionIndex) &&
+        typeof data.message === "string" &&
+        optional(manifestKey, isKey)
         ? {
             type: data.type,
             sectionIndex: data.sectionIndex,
             message: data.message,
+            ...(manifestKey === undefined ? {} : { manifestKey }),
           }
         : null;
+    }
     case EDIT_MESSAGE.pickAsset:
       return typeof data.requestId === "string" &&
         data.requestId.length >= 1 &&
@@ -163,8 +199,9 @@ export interface EditTarget {
   props: Obj;
   /** The section's props schema: each `change` must fit it. */
   schema: SchemaProperty;
-  /** Writes the section's new props (without `__resolveType`) the way its form in the panel does. */
-  apply(props: Obj): void;
+  /** Writes the section's new props (without `__resolveType`) the way its form in the panel does. Returns why it did not
+   * write them, or null when they went to the write. */
+  apply(props: Obj): string | null;
 }
 
 /** A frame of the preview: its window, and the origin of the address it loaded. */
@@ -302,7 +339,53 @@ export function createPreviewEditSession(
     }
   };
 
-  const change = (doc: Doc, sectionIndex: number, value: Obj) => {
+  /** The props that the editor has for the section of a change: the edit's, or the ended edit's (`ended`, else the
+   * document's) when the change names it; else the page's edit now. A `rejected` gives them back, so the page drops what
+   * it changed. */
+  const propsFor = (
+    doc: Doc,
+    m: EditChangeMessage | null,
+    ended = doc.ended?.target,
+  ): Obj => {
+    const t = target && doc.started?.id === target.id ? target : null;
+    const named = m
+      ? [t, ended].find(
+          (c) =>
+            c &&
+            c.sectionIndex === m.sectionIndex &&
+            (m.manifestKey === undefined || m.manifestKey === c.manifestKey),
+        )
+      : null;
+    return (named ?? t ?? doc.started)?.props ?? {};
+  };
+  /** Drops a change: logged, and answered `rejected` when the page asked for an answer. */
+  const reject = (
+    doc: Doc,
+    m: EditChangeMessage,
+    reason: string,
+    detail?: unknown,
+    ended?: EditTarget,
+  ) => {
+    log(`change dropped: ${reason}`, detail);
+    if (m.changeId === undefined) return;
+    post(doc, {
+      type: EDIT_MESSAGE.rejected,
+      changeId: m.changeId,
+      reason: typeof detail === "string" ? `${reason} (${detail})` : reason,
+      props: propsFor(doc, m, ended),
+    });
+  };
+  const saved = (doc: Doc, m: EditChangeMessage) => {
+    if (m.changeId !== undefined)
+      post(doc, { type: EDIT_MESSAGE.saved, changeId: m.changeId });
+  };
+
+  const change = (doc: Doc, m: EditChangeMessage) => {
+    const { sectionIndex, value } = m;
+    // Read before the flush below forgets the ended edit: a rejected flush gives back that section's props.
+    const endedTarget = doc.ended?.target;
+    const drop = (reason: string, detail?: unknown) =>
+      reject(doc, m, reason, detail, endedTarget);
     const t = target;
     const current =
       t && doc.started?.id === t.id && sectionIndex === t.sectionIndex
@@ -317,48 +400,53 @@ export function createPreviewEditSession(
     // The page's flush of the edit that just ended comes before any change of the new one.
     if (ended) doc.ended = null;
     if (ended && !ended.save)
-      return log(
-        "change dropped: it is the last change of an edit in another draft or page",
-      );
+      return drop("it is the last change of an edit in another draft or page");
     const into = ended?.target ?? current;
     if (!into) {
-      if (!t || doc.started?.id !== t.id)
-        return log("change dropped: no edit started");
-      return log(
-        `change dropped: section ${sectionIndex} is not the one in edit (${t.sectionIndex})`,
+      if (!t || doc.started?.id !== t.id) return drop("no edit started");
+      return drop(
+        `section ${sectionIndex} is not the one in edit (${t.sectionIndex})`,
       );
     }
-    if (readOnly) return log("change dropped: the editor is view only");
-    if (held)
-      return log("change dropped: the section's block is being read again");
+    if (m.manifestKey !== undefined && m.manifestKey !== into.manifestKey)
+      return drop(
+        `wrong section: ${m.manifestKey} is not the module of section ${sectionIndex} (${into.manifestKey})`,
+      );
+    if (readOnly) return drop("the editor is view only");
+    if (held) return drop("the section's block is being read again");
     let json: string;
     try {
       json = stableJson(value);
     } catch (e) {
-      return log("change dropped: the value is not JSON", e);
+      return drop("the value is not JSON", e);
     }
     if (new TextEncoder().encode(json).length > EDIT_MAX_VALUE_BYTES)
-      return log(
-        `change dropped: the value is larger than ${EDIT_MAX_VALUE_BYTES} bytes`,
-      );
+      return drop(`the value is larger than ${EDIT_MAX_VALUE_BYTES} bytes`);
     // The page sent back what the section has: nothing to save.
     if (json === stableJson(into.props)) {
       if (into === current) doc.has = json;
-      return;
+      return saved(doc, m);
     }
     const problem = schemaValueProblem(into.schema, value, into.props);
     if (problem)
-      return log(
-        "change dropped: the value does not match the section's schema",
-        problem,
-      );
+      return drop("the value does not match the section's schema", problem);
+    const before = { has: doc.has, started: doc.started };
+    let provisional: EditTarget | null = null;
     if (into === current) {
       doc.has = json;
       // The next change is checked against this one, before the store's render brings it back.
-      target = { ...current, props: value };
+      provisional = target = { ...current, props: value };
       doc.started = target;
     }
-    into.apply(value);
+    const refused = into.apply(value);
+    if (!refused) return saved(doc, m);
+    // Not written: the section keeps the props it had (unless a render brought newer ones meanwhile).
+    if (provisional && target === provisional) {
+      target = current;
+      doc.started = before.started;
+      doc.has = before.has;
+    }
+    drop(refused);
   };
 
   return {
@@ -369,39 +457,64 @@ export function createPreviewEditSession(
         (f) => f.window !== null && f.window === event.source,
       );
       if (!frame?.window || event.origin !== frame.origin) return;
+      const win = frame.window;
       const message = parseEditMessage(event.data);
+      let doc = docs.get(win);
+      const rejectUnheard = (changeId: string, reason: string, props: Obj) =>
+        win.postMessage(
+          { type: EDIT_MESSAGE.rejected, changeId, reason, props },
+          frame.origin,
+        );
       if (!message) {
+        const data = event.data;
         if (
-          isRecord(event.data) &&
-          typeof event.data.type === "string" &&
-          event.data.type.startsWith(EDIT_PREFIX)
+          !isRecord(data) ||
+          typeof data.type !== "string" ||
+          !data.type.startsWith(EDIT_PREFIX)
         )
-          log(`${event.data.type} dropped: wrong shape`, event.data);
+          return;
+        log(`${data.type} dropped: wrong shape`, data);
+        // A change that asked for an answer still gets one, so the page does not wait for it.
+        if (data.type === EDIT_MESSAGE.change && isChangeId(data.changeId))
+          rejectUnheard(
+            data.changeId,
+            "wrong shape",
+            doc ? propsFor(doc, null) : {},
+          );
         return;
       }
-      let doc = docs.get(frame.window);
       if (message.type === EDIT_MESSAGE.ready) {
         // A new mount (or a client navigation): the page forgot its edit; an open picker of it answers null.
         if (doc) assets.cancel("the page loaded again", doc);
         doc = {
-          frame: frame.window,
+          frame: win,
           origin: frame.origin,
           keys: new Set(message.keys),
           started: null,
           has: null,
           ended: null,
         };
-        docs.set(frame.window, doc);
+        docs.set(win, doc);
         return sync(doc);
       }
-      if (!doc) return log(`${message.type} dropped: no ready yet`);
+      if (!doc) {
+        log(`${message.type} dropped: no ready yet`);
+        if (
+          message.type === EDIT_MESSAGE.change &&
+          message.changeId !== undefined
+        )
+          rejectUnheard(message.changeId, "no ready yet", {});
+        return;
+      }
       switch (message.type) {
         case EDIT_MESSAGE.change:
-          return change(doc, message.sectionIndex, message.value);
+          return change(doc, message);
         case EDIT_MESSAGE.error:
           return log(
             `the page cannot edit section ${message.sectionIndex}`,
-            message.message,
+            message.manifestKey === undefined
+              ? message.message
+              : `${message.manifestKey}: ${message.message}`,
           );
         case EDIT_MESSAGE.pickAsset: {
           const d = doc;
