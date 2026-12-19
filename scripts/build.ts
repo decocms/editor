@@ -2,6 +2,7 @@
 // dist-mcp/index.html (imported by the Worker as text and served as ui://sites/editor).
 // CSS: Tailwind 4 over web/app.css, which imports deco Studio's design system (web/ui, vendored).
 import { cp, mkdir, rm } from "node:fs/promises";
+import { staticHeaders } from "../src/frame-guard";
 
 const root = new URL("..", import.meta.url).pathname;
 // The build id goes into the Studio module URLs (`?build=`), so a deploy reaches framed pages at once.
@@ -34,7 +35,7 @@ for (const name of ["wireframe", "html-swap"]) {
   if (!mod.success) throw new AggregateError(mod.logs, `studio module ${name} build failed`);
   await Bun.write(`${root}dist/studio-modules/v1/${name}.js`, await mod.outputs[0]!.text());
 }
-await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n");
+await Bun.write(`${root}dist/_headers`, staticHeaders());
 
 const mcp = await Bun.build({ ...opts, entrypoints: [`${root}web/mcp-app.tsx`] });
 if (!mcp.success) throw new AggregateError(mcp.logs, "mcp app build failed");

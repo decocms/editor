@@ -51,6 +51,7 @@ Studio issues it at `POST /api/_apps/editor/token { org, site }` (one call, 60 p
 - Settings also has a link to the project settings page in Studio (`SiteAccess.studioSettingsUrl`); site tokens are listed and issued there. The `list_site_tokens` tool stays for agents.
 - Releases and rollback: the tools `list_releases` and `rollback` (see "Editor").
 - Writes from the browser must send the app's own `Origin`; so must `POST /authorize` (consent) and `POST /auth/logout`, with `Sec-Fetch-Site: same-origin` when the browser sends it.
+- No other site frames this origin's pages (the consent page at `/authorize`, the sign-in routes, the SPA): the Worker's HTML answers carry `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` (`denyFraming` in `src/frame-guard.ts`), and the static SPA gets them from `dist/_headers`, which Workers Assets applies without running the Worker. `/app` is the one page made to be framed (by Studio only): it sends its own CSP and keeps it.
 
 ## Access to a site
 
