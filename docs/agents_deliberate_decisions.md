@@ -926,3 +926,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The edit runs only for sections that the site marks with `Edit`, and every change goes through the schema check and the normal save.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-19 · feat/edit-change-ack · Edit in the preview: change acknowledgement
+
+- Agent: claude-opus-5-5
+- Context: Tavano decided that the editor answers each `change` with a `changeId` (Addendum 3 of the shared spec: `change-ack`, `saved`, `rejected`, `manifestKey`). The spec does not say the details below.
+- Decision:
+  - `props` of `rejected` are the props that the editor has for the section that the change names (index, and `manifestKey` when it has one): the section in edit, else the edit that ended. If the editor does not know that section, they are the props of the page's edit now, else `{}`. The page must apply them only while the rejected change's section is still its edit.
+  - A change with the same props as the section has gets `saved` (nothing to write).
+  - The section's write (`EditTarget.apply`) now returns why it did not write (the draft changed, the section cannot be written back). That change gets `rejected`, and the section keeps its props.
+  - A `manifestKey` that differs from the section in edit drops the change also when it has no `changeId` (no answer). Older pages send neither field, so they see no difference.
+  - A `changeId` or `manifestKey` with a wrong type or length makes the whole message a wrong shape. A wrong-shape `change` with a valid `changeId`, and a `change` before `ready`, still get `rejected`, so the page does not wait.
+  - The editor does not remember `changeId`s: the same id sent twice gets two answers.
+- Other options: `props` of the section in edit always (wrong for a flush of the ended section); `{}` when the section is unknown; `saved` only after the draft's save (the spec says at the hand-off); the `manifestKey` check only for changes with a `changeId`.
+- Risk: low. Only pages that get `change-ack` send `changeId`; the checks of a change do not change.
+- Undo: Revert this change.
+- Status: open

@@ -117,7 +117,6 @@ export interface PreviewEditInput {
   edit(name: string, body: unknown): void;
   /** The store's draft when a change comes: a change of the edit of another draft is not written into this one. */
   draftNow?(): string | null;
-  log?(message: string): void;
 }
 
 /**
@@ -141,22 +140,24 @@ export function previewEditOf(
   const mv = sectionMultivariate(r, p);
   const sv = mv ? selectedSectionVariant(x.variants, x.page, x.pv, i, mv) : 0;
   const form = sectionFormOf(r, p, sv, x.decofile);
-  const log =
-    x.log ?? ((message: string) => console.warn(`[preview edit] ${message}`));
   let value: Obj;
-  let write: (next: Obj) => void;
+  /** Returns why it did not write, or null. */
+  let write: (next: Obj) => string | null;
   if (form.kind === "saved") {
     const body = x.blocks[form.key]?.body;
     if (!isObj(body)) return { load: form.key };
     value = body;
-    write = (next) => x.edit(form.key, next);
+    write = (next) => {
+      x.edit(form.key, next);
+      return null;
+    };
   } else {
     value = form.value;
     write = (next) => {
       const out = form.toRaw(next);
-      if (!out)
-        return log("change dropped: the section cannot be written back");
+      if (!out) return "the section cannot be written back";
       x.edit(x.page, withSectionAt(x.body, x.pv, x.raw, i, out));
+      return null;
     };
   }
   if (
@@ -200,9 +201,8 @@ export function previewEditOf(
     props,
     schema,
     apply: (next) => {
-      if (x.draftNow && x.draftNow() !== x.draft)
-        return log("change dropped: the draft changed");
-      write({ __resolveType: rt, ...next });
+      if (x.draftNow && x.draftNow() !== x.draft) return "the draft changed";
+      return write({ __resolveType: rt, ...next });
     },
   };
 }
