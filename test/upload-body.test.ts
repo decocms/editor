@@ -60,6 +60,8 @@ describe("parseRpcBody", () => {
 describe("upload_asset", () => {
   const realFetch = globalThis.fetch;
   let uploads: Array<{ url: string; type: string | null; length: string | null; body: Uint8Array }> = [];
+  let toolCalls: string[] = [];
+  const TOOL_ERROR = Symbol("tool error");
   const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {}, CMS_EDITOR_SITES: "*" } as never;
   const selfTools: Record<string, unknown> = {
     COLLECTION_VIRTUAL_MCP_LIST: { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }] },
@@ -68,6 +70,9 @@ describe("upload_asset", () => {
   beforeEach(() => {
     resetTokenCaches();
     uploads = [];
+    toolCalls = [];
+    delete selfTools.FILE_OBJECTS_LIST;
+    delete selfTools.FILE_VTEX_MEDIA_LIST;
     const studio = fakeStudio(async (url, init) => {
       if (url.includes("/file-configs/cfg_1/upload")) {
         const h = new Headers(init?.headers);
@@ -76,7 +81,9 @@ describe("upload_asset", () => {
         return Response.json({ key: "docs/big.mp4", publicUrl: "https://assets.test/docs/big.mp4", contentType: "video/mp4", size: body.length });
       }
       const name = (JSON.parse(String(init?.body ?? "{}")) as { params?: { name?: string } }).params?.name ?? "";
+      toolCalls.push(name);
       const out = selfTools[name] ?? {};
+      if (out === TOOL_ERROR) return Response.json({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "Unknown tool" }] } });
       return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out } });
     });
     studio.issue = () => mint(claims({ org: { id: "org_1", slug: "acme" }, sites: { docs: { projectId: "vir_1", perms: ["editor:site.read", "editor:draft.write"], settings: { previewServerUrl: null, productionUrl: null, fastPreviewInPlace: false } } } }));
@@ -102,6 +109,32 @@ describe("upload_asset", () => {
     expect(res.status).toBe(413);
     expect(((await res.json()) as any).error.message).toContain("At most 20 MB");
     expect(uploads).toHaveLength(0);
+  });
+
+  test("names the project, so Studio may send the file to the project's VTEX store", async () => {
+    await upload(bytesOf(10));
+    expect(new URL(uploads[0]!.url).searchParams.get("project")).toBe("vir_1");
+  });
+
+  const list = async (args: Record<string, unknown> = {}) => (await (await send(JSON.stringify(call({ org: "acme", site: "docs", ...args }, "list_assets")))).json()) as any;
+  const bucketFile = { key: "docs/a.png", size: 1, lastModified: "2026-12-01T00:00:00Z", publicUrl: "https://assets.test/docs/a.png" };
+  const vtexFile = { key: "assets/vtex.file-manager-graphql/videos/v.mp4", size: 2, lastModified: "2026-12-02T00:00:00Z", publicUrl: "https://store.vtexassets.com/assets/vtex.file-manager-graphql/videos/v.mp4" };
+
+  test("lists the project's VTEX gallery with the first page, newest first and read-only", async () => {
+    selfTools.FILE_OBJECTS_LIST = { items: [bucketFile], nextCursor: "next" };
+    selfTools.FILE_VTEX_MEDIA_LIST = { items: [vtexFile, bucketFile], nextCursor: null };
+    const page = (await list()).result?.structuredContent;
+    expect(page.items).toEqual([{ ...vtexFile, source: "vtex" }, bucketFile]);
+    expect(page.next).toBe("next");
+  });
+
+  test("lists the bucket alone on a later page, and when the gallery fails", async () => {
+    selfTools.FILE_OBJECTS_LIST = { items: [bucketFile], nextCursor: null };
+    selfTools.FILE_VTEX_MEDIA_LIST = { items: [vtexFile], nextCursor: null };
+    expect((await list({ cursor: "next" })).result?.structuredContent.items).toEqual([bucketFile]);
+    expect(toolCalls).not.toContain("FILE_VTEX_MEDIA_LIST");
+    selfTools.FILE_VTEX_MEDIA_LIST = TOOL_ERROR;
+    expect((await list()).result?.structuredContent.items).toEqual([bucketFile]);
   });
 
   test("refuses what is not base64", async () => {

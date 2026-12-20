@@ -127,6 +127,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.pagesMayShowTheOldFile": "As páginas podem mostrar o arquivo antigo até o cache delas expirar.",
   "assets.pickAnotherFilterOrLoadMore": "Escolha outro filtro ou carregue mais arquivos.",
   "assets.replace": "Substituir",
+  "assets.inVtex": "Salvo na VTEX da loja (Multimídia). Substitua ou apague no admin da VTEX.",
   "assets.replace2": "Substituir {name}",
   "assets.replacing": "Substituindo…",
   "assets.searchFiles": "Buscar arquivos",

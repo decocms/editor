@@ -276,7 +276,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const storage = await assetStorage(env, org, site, project, auth);
     if (name === "list_assets") {
       if (!storage) return { org, site, storage: null, items: [], next: null };
-      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined })) };
+      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: project?.id })) };
     }
     if (!storage) throw new StudioError(409, "This site has no asset storage in Studio.");
     if (name === "delete_asset") {
@@ -289,6 +289,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
       length: file!.byteLength,
       filename: typeof args.filename === "string" ? args.filename : null,
       replace: typeof args.replace === "string" ? args.replace : null,
+      project: project?.id,
     });
   }
   throw new Error(`Unknown tool: ${name}`);
