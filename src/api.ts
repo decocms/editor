@@ -361,7 +361,8 @@ async function storageOf(c: C, perm: Perm = PERMS.read) {
   const auth = s.studio;
   const project = (await projects(c.env, org, auth)).find((p) => p.site === site) ?? null;
   const storage = await assetStorage(c.env, org, site, project, auth);
-  return { org, site, auth, storage, projectId: project?.id ?? null } as const;
+  // The project's VTEX store takes part only with its VTEX media uploads on: no gallery call, no `project` on uploads.
+  return { org, site, auth, storage, projectId: project?.vtexMediaUpload ? project.id : null } as const;
 }
 
 api.get("/:org/:site/assets", async (c) => {

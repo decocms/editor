@@ -1,7 +1,7 @@
 // A site's assets, through Studio's file storage as the person: the storage config (FILE_CONFIG_LIST, matched like
 // Studio's assets tab), its files (FILE_OBJECTS_LIST, FILE_OBJECT_DELETE) and uploads (Studio's REST upload route, raw
 // body). Uploaded files get a public URL (https://assets.decocms.com/<site>/… for the managed storage) that image
-// fields store as is. With the project's VTEX media uploads on, Studio sends an upload to the store's File Manager
+// fields store as is. With the project's VTEX media uploads on (and only then: the callers check it), Studio sends an upload to the store's File Manager
 // first (the `project` parameter), and the list also pages the store's Multimedia gallery (FILE_VTEX_MEDIA_LIST),
 // read-only here.
 import type { Env } from "./env";

@@ -274,9 +274,11 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
   if (name === "list_assets" || name === "upload_asset" || name === "delete_asset") {
     const project = (await projects(env, org, auth)).find((p) => p.site === site) ?? null;
     const storage = await assetStorage(env, org, site, project, auth);
+    // The project's VTEX store takes part only with its VTEX media uploads on.
+    const vtexProject = project?.vtexMediaUpload ? project.id : undefined;
     if (name === "list_assets") {
       if (!storage) return { org, site, storage: null, items: [], next: null };
-      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: project?.id })) };
+      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: vtexProject })) };
     }
     if (!storage) throw new StudioError(409, "This site has no asset storage in Studio.");
     if (name === "delete_asset") {
@@ -289,7 +291,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
       length: file!.byteLength,
       filename: typeof args.filename === "string" ? args.filename : null,
       replace: typeof args.replace === "string" ? args.replace : null,
-      project: project?.id,
+      project: vtexProject,
     });
   }
   throw new Error(`Unknown tool: ${name}`);

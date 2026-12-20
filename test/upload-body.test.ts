@@ -66,7 +66,7 @@ describe("upload_asset", () => {
   const TOOL_ERROR = Symbol("tool error");
   const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {}, CMS_EDITOR_SITES: "*" } as never;
   const selfTools: Record<string, unknown> = {
-    COLLECTION_VIRTUAL_MCP_LIST: { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }] },
+    COLLECTION_VIRTUAL_MCP_LIST: { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true, vtexMediaUpload: true } }] },
     FILE_CONFIG_LIST: { configs: [{ id: "cfg_1", name: "Docs", siteSlug: "docs", publicUrlBase: "https://assets.test/docs" }] },
   };
   beforeEach(() => {
@@ -146,6 +146,22 @@ describe("upload_asset", () => {
     expect(second.next).toBeNull();
     expect(toolArgs.map((c) => c.name)).not.toContain("FILE_OBJECTS_LIST");
     expect(toolArgs.find((c) => c.name === "FILE_VTEX_MEDIA_LIST")?.args).toEqual({ projectId: "vir_1", cursor: "v2" });
+  });
+
+  test("leaves VTEX out when the project's VTEX media uploads are off", async () => {
+    const projects = selfTools.COLLECTION_VIRTUAL_MCP_LIST;
+    selfTools.COLLECTION_VIRTUAL_MCP_LIST = { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true } }] };
+    try {
+      selfTools.FILE_OBJECTS_LIST = { items: [bucketFile], nextCursor: "next" };
+      selfTools.FILE_VTEX_MEDIA_LIST = { items: [vtexFile], nextCursor: null };
+      const page = (await list()).result?.structuredContent;
+      expect(page).toMatchObject({ items: [bucketFile], next: "next" });
+      expect(toolCalls).not.toContain("FILE_VTEX_MEDIA_LIST");
+      await upload(bytesOf(10));
+      expect(new URL(uploads[0]!.url).searchParams.has("project")).toBe(false);
+    } finally {
+      selfTools.COLLECTION_VIRTUAL_MCP_LIST = projects;
+    }
   });
 
   test("refuses a cursor it did not make", async () => {

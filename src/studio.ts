@@ -151,6 +151,8 @@ export interface Project {
   analyticsSite: string | null;
   /** `metadata.decoAnalytics.id`: the Deco Analytics registration Studio stored for a site it doesn't host. */
   decoAnalyticsId: string | null;
+  /** `metadata.vtexMediaUpload`: the project's media go to its VTEX store (Studio's Site settings). */
+  vtexMediaUpload: boolean;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -169,6 +171,7 @@ export function toProject(raw: unknown): Project | null {
     organizationId: str(vm.organization_id),
     updatedAt: str(vm.updated_at),
     analyticsSite: str(m.analyticsSiteSlug),
+    vtexMediaUpload: m.vtexMediaUpload === true,
     decoAnalyticsId: (() => {
       const r = m.decoAnalytics as { id?: unknown; key?: unknown } | null | undefined;
       return r && typeof r === "object" && str(r.key) ? str(r.id) : null;
