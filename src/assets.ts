@@ -2,8 +2,8 @@
 // Studio's assets tab), its files (FILE_OBJECTS_LIST, FILE_OBJECT_DELETE) and uploads (Studio's REST upload route, raw
 // body). Uploaded files get a public URL (https://assets.decocms.com/<site>/… for the managed storage) that image
 // fields store as is. With the project's VTEX media uploads on, Studio sends an upload to the store's File Manager
-// first (the `project` parameter), and the first page also lists the store's Multimedia gallery
-// (FILE_VTEX_MEDIA_LIST), read-only here.
+// first (the `project` parameter), and the list also pages the store's Multimedia gallery (FILE_VTEX_MEDIA_LIST),
+// read-only here.
 import type { Env } from "./env";
 import { authHeaders, selfTool, StudioError, studioOrigin, type Project, type StudioAuth } from "./studio";
 
@@ -41,33 +41,62 @@ export async function assetStorage(env: Env, org: string, site: string, project:
 }
 
 /** The project's VTEX Multimedia gallery, newest first. Empty when Studio, the project or the store has none. */
-async function vtexMedia(env: Env, org: string, auth: StudioAuth, projectId: string, search: string | undefined): Promise<Asset[]> {
+/** A page of the project's VTEX Multimedia gallery, newest first. Empty when Studio, the project or the store has none. */
+async function vtexMedia(env: Env, org: string, auth: StudioAuth, projectId: string, cursor: string | null, search: string | undefined) {
   try {
-    const out = (await selfTool(env, org, auth, "FILE_VTEX_MEDIA_LIST", { projectId, ...(search ? { search } : {}) })) as { items?: Asset[] };
-    return (out.items ?? []).map((a) => ({ ...a, source: "vtex" as const }));
+    const out = (await selfTool(env, org, auth, "FILE_VTEX_MEDIA_LIST", { projectId, ...(cursor ? { cursor } : {}), ...(search ? { search } : {}) })) as { items?: Asset[]; nextCursor?: string | null };
+    return { items: (out.items ?? []).map((a) => ({ ...a, source: "vtex" as const })), next: out.nextCursor ?? null };
   } catch {
-    return [];
+    return { items: [] as Asset[], next: null };
   }
 }
 
 const newestFirst = (a: Asset, b: Asset) => (b.lastModified ?? "").localeCompare(a.lastModified ?? "");
 
-/** A page of the storage's files. The first page with a `projectId` also holds the store's VTEX gallery. */
+/**
+ * The cursor of the next page holds where each list stopped: the storage's (`b`) and the gallery's (`v`). A list
+ * whose cursor is null has ended. A cursor without the prefix is a storage cursor alone (a page from before the gallery).
+ */
+type Cursor = { b: string | null; v: string | null };
+const CURSOR_PREFIX = "m.";
+const MAX_CURSOR = 4096;
+const encodeCursor = (c: Cursor) => CURSOR_PREFIX + btoa(JSON.stringify(c));
+export function decodeCursor(raw: string): Cursor {
+  if (!raw.startsWith(CURSOR_PREFIX)) return { b: raw, v: null };
+  try {
+    const c = JSON.parse(atob(raw.slice(CURSOR_PREFIX.length))) as Partial<Cursor>;
+    const ok = (x: unknown): x is string | null => x === null || (typeof x === "string" && x.length > 0 && x.length <= MAX_CURSOR);
+    if (ok(c.b) && ok(c.v)) return { b: c.b, v: c.v };
+  } catch {}
+  throw new StudioError(400, "Invalid cursor.");
+}
+
+/**
+ * A page of the storage's files. With a `projectId`, the page also holds the next files of the store's VTEX gallery,
+ * newest first. Each list keeps its own place, so both page to the end. The order between pages is by list, not by
+ * date: a page holds the next 100 of each.
+ */
 export async function listAssets(env: Env, org: string, auth: StudioAuth, configId: string, opts: { cursor?: string | null; search?: string | null; projectId?: string | null }) {
-  const args: Record<string, unknown> = { configId, maxKeys: 100 };
   const search = opts.search ? opts.search.slice(0, 256) : undefined;
-  if (opts.cursor) args.cursor = opts.cursor;
+  const first = !opts.cursor;
+  const at = opts.cursor ? decodeCursor(opts.cursor) : { b: null, v: null };
+  const readBucket = first || at.b !== null;
+  const readVtex = !!opts.projectId && (first || at.v !== null);
+  const args: Record<string, unknown> = { configId, maxKeys: 100 };
+  if (at.b) args.cursor = at.b;
   if (search) args.search = search;
-  // Only the gallery's newest 100 join the first page. Page it too if a store keeps more.
   const [out, vtex] = await Promise.all([
-    selfTool(env, org, auth, "FILE_OBJECTS_LIST", args) as Promise<{ items?: Asset[]; nextCursor?: string | null; listingError?: string }>,
-    opts.projectId && !opts.cursor ? vtexMedia(env, org, auth, opts.projectId, search) : Promise.resolve([]),
+    readBucket ? (selfTool(env, org, auth, "FILE_OBJECTS_LIST", args) as Promise<{ items?: Asset[]; nextCursor?: string | null; listingError?: string }>) : Promise.resolve({ items: [], nextCursor: null }),
+    readVtex ? vtexMedia(env, org, auth, opts.projectId!, at.v, search) : Promise.resolve({ items: [] as Asset[], next: null }),
   ]);
-  if (out.listingError === "access_denied") throw new StudioError(403, "The storage refused the listing.");
+  if ("listingError" in out && out.listingError === "access_denied") throw new StudioError(403, "The storage refused the listing.");
   const items = out.items ?? [];
-  if (!vtex.length) return { items, next: out.nextCursor ?? null };
   const keys = new Set(items.map((a) => a.key));
-  return { items: [...items, ...vtex.filter((a) => !keys.has(a.key))].sort(newestFirst), next: out.nextCursor ?? null };
+  const merged = vtex.items.length ? [...items, ...vtex.items.filter((a) => !keys.has(a.key))].sort(newestFirst) : items;
+  const nextB = readBucket ? (out.nextCursor ?? null) : null;
+  // Without the gallery, the cursor stays the storage's own, as before.
+  const next = !opts.projectId ? nextB : nextB || vtex.next ? encodeCursor({ b: nextB, v: vtex.next }) : null;
+  return { items: merged, next };
 }
 
 export async function deleteAsset(env: Env, org: string, auth: StudioAuth, configId: string, key: string) {

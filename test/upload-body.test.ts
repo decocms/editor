@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { claims, fakeStudio, memoryKv, mint, resetTokenCaches } from "./app-token-helpers";
 import { ASSET_MAX_BYTES, MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
 import { parseRpcBody } from "../src/upload-body";
+import { decodeCursor } from "../src/assets";
 import { checkSize } from "../web/editor/asset-utils";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
@@ -61,6 +62,7 @@ describe("upload_asset", () => {
   const realFetch = globalThis.fetch;
   let uploads: Array<{ url: string; type: string | null; length: string | null; body: Uint8Array }> = [];
   let toolCalls: string[] = [];
+  let toolArgs: Array<{ name: string; args: Record<string, unknown> }> = [];
   const TOOL_ERROR = Symbol("tool error");
   const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {}, CMS_EDITOR_SITES: "*" } as never;
   const selfTools: Record<string, unknown> = {
@@ -71,6 +73,7 @@ describe("upload_asset", () => {
     resetTokenCaches();
     uploads = [];
     toolCalls = [];
+    toolArgs = [];
     delete selfTools.FILE_OBJECTS_LIST;
     delete selfTools.FILE_VTEX_MEDIA_LIST;
     const studio = fakeStudio(async (url, init) => {
@@ -80,8 +83,10 @@ describe("upload_asset", () => {
         uploads.push({ url, type: h.get("content-type"), length: h.get("content-length"), body });
         return Response.json({ key: "docs/big.mp4", publicUrl: "https://assets.test/docs/big.mp4", contentType: "video/mp4", size: body.length });
       }
-      const name = (JSON.parse(String(init?.body ?? "{}")) as { params?: { name?: string } }).params?.name ?? "";
+      const params = (JSON.parse(String(init?.body ?? "{}")) as { params?: { name?: string; arguments?: Record<string, unknown> } }).params;
+      const name = params?.name ?? "";
       toolCalls.push(name);
+      toolArgs.push({ name, args: params?.arguments ?? {} });
       const out = selfTools[name] ?? {};
       if (out === TOOL_ERROR) return Response.json({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "Unknown tool" }] } });
       return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out } });
@@ -125,7 +130,27 @@ describe("upload_asset", () => {
     selfTools.FILE_VTEX_MEDIA_LIST = { items: [vtexFile, bucketFile], nextCursor: null };
     const page = (await list()).result?.structuredContent;
     expect(page.items).toEqual([{ ...vtexFile, source: "vtex" }, bucketFile]);
-    expect(page.next).toBe("next");
+    expect(decodeCursor(page.next)).toEqual({ b: "next", v: null });
+  });
+
+  test("pages the gallery to its end, also after the storage ended", async () => {
+    selfTools.FILE_OBJECTS_LIST = { items: [bucketFile], nextCursor: null };
+    selfTools.FILE_VTEX_MEDIA_LIST = { items: [vtexFile], nextCursor: "v2" };
+    const first = (await list()).result?.structuredContent;
+    expect(decodeCursor(first.next)).toEqual({ b: null, v: "v2" });
+    toolArgs = [];
+    const older = { ...vtexFile, key: "assets/vtex.file-manager-graphql/images/o.png", lastModified: "2026-11-01T00:00:00Z" };
+    selfTools.FILE_VTEX_MEDIA_LIST = { items: [older], nextCursor: null };
+    const second = (await list({ cursor: first.next })).result?.structuredContent;
+    expect(second.items).toEqual([{ ...older, source: "vtex" }]);
+    expect(second.next).toBeNull();
+    expect(toolArgs.map((c) => c.name)).not.toContain("FILE_OBJECTS_LIST");
+    expect(toolArgs.find((c) => c.name === "FILE_VTEX_MEDIA_LIST")?.args).toEqual({ projectId: "vir_1", cursor: "v2" });
+  });
+
+  test("refuses a cursor it did not make", async () => {
+    expect((await list({ cursor: "m.not-json" })).error?.message ?? JSON.stringify((await list({ cursor: "m.not-json" })).result)).toContain("Invalid cursor");
+    expect(() => decodeCursor(`m.${btoa(JSON.stringify({ b: 1, v: null }))}`)).toThrow("Invalid cursor");
   });
 
   test("lists the bucket alone on a later page, and when the gallery fails", async () => {
