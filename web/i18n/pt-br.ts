@@ -147,6 +147,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "assets.uploaded": "Enviado em",
   "assets.uploading": "Enviando {uploading}…",
   "assets.uploading3": "Enviando…",
+  "assets.optimizingVideo": "Otimizando o vídeo para a web… {percent}%",
   "assets.uploadingOf": "Enviando {current} de {total}…",
   "assets.useTheSameFormatAndProportion": "Use o mesmo formato ({format}) e a mesma proporção",
   "assets.useThisFile": "Usar este arquivo",

@@ -146,6 +146,7 @@ export const editorEn = {
   "assets.uploaded": "Uploaded",
   "assets.uploading": "Uploading {uploading}…",
   "assets.uploading3": "Uploading…",
+  "assets.optimizingVideo": "Optimizing the video for the web… {percent}%",
   "assets.uploadingOf": "Uploading {current} of {total}…",
   "assets.useTheSameFormatAndProportion": "Use the same format ({format}) and proportion",
   "assets.useThisFile": "Use this file",
