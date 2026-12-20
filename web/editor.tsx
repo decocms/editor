@@ -23,6 +23,7 @@ import { RulesSkeleton, RulesView } from "./editor/rules";
 import { BlogSkeleton, BlogView } from "./editor/blog";
 import { MonitorProvider, MonitorTabs, MonitorView, type MonitorTransport } from "./editor/monitor";
 import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./editor/assets";
+import { withOptimizedUploads } from "./editor/optimized-assets";
 import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
@@ -56,7 +57,7 @@ export interface Host {
 export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
-  const assets = useMemo(() => host.assets(access.org.slug, access.site), [host, access.org.slug, access.site]);
+  const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
   const monitor = useMemo(() => host.monitor(access.org.slug, access.site), [host, access.org.slug, access.site]);
   const promptSite = useMemo(() => ({ org: access.org.slug, site: access.site, openLink: host.openLink }), [host, access.org.slug, access.site]);
   const linkSite = useMemo(() => ({ org: access.org.slug, site: access.site }), [access.org.slug, access.site]);

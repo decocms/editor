@@ -372,7 +372,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
       case "resources/read":
         if (p.uri !== EDITOR_URI) throw new Error(`Unknown resource: ${p.uri}`);
         result = {
-          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS } }, [APP_URL_META]: `${new URL(request.url).origin}${APP_PATH}` } }],
+          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS, resourceDomains: [new URL(request.url).origin] } }, [APP_URL_META]: `${new URL(request.url).origin}${APP_PATH}` } }],
         };
         break;
       case "prompts/list":

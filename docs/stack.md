@@ -25,6 +25,7 @@ The MCP server is plain JSON-RPC over POST (`src/mcp.ts`), the same shape as the
 |---|---|
 | `react`, `react-dom` | The UI (`web/`). |
 | `@modelcontextprotocol/ext-apps` | The MCP app side: `App`, `callServerTool`, host theme. |
+| `mediabunny` | Re-encodes an uploaded video to an H.264 MP4 in the browser (WebCodecs). Not in the app bundle: built to `/studio-modules/v1/media-encoder.js` and loaded on the first video (`web/editor/optimized-assets.ts`). |
 
 The UI uses deco Studio's design system, vendored in `web/ui` (Studio `packages/ui/src`, see `web/ui/README.md` for the commit) and imported as `@decocms/ui/...`, the same path as in Studio. That brings Studio's tokens (`web/ui/styles/global.css`), fonts, Tailwind 4 theme and shadcn/Radix components. Use these components and tokens; do not add custom CSS colors. Dark mode is the `dark` class on `<html>` (`web/theme.ts`).
 
