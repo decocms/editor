@@ -131,7 +131,7 @@ export function BlockForm({
       <FormHostProvider value={host}>
         <OneToaster />
         <div ref={box} className="flex min-w-0 flex-col gap-3">
-          {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label={tr("schemaForm.formBreadcrumb")} backTitle={tr("schemaForm.backToTheTop")} />}
+          {!shared && <InlineBreadcrumb path={crumbs} onNavigate={setCrumbs} label={tr("schemaForm.formBreadcrumb")} backTitle={tr("schemaForm.upOneLevel")} />}
           {/* The Editor edits Blocks v8 sites only: without this the fields read a hidden list item as v7 does, so it shows
               as open with no image and an empty required field, and the eye wraps it again (variant-pill.tsx does the same). */}
           <BlocksSiteEditorProvider value>

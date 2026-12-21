@@ -737,7 +737,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "runtimeHealth.noEventLoopStallsOrMemory": "Sem travamentos do event loop nem pressão de memória neste período.",
 
   // schemaForm
-  "schemaForm.backToTheTop": "Voltar ao início",
+  "schemaForm.upOneLevel": "Voltar um nível",
   "schemaForm.formBreadcrumb": "Navegação do formulário",
   "schemaForm.noSchemaForThisBlocksType": "Sem schema para o tipo deste bloco; edite o JSON.",
   "schemaForm.notValidJsonYet": "Ainda não é um JSON válido.",

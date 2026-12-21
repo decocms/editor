@@ -736,7 +736,7 @@ export const editorEn = {
   "runtimeHealth.noEventLoopStallsOrMemory": "No event-loop stalls or memory pressure in this period.",
 
   // schemaForm
-  "schemaForm.backToTheTop": "Back to the top",
+  "schemaForm.upOneLevel": "Up one level",
   "schemaForm.formBreadcrumb": "Form breadcrumb",
   "schemaForm.noSchemaForThisBlocksType": "No schema for this block's type; edit its JSON.",
   "schemaForm.notValidJsonYet": "Not valid JSON yet.",
