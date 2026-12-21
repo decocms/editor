@@ -7,7 +7,7 @@ import { type Crumb, crumbLabel } from "./schema-form-breadcrumb";
  * page of its own, which is what `BlockBreadcrumbs` (the page header) is for.
  * Without it, opening an array item or a nested object leaves no way back.
  *
- * Renders nothing at the root.
+ * Renders nothing at the root. The back arrow goes up one level (deco Editor).
  */
 export function InlineBreadcrumb({
   path,
@@ -19,7 +19,7 @@ export function InlineBreadcrumb({
   onNavigate: (next: Crumb[]) => void;
   /** `aria-label` for the nav landmark. */
   label: string;
-  /** Tooltip on the "back to the top level" arrow. */
+  /** Tooltip on the "up one level" arrow. */
   backTitle: string;
 }) {
   if (path.length === 0) return null;
@@ -31,7 +31,7 @@ export function InlineBreadcrumb({
     >
       <button
         type="button"
-        onClick={() => onNavigate([])}
+        onClick={() => onNavigate(path.slice(0, -1))}
         className="flex shrink-0 items-center gap-0.5 rounded-[var(--studio-control-radius,var(--radius-md))] px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         title={backTitle}
       >
