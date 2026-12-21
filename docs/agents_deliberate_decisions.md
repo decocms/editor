@@ -956,3 +956,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A project without VTEX media uploads gets the same uploads and lists as before.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-20 · feat/assets-optimize-uploads · Optimize uploads in the browser
+
+- Agent: claude-opus-5-5
+- Context: Yuri asked to port deco Studio's upload optimization (`apps/web/src/components/file-picker/optimize-media.ts`) to the editor, with no new server cost. Studio shrinks photos and re-encodes videos in the browser before an upload; the editor sent every file as picked. The details below were the agent's.
+- Decision:
+  - The file is copied from Studio (commit `d7bdaa4`) as `web/editor/optimize-media.ts`, with its tests. Only the encoder load and `sleep` changed.
+  - One wrapper (`withOptimizedUploads`) goes around the Host's `AssetsApi` in `web/editor.tsx`, so the standalone app and the MCP app both optimize, before their size checks. A replace is not optimized.
+  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too.
+  - `mediabunny` (about 125 KB gzipped) is not in the app bundle. The build writes it as `/studio-modules/v1/media-encoder.js` (the existing CORS headers), and the app imports it on the first video. Inside Studio the app's CSP lists the editor origin (`resourceDomains`) for this import. The work runs in the person's browser: no Worker CPU, no new resource.
+- Other options: bundle `mediabunny` in the app (about 15% more for every load); images only; send the destination from the Worker.
+- Risk: low. Any failure, a timeout, or a browser without an H.264 encoder sends the original file, as before.
+- Undo: Revert this change.
+- Status: open

@@ -34,6 +34,11 @@ for (const name of ["wireframe", "html-swap"]) {
   if (!mod.success) throw new AggregateError(mod.logs, `studio module ${name} build failed`);
   await Bun.write(`${root}dist/studio-modules/v1/${name}.js`, await mod.outputs[0]!.text());
 }
+// The video encoder for uploads (web/media-encoder.ts): the app imports it on the first video only, also from inside
+// deco Studio, so it lives here with the same CORS headers (web/editor/optimized-assets.ts).
+const encoder = await Bun.build({ ...opts, entrypoints: [`${root}web/media-encoder.ts`], format: "esm", splitting: false });
+if (!encoder.success) throw new AggregateError(encoder.logs, "media encoder build failed");
+await Bun.write(`${root}dist/studio-modules/v1/media-encoder.js`, await encoder.outputs[0]!.text());
 await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n");
 
 const mcp = await Bun.build({ ...opts, entrypoints: [`${root}web/mcp-app.tsx`] });
