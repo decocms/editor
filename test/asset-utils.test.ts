@@ -10,6 +10,7 @@ describe("asset utils", () => {
   test("display name drops the upload uuid", () => {
     expect(displayName("site/0f8fad5b-d9cb-469f-a165-70867728950e-hero.jpg")).toBe("hero.jpg");
     expect(displayName("plain.png")).toBe("plain.png");
+    expect(displayName("assets/vtex.file-manager-graphql/videos/0f8fad5b-d9cb-469f-a165-70867728950e___0123456789abcdef0123456789abcdef.mp4")).toBe("0f8fad5b-d9cb-469f-a165-70867728950e.mp4");
   });
   test("replace keeps the format", () => {
     expect(sameFormat("a.jpeg", "b.JPG")).toBe(true);

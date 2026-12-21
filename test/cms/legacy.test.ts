@@ -23,6 +23,7 @@ const project: Project = {
   site: SITE,
   settings: { previewServerUrl: "https://acme.deco.site/", productionUrl: null, fastPreviewInPlace: false },
   assetStorageConfigId: null,
+  vtexMediaUpload: false,
 };
 
 const refuse = (status: number, code: string) => new Refused(Response.json({ error: code, code }, { status }));

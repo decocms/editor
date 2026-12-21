@@ -358,6 +358,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
   const [dimensions, setDimensions] = useState<Dimensions | null>(null);
   const [copied, setCopied] = useState(false);
   const name = displayName(item.key);
+  const vtex = item.source === "vtex";
   const uploaded = item.lastModified ? new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium" }).format(new Date(item.lastModified)) : null;
 
   const copyUrl = async () => {
@@ -399,18 +400,23 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
           </Button>
         </div>
       </div>
+      {vtex && <p className="text-xs text-muted-foreground">{tr("assets.inVtex")}</p>}
       <div className="mt-auto flex items-center gap-2 pt-2">
-        <Button variant="outline" size="sm" onClick={onReplace}>
-          <RefreshCcw01 size={14} /> {tr("assets.replace")}
-        </Button>
+        {!vtex && (
+          <Button variant="outline" size="sm" onClick={onReplace}>
+            <RefreshCcw01 size={14} /> {tr("assets.replace")}
+          </Button>
+        )}
         <Button variant="outline" size="sm" asChild>
           <a href={item.publicUrl} target="_blank" rel="noreferrer">
             <LinkExternal01 size={14} /> {tr("common.open")}
           </a>
         </Button>
-        <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:text-destructive" onClick={onDelete}>
-          <Trash01 size={14} /> {tr("common.delete")}
-        </Button>
+        {!vtex && (
+          <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:text-destructive" onClick={onDelete}>
+            <Trash01 size={14} /> {tr("common.delete")}
+          </Button>
+        )}
       </div>
     </aside>
   );

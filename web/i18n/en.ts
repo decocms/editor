@@ -126,6 +126,7 @@ export const editorEn = {
   "assets.pagesMayShowTheOldFile": "Pages may show the old file until their cache expires.",
   "assets.pickAnotherFilterOrLoadMore": "Pick another filter or load more files.",
   "assets.replace": "Replace",
+  "assets.inVtex": "Stored in the store's VTEX (Multimedia). Replace or delete it in the VTEX admin.",
   "assets.replace2": "Replace {name}",
   "assets.replacing": "Replacing…",
   "assets.searchFiles": "Search files",

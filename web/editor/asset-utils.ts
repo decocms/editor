@@ -25,7 +25,9 @@ export function extensionTag(key: string): string {
 const UPLOAD_ID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-(?=.)/i;
 
 /** The file name a person uploaded: the basename without the upload's uuid prefix. */
-export const displayName = (key: string) => (key.split("/").pop() ?? key).replace(UPLOAD_ID_PREFIX, "");
+/** The hash VTEX's File Manager appends to a stored name (`<id>___<hash>.png`), as Studio's picker hides it. */
+const VTEX_HASH_SUFFIX = /(?<=.)___[0-9a-z]+(?=\.[^.]+$|$)/i;
+export const displayName = (key: string) => (key.split("/").pop() ?? key).replace(UPLOAD_ID_PREFIX, "").replace(VTEX_HASH_SUFFIX, "");
 
 const formatExtension = (name: string) => {
   const ext = extensionTag(name);

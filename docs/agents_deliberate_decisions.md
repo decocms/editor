@@ -942,3 +942,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Only pages that get `change-ack` send `changeId`; the checks of a change do not change.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-20 · feat/assets-vtex-media · Assets of a VTEX project
+
+- Agent: claude-opus-5-5
+- Context: Yuri asked that uploads from the Assets section of a VTEX project go to the store's VTEX File Manager, and that the section lists the files of the store's Multimedia gallery. Studio does both: its upload route takes `project` (it decides from the project's VTEX media setting), and its tool `FILE_VTEX_MEDIA_LIST` lists the gallery. The details below were the agent's.
+- Decision:
+  - The editor reads the project's setting (`metadata.vtexMediaUpload`). Only with it on does a new upload send the project id and does the list call the gallery. With it off, nothing changes and no gallery call is made. A replace never sends the project id: Studio replaces in its storage only.
+  - Each page of the list holds the next 100 files of the storage and the next 100 of the gallery, merged newest first. The cursor of the next page keeps the place of each list (`m.` and base64 JSON `{ b, v }`), so both page to the end. A cursor without the prefix is a storage cursor alone. A file that is in both lists shows once, as the storage's file.
+  - A gallery file has `source: "vtex"`. It has no replace and no delete here, and its details say to change it in the VTEX admin.
+  - When the gallery call fails (Studio without the tool, a project without VTEX, a store that refuses), the list has the storage's files only. It never fails because of the gallery.
+- Other options: a separate VTEX tab; only the gallery's newest 100 on the first page; always send the project and let Studio decide (one Studio call per list for every project).
+- Risk: low. A project without VTEX media uploads gets the same uploads and lists as before.
+- Undo: Revert this change.
+- Status: open

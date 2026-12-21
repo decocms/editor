@@ -31,6 +31,8 @@ export interface Asset {
   size: number;
   lastModified: string | null;
   publicUrl: string;
+  /** In the project's VTEX store: listed, not replaced or deleted here. */
+  source?: "vtex";
 }
 export interface AssetPage {
   storage: AssetStorage | null;
@@ -281,9 +283,11 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
                       >
                         {copied === a.key ? <Check size={12} /> : <Copy01 size={12} />}
                       </Button>
-                      <Button variant="ghost" size="icon-xs" aria-label={tr("common.delete")} onClick={() => setConfirm(a)}>
-                        <Trash01 size={12} />
-                      </Button>
+                      {a.source !== "vtex" && (
+                        <Button variant="ghost" size="icon-xs" aria-label={tr("common.delete")} onClick={() => setConfirm(a)}>
+                          <Trash01 size={12} />
+                        </Button>
+                      )}
                     </>
                   )}
                 </div>

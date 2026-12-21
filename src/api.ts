@@ -361,7 +361,8 @@ async function storageOf(c: C, perm: Perm = PERMS.read) {
   const auth = s.studio;
   const project = (await projects(c.env, org, auth)).find((p) => p.site === site) ?? null;
   const storage = await assetStorage(c.env, org, site, project, auth);
-  return { org, site, auth, storage } as const;
+  // The project's VTEX store takes part only with its VTEX media uploads on: no gallery call, no `project` on uploads.
+  return { org, site, auth, storage, projectId: project?.vtexMediaUpload ? project.id : null } as const;
 }
 
 api.get("/:org/:site/assets", async (c) => {
@@ -369,7 +370,7 @@ api.get("/:org/:site/assets", async (c) => {
     const r = await storageOf(c);
     if ("fail" in r) return r.fail;
     if (!r.storage) return c.json({ storage: null, items: [], next: null });
-    const page = await listAssets(c.env, r.org, r.auth, r.storage.id, { cursor: c.req.query("cursor"), search: c.req.query("search") });
+    const page = await listAssets(c.env, r.org, r.auth, r.storage.id, { cursor: c.req.query("cursor"), search: c.req.query("search"), projectId: r.projectId });
     return c.json({ storage: r.storage, ...page });
   } catch (e) {
     return studioFail(c, e);
@@ -392,6 +393,7 @@ api.post("/:org/:site/assets", async (c) => {
       length: Number.isFinite(length) ? length : null,
       filename: c.req.query("filename"),
       replace: c.req.query("replace"),
+      project: r.projectId,
     });
     return c.json(out);
   } catch (e) {
