@@ -1000,3 +1000,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The sink and the write never throw; without the database (Previews) `POST /rum` answers 204 and writes nothing, and the cron does nothing.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-22 · fix/required-in-empty-optional-object · What counts as a value in an optional group
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved that the "Missing a required field" marker does not ask for the fields of an optional object that is absent or fully empty. The details below were the agent's.
+- Decision:
+  - Blank means no value at any depth: `null`, an empty or whitespace text, an empty list, an empty object, or an object of only such values. `0`, `false`, a list with items and a block (`__resolveType`) are values.
+  - A schema default that is written in the content is a value too. An optional object that has only `true` from a `@default` still asks for its required fields, because `deco check` fails on it.
+  - An item of a list always asks for its required fields, because a person added the item.
+- Other options: ignore the values that are equal to the schema default. Then the form shows no marker on content that `deco check` refuses.
+- Risk: low. Only markers go away. An optional object with an empty text, but without the key of its required field, shows no marker, and `deco check` still refuses it.
+- Undo: Revert this change.
+- Status: open

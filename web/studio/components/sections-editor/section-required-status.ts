@@ -3,7 +3,10 @@ import { isV8Schema } from "@decocms/shared/blocks-major";
 import { arrayItemDisplayValue } from "./array-item-hidden";
 import { cachedResolveSchema } from "./fields/resolved-schema-cache";
 import { isSavedBlockResolveType } from "./block-type-utils";
-import { isEmptyFieldValue } from "./fields/required-field-context";
+import {
+  demandsRequiredChildren,
+  isEmptyFieldValue,
+} from "./fields/required-field-context";
 import { isLazyWrapper } from "./lazy-value";
 import type { LiveMeta, SchemaProperty } from "./resolve-schema";
 import type { ParsedSection } from "./parse-sections";
@@ -48,6 +51,7 @@ const MAX_DEPTH = 32;
  * — the same places the form renders a required marker. Block-ref/section
  * arrays (whose items are wrappers, not plain objects) are skipped via the
  * `items.properties` guard, so their null-hole `required` guard never counts.
+ * An optional object that is blank is skipped too (`demandsRequiredChildren`).
  */
 export function hasMissingRequiredField(
   schema: SchemaProperty | null | undefined,
@@ -71,6 +75,10 @@ export function hasMissingRequiredField(
       childSchema.properties &&
       typeof childValue === "object" &&
       !Array.isArray(childValue) &&
+      demandsRequiredChildren(
+        schema.required?.includes(key) ?? false,
+        childValue,
+      ) &&
       hasMissingRequiredField(childSchema, childValue, depth + 1)
     ) {
       return true;

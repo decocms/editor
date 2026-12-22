@@ -17,11 +17,18 @@ export interface RequiredFieldState {
   required: boolean;
   /** Required and currently empty — render the error affordance. */
   invalid: boolean;
+  /**
+   * Whether the fields inside this one must fill their own required props:
+   * `false` inside an optional object that nobody filled in (see
+   * {@link demandsRequiredChildren}). Default `true`.
+   */
+  demandsChildren?: boolean;
 }
 
 const RequiredFieldContext = createContext<RequiredFieldState>({
   required: false,
   invalid: false,
+  demandsChildren: true,
 });
 
 export function useRequiredField(): RequiredFieldState {
@@ -31,10 +38,11 @@ export function useRequiredField(): RequiredFieldState {
 export function RequiredFieldProvider({
   required,
   invalid,
+  demandsChildren = true,
   children,
 }: RequiredFieldState & { children: ReactNode }) {
   return (
-    <RequiredFieldContext.Provider value={{ required, invalid }}>
+    <RequiredFieldContext.Provider value={{ required, invalid, demandsChildren }}>
       {children}
     </RequiredFieldContext.Provider>
   );
@@ -55,4 +63,29 @@ export function isEmptyFieldValue(value: unknown): boolean {
   if (Array.isArray(value)) return value.length === 0;
   if (typeof value === "object") return Object.keys(value).length === 0;
   return false;
+}
+
+/**
+ * Whether a value holds nothing that a person filled in: empty by
+ * {@link isEmptyFieldValue}, or an object whose values are all blank, at any
+ * depth (what the form leaves when each field of a group is cleared). `0`,
+ * `false`, a list with items and a block (`__resolveType`) are values.
+ */
+export function isBlankValue(value: unknown): boolean {
+  if (isEmptyFieldValue(value)) return true;
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every(isBlankValue);
+}
+
+/**
+ * Whether an object property must have its own required props filled in. An
+ * optional object that is absent or blank is simply not used: its required
+ * props count only after one of its fields has a value. The one rule for the
+ * open form, the array rows and the sections list.
+ */
+export function demandsRequiredChildren(
+  required: boolean,
+  value: unknown,
+): boolean {
+  return required || !isBlankValue(value);
 }

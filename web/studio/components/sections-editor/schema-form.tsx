@@ -45,8 +45,10 @@ import { SecretFieldForBackend } from "./fields/protocol-secret-field";
 import { isLazyFieldSchema, unwrapLazy, wrapLazy } from "./lazy-value";
 import { CopyFieldLinkButton } from "./content-link";
 import {
+  demandsRequiredChildren,
   isEmptyFieldValue,
   RequiredFieldProvider,
+  useRequiredField,
 } from "./fields/required-field-context";
 import {
   isMultivariateArrayWrapper,
@@ -790,6 +792,8 @@ function SchemaFormFields({
   editor: "new" | "classic";
 }) {
   const requiredKeys = new Set(schema.required ?? []);
+  // False inside an optional object that is absent or blank: nothing in it is missing.
+  const { demandsChildren = true } = useRequiredField();
 
   const containerResolveType =
     typeof objValue.__resolveType === "string"
@@ -916,7 +920,13 @@ function SchemaFormFields({
             path={fieldPath}
             label={label}
             required={isRequired}
-            invalid={isRequired && isEmptyFieldValue(objValue[key])}
+            invalid={
+              demandsChildren && isRequired && isEmptyFieldValue(objValue[key])
+            }
+            demandsChildren={
+              demandsChildren &&
+              demandsRequiredChildren(isRequired, objValue[key])
+            }
             breadcrumbPath={fieldBreadcrumbPath}
             onBreadcrumbChange={reportBreadcrumb}
             ancestorCrumb={needsAncestorCrumb}
@@ -950,6 +960,7 @@ const SchemaFormField = memo(function SchemaFormField({
   fieldKey,
   updateField,
   invalid,
+  demandsChildren,
   ancestorCrumb,
   onBreadcrumbChange,
   ...field
@@ -957,6 +968,8 @@ const SchemaFormField = memo(function SchemaFormField({
   fieldKey: string;
   updateField: (key: string, value: unknown) => void;
   invalid: boolean;
+  /** Whether its own required fields must be filled in (`demandsRequiredChildren`). */
+  demandsChildren: boolean;
   /** Stamp this field on its descendants' trail (see SchemaFormFields). */
   ancestorCrumb: boolean;
 }) {
@@ -978,7 +991,11 @@ const SchemaFormField = memo(function SchemaFormField({
   if (body === null) return null;
   // Only real object properties get the marker (see RequiredFieldProvider).
   return (
-    <RequiredFieldProvider required={required} invalid={invalid}>
+    <RequiredFieldProvider
+      required={required}
+      invalid={invalid}
+      demandsChildren={demandsChildren}
+    >
       <WithInherited path={field.path} value={field.value}>
         {body}
       </WithInherited>
