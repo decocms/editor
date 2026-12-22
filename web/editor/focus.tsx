@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
-import { draftLine, draftVia } from "./draft-bar";
+import { draftLine, ViaPill } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
 import { usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
@@ -265,9 +265,9 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
       >
         <span className={cn("size-2.5 shrink-0 rounded-full", s?.dot)} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate">
-            {s?.label ?? d.name}
-            <span className="ml-1.5 text-xs text-muted-foreground">{draftVia(d)}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">{s?.label ?? d.name}</span>
+            <ViaPill draft={d} />
           </span>
           <span className="truncate text-xs text-muted-foreground">{sub(d)}</span>
         </span>

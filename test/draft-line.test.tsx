@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { draftLine, draftVia } from "../web/editor/draft-bar";
+import { renderToStaticMarkup } from "react-dom/server";
+import { draftLine, draftVia, ViaPill } from "../web/editor/draft-bar";
 import type { DraftRow } from "../web/editor/cms";
 
 const people = new Map([["u_1", { name: "Marina Souza", email: "marina@deco.cx", image: null }]]);
@@ -19,6 +20,12 @@ describe("drafts menu line", () => {
     expect(draftVia(draft("u_1"))).toBe("Editor");
     expect(draftVia(draft("u_1", { via: "cli" }))).toBe("CLI");
     expect(draftVia(draft("u_1", { via: "other" }))).toBe("other");
+  });
+  test("the origin shows as a small muted pill", () => {
+    const html = renderToStaticMarkup(<ViaPill draft={draft("u_1", { via: "cli" })} />);
+    expect(html).toContain(">CLI<");
+    expect(html).toContain("rounded-full");
+    expect(html).toContain("bg-muted");
   });
   test("the preview host and extras come last", () => {
     expect(draftLine(draft("u_1", { previewServerUrl: "https://pr-12.deco.site" }), people, null, "Saving…")).toBe("Marina Souza · today · pr-12.deco.site · Saving…");
