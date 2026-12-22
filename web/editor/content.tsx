@@ -71,7 +71,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow, type EditorFlowProps } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1254,6 +1254,38 @@ export function promoteFrame(f: PreviewFrames): PreviewFrames {
   return f.incoming ? { shown: f.incoming, incoming: null } : f;
 }
 
+/**
+ * The `preview_load` flow of one preview (perf.ts `previewLoadTracker`): asked for once a frame is shown, ended by the
+ * first load of ANY of its frames. Its address can change before the first frame loads (an edit, a variant): the
+ * frame loading behind it then comes on screen first, and its load is the preview's first load, not a timeout. Its
+ * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call.
+ */
+export function usePreviewLoadFlow(
+  shown: boolean,
+  frames: () => readonly (Window | null | undefined)[],
+  props: () => EditorFlowProps,
+  opts?: { timeoutMs?: number; graceMs?: number },
+): (ok: boolean) => void {
+  const [t] = useState(() => previewLoadTracker(props, opts));
+  const framesNow = useRef(frames);
+  framesNow.current = frames;
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      if ((e.data as { type?: unknown } | null)?.type !== CHANNEL_MESSAGE.ready || !e.source) return;
+      if (framesNow.current().includes(e.source as Window)) t.ready();
+    };
+    window.addEventListener("message", listen);
+    return () => {
+      window.removeEventListener("message", listen);
+      t.dispose();
+    };
+  }, [t]);
+  useEffect(() => {
+    if (shown) t.requested();
+  }, [shown, t]);
+  return t.loaded;
+}
+
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
 export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
 
@@ -1382,19 +1414,6 @@ export function DraftPreview({
     swapAskedAt.current = null;
     if (at !== null) reportEditorFlow("preview_render", outcome, at, flowProps());
   };
-  // preview_load (perf.ts): `ok` only when the page also said deco:ready on the Studio channel.
-  const [firstLoad] = useState(() => previewLoadTracker(flowProps));
-  useEffect(() => {
-    const listen = (e: MessageEvent) => {
-      const frame = frameRef.current?.contentWindow;
-      if (frame && e.source === frame && (e.data as { type?: unknown } | null)?.type === CHANNEL_MESSAGE.ready) firstLoad.ready();
-    };
-    window.addEventListener("message", listen);
-    return () => {
-      window.removeEventListener("message", listen);
-      firstLoad.dispose();
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1470,9 +1489,7 @@ export function DraftPreview({
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (frames.shown) firstLoad.requested();
-  }, [!!frames.shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstLoaded = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
   useEffect(() => {
     if (!frames.incoming) return;
     const key = frames.incoming.key;
@@ -1554,11 +1571,11 @@ export function DraftPreview({
           src={frames.shown.url}
           title={tr("content.draftPreview")}
           onLoad={() => {
-            firstLoad.loaded(true);
+            firstLoaded(true);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onError={() => {
-            firstLoad.loaded(false);
+            firstLoaded(false);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
@@ -1573,10 +1590,12 @@ export function DraftPreview({
             aria-hidden
             tabIndex={-1}
             onLoad={() => {
+              firstLoaded(true);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
             onError={() => {
+              firstLoaded(false);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
