@@ -28,7 +28,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CmsSite"] }],
   // The editor's RUM (src/rum.ts): one row per editor flow, written by POST /rum, schema in migrations/. The id is a
   // PLACEHOLDER until a human creates the database (`bunx wrangler d1 create editor-rum`) and puts its id here.
-  "d1_databases": [{ "binding": "RUM", "database_name": "editor-rum", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "RUM", "database_name": "editor-rum", "database_id": "2c407937-c686-483a-ab82-88d72be8e236", "migrations_dir": "migrations" }],
   // CF_DELIVERY_ZONE_ID: the decocms.com zone, for the purge of latest.json (with the secret CF_PURGE_API_TOKEN).
   // CMS_EDITOR_SITES: the sites whose drafts, publish, rollback and releases the editor owns ("*" = all); the others
   // stay on Studio's routes (src/cms/legacy.ts). docs/workflow.md has the steps to widen it.
