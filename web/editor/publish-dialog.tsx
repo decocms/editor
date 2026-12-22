@@ -23,7 +23,8 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { CheckCircle, Eye, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, Plus, Trash01 } from "@untitledui/icons";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
-import { blockLabel, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
+import { blockLabel, CmsError, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
+import { EDITOR_BACKEND, editorFlowError, reportEditorFlow } from "./perf";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
 import { useEditor } from "./store";
@@ -218,13 +219,20 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     }
   };
   const publish = async () => {
+    // The `publish` flow (perf.ts): the click until it settled.
+    const startedAt = performance.now();
+    const flowProps = { mode: "hosted", backend: EDITOR_BACKEND };
     setPublishing(true);
     lock.current = true;
     setError(null);
     try {
       const { revision, purgeFailed } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
+      reportEditorFlow("publish", "ok", startedAt, { ...flowProps, published: !!revision });
       setDone(`${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`);
     } catch (e) {
+      // A publish refused over blocks live changed asks the person about each one (the conflict dialog).
+      const asks = e instanceof CmsError && e.code === "publish_conflict";
+      reportEditorFlow("publish", asks ? "needs_input" : "error", startedAt, { ...flowProps, ...(asks ? {} : editorFlowError(e)) });
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       lock.current = false;

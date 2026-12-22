@@ -983,3 +983,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Only text changes.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-22 · feat/perf-editor-flow · Flow timings go to Studio as MCP logs
+
+- Agent: claude-opus-5-5
+- Context: Thais asked to time the editor's six flows as deco Studio times its own site editor (event `perf_editor_flow`, Studio PR #9082), with no analytics SDK or key here, sent to the host by `postMessage`. The details below were the agent's.
+- Decision:
+  - The channel is the MCP App's own: each finished flow is a log message (`app.sendLog`, `notifications/message`, logger `perf_editor_flow`). Studio already accepts log messages (`logging` capability), so no new message type is added to the bridge.
+  - Only a Studio host gets them (`isStudioHost` and the host's `logging` capability). Events made before the host answers wait in a short queue (50 at most); without a Studio host they are dropped. The standalone app sends nothing.
+  - The props are Studio's, plus `editor: "v8"`. `backend` is always `v8_hosted` (this editor writes only to the hosted v8 CMS). Extra props: `viewport` (preview), `blocks` and `rounds` (save), `published` (publish).
+  - `content_change` ends when the preview stays idle for 300 ms. Its end time is the moment the preview went idle: the save's answer and the HTML swap it starts are a few renders apart, and the preview is idle between them.
+- Other options: a custom `postMessage` type outside JSON-RPC; send to any MCP host.
+- Risk: low. The sink never throws into the editor; without Studio's matching change (#9082) Studio logs the messages to the console at debug level.
+- Undo: Revert this change.
+- Status: open
