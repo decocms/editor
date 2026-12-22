@@ -20,7 +20,8 @@ import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
 import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector";
 import { readRecent, rememberRecent } from "./landing/logic";
-import { EDITOR_FLOW_EVENT, hostFlowSink, setEditorFlowSink } from "./editor/perf";
+import { startEditorRum } from "./editor/rum";
+import { studioModulesOrigin } from "./studio-modules-origin";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -253,18 +254,12 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
   );
 }
 
-// The flow timings (editor/perf.ts) go to deco Studio as log messages, which it sends on to its analytics. Another
-// host, or a host without logging, gets none.
-const flows = hostFlowSink();
-setEditorFlowSink(flows.sink);
-const sendFlow = (data: Record<string, unknown>) => void app.sendLog({ level: "info", logger: EDITOR_FLOW_EVENT, data }).catch(() => {});
+// The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts): its origin is the page's at /app,
+// or the one the Worker wrote into a srcdoc page.
+startEditorRum(studioModulesOrigin());
 
 createRoot(document.getElementById("root")!).render(<Root />);
-app.connect(hostTransport()).then(
-  () => {
-    followHost(app.getHostContext());
-    setStudio(inStudio());
-    flows.ready(inStudio() && app.getHostCapabilities()?.logging ? sendFlow : null);
-  },
-  () => flows.ready(null),
-);
+app.connect(hostTransport()).then(() => {
+  followHost(app.getHostContext());
+  setStudio(inStudio());
+});

@@ -984,16 +984,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
-### 2026-12-22 · feat/perf-editor-flow · Flow timings go to Studio as MCP logs
+### 2026-12-22 · feat/perf-editor-flow · Editor flow timings in its own D1
 
 - Agent: claude-opus-5-5
-- Context: Thais asked to time the editor's six flows as deco Studio times its own site editor (event `perf_editor_flow`, Studio PR #9082), with no analytics SDK or key here, sent to the host by `postMessage`. The details below were the agent's.
+- Context: Thais asked to time the editor's six flows as deco Studio times its own site editor (event `perf_editor_flow`). Gimenes then asked that the editor keep its own RUM, as deco.chat does (a D1 database, no Studio relay, no PostHog), and Thais approved it with the D1 binding. The details below were the agent's.
 - Decision:
-  - The channel is the MCP App's own: each finished flow is a log message (`app.sendLog`, `notifications/message`, logger `perf_editor_flow`). Studio already accepts log messages (`logging` capability), so no new message type is added to the bridge.
-  - Only a Studio host gets them (`isStudioHost` and the host's `logging` capability). Events made before the host answers wait in a short queue (50 at most); without a Studio host they are dropped. The standalone app sends nothing.
-  - The props are Studio's, plus `editor: "v8"`. `backend` is always `v8_hosted` (this editor writes only to the hosted v8 CMS). Extra props: `viewport` (preview), `blocks` and `rounds` (save), `published` (publish).
-  - `content_change` ends when the preview stays idle for 300 ms. Its end time is the moment the preview went idle: the save's answer and the HTML swap it starts are a few renders apart, and the preview is idle between them.
-- Other options: a custom `postMessage` type outside JSON-RPC; send to any MCP host.
-- Risk: low. The sink never throws into the editor; without Studio's matching change (#9082) Studio logs the messages to the console at debug level.
+  - One row per flow (`rum_editor_flow`), not deco.chat's hourly histograms: the flows are few, and the loop wants their quantiles by editor build. The rows have a random page session id (as asked; deco.chat keeps none), the org and site slugs, the build, flow, outcome, duration and props JSON. No email or user id.
+  - The props are Studio's, as enums where their values are known (`backend`, `surface`, `source`, `kind`, `mode`, `viewport`) and short identifiers or numbers otherwise. An unknown or malformed prop is dropped, not the event; an event with an unknown flow or outcome, or a duration outside 0..1 h, is dropped, not the report.
+  - `POST /rum` takes only this Worker's own origin, at most 16 KB and 50 events, and 30 reports per minute per client address in each isolate's memory (no Rate Limiting binding: that is another Cloudflare change). The `/app` CSP adds `connect-src https://<this Worker>/rum` only.
+  - The page sends a report at 10 events, when it is hidden or goes away, and before the open site changes, with `sendBeacon` (text/plain, as deco.chat) and a `fetch` with `keepalive` when the beacon is refused. The standalone app sends too. A srcdoc page (opaque origin) is refused by the origin check.
+  - `content_change` ends when the preview stays idle for 300 ms; its end time is the moment it went idle (the save's answer and the HTML swap it starts are a few renders apart).
+  - The D1 id in `wrangler.jsonc` is a placeholder until a human creates the database. `pruneRum` has no cron yet (a cron trigger is a wrangler change).
+- Other options: deco.chat's hourly rollup; no session id; a Rate Limiting binding; a cron for the prune.
+- Risk: low. The sink and the write never throw; without the database (Previews, before the setup) `POST /rum` answers 204 and writes nothing.
 - Undo: Revert this change.
 - Status: open

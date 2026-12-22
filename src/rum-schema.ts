@@ -1,0 +1,90 @@
+// The editor's RUM (real-user monitoring) wire format: the flow timings of web/editor/perf.ts, sent by the page with
+// POST /rum (web/editor/rum.ts) and written to D1 by the Worker (src/rum.ts). As deco.chat's RUM (decocms/chat,
+// shared/rum.ts): one schema shared by the page and the Worker, a small body, and no personal data: no email, no user
+// id, no URL, no message text. A page session has a random id that is not stored in the browser.
+// Browser-safe, no I/O.
+import * as z from "zod/mini";
+
+export const RUM_PATH = "/rum";
+/** The largest body the Worker reads, and the most events in one report. */
+export const RUM_BODY_MAX = 16 * 1024;
+export const RUM_REPORT_EVENTS = 50;
+/** The page sends a report at this many events (and when it is hidden or goes away). */
+export const RUM_FLUSH_EVENTS = 10;
+/** A flow longer than this is not a measure (a sleeping laptop, a hidden tab): it is dropped. */
+export const RUM_MAX_DURATION_MS = 60 * 60 * 1000;
+/** Days of rows that pruneRum keeps. */
+export const RUM_KEEP_DAYS = 30;
+
+export const EDITOR_FLOWS = ["preview_load", "section_open", "content_change", "preview_render", "save", "publish"] as const;
+export const FLOW_OUTCOMES = ["ok", "error", "timeout", "needs_input", "abandoned"] as const;
+
+/** A short identifier: no space, `@` or `/`, so no message, email, URL or path fits. */
+export const LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
+const label = z.string().check(z.regex(LABEL));
+const ms = z.number().check(z.minimum(0), z.maximum(RUM_MAX_DURATION_MS));
+const count = z.int().check(z.minimum(0), z.maximum(100_000));
+
+/** The props a flow may carry besides flow, outcome and duration_ms (Studio's `perf_editor_flow` props). A prop that
+ *  is not here, or not of its shape, is dropped (the event stays). */
+export const RUM_PROPS = {
+  backend: z.enum(["v8_hosted"]),
+  surface: z.enum(["draft"]),
+  source: z.enum(["list", "preview"]),
+  kind: z.enum(["edit"]),
+  mode: z.enum(["hosted"]),
+  viewport: z.enum(["desktop", "mobile", "tablet"]),
+  error_kind: label,
+  error_code: z.union([label, z.int()]),
+  error_status: z.int().check(z.minimum(0), z.maximum(999)),
+  writes: count,
+  failed_writes: count,
+  blocks: count,
+  rounds: count,
+  save_ms: z.nullable(ms),
+  preview_ms: z.nullable(ms),
+  page_age_ms: z.number().check(z.minimum(0), z.maximum(7 * 86_400_000)),
+  waited_for_preview: z.boolean(),
+  published: z.boolean(),
+} as const;
+export type RumProps = Record<string, string | number | boolean | null>;
+
+const EventHead = z.object({
+  flow: z.enum(EDITOR_FLOWS),
+  outcome: z.enum(FLOW_OUTCOMES),
+  duration_ms: ms,
+  /** How long before the report the flow ended, ms (the row's time is the Worker's clock minus this). */
+  ago_ms: z.optional(ms),
+});
+
+/** POST /rum (also the page's beacon, as text/plain). The events are checked one by one (rumEvent). */
+export const RumReport = z.object({
+  v: z.literal(1),
+  /** The page session: random, made at page load, kept nowhere. */
+  sid: z.string().check(z.regex(/^[A-Za-z0-9_-]{8,32}$/)),
+  /** The editor's build (the git commit it was built from). */
+  build: label,
+  /** The open site's org and site slugs (null before one is open). */
+  org: z.nullable(label),
+  site: z.nullable(label),
+  events: z.array(z.unknown()).check(z.minLength(1), z.maxLength(RUM_REPORT_EVENTS)),
+});
+export type RumReport = z.infer<typeof RumReport>;
+
+export type RumEvent = z.infer<typeof EventHead> & { props: RumProps };
+
+/** One event of a report, or null when its flow, outcome or duration is not valid. Unknown props, and props of the wrong
+ *  shape, are dropped. */
+export function rumEvent(raw: unknown): RumEvent | null {
+  const head = EventHead.safeParse(raw);
+  if (!head.success) return null;
+  const all = raw as Record<string, unknown>;
+  const props: RumProps = {};
+  const given = (all.props && typeof all.props === "object" ? all.props : {}) as Record<string, unknown>;
+  for (const [key, schema] of Object.entries(RUM_PROPS)) {
+    if (!(key in given)) continue;
+    const r = (schema as z.ZodMiniType).safeParse(given[key]);
+    if (r.success) props[key] = r.data as RumProps[string];
+  }
+  return { ...head.data, duration_ms: Math.round(head.data.duration_ms), props };
+}

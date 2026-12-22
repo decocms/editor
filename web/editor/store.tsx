@@ -14,6 +14,7 @@ import { mergeBlocks, type Side } from "./block-merge";
 import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } from "./stale";
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
+import { setRumSite } from "./rum";
 import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, type SaveEnd } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
@@ -243,6 +244,8 @@ export function EditorProvider({
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
+  // The flow timings (perf.ts) of this editor are this site's (rum.ts).
+  useEffect(() => setRumSite(org, site), [org, site]);
   const [labels, setLabels] = useState<DraftLabel[]>([]);
   /** One draft's label, as its row now has it. */
   const takeLabel = useCallback((row: DraftRow) => {

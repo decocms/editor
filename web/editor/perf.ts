@@ -1,8 +1,6 @@
-// Real-user timings of the editor's flows, the same ones deco Studio times for its own site editor (Studio's
-// `editor-telemetry.ts`, event `perf_editor_flow`), so the two editors can be compared flow by flow. This repo has no
-// analytics: each finished flow goes to the host as an MCP log message (`notifications/message`, logger
-// `perf_editor_flow`), and deco Studio sends it on. With no host (the standalone app, or an MCP host that is not
-// Studio) nothing is sent.
+// Real-user timings of the editor's flows, the same ones deco Studio times for its own site editor (event
+// `perf_editor_flow`), so the two editors can be compared flow by flow. Each finished flow goes to the sink: the
+// editor's own RUM (web/editor/rum.ts: batched to POST /rum, then D1). Without a sink (tests) nothing is sent.
 //
 // Flows:
 // - `preview_load`: the draft preview mounted -> its frame's first load.
@@ -31,7 +29,7 @@ type Sink = (data: EditorFlowProps) => void;
 
 let sink: Sink | null = null;
 
-/** Where the events go: set by the MCP app once it knows the host is deco Studio. Null: nowhere. */
+/** Where the events go: the RUM batcher (web/editor/rum.ts). Null: nowhere. */
 export function setEditorFlowSink(next: Sink | null) {
   sink = next;
 }
@@ -131,27 +129,6 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
     abandon() {
       if (idle) end(idle.outcome, idle.at);
       else end("abandoned");
-    },
-  };
-}
-
-/**
- * The MCP app's sink before the host is known: it holds the first events (at most `limit`) until `ready` says where they
- * go. `ready(null)` (no Studio host) drops them and every later one.
- */
-export function hostFlowSink(limit = 50) {
-  const queue: EditorFlowProps[] = [];
-  let send: Sink | null | undefined;
-  return {
-    sink: (data: EditorFlowProps) => {
-      if (send === undefined) {
-        if (queue.length < limit) queue.push(data);
-      } else send?.(data);
-    },
-    ready(next: Sink | null) {
-      send = next;
-      const held = queue.splice(0);
-      if (next) for (const d of held) next(d);
     },
   };
 }

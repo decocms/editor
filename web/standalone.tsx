@@ -43,6 +43,7 @@ import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { startEditorRum } from "./editor/rum";
 import { pageTitle } from "./title";
 import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
@@ -1064,4 +1065,6 @@ function SitePage({ org, site, section, go, person, draftSlot }: { org: string; 
 if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
 startBrowserLocale();
+// The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts).
+startEditorRum(location.origin);
 createRoot(document.getElementById("root")!).render(<App />);

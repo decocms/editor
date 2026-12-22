@@ -49,6 +49,23 @@ The editor owns the drafts, publish, rollback and releases only of the sites in 
 
 The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket, no `CF_DELIVERY_ZONE_ID` and no `CMS_SITE` namespace (a preview is a version of the production Worker, so a `CMS_SITE` binding there would reach the production site objects), so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.
 
+## RUM
+
+The editor times its flows (`web/editor/perf.ts`) and sends them to `POST /rum`, which writes them to the D1 database `editor-rum` (binding `RUM`, `src/rum.ts`).
+
+| Command | Result |
+|---|---|
+| `bunx wrangler d1 migrations apply editor-rum --local` | Makes the table in the local D1 of `bun run dev`. |
+| `bun scripts/rum-report.ts --days 7` | p50 / p95 of each flow by editor build, from the local D1. Add `--remote` for production (read only). |
+
+Set up in production (a Cloudflare change: a human does it, `AGENTS.md`, "Stop and ask a human"):
+
+1. `bunx wrangler d1 create editor-rum`, then put the id it prints in `wrangler.jsonc` (`d1_databases`, now a placeholder).
+2. `bunx wrangler d1 migrations apply editor-rum --remote`.
+3. Deploy.
+
+Old rows: `pruneRum` deletes rows older than 30 days. It has no cron yet.
+
 ## Runbook: the CMS cutover
 
 - The default is to fix forward.

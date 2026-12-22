@@ -22,6 +22,8 @@ export interface Env {
    * sites stay on Studio's routes (src/cms/legacy.ts) until the purge token is set and the teams were told.
    */
   CMS_EDITOR_SITES?: string;
+  /** The editor's RUM rows (src/rum.ts). Absent in Previews: POST /rum then writes nothing. */
+  RUM?: D1Database;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
   /** The telemetry warehouse (stats-lake ClickHouse, HTTP URL) the Monitor's top paths read directly (src/monitor-paths.ts). */

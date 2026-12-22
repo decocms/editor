@@ -1,12 +1,11 @@
 // The editor's flow timings (web/editor/perf.ts): the event's shape, no message in an error, the content_change span,
-// and the MCP app's sink, which sends nothing without a Studio host.
+// and nothing without a sink.
 import { afterEach, describe, expect, test } from "bun:test";
 import { CmsError } from "../web/editor/cms";
 import {
   contentChangeTracker,
   EDITOR_BACKEND,
   editorFlowError,
-  hostFlowSink,
   reportAfterNextPaint,
   reportEditorFlow,
   setEditorFlowSink,
@@ -231,34 +230,5 @@ describe("contentChangeTracker", () => {
     t.abandon();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.outcome).toBe("ok");
-  });
-});
-
-describe("hostFlowSink", () => {
-  test("holds the events until the host is known, then sends them in order", () => {
-    const out: EditorFlowProps[] = [];
-    const s = hostFlowSink();
-    s.sink({ n: 1 });
-    s.sink({ n: 2 });
-    expect(out).toHaveLength(0);
-    s.ready((d) => out.push(d));
-    s.sink({ n: 3 });
-    expect(out.map((d) => d.n)).toEqual([1, 2, 3]);
-  });
-  test("no Studio host: the held events and the later ones are dropped", () => {
-    const s = hostFlowSink();
-    s.sink({ n: 1 });
-    s.ready(null);
-    s.sink({ n: 2 });
-    const out: EditorFlowProps[] = [];
-    s.ready((d) => out.push(d));
-    expect(out).toHaveLength(0);
-  });
-  test("holds at most `limit` events", () => {
-    const s = hostFlowSink(2);
-    for (let n = 0; n < 5; n++) s.sink({ n });
-    const out: EditorFlowProps[] = [];
-    s.ready((d) => out.push(d));
-    expect(out.map((d) => d.n)).toEqual([0, 1]);
   });
 });
