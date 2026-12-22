@@ -983,3 +983,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Only text changes.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-22 · feat/perf-editor-flow · Editor flow timings in its own D1
+
+- Agent: claude-opus-5-5
+- Context: Thais asked to time the editor's six flows as deco Studio times its own site editor (event `perf_editor_flow`). Gimenes then asked that the editor keep its own RUM, as deco.chat does (a D1 database, no Studio relay, no PostHog), and Thais approved it with the D1 binding, then the cron and the rate limit after Gimenes's review. The details below were the agent's.
+- Decision:
+  - One row per flow (`rum_editor_flow`), not deco.chat's hourly histograms: the flows are few, and the loop wants their quantiles by editor build. A row stores the org and site slugs of the open site, a random page session id (as asked; deco.chat keeps none), the build, flow, outcome, duration and props JSON. No email or user id.
+  - The props are Studio's, as enums where their values are known (`backend`, `surface`, `source`, `kind`, `mode`, `viewport`) and short identifiers or numbers otherwise. An unknown or malformed prop is dropped, not the event; an event with an unknown flow or outcome, or a duration outside 0..1 h, is dropped, not the report.
+  - `POST /rum` takes only this Worker's own origin, at most 16 KB (bytes, read with a cap) and 20 events, and 10 reports per minute per client address: the Rate Limiting binding `RUM_LIMIT` (namespace `8301`, not used by another decocms Worker that the org's code shows), else the isolate's memory. The `/app` CSP adds `connect-src https://<this Worker>/rum` only.
+  - The page sends a report at 10 events, 60 s after the oldest waiting event, when it is hidden or goes away, and before the open site changes, with `sendBeacon` (text/plain, as deco.chat) and a `fetch` with `keepalive` when the beacon is refused. An event may wait up to 24 h (`ago_ms`, a tab asleep). The standalone app sends too. A srcdoc page (opaque origin) is refused by the origin check.
+  - `preview_load` is `ok` only when the page also says `deco:ready` on the Studio channel within 3 s of its load: the frame's HTTP status cannot be read from another origin. A load without it is `error` (`no_channel`), so a v8 page that does not trust this editor also counts as an error. No load in 30 s is a `timeout`.
+  - `content_change` ends when the preview stays idle for 300 ms; its end time is the moment it went idle (the save's answer and the HTML swap it starts are a few renders apart).
+  - A daily cron at 04:17 UTC prunes rows older than 30 days, 5 000 per query and 40 queries per run.
+- Other options: deco.chat's hourly rollup; no session id; `preview_load` `ok` on any load (documented as "the iframe loaded"); a larger `ago_ms` instead of the timed send.
+- Risk: low. The sink and the write never throw; without the database (Previews) `POST /rum` answers 204 and writes nothing, and the cron does nothing.
+- Undo: Revert this change.
+- Status: open

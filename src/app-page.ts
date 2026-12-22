@@ -6,6 +6,7 @@ import bundledHtml from "../dist-mcp/index.html";
 import type { Env } from "./env";
 import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
+import { RUM_PATH } from "./rum-schema";
 
 export const STUDIO_ORIGINS = ["https://studio.decocms.com", "https://studio-stg.decocms.com"];
 /** Read by web/host-transport.ts (same name there). */
@@ -26,8 +27,8 @@ export const APP_FRAME_SRC = "https:";
 
 /**
  * The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors
- * and one connection: a WebSocket to this Worker's own origin (the watch channel, src/cms/watch.ts). No fetch is
- * allowed: data still comes only from tool calls that Studio proxies.
+ * and two connections to this Worker's own origin: a WebSocket (the watch channel, src/cms/watch.ts) and POST /rum (the
+ * flow timings, src/rum.ts). No other fetch is allowed: data still comes only from tool calls that Studio proxies.
  */
 export function appPageCsp(ancestors: string[], origin: string): string {
   return [
@@ -37,7 +38,7 @@ export function appPageCsp(ancestors: string[], origin: string): string {
     "img-src * data: blob:",
     "media-src * data: blob:",
     "font-src data:",
-    `connect-src ${origin.replace(/^http/, "ws")}`,
+    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}`,
     `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",

@@ -20,6 +20,8 @@ import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
 import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector";
 import { readRecent, rememberRecent } from "./landing/logic";
+import { startEditorRum } from "./editor/rum";
+import { studioModulesOrigin } from "./studio-modules-origin";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -251,6 +253,10 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
     </div>
   );
 }
+
+// The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts): its origin is the page's at /app,
+// or the one the Worker wrote into a srcdoc page.
+startEditorRum(studioModulesOrigin());
 
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {

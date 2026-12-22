@@ -14,6 +14,8 @@ import { mergeBlocks, type Side } from "./block-merge";
 import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } from "./stale";
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
+import { setRumSite } from "./rum";
+import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, type SaveEnd } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -242,6 +244,8 @@ export function EditorProvider({
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
+  // The flow timings (perf.ts) of this editor are this site's (rum.ts).
+  useEffect(() => setRumSite(org, site), [org, site]);
   const [labels, setLabels] = useState<DraftLabel[]>([]);
   /** One draft's label, as its row now has it. */
   const takeLabel = useCallback((row: DraftRow) => {
@@ -462,22 +466,39 @@ export function EditorProvider({
   );
 
   const flushRef = useRef<() => Promise<void>>(async () => {});
+  /** How the last saveNow ended, for the `save` flow. */
+  const saveEnd = useRef<SaveEnd>({ outcome: "ok" });
   const flush = useCallback(async (): Promise<void> => {
     // One save at a time: a second one sent before the first answers would guard on the old versions (a conflict).
+    // The `save` flow (perf.ts): from the first write to the last round, conflict reads and saves again included.
+    let startedAt: number | null = null;
+    let blocks = 0;
+    let rounds = 0;
+    const ended = (end: SaveEnd) => {
+      if (startedAt === null) return;
+      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+    };
     for (let round = 0; ; round++) {
       while (inflight.current) await inflight.current;
       const name = draftRef.current;
       const ready = [...pending.current.keys()].filter((k) => !conflictsRef.current[k]);
-      if (!name || ready.length === 0) return;
+      if (!name || ready.length === 0) return ended(saveEnd.current);
+      startedAt ??= performance.now();
+      blocks = Math.max(blocks, ready.length);
+      rounds++;
+      saveEnd.current = { outcome: "ok" };
       const run = saveNow(name, ready, round >= MAX_REBASES);
       inflight.current = run.then(() => {});
       let again = false;
       try {
         again = await run;
+      } catch (e) {
+        ended({ outcome: "error", error: e });
+        throw e;
       } finally {
         inflight.current = null;
       }
-      if (!again) return;
+      if (!again) return ended(saveEnd.current);
     }
   }, [client]); // saveNow reads refs, setters and client only
   flushRef.current = flush;
@@ -566,6 +587,7 @@ export function EditorProvider({
           again ||= res;
         }
         touch();
+        if (Object.keys(conflictsRef.current).length) saveEnd.current = { outcome: "needs_input" };
         if (Object.keys(conflictsRef.current).length || !again) setSave({ kind: "idle" });
         writeJournal();
         return again;
@@ -581,6 +603,7 @@ export function EditorProvider({
         for (const k of landed) held.current.set(k, { body: set[k], guard: indexGuard(k) });
       }
       failed.current = true;
+      saveEnd.current = { outcome: "error", error: e };
       touch();
       writeJournal();
       setSave({ kind: "error", conflict: code === CONFLICT, message: e instanceof Error ? e.message : String(e) });

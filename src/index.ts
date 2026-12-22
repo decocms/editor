@@ -5,6 +5,8 @@ import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
+import { handleRum, scheduledRum } from "./rum";
+import { RUM_PATH } from "./rum-schema";
 
 export { CmsSite } from "./cms/site-object";
 
@@ -16,6 +18,8 @@ app.route("/", connect);
 // The MCP app page on this origin, for hosts that render it with iframe src (see src/app-page.ts).
 app.get("/app", (c) => appPage(c.req.raw, c.env));
 app.get("/.well-known/health", (c) => c.json({ ok: true }));
+// The editor's RUM: the page's flow timings, to D1 (src/rum.ts).
+app.post(RUM_PATH, (c) => handleRum(c.req.raw, c.env, c.executionCtx));
 
 // Everything else is the SPA (assets with single-page-application fallback).
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
@@ -45,6 +49,12 @@ export default {
     // x-studio-token, which Studio verifies (src/mcp.ts). A request with Authorization keeps the OAuth path.
     if (url.pathname === "/mcp" && isStudioTokenCall(request)) return handleMcp(request, env, null);
     return providerFor(url.origin, appHandler).fetch(request, env, ctx);
+  },
+  // The daily cron (wrangler.jsonc triggers): RUM rows older than 30 days go (src/rum.ts). Awaited, so a failed DELETE
+  // makes the run fail.
+  async scheduled(_controller: ScheduledController, env: Env) {
+    const deleted = await scheduledRum(env);
+    console.log("rum prune", { deleted });
   },
 } satisfies ExportedHandler<Env>;
 

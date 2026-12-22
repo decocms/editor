@@ -71,6 +71,8 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow, type EditorFlowProps } from "./perf";
+import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
 import { useListBlocks } from "./list-blocks";
@@ -408,6 +410,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           focus={screen.kind === "section" ? screen.index : null}
           edit={previewEdit}
           onPick={(index) => {
+            reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
             setJson(false);
             setScreen({ kind: "section", index });
             focus.setSheet("edit");
@@ -473,6 +476,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             focus={screen.kind === "section" ? screen.index : null}
             edit={previewEdit}
             onPick={(index) => {
+              reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
               setDock(true);
               setJson(false);
               setScreen({ kind: "section", index });
@@ -1070,7 +1074,10 @@ function BlockPanel({
                 meta={meta}
                 decofile={listDecofile}
                 selectedIndex={null}
-                onSelect={(index) => setScreen({ kind: "section", index })}
+                onSelect={(index) => {
+                  reportAfterNextPaint("section_open", { source: "list", backend: EDITOR_BACKEND });
+                  setScreen({ kind: "section", index });
+                }}
                 onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}
                 onDelete={(index) => saveSections(raw.filter((_, j) => j !== index))}
                 onDuplicate={(index) => {
@@ -1247,6 +1254,38 @@ export function promoteFrame(f: PreviewFrames): PreviewFrames {
   return f.incoming ? { shown: f.incoming, incoming: null } : f;
 }
 
+/**
+ * The `preview_load` flow of one preview (perf.ts `previewLoadTracker`): asked for once a frame is shown, ended by the
+ * first load of ANY of its frames. Its address can change before the first frame loads (an edit, a variant): the
+ * frame loading behind it then comes on screen first, and its load is the preview's first load, not a timeout. Its
+ * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call.
+ */
+export function usePreviewLoadFlow(
+  shown: boolean,
+  frames: () => readonly (Window | null | undefined)[],
+  props: () => EditorFlowProps,
+  opts?: { timeoutMs?: number; graceMs?: number },
+): (ok: boolean) => void {
+  const [t] = useState(() => previewLoadTracker(props, opts));
+  const framesNow = useRef(frames);
+  framesNow.current = frames;
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      if ((e.data as { type?: unknown } | null)?.type !== CHANNEL_MESSAGE.ready || !e.source) return;
+      if (framesNow.current().includes(e.source as Window)) t.ready();
+    };
+    window.addEventListener("message", listen);
+    return () => {
+      window.removeEventListener("message", listen);
+      t.dispose();
+    };
+  }, [t]);
+  useEffect(() => {
+    if (shown) t.requested();
+  }, [shown, t]);
+  return t.loaded;
+}
+
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
 export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
 
@@ -1358,8 +1397,8 @@ export function DraftPreview({
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
   const [reloads, setReloads] = useState(0);
-  const live = useRef({ src, sections, editing, focus, onPick, onLink });
-  live.current = { src, sections, editing, focus, onPick, onLink };
+  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport });
+  live.current = { src, sections, editing, focus, onPick, onLink, viewport };
   const hostRef = useRef<StudioChannelHost | null>(null);
   /** The section that the page's own editor edits now (preview-edit.tsx). */
   const editingRef = useRef<() => number | null>(() => null);
@@ -1367,6 +1406,14 @@ export function DraftPreview({
   const [swapping, setSwapping] = useState(false);
   // The shown frame's key once its document loaded.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  // Flow timings (perf.ts): the preview's first load, and the HTML swap asked last (null: none running).
+  const swapAskedAt = useRef<number | null>(null);
+  const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
+  const renderEnded = (outcome: "ok" | "error" | "timeout") => {
+    const at = swapAskedAt.current;
+    swapAskedAt.current = null;
+    if (at !== null) reportEditorFlow("preview_render", outcome, at, flowProps());
+  };
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1394,8 +1441,12 @@ export function DraftPreview({
         if (m.type === "wireframe:link" && (m.sectionIndex === null || m.sectionIndex === open)) follow?.(m.href);
         else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
       },
-      onSwapEnd: () => setSwapping(false),
+      onSwapEnd: () => {
+        renderEnded("ok");
+        setSwapping(false);
+      },
       onSwapFailed: () => {
+        renderEnded("error");
         setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);
@@ -1418,7 +1469,10 @@ export function DraftPreview({
   useEffect(() => {
     if (!src || src === frameSrc) return;
     const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
-    if (samePage && hostRef.current?.refresh(src)) return setSwapping(true);
+    if (samePage && hostRef.current?.refresh(src)) {
+      swapAskedAt.current = performance.now();
+      return setSwapping(true);
+    }
     setFrameSrc(src);
   }, [src]);
   // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
@@ -1435,6 +1489,7 @@ export function DraftPreview({
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstLoaded = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
   useEffect(() => {
     if (!frames.incoming) return;
     const key = frames.incoming.key;
@@ -1466,12 +1521,18 @@ export function DraftPreview({
     if (!busy) return;
     const t = setTimeout(() => {
       setStuck(true);
+      renderEnded("timeout");
       setSwapping(false);
     }, PREVIEW_BUSY_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   // One edit is one bar: it stays mounted through the gaps between save, swap and reload, so its ramp never restarts.
   const pending = busy && !stuck;
+  // The `content_change` flow (perf.ts): the first save of an edit until the preview is idle again.
+  const [change] = useState(() => contentChangeTracker(flowProps));
+  useEffect(() => change.save(ed.save.kind), [ed.save.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => change.settle(pending, stuck), [pending, stuck]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => change.abandon(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const barOn = usePreviewBar(pending);
   // The toolbar (Saving…, Publish) reads the same cycle, so it ends with the bar.
   // Only a cycle a save started: a page navigation or a manual reload runs the bar but is not an edit.
@@ -1509,8 +1570,14 @@ export function DraftPreview({
           key={frames.shown.key}
           src={frames.shown.url}
           title={tr("content.draftPreview")}
-          onLoad={() => setLoadedKey(frames.shown?.key ?? null)}
-          onError={() => setLoadedKey(frames.shown?.key ?? null)}
+          onLoad={() => {
+            firstLoaded(true);
+            setLoadedKey(frames.shown?.key ?? null);
+          }}
+          onError={() => {
+            firstLoaded(false);
+            setLoadedKey(frames.shown?.key ?? null);
+          }}
           onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}
           className={frameClass}
         />
@@ -1523,10 +1590,12 @@ export function DraftPreview({
             aria-hidden
             tabIndex={-1}
             onLoad={() => {
+              firstLoaded(true);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
             onError={() => {
+              firstLoaded(false);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
