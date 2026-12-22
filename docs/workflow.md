@@ -57,6 +57,7 @@ The editor times its flows (`web/editor/perf.ts`) and sends them to `POST /rum`,
 |---|---|
 | `bunx wrangler d1 migrations apply editor-rum --local` | Makes the table in the local D1 of `bun run dev`. |
 | `bun scripts/rum-report.ts --days 7` | p50 / p95 of each flow by editor build, from the local D1. Add `--remote` for production (read only). |
+| `bun scripts/rum-loop.ts` | One round's read for the performance loop: 1 h, 24 h and 7 d per flow, the builds, and the verdict of the newest build ([perf-loop.md](perf-loop.md)). Add `--remote` for production (read only). |
 
 The database `editor-rum` exists in production, with its id in `wrangler.jsonc`. A new migration is a Cloudflare change: a human runs `bunx wrangler d1 migrations apply editor-rum --remote` before the deploy that needs it (`AGENTS.md`, "Stop and ask a human").
 

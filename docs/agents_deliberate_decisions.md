@@ -1025,3 +1025,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An upload before any list uses the VTEX rules, as before.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-22 · feat/perf-loop · The performance loop's manual and its read
+
+- Agent: claude-opus-5-5
+- Context: Thais and Gimenes asked for an hourly loop that reads the editor's RUM, judges the last deploy and opens a draft pull request with evidence, as deco.chat's operational loop does. That loop runs from a deco.chat room reminder that mentions an agent; its rules live in the thread doc and a handover file. The details below were the agent's.
+- Decision:
+  - The rules are in `docs/perf-loop.md` (the repo), and the state (backlog, last judged build, open loop pull request) is in the doc of thread `799f1ebe` (the room), because the repo keeps no reports or plans.
+  - `scripts/rum-loop.ts` gives one round's numbers: 1 h, 24 h and 7 d per flow over all builds, the builds by first row, and a verdict of the newest build against the one before it.
+  - Verdict rules: 30 `ok` rows on each side for a p50, 100 for a p95, 10% for a change, 5 points for a rise of not-`ok` rows. Under the minimum the verdict is `not_enough_data`.
+  - Unlike deco.chat's loop, this loop does not merge or deploy, and it keeps at most one draft pull request open.
+- Other options: a skill folder (`.agents/skills/`), which `docs/writing.md` does not list; a read route on the Worker with its own secret; fixed time windows before and after a deploy instead of builds.
+- Risk: low. The script runs `SELECT` only. The rules change no runtime code.
+- Undo: Revert this change.
+- Status: open
