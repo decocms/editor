@@ -24,6 +24,8 @@ export interface Env {
   CMS_EDITOR_SITES?: string;
   /** The editor's RUM rows (src/rum.ts). Absent in Previews: POST /rum then writes nothing. */
   RUM?: D1Database;
+  /** Rate Limiting of POST /rum per client address (wrangler.jsonc `ratelimits`). Absent: the isolate's memory. */
+  RUM_LIMIT?: RateLimit;
   /** Signs the session cookie. `wrangler secret put SESSION_SECRET` (and the preview base config). */
   SESSION_SECRET: string;
   /** The telemetry warehouse (stats-lake ClickHouse, HTTP URL) the Monitor's top paths read directly (src/monitor-paths.ts). */

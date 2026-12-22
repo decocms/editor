@@ -3,8 +3,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { handleRum, pruneRum, recordRum, rumQuantiles, rumRows, underRate, type RumRow } from "../src/rum";
-import { RUM_BODY_MAX, RumReport } from "../src/rum-schema";
+import { handleRum, pruneRum, readCapped, recordRum, rumQuantiles, rumRows, scheduledRum, underMemoryRate, underRate, type RumRow } from "../src/rum";
+import { RUM_BODY_MAX, RUM_KEEP_DAYS, RumReport } from "../src/rum-schema";
 import { beaconSend, rumBatcher, rumSessionId, startEditorRum } from "../web/editor/rum";
 import { reportEditorFlow, setEditorFlowSink } from "../web/editor/perf";
 
@@ -15,7 +15,7 @@ function d1() {
   const stmt = (sql: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => stmt(sql, a),
     all: async <T>() => ({ results: db.query(sql).all(...(args as never[])) as T[] }),
-    run: async () => (db.query(sql).run(...(args as never[])), { success: true }),
+    run: async () => ({ success: true, meta: { changes: db.query(sql).run(...(args as never[])).changes } }),
   });
   return {
     db,
@@ -48,7 +48,7 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
     headers: { origin: ORIGIN, "content-type": "text/plain", "cf-connecting-ip": `10.0.0.${++ip}`, ...headers },
   });
 /** Runs handleRum and waits for its background write. */
-async function send(req: Request, env: { RUM?: D1Database }, now = 1_800_000_000_000) {
+async function send(req: Request, env: Parameters<typeof handleRum>[1], now = 1_800_000_000_000) {
   const waits: Promise<unknown>[] = [];
   const res = await handleRum(req, env, { waitUntil: (p) => void waits.push(p) }, now);
   await Promise.all(waits);
@@ -76,10 +76,34 @@ describe("POST /rum", () => {
     expect(db.rows()).toHaveLength(0);
   });
 
-  test("too large: 413, by its header or by its text", async () => {
+  test("too large: 413, by its Content-Length before any read, or by its bytes", async () => {
     const db = d1();
     expect((await send(post(report(), { "content-length": String(RUM_BODY_MAX + 1) }), { RUM: db.api })).status).toBe(413);
     expect((await send(post(`${JSON.stringify(report())}${" ".repeat(RUM_BODY_MAX)}`), { RUM: db.api })).status).toBe(413);
+    expect(db.rows()).toHaveLength(0);
+  });
+
+  test("the limit is in bytes: 6 000 three-byte characters (18 KB) are refused, though under 16 K characters", async () => {
+    const body = JSON.stringify(report({ events: [event({ props: { backend: "€".repeat(6000) } })] }));
+    expect(body.length).toBeLessThan(RUM_BODY_MAX);
+    expect(new TextEncoder().encode(body).byteLength).toBeGreaterThan(RUM_BODY_MAX);
+    expect((await send(post(body), { RUM: d1().api })).status).toBe(413);
+  });
+
+  test("without Content-Length, the stream is cut at the limit and not read to its end", async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(4096).fill(32);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        if (pulled > 1000) return c.close(); // 4 MB, never reached
+        c.enqueue(chunk);
+      },
+    });
+    const req = new Request(`${ORIGIN}/rum`, { method: "POST", body: stream, headers: { origin: ORIGIN }, duplex: "half" } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    expect(await readCapped(req)).toBeNull();
+    expect(pulled).toBeLessThan(10);
   });
 
   test("not a report: 400", async () => {
@@ -90,16 +114,30 @@ describe("POST /rum", () => {
     expect((await send(post(report({ build: "a b" })), env)).status).toBe(400);
     expect((await send(post(report({ site: "https://x.test/p" })), env)).status).toBe(400);
     expect((await send(post(report({ events: [] })), env)).status).toBe(400);
-    expect((await send(post(report({ events: Array.from({ length: 51 }, () => event()) })), env)).status).toBe(400);
+    expect((await send(post(report({ events: Array.from({ length: 21 }, () => event()) })), env)).status).toBe(400);
   });
 
-  test("over the rate of one address: 429", async () => {
+  test("without the Rate Limiting binding: the isolate's memory, 10 a minute per address", async () => {
     const env = { RUM: d1().api };
     const statuses: number[] = [];
-    for (let i = 0; i < 32; i++) statuses.push((await send(post(report(), { "cf-connecting-ip": "10.9.9.9" }), env)).status);
-    expect(statuses.slice(0, 30).every((s) => s === 204)).toBe(true);
-    expect(statuses.slice(30)).toEqual([429, 429]);
-    expect(underRate("10.9.9.9", 1_800_000_000_000 + 61_000)).toBe(true); // the next minute
+    for (let i = 0; i < 12; i++) statuses.push((await send(post(report(), { "cf-connecting-ip": "10.9.9.9" }), env)).status);
+    expect(statuses.slice(0, 10).every((s) => s === 204)).toBe(true);
+    expect(statuses.slice(10)).toEqual([429, 429]);
+    expect(underMemoryRate("10.9.9.9", 1_800_000_000_000 + 61_000)).toBe(true); // the next minute
+  });
+
+  test("with the binding: it decides, keyed by the client address", async () => {
+    const keys: string[] = [];
+    const RUM_LIMIT = { limit: async ({ key }: { key: string }) => (keys.push(key), { success: keys.length <= 1 }) };
+    const env = { RUM: d1().api, RUM_LIMIT };
+    expect((await send(post(report(), { "cf-connecting-ip": "10.1.1.1" }), env)).status).toBe(204);
+    expect((await send(post(report(), { "cf-connecting-ip": "10.1.1.1" }), env)).status).toBe(429);
+    expect(keys).toEqual(["rum:10.1.1.1", "rum:10.1.1.1"]);
+  });
+
+  test("a binding that fails falls back to the memory limit", async () => {
+    const RUM_LIMIT = { limit: async () => Promise.reject(new Error("down")) };
+    expect(await underRate({ RUM_LIMIT }, "10.2.2.2")).toBe(true);
   });
 
   test("a Preview without D1: 204, nothing to write", async () => {
@@ -138,6 +176,13 @@ describe("what is kept of an event (no PII)", () => {
     expect(JSON.stringify(row)).not.toContain("usr_123");
   });
 
+  test("an event that waited more than 1 h (a tab asleep) is kept, with its time; a day is the most", () => {
+    const now = 1_800_000_000_000;
+    const rows = rumRows(RumReport.parse(report({ events: [event({ ago_ms: 3 * 3_600_000 }), event({ ago_ms: 86_400_001 })] })), now);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.ts).toBe(now - 3 * 3_600_000);
+  });
+
   test("a CMS error's kind and JSON-RPC code stay", () => {
     const [row] = rowsOf([event({ outcome: "error", props: { error_kind: "CmsError", error_code: -32002, error_status: 200 } })]);
     expect(JSON.parse(row!.props)).toEqual({ error_kind: "CmsError", error_code: -32002, error_status: 200 });
@@ -162,8 +207,6 @@ describe("the loop's query", () => {
       { flow: "save", build: "b1", total: 101, not_ok: 1, ok: 100, p50: 500, p95: 950 },
       { flow: "save", build: "b2", total: 3, not_ok: 0, ok: 3, p50: 200, p95: 300 },
     ]);
-    await pruneRum(db.api, at + 25 * 86_400_000);
-    expect(db.rows()).toHaveLength(105);
   });
 
   test("a failed insert does not throw", async () => {
@@ -175,6 +218,40 @@ describe("the loop's query", () => {
     } finally {
       console.error = err;
     }
+  });
+});
+
+describe("the daily prune", () => {
+  const DAY = 86_400_000;
+  const now = 1_800_000_000_000;
+  const cutoff = now - RUM_KEEP_DAYS * DAY;
+  const row = (ts: number): RumRow => ({ ts, sid: "s", org: "o", site: "s", build: "b", flow: "save", outcome: "ok", duration_ms: 1, props: "{}" });
+
+  test("deletes the old rows, keeps the recent ones and the one at the exact limit", async () => {
+    const db = d1();
+    await recordRum(db.api, [row(cutoff - 1), row(cutoff - 10 * DAY), row(cutoff), row(cutoff + 1), row(now)]);
+    expect(await pruneRum(db.api, now)).toBe(2);
+    expect(db.rows().map((r) => r.ts)).toEqual([cutoff, cutoff + 1, now]);
+  });
+
+  test("a backlog goes in several batches, at most the cap per run", async () => {
+    const db = d1();
+    await recordRum(db.api, [...Array.from({ length: 25 }, (_, i) => row(cutoff - 1 - i)), row(now)]);
+    const sqls: string[] = [];
+    const spy = { prepare: (sql: string) => (sqls.push(sql), db.api.prepare(sql)) } as unknown as D1Database;
+    expect(await pruneRum(spy, now, { batch: 10, maxBatches: 2 })).toBe(20); // capped: 2 batches of 10
+    expect(db.rows()).toHaveLength(6);
+    expect(await pruneRum(db.api, now, { batch: 10, maxBatches: 2 })).toBe(5); // the next run ends it
+    expect(db.rows().map((r) => r.ts)).toEqual([now]);
+  });
+
+  test("a failed DELETE throws, so the cron run fails", async () => {
+    const bad = { prepare: () => ({ bind: () => ({ run: async () => Promise.reject(new Error("D1 timeout")) }) }) } as unknown as D1Database;
+    await expect(scheduledRum({ RUM: bad }, now)).rejects.toThrow("D1 timeout");
+  });
+
+  test("no RUM binding (a Preview): the cron does nothing", async () => {
+    expect(await scheduledRum({}, now)).toBe(0);
   });
 });
 
@@ -232,6 +309,19 @@ describe("the page's batcher", () => {
     for (const s of sent) expect(JSON.stringify(s.body).length).toBeLessThan(RUM_BODY_MAX);
     b.flush();
     expect(sent).toHaveLength(3);
+  });
+
+  test("a report also goes RUM_FLUSH_MS after the oldest waiting event: a tab left open loses none", async () => {
+    const sent: string[] = [];
+    const b = rumBatcher({ url: "u", build: "b", flushAt: 10, flushMs: 20, send: (_u, body) => sent.push(body) });
+    b.push(flow(1));
+    b.push(flow(2));
+    expect(sent).toHaveLength(0);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!).events).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(sent).toHaveLength(1); // nothing waiting, no empty report
   });
 
   test("a send that throws does not break the editor", () => {

@@ -5,7 +5,7 @@ import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
-import { handleRum } from "./rum";
+import { handleRum, scheduledRum } from "./rum";
 import { RUM_PATH } from "./rum-schema";
 
 export { CmsSite } from "./cms/site-object";
@@ -49,6 +49,12 @@ export default {
     // x-studio-token, which Studio verifies (src/mcp.ts). A request with Authorization keeps the OAuth path.
     if (url.pathname === "/mcp" && isStudioTokenCall(request)) return handleMcp(request, env, null);
     return providerFor(url.origin, appHandler).fetch(request, env, ctx);
+  },
+  // The daily cron (wrangler.jsonc triggers): RUM rows older than 30 days go (src/rum.ts). Awaited, so a failed DELETE
+  // makes the run fail.
+  async scheduled(_controller: ScheduledController, env: Env) {
+    const deleted = await scheduledRum(env);
+    console.log("rum prune", { deleted });
   },
 } satisfies ExportedHandler<Env>;
 

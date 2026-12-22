@@ -1,15 +1,13 @@
 // The page's side of the editor's RUM (src/rum-schema.ts has the wire format, src/rum.ts the Worker's): the flow
 // timings of perf.ts, batched and sent to this Worker's POST /rum with navigator.sendBeacon (a fetch with keepalive
-// when the beacon is refused). A report goes at RUM_FLUSH_EVENTS events, when the page is hidden or goes away, and
-// before the open site changes. As deco.chat's beacon (decocms/chat, web/features/rum/browser.ts): text/plain JSON,
+// when the beacon is refused). A report goes at RUM_FLUSH_EVENTS events, RUM_FLUSH_MS after the oldest waiting event
+// (so a tab that stays open loses none), when the page is hidden or goes away, and before the open site changes. As deco.chat's beacon (decocms/chat, web/features/rum/browser.ts): text/plain JSON,
 // which is CORS-safelisted. The page session id is random and kept nowhere.
-import { LABEL, RUM_FLUSH_EVENTS, RUM_PATH, type RumReport } from "../../src/rum-schema";
+import { LABEL, RUM_FLUSH_EVENTS, RUM_FLUSH_MS, RUM_PATH, type RumReport } from "../../src/rum-schema";
 import { setEditorFlowSink, type EditorFlowProps } from "./perf";
 
 /** Events in one report: well under RUM_REPORT_EVENTS and RUM_BODY_MAX. */
 const PER_REPORT = 20;
-/** Events kept while no report can go (a refused beacon is not retried): the oldest go first. */
-const MAX_PENDING = 200;
 
 type Pending = { flow: unknown; outcome: unknown; duration_ms: unknown; at: number; props: EditorFlowProps };
 type Send = (url: string, body: string) => void;
@@ -19,14 +17,17 @@ export function rumSessionId(random: (a: Uint8Array) => Uint8Array = (a) => cryp
   return [...random(new Uint8Array(16))].map((b) => abc[b % 64]).join("");
 }
 
-export function rumBatcher(opts: { url: string; build: string; send: Send; now?: () => number; sid?: string; flushAt?: number }) {
+export function rumBatcher(opts: { url: string; build: string; send: Send; now?: () => number; sid?: string; flushAt?: number; flushMs?: number }) {
   const now = opts.now ?? (() => performance.now());
   const sid = opts.sid ?? rumSessionId();
   const build = LABEL.test(opts.build) ? opts.build : "unknown";
   const flushAt = opts.flushAt ?? RUM_FLUSH_EVENTS;
   let site: { org: string | null; site: string | null } = { org: null, site: null };
   let pending: Pending[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const flush = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
     if (!pending.length) return;
     const t = now();
     const all = pending;
@@ -52,8 +53,8 @@ export function rumBatcher(opts: { url: string; build: string; send: Send; now?:
     push(data: EditorFlowProps) {
       const { flow, outcome, duration_ms, editor: _editor, ...props } = data;
       pending.push({ flow, outcome, duration_ms, at: now(), props });
-      if (pending.length > MAX_PENDING) pending = pending.slice(-MAX_PENDING);
       if (pending.length >= flushAt) flush();
+      else timer ??= setTimeout(flush, opts.flushMs ?? RUM_FLUSH_MS);
     },
     /** The open site: the events made so far go first, with the site they were made on. */
     setSite(org: string | null, slug: string | null) {

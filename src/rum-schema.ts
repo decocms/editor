@@ -8,9 +8,13 @@ import * as z from "zod/mini";
 export const RUM_PATH = "/rum";
 /** The largest body the Worker reads, and the most events in one report. */
 export const RUM_BODY_MAX = 16 * 1024;
-export const RUM_REPORT_EVENTS = 50;
-/** The page sends a report at this many events (and when it is hidden or goes away). */
+export const RUM_REPORT_EVENTS = 20;
+/** The page sends a report at this many events, RUM_FLUSH_MS after its oldest waiting event, and when it is hidden or
+ *  goes away. */
 export const RUM_FLUSH_EVENTS = 10;
+export const RUM_FLUSH_MS = 60_000;
+/** The oldest event a report may carry (its `ago_ms`): a tab asleep for longer is still counted, not dropped. */
+export const RUM_MAX_AGO_MS = 24 * 60 * 60 * 1000;
 /** A flow longer than this is not a measure (a sleeping laptop, a hidden tab): it is dropped. */
 export const RUM_MAX_DURATION_MS = 60 * 60 * 1000;
 /** Days of rows that pruneRum keeps. */
@@ -54,7 +58,7 @@ const EventHead = z.object({
   outcome: z.enum(FLOW_OUTCOMES),
   duration_ms: ms,
   /** How long before the report the flow ended, ms (the row's time is the Worker's clock minus this). */
-  ago_ms: z.optional(ms),
+  ago_ms: z.optional(z.number().check(z.minimum(0), z.maximum(RUM_MAX_AGO_MS))),
 });
 
 /** POST /rum (also the page's beacon, as text/plain). The events are checked one by one (rumEvent). */

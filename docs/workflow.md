@@ -51,20 +51,17 @@ The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket, no `CF_DELI
 
 ## RUM
 
-The editor times its flows (`web/editor/perf.ts`) and sends them to `POST /rum`, which writes them to the D1 database `editor-rum` (binding `RUM`, `src/rum.ts`).
+The editor times its flows (`web/editor/perf.ts`) and sends them to `POST /rum`, which writes them to the D1 database `editor-rum` (binding `RUM`, `src/rum.ts`). Each row stores the org and site slugs of the open site, a random page session id, the editor build, the flow, its outcome, duration and props. It stores no email and no user id.
 
 | Command | Result |
 |---|---|
 | `bunx wrangler d1 migrations apply editor-rum --local` | Makes the table in the local D1 of `bun run dev`. |
 | `bun scripts/rum-report.ts --days 7` | p50 / p95 of each flow by editor build, from the local D1. Add `--remote` for production (read only). |
 
-Set up in production (a Cloudflare change: a human does it, `AGENTS.md`, "Stop and ask a human"):
+The database `editor-rum` exists in production, with its id in `wrangler.jsonc`. A new migration is a Cloudflare change: a human runs `bunx wrangler d1 migrations apply editor-rum --remote` before the deploy that needs it (`AGENTS.md`, "Stop and ask a human").
 
-1. `bunx wrangler d1 create editor-rum`, then put the id it prints in `wrangler.jsonc` (`d1_databases`, now a placeholder).
-2. `bunx wrangler d1 migrations apply editor-rum --remote`.
-3. Deploy.
-
-Old rows: `pruneRum` deletes rows older than 30 days. It has no cron yet.
+- Old rows: a daily Cron Trigger (`wrangler.jsonc` `triggers`, the Worker's `scheduled`) deletes rows older than 30 days, 5 000 rows per query and at most 40 queries per run. A failed query fails the run (see the Worker's Cron Events). Previews have no `RUM` binding: the cron does nothing there.
+- Rate: the Rate Limiting binding `RUM_LIMIT` (namespace `8301`, 10 reports per minute per client address). Without it (local, Previews) the limit is kept in each isolate's memory.
 
 ## Runbook: the CMS cutover
 

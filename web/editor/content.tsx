@@ -71,7 +71,8 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, reportAfterNextPaint, reportEditorFlow } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow } from "./perf";
+import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
 import { useListBlocks } from "./list-blocks";
@@ -1374,8 +1375,6 @@ export function DraftPreview({
   // The shown frame's key once its document loaded.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // Flow timings (perf.ts): the preview's first load, and the HTML swap asked last (null: none running).
-  const [openedAt] = useState(() => performance.now());
-  const firstLoad = useRef(false);
   const swapAskedAt = useRef<number | null>(null);
   const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
   const renderEnded = (outcome: "ok" | "error" | "timeout") => {
@@ -1383,12 +1382,19 @@ export function DraftPreview({
     swapAskedAt.current = null;
     if (at !== null) reportEditorFlow("preview_render", outcome, at, flowProps());
   };
-  const shownLoaded = (outcome: "ok" | "error") => {
-    if (firstLoad.current) return;
-    firstLoad.current = true;
-    // page_age_ms: how long the app page was open when the preview mounted.
-    reportEditorFlow("preview_load", outcome, openedAt, { ...flowProps(), page_age_ms: Math.round(openedAt) });
-  };
+  // preview_load (perf.ts): `ok` only when the page also said deco:ready on the Studio channel.
+  const [firstLoad] = useState(() => previewLoadTracker(flowProps));
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      const frame = frameRef.current?.contentWindow;
+      if (frame && e.source === frame && (e.data as { type?: unknown } | null)?.type === CHANNEL_MESSAGE.ready) firstLoad.ready();
+    };
+    window.addEventListener("message", listen);
+    return () => {
+      window.removeEventListener("message", listen);
+      firstLoad.dispose();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1464,6 +1470,9 @@ export function DraftPreview({
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (frames.shown) firstLoad.requested();
+  }, [!!frames.shown]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!frames.incoming) return;
     const key = frames.incoming.key;
@@ -1545,11 +1554,11 @@ export function DraftPreview({
           src={frames.shown.url}
           title={tr("content.draftPreview")}
           onLoad={() => {
-            shownLoaded("ok");
+            firstLoad.loaded(true);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onError={() => {
-            shownLoaded("error");
+            firstLoad.loaded(false);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onMouseLeave={() => hostRef.current?.wireframe({ type: "wireframe:clear-hover" })}

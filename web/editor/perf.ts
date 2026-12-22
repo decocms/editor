@@ -3,7 +3,7 @@
 // editor's own RUM (web/editor/rum.ts: batched to POST /rum, then D1). Without a sink (tests) nothing is sent.
 //
 // Flows:
-// - `preview_load`: the draft preview mounted -> its frame's first load.
+// - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready).
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint.
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended.
@@ -129,6 +129,69 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
     abandon() {
       if (idle) end(idle.outcome, idle.at);
       else end("abandoned");
+    },
+  };
+}
+
+/** A preview that has not loaded by then is a `timeout`. */
+export const PREVIEW_LOAD_TIMEOUT_MS = 30_000;
+/** After its load, how long the page may take to say `deco:ready` on the Studio channel. */
+export const PREVIEW_READY_GRACE_MS = 3_000;
+
+/**
+ * The `preview_load` flow: from the preview's mount to its frame's first load. The frame's HTTP status cannot be read
+ * (another origin), so `ok` needs the page itself: a v8 page that trusts this editor says `deco:ready` on the Studio
+ * channel (before or just after its load). A load without it (an error page, a 500, a page that does not trust this
+ * editor) is an `error` with `error_kind: "no_channel"`; a frame `error` event is `load_error`; no load in
+ * PREVIEW_LOAD_TIMEOUT_MS after the frame was asked for is a `timeout`. The duration always ends at the load.
+ */
+export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number } = {}) {
+  const startedAt = performance.now();
+  let done = false;
+  let ready = false;
+  let requested = false;
+  let loadedAt: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const clear = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  const end = (outcome: EditorFlowOutcome, at: number, extra: EditorFlowProps = {}) => {
+    if (done) return;
+    done = true;
+    clear();
+    reportEditorFlow("preview_load", outcome, startedAt, { ...props(), page_age_ms: Math.round(startedAt), ...extra }, at);
+  };
+  return {
+    startedAt,
+    /** The frame was asked for (a preview address exists): the timeout runs from now on. */
+    requested() {
+      if (requested || done) return;
+      requested = true;
+      timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
+    },
+    /** The page said `deco:ready`. */
+    ready() {
+      ready = true;
+      if (loadedAt !== null) end("ok", loadedAt);
+    },
+    /** The frame's `load` (ok) or `error` event. Only the first counts. */
+    loaded(ok: boolean) {
+      if (done || loadedAt !== null) return;
+      loadedAt = performance.now();
+      clear();
+      if (!ok) return end("error", loadedAt, { error_kind: "load_error" });
+      if (ready) return end("ok", loadedAt);
+      const at = loadedAt;
+      timer = setTimeout(() => end("error", at, { error_kind: "no_channel" }), opts.graceMs ?? PREVIEW_READY_GRACE_MS);
+    },
+    /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). */
+    dispose() {
+      if (!requested) {
+        done = true;
+        return clear();
+      }
+      end("abandoned", loadedAt ?? performance.now());
     },
   };
 }

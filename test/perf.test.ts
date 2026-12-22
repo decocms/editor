@@ -6,6 +6,7 @@ import {
   contentChangeTracker,
   EDITOR_BACKEND,
   editorFlowError,
+  previewLoadTracker,
   reportAfterNextPaint,
   reportEditorFlow,
   setEditorFlowSink,
@@ -230,5 +231,82 @@ describe("contentChangeTracker", () => {
     t.abandon();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.outcome).toBe("ok");
+  });
+});
+
+describe("previewLoadTracker", () => {
+  const props = () => ({ surface: "draft", backend: EDITOR_BACKEND });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const make = () => previewLoadTracker(props, { timeoutMs: 40, graceMs: 20 });
+
+  test("loaded and the page said deco:ready: ok, ending at the load", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    await wait(5);
+    t.loaded(true);
+    await wait(10);
+    t.ready();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ flow: "preview_load", outcome: "ok", surface: "draft" });
+    expect(sent[0]!.duration_ms as number).toBeLessThan(14);
+    expect(typeof sent[0]!.page_age_ms).toBe("number");
+  });
+
+  test("deco:ready before the load event: ok at the load", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    expect(sent).toHaveLength(0);
+    t.loaded(true);
+    expect(sent[0]!.outcome).toBe("ok");
+  });
+
+  test("loaded without deco:ready (an error page, a 500): error no_channel", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.loaded(true);
+    await wait(40);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "error", error_kind: "no_channel" });
+  });
+
+  test("the frame's error event: error load_error", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.loaded(false);
+    expect(sent[0]).toMatchObject({ outcome: "error", error_kind: "load_error" });
+  });
+
+  test("never loads: timeout, once; a late load adds nothing", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    await wait(60);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.outcome).toBe("timeout");
+    t.loaded(true);
+    t.ready();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("no preview address (never asked for): nothing, not a timeout", async () => {
+    capture();
+    const t = make();
+    await wait(60);
+    t.dispose();
+    expect(sent).toHaveLength(0);
+  });
+
+  test("closed before it loaded: abandoned", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.dispose();
+    t.loaded(true);
+    expect(sent.map((e) => e.outcome)).toEqual(["abandoned"]);
   });
 });

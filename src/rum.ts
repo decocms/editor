@@ -1,18 +1,19 @@
 // The editor's RUM on the Worker (src/rum-schema.ts has the wire format, web/editor/rum.ts the page's side): POST /rum
 // writes one D1 row per flow (`rum_editor_flow`, migrations/0001_rum_editor_flow.sql). As deco.chat's RUM
 // (decocms/chat, src/rum.ts): the body is checked and bounded, a client over its rate is refused with 429, the write
-// runs after the answer (waitUntil) and never throws, and old rows are pruned. Unlike deco.chat it keeps one row per
+// runs after the answer (waitUntil) and never throws, and a daily cron prunes old rows. Unlike deco.chat it keeps one row per
 // flow (not an hourly histogram): the flows are few, and the loop wants their quantiles by editor build.
-// No person is stored: the page session is a random id, the site is its org and site slugs, and the props are short
-// identifiers and numbers only (rumEvent).
+// No email or user id is stored. A row does hold the org and site slugs of the open site, a random page session id
+// (made at page load, kept nowhere in the browser), and props of short identifiers and numbers only (rumEvent).
 import { RUM_BODY_MAX, RUM_KEEP_DAYS, RumReport, rumEvent, type RumEvent } from "./rum-schema";
 
 type Db = Pick<D1Database, "prepare" | "batch">;
-export type RumEnv = { RUM?: Db };
+export type RumEnv = { RUM?: Db; RUM_LIMIT?: Pick<RateLimit, "limit"> };
 
 const DAY = 86_400_000;
-/** Reports one client address may send per minute, per Worker isolate (no Rate Limiting binding: best effort). */
-export const RUM_REPORTS_PER_MINUTE = 30;
+/** Reports one client address may send per minute: the Rate Limiting binding RUM_LIMIT (wrangler.jsonc, the same
+ *  number), or this isolate's memory where the binding is absent (local tests, Previews). */
+export const RUM_REPORTS_PER_MINUTE = 10;
 
 const INSERT =
   "INSERT INTO rum_editor_flow (ts, sid, org, site, build, flow, outcome, duration_ms, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -47,9 +48,34 @@ export async function recordRum(db: Db, rows: RumRow[]) {
   }
 }
 
-/** Rows older than RUM_KEEP_DAYS go. Not on a cron yet (that is a wrangler change): run it from the loop. */
-export async function pruneRum(db: Db, now = Date.now()) {
-  await db.prepare("DELETE FROM rum_editor_flow WHERE ts < ?").bind(now - RUM_KEEP_DAYS * DAY).run();
+/** Rows one prune DELETE removes, and the most DELETEs of one run: a large backlog goes over several days' runs
+ *  instead of one long query (D1 limits the time of one query). */
+export const RUM_PRUNE_BATCH = 5_000;
+export const RUM_PRUNE_MAX_BATCHES = 40;
+
+/**
+ * Deletes rows older than RUM_KEEP_DAYS (a row at the exact limit stays), RUM_PRUNE_BATCH at a time, at most
+ * RUM_PRUNE_MAX_BATCHES per call. Called by the daily cron (src/index.ts `scheduled`). Returns the rows deleted. A
+ * failed DELETE throws, so the cron run shows as failed.
+ */
+export async function pruneRum(db: Pick<D1Database, "prepare">, now = Date.now(), opts: { batch?: number; maxBatches?: number } = {}) {
+  const batch = opts.batch ?? RUM_PRUNE_BATCH;
+  const cutoff = now - RUM_KEEP_DAYS * DAY;
+  const del = db.prepare("DELETE FROM rum_editor_flow WHERE id IN (SELECT id FROM rum_editor_flow WHERE ts < ? ORDER BY ts LIMIT ?)");
+  let deleted = 0;
+  for (let i = 0; i < (opts.maxBatches ?? RUM_PRUNE_MAX_BATCHES); i++) {
+    const r = await del.bind(cutoff, batch).run();
+    const n = r.meta?.changes ?? 0;
+    deleted += n;
+    if (n < batch) break;
+  }
+  return deleted;
+}
+
+/** The daily cron: no-op without the database (Previews). */
+export async function scheduledRum(env: RumEnv & { RUM?: Pick<D1Database, "prepare" | "batch"> }, now = Date.now()) {
+  if (!env.RUM) return 0;
+  return pruneRum(env.RUM, now);
 }
 
 /** The loop's read: per flow and editor build over [from, to): all rows, the ones not `ok`, and p50 / p95 of the `ok`
@@ -81,7 +107,7 @@ export async function rumQuantiles(db: Db, from: number, to: number): Promise<Ru
 
 /** Per client address, the reports of the current minute. Only in this isolate's memory; the address is never stored. */
 const recent = new Map<string, { n: number; until: number }>();
-export function underRate(key: string, now = Date.now(), limit = RUM_REPORTS_PER_MINUTE): boolean {
+export function underMemoryRate(key: string, now = Date.now(), limit = RUM_REPORTS_PER_MINUTE): boolean {
   const r = recent.get(key);
   if (!r || r.until <= now) {
     if (recent.size > 10_000) recent.clear();
@@ -92,23 +118,63 @@ export function underRate(key: string, now = Date.now(), limit = RUM_REPORTS_PER
   return r.n <= limit;
 }
 
+/** Under the client address's rate: the Rate Limiting binding when there is one (a failure of it lets the report
+ *  through), else this isolate's memory. */
+export async function underRate(env: RumEnv, key: string, now = Date.now()): Promise<boolean> {
+  if (!env.RUM_LIMIT) return underMemoryRate(key, now);
+  try {
+    return (await env.RUM_LIMIT.limit({ key: `rum:${key}` })).success;
+  } catch {
+    return underMemoryRate(key, now);
+  }
+}
+
+/** The body as text, at most `max` bytes (UTF-8, not characters): null past it. A Content-Length over `max` refuses
+ *  it before any read; without one the stream is read up to `max` and then cancelled. */
+export async function readCapped(request: Request, max = RUM_BODY_MAX): Promise<string | null> {
+  const length = request.headers.get("content-length");
+  if (length !== null && Number(length) > max) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 /**
  * POST /rum. JSON or text/plain (the beacon: a JSON Blob type is not CORS-safelisted). Only from this Worker's own
- * origin (the standalone app and the MCP app page at /app). 204 when read (also with no valid event, or no D1 in a
- * Preview), 400 for a body that is not a report, 403 from another origin, 413 too large, 429 over the rate.
+ * origin (the standalone app and the MCP app page at /app); a client outside a browser can forge Origin, so the rate
+ * limit is what bounds it. 204 when read (also with no valid event, or no D1 in a Preview), 400 for a body that is not
+ * a report, 403 from another origin, 413 over RUM_BODY_MAX bytes, 429 over the rate.
  */
 export async function handleRum(request: Request, env: RumEnv, ctx: Pick<ExecutionContext, "waitUntil">, now = Date.now()): Promise<Response> {
   const url = new URL(request.url);
   if (request.headers.get("origin") !== url.origin) return new Response(null, { status: 403 });
   if (Number(request.headers.get("content-length") ?? 0) > RUM_BODY_MAX) return new Response(null, { status: 413 });
-  if (!underRate(request.headers.get("cf-connecting-ip") ?? "local", now)) return new Response(null, { status: 429 });
-  let text: string;
+  if (!(await underRate(env, request.headers.get("cf-connecting-ip") ?? "local", now))) return new Response(null, { status: 429 });
+  let text: string | null;
   try {
-    text = await request.text();
+    text = await readCapped(request);
   } catch {
     return new Response(null, { status: 400 });
   }
-  if (text.length > RUM_BODY_MAX) return new Response(null, { status: 413 });
+  if (text === null) return new Response(null, { status: 413 });
   let raw: unknown;
   try {
     raw = JSON.parse(text);
