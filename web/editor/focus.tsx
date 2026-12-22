@@ -11,9 +11,9 @@ import { createPortal } from "react-dom";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
-import { draftNote, previewHostOf } from "./draft-bar";
+import { draftLine } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
-import { authorLabel, usePeople } from "./people";
+import { usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { PublishDialog } from "./publish-dialog";
@@ -250,8 +250,8 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
     setQ("");
     f.setSheet(null);
   };
-  // The desktop menu's line (how · when · preview host), with who made it in front.
-  const sub = (d: (typeof all)[number]) => [authorLabel(d.createdBy, people), draftNote(d), previewHostOf(d)].filter(Boolean).join(" · ");
+  // The desktop menu's line: who made it · how · when · preview host.
+  const sub = (d: (typeof all)[number]) => draftLine(d, people);
   const row = (d: (typeof all)[number], chip?: number) => {
     const s = shown.get(d.name);
     return (

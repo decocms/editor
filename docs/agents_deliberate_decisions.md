@@ -970,3 +970,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Any failure, a timeout, or a browser without an H.264 encoder sends the original file, as before.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-22 · feat/draft-owner · Draft owner as a name, not an avatar
+
+- Agent: claude-opus-5-5
+- Context: Gimenes asked that the drafts list shows who made each draft. Each draft row already records its creator (`createdBy`, a Studio user id), and the focus-mode drafts sheet already showed the name. The desktop drafts menu did not. The details below were the agent's.
+- Decision:
+  - The desktop menu shows the creator's name first in each row's muted line ("Ana Souza · Editor · today"), the same line as the focus-mode sheet (one helper, `draftLine`).
+  - The name comes from the org's members (`monitor/people`, read only while the menu is open, shared and kept for 5 minutes). An id that is not a member, or a draft without a creator, shows no name, never the raw id.
+  - No avatar: the right of each row already has the avatars of the people who are in the draft now (presence), and a second avatar would look like presence.
+- Other options: an avatar in front of the name; "You" for the person's own drafts.
+- Risk: low. Only text changes.
+- Undo: Revert this change.
+- Status: open

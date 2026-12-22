@@ -36,6 +36,8 @@ import { editCycleRunning, useEditor } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
+import { useMonitorTransport } from "./monitor";
+import { authorLabel, usePeople, type Person } from "./people";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -95,6 +97,10 @@ function WritableDraftBar() {
   const focusOn = useFocus().on;
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Who made each draft: the org's members, read only while the menu is open (shared and kept for 5 minutes).
+  const monitor = useMonitorTransport();
+  const people = usePeople(menuOpen ? monitor : null);
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<{ name: string; value: string } | null>(null);
   // The draft whose ⋮ menu is open.
@@ -243,6 +249,7 @@ function WritableDraftBar() {
     <div className={BAR}>
       <DropdownMenu
         onOpenChange={(v) => {
+          setMenuOpen(v);
           if (!v) {
             setQ("");
             setEditing(null);
@@ -324,12 +331,12 @@ function WritableDraftBar() {
           {currentRow && (
             <>
               <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("draftBar.currentDraft2")}</DropdownMenuLabel>
-              {row(currentRow, [draftNote(currentRow), previewHostOf(currentRow), view.slot === "saving" ? tr("common.saving") : null].filter(Boolean).join(" · "), view.chip)}
+              {row(currentRow, draftLine(currentRow, people, view.slot === "saving" ? tr("common.saving") : null), view.chip)}
             </>
           )}
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? tr("draftBar.otherDrafts") : tr("common.drafts")}</DropdownMenuLabel>
           {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
-          {others.map((d) => row(d, [draftNote(d), previewHostOf(d)].filter(Boolean).join(" · ")))}
+          {others.map((d) => row(d, draftLine(d, people)))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void ed.newDraft()}>
             <Plus size={14} /> {tr("common.newDraft")}
@@ -369,6 +376,12 @@ function draftWhen(d: DraftRow): string {
 /** How and when a draft was made: "Studio · 2 days ago". */
 export function draftNote(d: DraftRow): string {
   return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
+}
+
+/** A draft's line in the drafts menu: who made it (an org member's name; nothing when unknown, as for some older
+ * drafts), how and when, its own preview host, then `extra`: "Ana Souza · Editor · today · pr-12.deco.site". */
+export function draftLine(d: DraftRow, people: Map<string, Person>, ...extra: (string | null)[]): string {
+  return [authorLabel(d.createdBy, people), draftNote(d), previewHostOf(d), ...extra].filter(Boolean).join(" · ");
 }
 
 /** The button's status slot: a spinner while loading or saving, a pulse while creating, nothing when idle. */
