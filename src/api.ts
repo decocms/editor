@@ -256,7 +256,11 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
   } catch {
     return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
   }
-  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer });
+  // Server-Timing: the page's `save` flow splits its time into the network, this Worker and the site's object (perf.ts).
+  const started = performance.now();
+  const timing: string[] = [];
+  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer, timing });
+  c.header("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
   return c.json(out, status as 200);
 }

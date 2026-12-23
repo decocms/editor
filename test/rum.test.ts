@@ -189,6 +189,11 @@ describe("what is kept of an event (no PII)", () => {
   });
 });
 
+test("the server's share of a save stays (perf.ts saveTiming)", () => {
+  const [row] = rumRows(RumReport.parse(report({ events: [event({ flow: "save", props: { server_ms: 470, do_ms: 420, do_run_ms: 180 } })] })), 1_800_000_000_000);
+  expect(JSON.parse(row!.props)).toEqual({ server_ms: 470, do_ms: 420, do_run_ms: 180 });
+});
+
 describe("the loop's query", () => {
   test("p50 / p95 of ok flows by build, and the count of the others, in the window", async () => {
     const db = d1();

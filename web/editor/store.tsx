@@ -15,7 +15,7 @@ import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } f
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
-import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, type SaveEnd } from "./perf";
+import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, saveTiming, type EditorFlowProps, type SaveEnd } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -468,15 +468,18 @@ export function EditorProvider({
   const flushRef = useRef<() => Promise<void>>(async () => {});
   /** How the last saveNow ended, for the `save` flow. */
   const saveEnd = useRef<SaveEnd>({ outcome: "ok" });
+  /** The server's share of the rounds of the `save` flow (perf.ts `saveTiming`), summed. */
+  const saveServer = useRef<EditorFlowProps>({});
   const flush = useCallback(async (): Promise<void> => {
     // One save at a time: a second one sent before the first answers would guard on the old versions (a conflict).
     // The `save` flow (perf.ts): from the first write to the last round, conflict reads and saves again included.
     let startedAt: number | null = null;
     let blocks = 0;
     let rounds = 0;
+    saveServer.current = {};
     const ended = (end: SaveEnd) => {
       if (startedAt === null) return;
-      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...saveServer.current, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
     };
     for (let round = 0; ; round++) {
       while (inflight.current) await inflight.current;
@@ -529,6 +532,7 @@ export function EditorProvider({
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
+      for (const [k, v] of Object.entries(saveTiming(r.timing))) saveServer.current[k] = ((saveServer.current[k] as number | undefined) ?? 0) + (v as number);
       for (const k of names) {
         sending.current.delete(k);
         // The draft's copy starts here, from the live version that it was made on.
