@@ -13,6 +13,7 @@ This file contains only the global rules. Read the specific document before you 
 | [docs/workflow.md](docs/workflow.md) | develop, test, build, deploy or release. |
 | [docs/folder-map.md](docs/folder-map.md) | look for code, or add a folder. |
 | [docs/writing.md](docs/writing.md) | write or change a Markdown file, a code comment or a commit message. |
+| [docs/perf-loop.md](docs/perf-loop.md) | run a round of the performance loop, or change its rules. |
 | [docs/agents_deliberate_decisions.md](docs/agents_deliberate_decisions.md) | make a decision that no human gave you. |
 
 ## Rules that are always true
