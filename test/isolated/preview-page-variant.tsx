@@ -1,0 +1,153 @@
+// H-PL4: a page with page variants opens with its preview already showing the variant the panel edits, and loads once.
+// Before, the preview's first address had no `__variant` (the page's body was still being read), and the address that
+// came with the body loaded the page a second time. Now a page version this browser already read with page variants
+// forces its variant from the first address (CmsClient.hasPageVariants); a page without them is never held back.
+import "../dom";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { act } from "react";
+import { CmsClient, PAGE_VARIANT_HINTS } from "../../web/editor/cms";
+import { ContentView } from "../../web/editor/content";
+import { EditorProvider } from "../../web/editor/store";
+import { createRoot, FakeCms, longMeta, tick } from "../editor-harness";
+
+setDefaultTimeout(30_000);
+
+const POINTER = "drafts.example/sites/shop/drafts/ana-1/index.json@tok1";
+const PREVIEW = `https://preview.example/?__draft=${encodeURIComponent(POINTER)}`;
+const section = (n: number) => ({ __resolveType: "site/sections/Long.tsx", field1: `S${n}` });
+const withVariants = {
+  __resolveType: "page",
+  name: "Home",
+  path: "/",
+  sections: {
+    __resolveType: "multivariate",
+    variants: [
+      { rule: { __resolveType: "always" }, value: [section(1)] },
+      { rule: { __resolveType: "always" }, value: [section(2)] },
+    ],
+  },
+};
+const plain = { __resolveType: "page", name: "Home", path: "/", sections: [section(1)] };
+
+/** The draft's preview frames' addresses, in the order they were set, without repeats. */
+function frameAddresses(): string[] {
+  const seen: string[] = [];
+  const take = () => {
+    for (const f of document.querySelectorAll("iframe")) if (f.src && seen.at(-1) !== f.src && !seen.includes(f.src)) seen.push(f.src);
+  };
+  const mo = new MutationObserver(take);
+  mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+  return Object.assign(seen, { take, stop: () => mo.disconnect() });
+}
+const variantsIn = (src: string) => (new URL(src).searchParams.get("__draft")?.match(/__variant=/g) ?? []).length;
+
+let cleanup: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  await cleanup?.();
+  cleanup = null;
+});
+
+/** The Editor (pages + preview) over `cms`, with the page's body read held until `release` is called. */
+async function open(cms: FakeCms) {
+  let release!: () => void;
+  cms.gate = new Promise<void>((r) => (release = r));
+  cms.previewUrl = PREVIEW;
+  const seen = frameAddresses() as string[] & { take(): void; stop(): void };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" previewFromSettings>
+        <ContentView mode="editor" />
+      </EditorProvider>,
+    ),
+  );
+  for (let i = 0; i < 5; i++) await tick();
+  seen.take();
+  cleanup = async () => {
+    seen.stop();
+    await act(async () => root.unmount());
+    host.remove();
+  };
+  return {
+    seen,
+    release: async () => {
+      release();
+      for (let i = 0; i < 8; i++) await tick();
+      seen.take();
+    },
+  };
+}
+
+describe("the preview of a page with page variants (H-PL4)", () => {
+  test("a version read before with page variants: the first address forces the variant, and the body changes nothing", async () => {
+    const cms = new FakeCms({ "pages-home": withVariants }, longMeta(1));
+    cms.pageVariantHints.add(cms.versions["pages-home"]!);
+    const p = await open(cms);
+    // The body is still being read: the frame is already asked for, with the page variant.
+    expect(cms.reads.flat()).toContain("pages-home");
+    expect(p.seen).toHaveLength(1);
+    expect(variantsIn(p.seen[0]!)).toBe(1);
+    expect(new URL(p.seen[0]!).searchParams.get("__draft")).toBe("drafts.example/sites/shop/drafts/ana-1/index.json?__variant=pages-home%40sections%3D0@tok1");
+    await p.release();
+    // The body arrived: the same address, so no second document.
+    expect(p.seen).toHaveLength(1);
+  });
+
+  test("a version never read here: the first address has no variant, and the body's address loads again (as before)", async () => {
+    const cms = new FakeCms({ "pages-home": withVariants }, longMeta(1));
+    const p = await open(cms);
+    expect(p.seen).toHaveLength(1);
+    expect(variantsIn(p.seen[0]!)).toBe(0);
+    await p.release();
+    expect(p.seen).toHaveLength(2);
+    expect(variantsIn(p.seen[1]!)).toBe(1);
+  });
+
+  test("a page without variants is not held back: its frame is asked for before its body arrives, and once", async () => {
+    const cms = new FakeCms({ "pages-home": plain }, longMeta(1));
+    const p = await open(cms);
+    expect(p.seen).toHaveLength(1);
+    expect(variantsIn(p.seen[0]!)).toBe(0);
+    await p.release();
+    expect(p.seen).toHaveLength(1);
+  });
+
+  test("a hint for another version of the page (it changed since) forces nothing", async () => {
+    const cms = new FakeCms({ "pages-home": plain }, longMeta(1));
+    cms.pageVariantHints.add("an-older-version");
+    const p = await open(cms);
+    expect(variantsIn(p.seen[0]!)).toBe(0);
+    await p.release();
+    expect(p.seen).toHaveLength(1);
+  });
+});
+
+describe("CmsClient.hasPageVariants", () => {
+  const answer = (blocks: Record<string, unknown>, versions: Record<string, string>) =>
+    new CmsClient(async (_tool, args) => ({ status: 200, body: { results: (args.calls as unknown[]).map(() => ({ result: { blocks, versions } })) } }), "acme/shop");
+
+  test("remembers the versions of page bodies read with page variants, in this browser", async () => {
+    localStorage.clear();
+    const c = answer({ "pages-home": withVariants, "pages-plain": plain, Header: { __resolveType: "site/sections/Long.tsx" } }, { "pages-home": "vh", "pages-plain": "vp", Header: "vx" });
+    expect(c.hasPageVariants("vh")).toBe(false);
+    await c.blocks("ana-1", ["pages-home", "pages-plain", "Header"]);
+    expect(c.hasPageVariants("vh")).toBe(true);
+    expect(c.hasPageVariants("vp")).toBe(false);
+    expect(c.hasPageVariants("vx")).toBe(false);
+    expect(c.hasPageVariants(null)).toBe(false);
+    // The next visit (a new client of the same site) knows it before reading the body.
+    expect(answer({}, {}).hasPageVariants("vh")).toBe(true);
+    // Another site does not.
+    expect(new CmsClient(async () => ({ status: 200, body: {} }), "acme/other").hasPageVariants("vh")).toBe(false);
+  });
+
+  test("keeps the newest PAGE_VARIANT_HINTS versions", async () => {
+    localStorage.clear();
+    for (let i = 0; i <= PAGE_VARIANT_HINTS; i++) await answer({ "pages-home": withVariants }, { "pages-home": `v${i}` }).blocks("ana-1", ["pages-home"]);
+    const c = answer({}, {});
+    expect(c.hasPageVariants("v0")).toBe(false);
+    expect(c.hasPageVariants("v1")).toBe(true);
+    expect(c.hasPageVariants(`v${PAGE_VARIANT_HINTS}`)).toBe(true);
+  });
+});
