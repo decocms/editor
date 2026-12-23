@@ -44,6 +44,8 @@ interface Change {
 }
 
 type Obj = Record<string, unknown>;
+/** Versions by block name, as a conditional write names them. */
+type Guards = Record<string, string | null>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** The hash git gives a file with these bytes (`git hash-object`). */
@@ -300,28 +302,47 @@ export class LocalBlocks {
   }
 
   /**
-   * `blocks.apply`: write whole bodies, or delete blocks. `ifMatch` is the draft's version of each name as the editor
-   * knows it: null when the block has no change, "tombstone" when it is deleted. A different state is a conflict.
+   * The blocks whose state is not the one the editor knows, as Studio's conflict (-32002) carries them: `entries` (the
+   * expected and the actual guard) and `draft` (the working tree's copy, null when it has no change of the block).
    */
-  apply(p: { set?: Record<string, unknown>; delete?: string[]; ifMatch?: Record<string, string | null> }) {
+  private guard(names: string[], ifMatch: Guards | undefined, ifLive: Guards | undefined, tree: Map<string, FileBlock>, base: Map<string, { version: string }>) {
+    const changes = this.diff(tree, base);
+    const entries: Record<string, { expected: string | null; actual: string | null }> = {};
+    const draft: Record<string, { block: unknown; version: string; editor: null } | null> = {};
+    for (const name of names) {
+      const expected = ifMatch?.[name];
+      const start = ifLive?.[name];
+      const inDraft = changes[name]?.version ?? null;
+      // The file's own version also passes: an edit can bring a block back to its committed content.
+      const onDisk = tree.get(name)?.version ?? (base.has(name) ? TOMBSTONE : null);
+      const same = expected === undefined || expected === inDraft || expected === onDisk;
+      // `ifLive`: the committed version the body was read at. A pull or a checkout can move `HEAD` and the file together.
+      if (same && (start === undefined || start === (base.get(name)?.version ?? null))) continue;
+      entries[name] = { expected: expected ?? null, actual: inDraft };
+      const now = tree.get(name);
+      draft[name] = inDraft === null ? null : { block: now ? this.body(now) : null, version: inDraft, editor: null };
+    }
+    if (Object.keys(entries).length > 0) throw new RpcError(CONFLICT, "The files changed since the editor read them", { entries, draft });
+  }
+
+  /**
+   * `blocks.apply`: write whole bodies, or delete blocks. `ifMatch` is the draft's version of each name as the editor
+   * knows it: null when the block has no change, "tombstone" when it is deleted. `ifLive` is the committed version that
+   * the body was read at. A different state is a conflict, and nothing is written.
+   */
+  apply(p: { set?: Record<string, unknown>; delete?: string[]; ifMatch?: Guards; ifLive?: Guards }) {
     return this.exclusive(async () => {
       const set = isObj(p.set) ? p.set : {};
       const del = Array.isArray(p.delete) ? p.delete.filter((n): n is string => typeof n === "string") : [];
       const [tree, base] = await Promise.all([this.tree(), this.base()]);
-      const changes = this.diff(tree, base.files);
       const names = [...Object.keys(set), ...del];
       const files = new Map<string, string>();
       for (const name of names) {
         const file = tree.get(name)?.file ?? fileNameOfBlock(name);
         if (!file) throw new RpcError(-32602, `Bad block name: ${JSON.stringify(name)}`);
         files.set(name, file);
-        const expected = p.ifMatch?.[name];
-        if (expected === undefined) continue;
-        const inDraft = changes[name]?.version ?? null;
-        // The file's own version also passes: an edit can bring a block back to its committed content.
-        const onDisk = tree.get(name)?.version ?? (base.files.has(name) ? TOMBSTONE : null);
-        if (expected !== inDraft && expected !== onDisk) throw new RpcError(CONFLICT, "Conflict", { name, version: inDraft });
       }
+      this.guard(names, p.ifMatch, p.ifLive, tree, base.files);
       const versions: Record<string, string> = {};
       for (const [name, body] of Object.entries(set)) {
         if (body === undefined || body === null) throw new RpcError(-32602, `No body for ${JSON.stringify(name)}`);
@@ -341,10 +362,14 @@ export class LocalBlocks {
     });
   }
 
-  /** `changes.discard`: bring the named blocks back to `HEAD`. A block that `HEAD` does not have is deleted. */
-  discard(names: string[]) {
+  /**
+   * `changes.discard`: bring the named blocks back to `HEAD`. A block that `HEAD` does not have is deleted. `ifMatch`
+   * (the versions the person saw) refuses it, with nothing discarded, when a file changed since.
+   */
+  discard(names: string[], ifMatch?: Guards) {
     return this.exclusive(async () => {
       const [tree, base] = await Promise.all([this.tree(), this.base()]);
+      this.guard(names, ifMatch, undefined, tree, base.files);
       for (const name of names) {
         const committed = base.files.get(name);
         const now = tree.get(name);

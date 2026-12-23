@@ -72,6 +72,8 @@ The variables `EDITOR_SITE_DIR`, `EDITOR_PREVIEW_URL`, `EDITOR_PORT` and `EDITOR
 - Each edit goes to its file in `.deco/blocks` after a moment. There is no "Save" button.
 - "Review N changes" shows the files that are different from the last commit, with their code before and after. "Discard" puts a file back to the last commit.
 - The JSON view of a block.
+- New pages and page deletion. A deleted page comes back if you discard its change before you commit.
+- If a file changed outside the editor after you opened it, a save of that block asks which version to keep.
 
 ## What is hidden or different
 
@@ -79,7 +81,7 @@ The variables `EDITOR_SITE_DIR`, `EDITOR_PREVIEW_URL`, `EDITOR_PORT` and `EDITOR
 - No publish, releases, experiments, calendar, monitoring, hosting or settings. The draft selector shows one draft: "Working tree".
 - No site switcher: the rail shows the site with a "Local" mark.
 - No asset upload. Type or paste an address in an image field.
-- No button for a new page.
+- No notice when a file changes outside the editor. Load the page again to see the change.
 
 ## Publish your changes
 

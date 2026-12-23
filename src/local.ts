@@ -169,7 +169,7 @@ export function localApp(config: LocalConfig) {
         return blocks.changesGet(names.slice(0, 20));
       case "changes.discard": {
         const before = await blocks.blocks(names);
-        const r = await blocks.discard(names);
+        const r = await blocks.discard(names, (params.ifMatch ?? undefined) as Record<string, string | null> | undefined);
         if ((await previewMode()) === "reload") {
           const after = await blocks.blocks(names);
           const moved = names.filter((n) => before.versions[n] !== after.versions[n]);
@@ -233,6 +233,7 @@ export function localApp(config: LocalConfig) {
     get_site_settings: async () => ({ status: 200, body: settings() }),
     update_site_settings: async () => refuse("local_settings", "The local editor takes its settings from the command line (EDITOR_PREVIEW_URL)."),
     push_schema: async () => refuse("local_schema", "The local editor reads the schema from the site's dev server (/live/_meta); there is nothing to push."),
+    watch_site: async () => refuse("local_no_watch", "The local editor has no watch channel. Reload the page to see a change that was made outside it."),
     list_site_tokens: async () => refuse("local_no_tokens", "Site tokens are issued in deco Studio; the local editor has none."),
   };
 
@@ -323,7 +324,7 @@ export function localApp(config: LocalConfig) {
     return c.json(out, (out.isError ? Number(out.structuredContent.status) || 500 : 200) as 200);
   });
   // The site has no asset storage here: an image field takes an address.
-  api.get("/:org/:site/assets", (c) => c.json({ storage: null, items: [], next: null }));
+  api.get("/:org/:site/assets", (c) => c.json({ storage: null, items: [], next: null, vtexMediaUpload: false }));
   api.all("*", (c) => c.json({ error: "not_available", message: "The local editor does not have this part." }, 404));
   app.route("/api", api);
 

@@ -712,7 +712,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision: Add the prototype as a separate server entry (`src/local.ts`, `src/local-cms.ts`) and a `local` host kind. The Worker path does not change. The test ran on a local checkout of a public template site, with its dev server on loopback; no hosted site was opened.
 - Other options: Change the Worker to serve legacy sites (not selected: it changes the hosted path). A separate repository (not selected: the prototype must reuse this UI).
 - Risk: medium
-- Undo: Delete the branch. Nothing was pushed or deployed.
+- Undo: Revert the commits of the branch. The Worker does not use them.
 - Status: open
 
 ### 2026-12-02 · feat/local-backend · Own file layer, not `@decocms/blocks` storage
@@ -1094,4 +1094,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: a local switcher popover with one site (more UI for no choice); `list_releases` answering an empty page (a silent answer; the Releases section is hidden anyway).
 - Risk: low. The Worker path does not change; `src/local.ts` now imports `src/cms/tools.ts` (and, through it, Worker modules that run nothing at import).
 - Undo: revert the commits of this entry on `feat/local-backend`.
+- Status: open
+
+### 2026-12-23 · feat/local-backend · Conflicts, the watch channel and RUM in local mode
+
+- Agent: claude-opus-5-6
+- Context: Viktor asked to rebase the local backend on main. Main's app now sends `ifLive` on a save and `ifMatch` on a discard, opens a watch channel, sends flow timings to `/rum`, and has its interface in two languages.
+- Decision:
+  - `ifLive` is compared with the version in `HEAD`. A conflict answers `data.entries` and `data.draft`, not `data.live`: with `data.live` the dialog says that the live site changed, which is not true for a checkout.
+  - `watch_site` answers 409 `local_no_watch`, and the page does not open the channel in local mode.
+  - The page sends no RUM in local mode.
+  - The texts of local mode are in both dictionaries (`local.*`).
+- Other options: a file watcher that feeds the watch channel (a new feature); ignore `ifLive` (a save could overwrite a change that a pull brought).
+- Risk: low. The Worker path does not change.
+- Undo: revert the commit of this entry on `feat/local-backend`.
 - Status: open

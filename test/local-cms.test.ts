@@ -74,11 +74,36 @@ describe("the working tree as the draft", () => {
     const stale = await blocks.apply({ set: { Header: { title: "x" } }, ifMatch: { Header: null } }).catch((e) => e);
     expect(stale).toBeInstanceOf(RpcError);
     expect((stale as RpcError).code).toBe(CONFLICT);
+    // The editor asks the person from this (web/editor/store.tsx `ConflictData`).
+    const theirs = { block: { __resolveType: "site/sections/Header.tsx", title: "Hello" }, version: saved.versions.Header!, editor: null };
+    expect((stale as RpcError).data).toEqual({ entries: { Header: { expected: null, actual: saved.versions.Header! } }, draft: { Header: theirs } });
     await blocks.apply({ set: { Header: { __resolveType: "site/sections/Header.tsx", title: "Hello 2" } }, ifMatch: { Header: saved.versions.Header! } });
 
-    await blocks.discard(["Header"]);
+    // A discard names the version the person saw: a file that changed since stays.
+    const refused = await blocks.discard(["Header"], { Header: saved.versions.Header! }).catch((e) => e);
+    expect((refused as RpcError).code).toBe(CONFLICT);
+    expect(read("Header.json")).toContain("Hello 2");
+
+    await blocks.discard(["Header"], { Header: (await blocks.changes()).changes.Header!.version });
     expect(git("status", "--porcelain").trim()).toBe("");
     expect(readdirSync(join(root, ".deco"))).toEqual(["blocks"]); // no temporary file left
+  });
+
+  test("a save over a block that a new commit changed is a conflict (ifLive)", async () => {
+    const blocks = new LocalBlocks(root);
+    const start = git("rev-parse", "HEAD").trim();
+    const live = (await blocks.index()).entries.Header!.version;
+    const mine = { __resolveType: "site/sections/Header.tsx", title: "Mine" };
+    writeFileSync(join(dir(), "Header.json"), '{"__resolveType":"site/sections/Header.tsx","title":"Pulled"}');
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "pulled");
+    const refused = await blocks.apply({ set: { Header: mine }, ifMatch: { Header: null }, ifLive: { Header: live } }).catch((e) => e);
+    expect((refused as RpcError).code).toBe(CONFLICT);
+    expect((refused as RpcError).data).toEqual({ entries: { Header: { expected: null, actual: null } }, draft: { Header: null } });
+    expect(read("Header.json")).toContain("Pulled");
+    const now = (await blocks.index()).entries.Header!.version;
+    await blocks.apply({ set: { Header: mine }, ifMatch: { Header: null }, ifLive: { Header: now } });
+    expect(read("Header.json")).toContain("Mine");
+    git("reset", "-q", "--hard", start);
   });
 
   test("a new page is a new file; deleting and discarding it and a committed block", async () => {
@@ -147,6 +172,7 @@ describe("the local server", () => {
       ["list_releases", {}, "local_no_releases"],
       ["delete_draft", { draft: "local-worktree" }, "local_one_draft"],
       ["update_site_settings", { productionUrl: null }, "local_settings"],
+      ["watch_site", {}, "local_no_watch"],
     ] as const) {
       const r = await tool(app, site, name, args);
       expect(r.status).toBe(409);
