@@ -178,7 +178,7 @@ const host: Host = {
     const r = await toolOnce(org, site, tool, args);
     if (r.status === 401) login();
     const answer = toolAnswer((await r.json().catch(() => null)) ?? { isError: true, structuredContent: { status: r.status, error: `HTTP ${r.status}` } });
-    return { ...answer, timing: r.headers.get("server-timing") };
+    return { ...answer, timing: r.headers.get("server-timing") ?? answer.timing };
   },
   monitor: (org, site) => async (path, query) => {
     const r = await fetch(`${base(org, site)}/monitor/${path}?${new URLSearchParams(query)}`);

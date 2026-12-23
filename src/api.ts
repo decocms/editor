@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import { ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
-import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
+import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
@@ -260,7 +260,7 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
   const started = performance.now();
   const timing: string[] = [];
   const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer, timing });
-  c.header("server-timing", [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", "));
+  c.header("server-timing", serverTiming(timing, started));
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
   return c.json(out, status as 200);
 }

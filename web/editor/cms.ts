@@ -5,23 +5,30 @@ import { tr } from "@/i18n/use-t.ts";
 import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
+import { SERVER_TIMING_META } from "../../src/cms/names";
 
 export type { CmsToolName };
 
 /**
  * How the editor calls a CMS tool of its site (the Host gives one per transport: `app.callServerTool` inside an MCP
  * host, `POST /api/:org/:site/tools/:name` standalone). `body` is the tool's structured result; on an error, `status`
- * is the CMS's status and `body` has `error` and `code`. `timing`: the answer's Server-Timing header, when the transport
- * has one (standalone only).
+ * is the CMS's status and `body` has `error` and `code`. `timing`: the answer's Server-Timing (standalone: the header;
+ * MCP: the result's `_meta`, SERVER_TIMING_META), null when it has none.
  */
 export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null }>;
 
-/** A tool result (MCP's `CallToolResult`) as `{ status, body }`. */
-export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }> }): { status: number; body: unknown } {
+/** A tool result (MCP's `CallToolResult`) as `{ status, body }`, with its Server-Timing when its `_meta` has one. */
+export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }>; _meta?: Record<string, unknown> }): {
+  status: number;
+  body: unknown;
+  timing: string | null;
+} {
+  const meta = r._meta?.[SERVER_TIMING_META];
+  const timing = typeof meta === "string" ? meta : null;
   const body = (r.structuredContent ?? null) as { status?: unknown; error?: unknown } | null;
-  if (!r.isError) return { status: 200, body };
+  if (!r.isError) return { status: 200, body, timing };
   const text = r.content?.find((c) => c.type === "text")?.text;
-  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) } };
+  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) }, timing };
 }
 
 export interface DraftRow {

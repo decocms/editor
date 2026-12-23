@@ -17,6 +17,7 @@ import { LABEL_COLORS } from "./drafts-table";
 import { cleanSiteUrl, parseSettingsPatch } from "./settings";
 
 import { DRAFT_NAME, REVISION_ID } from "./names";
+export { SERVER_TIMING_META } from "./names";
 
 export { DRAFT_NAME, REVISION_ID };
 /** A releases cursor: the base64url text `GET releases` answered as `nextCursor`. */
@@ -278,6 +279,8 @@ export interface ToolResult {
   content: Array<{ type: "text"; text: string }>;
   structuredContent: Record<string, unknown>;
   isError: boolean;
+  /** MCP's result metadata: the CMS tools over MCP carry their Server-Timing here (SERVER_TIMING_META, src/mcp.ts). */
+  _meta?: Record<string, unknown>;
 }
 
 export class ToolInputError extends Error {}
@@ -350,6 +353,9 @@ export async function runCmsTool(
   const wire = () => (def.wire && answer.status < 400 ? def.wire(answer.body, parsed.data) : answer.body);
   return { answer, view, wire };
 }
+
+/** A Server-Timing value: the call's entries (`CmsCaller.timing`), then the whole call since `started` as `total`. */
+export const serverTiming = (timing: string[], started: number) => [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", ");
 
 /** UTF-8 bytes of a string (the body limit is in bytes, not characters). */
 export const byteLength = (s: string) => new TextEncoder().encode(s).byteLength;
