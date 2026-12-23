@@ -21,12 +21,12 @@ describe("wizardStep", () => {
 
 describe("searchHits", () => {
   const orgs = [
-    { slug: "farm", name: "Farm Rio" },
-    { slug: "granado", name: "Granado" },
+    { slug: "north", name: "North Star" },
+    { slug: "south", name: "South Shop" },
   ];
   const sites = new Map([
-    ["farm", [{ id: "1", title: "Farm Storefront", site: "farm-store", url: "https://farmrio.com" }, { id: "2", title: "Outlet", site: "farm-outlet" }]],
-    ["granado", [{ id: "3", title: "Granado BR", site: "granado-br" }]],
+    ["north", [{ id: "1", title: "North Storefront", site: "north-store", url: "https://north.example.com" }, { id: "2", title: "Outlet", site: "north-outlet" }]],
+    ["south", [{ id: "3", title: "South BR", site: "south-br" }]],
   ]);
   test("empty query lists everything, orgs first", () => {
     const h = searchHits("  ", orgs, sites);
@@ -34,18 +34,18 @@ describe("searchHits", () => {
   });
   test("matches site title, slug and url, case-insensitive", () => {
     expect(searchHits("STOREFRONT", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["1"]);
-    expect(searchHits("granado-br", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["3"]);
-    expect(searchHits("farmrio.com", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["1"]);
+    expect(searchHits("south-br", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["3"]);
+    expect(searchHits("north.example.com", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["1"]);
   });
   test("an org's name match lists the org and its sites", () => {
-    expect(searchHits("rio", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["farm", "1", "2"]);
+    expect(searchHits("star", orgs, sites).map((h) => (h.kind === "site" ? h.site.id : h.org.slug))).toEqual(["north", "1", "2"]);
   });
   test("orgs whose sites are not loaded still match by name", () => {
-    expect(searchHits("gran", orgs, new Map()).map((h) => h.kind)).toEqual(["org"]);
+    expect(searchHits("sout", orgs, new Map()).map((h) => h.kind)).toEqual(["org"]);
   });
   test("no match → []", () => expect(searchHits("zzz", orgs, sites)).toEqual([]));
   test("capped", () => {
-    const many = new Map([["farm", Array.from({ length: 80 }, (_, i) => ({ id: `${i}`, title: `s${i}`, site: `s${i}` }))]]);
+    const many = new Map([["north", Array.from({ length: 80 }, (_, i) => ({ id: `${i}`, title: `s${i}`, site: `s${i}` }))]]);
     expect(searchHits("", orgs, many)).toHaveLength(SEARCH_MAX);
   });
 });
@@ -102,15 +102,15 @@ describe("the org / site selector", () => {
     expect(out.more.map((s) => s.id)).toEqual(["a", "c"]);
   });
   test("switcherOptions: recents (known orgs, no query), then the org's sites (only with a slug unless searching), then orgs", () => {
-    const orgs = [{ slug: "acme", name: "Acme" }, { slug: "farm", name: "Farm Rio" }];
+    const orgs = [{ slug: "acme", name: "Acme" }, { slug: "north", name: "North Star" }];
     const recent = [
       { org: "acme", site: "loja", title: "Loja", at: 2 },
       { org: "gone", site: "x", title: "X", at: 1 },
     ];
     const all = switcherOptions("", { orgs, org: "acme", sites: [site("p", null, "Projeto"), site("l", "loja", "Loja")], recent });
-    expect(all.map((x) => x.key)).toEqual(["r:acme/loja", "s:acme/l", "o:acme", "o:farm"]);
-    const q = switcherOptions("farm", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent });
-    expect(q.map((x) => x.key)).toEqual(["o:farm"]);
+    expect(all.map((x) => x.key)).toEqual(["r:acme/loja", "s:acme/l", "o:acme", "o:north"]);
+    const q = switcherOptions("north", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent });
+    expect(q.map((x) => x.key)).toEqual(["o:north"]);
     expect(switcherOptions("loj", { orgs, org: "acme", sites: [site("l", "loja", "Loja")], recent }).map((x) => x.key)).toEqual(["s:acme/l"]);
     // A query also finds the projects with no site slug.
     expect(switcherOptions("proj", { orgs, org: "acme", sites: [site("p", null, "Projeto"), site("l", "loja", "Loja")], recent }).map((x) => x.key)).toEqual(["s:acme/p"]);

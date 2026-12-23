@@ -23,7 +23,7 @@ describe("GET /app", () => {
     expect(csp).toBe(appPageCsp(studioOrigins(env), "https://editor.test"));
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src wss://editor.test https://editor.test/rum;"); // the watch channel and the RUM beacon, no other fetch
-    // Any https preview host: a site's own domain (paguemenos.vtex.app) is not on a fixed list.
+    // Any https preview host: a site's own domain (acme.vtex.app) is not on a fixed list.
     expect(APP_FRAME_SRC).toBe("https:");
     expect(csp).toContain("frame-src https:;");
     expect(csp).toContain("frame-ancestors https://studio.decocms.com https://studio-stg.decocms.com https://studio.test");

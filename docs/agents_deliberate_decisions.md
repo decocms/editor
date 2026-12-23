@@ -203,7 +203,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ### 2026-12-04 · main · The /app page frames any https preview
 
 - Agent: claude-opus-5-5
-- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (pague-menos: `paguemenos.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
+- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (for example `acme.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
 - Decision: `frame-src https:` on `/app` (`APP_FRAME_SRC` in `src/app-page.ts`). The srcdoc resource keeps `FRAME_DOMAINS`.
 - Other options: add each store's domain to the list (breaks on every new custom domain); a per-site `/app?site=` with that site's origin (Studio loads one fixed URL).
 - Risk: low. The page has `connect-src 'none'` and frames only the draft's `previewUrl` from Studio; the site's own `frame-ancestors` still decide.
@@ -750,7 +750,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: Gimenes asked to move "Page settings" to the page's "⋯" menu, keep SEO outside it, and remove the "Sections" label as Studio does (deco.chat room c520c345ecef, messages 3780 and 3782). He also agreed that an empty SEO field shows what it inherits. The details below were the agent's.
 - Decision:
-  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of osklenbr-faststore's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
+  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of a FastStore site's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
   - Title and description go through the block's templates (`%s`), as the site renders them. The share image is the block's OpenGraph image, else its image. Canonical and "noindex" are inherited only when the block has them.
   - A text field shows the value as its placeholder, with "Inherited from global SEO" under it. An image field shows a thumbnail with the same note. An unset switch shows the inherited state, with the state in the note. Nothing is written to the page until the person edits the field.
   - The hint is a React context read by Studio's vendored string and boolean fields and by the form's field wrapper. No other form gives the context, so other forms do not change.
