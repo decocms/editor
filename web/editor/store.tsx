@@ -468,18 +468,19 @@ export function EditorProvider({
   const flushRef = useRef<() => Promise<void>>(async () => {});
   /** How the last saveNow ended, for the `save` flow. */
   const saveEnd = useRef<SaveEnd>({ outcome: "ok" });
-  /** The server's share of the rounds of the `save` flow (perf.ts `saveTiming`), summed. */
-  const saveServer = useRef<EditorFlowProps>({});
   const flush = useCallback(async (): Promise<void> => {
     // One save at a time: a second one sent before the first answers would guard on the old versions (a conflict).
     // The `save` flow (perf.ts): from the first write to the last round, conflict reads and saves again included.
     let startedAt: number | null = null;
     let blocks = 0;
     let rounds = 0;
-    saveServer.current = {};
+    // The server's share of this flow's last round (perf.ts `saveTiming`): kept only for a flow of one round, where it
+    // covers the whole flow (a conflict's reads and refused rounds are not timed).
+    const server: { timing: EditorFlowProps } = { timing: {} };
     const ended = (end: SaveEnd) => {
       if (startedAt === null) return;
-      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...saveServer.current, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+      const split = rounds === 1 && end.outcome === "ok" ? server.timing : {};
+      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
     };
     for (let round = 0; ; round++) {
       while (inflight.current) await inflight.current;
@@ -490,7 +491,7 @@ export function EditorProvider({
       blocks = Math.max(blocks, ready.length);
       rounds++;
       saveEnd.current = { outcome: "ok" };
-      const run = saveNow(name, ready, round >= MAX_REBASES);
+      const run = saveNow(name, ready, round >= MAX_REBASES, server);
       inflight.current = run.then(() => {});
       let again = false;
       try {
@@ -511,7 +512,7 @@ export function EditorProvider({
     setBlocks((b) => ({ ...b, [k]: { body, version: version ?? b[k]?.version ?? "", rev: (b[k]?.rev ?? 0) + (remount ? 1 : 0) } }));
 
   /** Saves `names` (their waiting bodies). True when a conflict was solved without the person: save again. */
-  async function saveNow(name: string, names: string[], noMoreRebases: boolean): Promise<boolean> {
+  async function saveNow(name: string, names: string[], noMoreRebases: boolean, server?: { timing: EditorFlowProps }): Promise<boolean> {
     const set: Record<string, unknown> = {};
     const ifMatch: Record<string, Guard> = {};
     const ifLive: Record<string, string | null> = {};
@@ -532,7 +533,7 @@ export function EditorProvider({
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
-      for (const [k, v] of Object.entries(saveTiming(r.timing))) saveServer.current[k] = ((saveServer.current[k] as number | undefined) ?? 0) + (v as number);
+      if (server) server.timing = saveTiming(r.timing);
       for (const k of names) {
         sending.current.delete(k);
         // The draft's copy starts here, from the live version that it was made on.
