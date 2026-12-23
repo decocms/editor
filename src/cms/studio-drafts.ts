@@ -4,8 +4,8 @@
 // - `GET drafts` lists the object's drafts, then Studio's that the object does not have (by name and by slug, and not
 //   one deleted here), read with the person's Studio sign-in. Studio slow or failing: the object's list alone.
 // - A route on one draft that the object answers 404 `draft_not_found` reads Studio's list again, and when the name is
-//   there takes its row in (`adopt`, the slug from Studio's answer, never the client's), then runs again. From then on
-//   the draft is the object's: edit, publish, label, delete work as for any other.
+//   there takes its row in (`adopt`, the slug from Studio's answer, never the client's) with its name and color, then
+//   runs again. From then on the draft is the object's: edit, publish, label, delete work as for any other.
 // Seamless: the UI does not tell them apart. The object's draft wins any conflict of name or slug.
 import type { AppAccess } from "../app-token";
 import { PERMS } from "../app-token";
@@ -116,21 +116,26 @@ async function studioLabels(rows: StudioDraftRow[], env: Env, org: string, site:
 }
 
 /**
- * The object's drafts, then Studio's it lacks: not a name or a slug of the object's, nor a slug deleted here. A Studio
- * row carries its label from `labels` when there is one.
+ * The object's drafts, then Studio's it lacks: not a name or a slug of the object's, nor a slug deleted here. A draft of
+ * Studio's that nobody named here has its name and color from `labels`, also one taken in before `adopt` kept them.
  */
 export function mergeDrafts(own: DraftIndexRow[], studio: CmsDraftRow[], dismissed: Iterable<string>, labels: DraftLabel[] = []): DraftIndexRow[] {
   const names = new Set(own.map((r) => r.name));
   const slugs = new Set([...own.map((r) => r.slug), ...dismissed]);
-  const extra: DraftIndexRow[] = [];
+  const studioSlugs = new Set(studio.map((r) => r.slug));
+  const all = [...own];
   for (const r of studio) {
     if (names.has(r.name) || slugs.has(r.slug)) continue;
     names.add(r.name);
     slugs.add(r.slug);
-    const l = labels.find((x) => x.branch === r.name);
-    extra.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: l?.name ?? null, color: l?.color || null, previewServerUrl: null, ownSchema: false });
+    all.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: null, color: null, previewServerUrl: null, ownSchema: false });
   }
-  return [...own, ...extra].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name));
+  return all
+    .map((r) => {
+      const l = studioSlugs.has(r.slug) ? labels.find((x) => x.branch === r.name) : undefined;
+      return l ? { ...r, label: r.label ?? l.name, color: r.color ?? (l.color || null) } : r;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name));
 }
 
 /** The draft name of `drafts/<name>[/<action>]`, or null. */
@@ -191,6 +196,7 @@ export async function withStudioDrafts(
   if (!name || !access.grant.perms.has(PERMS.draft) || !(await isDraftNotFound(res))) return res;
   const row = (await studioDrafts(env, site, studio, STUDIO_ADOPT_TIMEOUT_MS)).find((r) => r.name === name);
   if (!row) return res;
+  const label = (await studioLabels([row], env, org, site, studio, STUDIO_ADOPT_TIMEOUT_MS)).find((l) => l.branch === name);
   const adopted = await directCmsCall(
     env,
     site,
@@ -198,7 +204,7 @@ export async function withStudioDrafts(
     "POST",
     `drafts/${encodeURIComponent(name)}/adopt`,
     "",
-    JSON.stringify({ slug: row.slug, createdBy: row.createdBy, via: row.via, createdAt: row.createdAt }),
+    JSON.stringify({ slug: row.slug, createdBy: row.createdBy, via: row.via, createdAt: row.createdAt, label: label?.name ?? null, color: label?.color || null }),
     internal,
   );
   await adopted.body?.cancel();
