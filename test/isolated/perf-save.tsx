@@ -72,6 +72,24 @@ describe("the save flow", () => {
     expect(JSON.stringify(sent)).not.toContain("ABC");
   });
 
+  test("the server's share of a one-round save comes from its Server-Timing; a conflict's flow has none", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms";dur=420, cms;dur=455, total;dur=470';
+    const ed = await open(cms);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "Timed");
+    await settled(ed);
+    await tick(50);
+    expect(saves().at(-1)).toMatchObject({ flow: "save", outcome: "ok", rounds: 1, server_ms: 470, do_ms: 420, do_run_ms: 180 });
+    await edit(ed, "Mine");
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    await settled(ed);
+    await tick(50);
+    expect(saves().at(-1)).toMatchObject({ flow: "save", outcome: "needs_input" });
+    expect(saves().at(-1)!.server_ms).toBeUndefined();
+  });
+
   test("someone else changed the block: needs_input", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
     const ed = await open(cms);

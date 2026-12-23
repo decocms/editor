@@ -17,6 +17,7 @@ import { LABEL_COLORS } from "./drafts-table";
 import { cleanSiteUrl, parseSettingsPatch } from "./settings";
 
 import { DRAFT_NAME, REVISION_ID } from "./names";
+export { SERVER_TIMING_META } from "./names";
 
 export { DRAFT_NAME, REVISION_ID };
 /** A releases cursor: the base64url text `GET releases` answered as `nextCursor`. */
@@ -278,6 +279,8 @@ export interface ToolResult {
   content: Array<{ type: "text"; text: string }>;
   structuredContent: Record<string, unknown>;
   isError: boolean;
+  /** MCP's result metadata: the CMS tools over MCP carry their Server-Timing here (SERVER_TIMING_META, src/mcp.ts). */
+  _meta?: Record<string, unknown>;
 }
 
 export class ToolInputError extends Error {}
@@ -308,6 +311,8 @@ export interface CmsCaller {
   studio: StudioAuth | null;
   /** The call came with the editor's browser session (its cookie), not a Bearer header: its writes are `editor`'s. */
   session?: boolean;
+  /** Server-Timing entries of the call: the site's object (`do`, with its own run time) and the CMS call (`cms`). */
+  timing?: string[];
 }
 
 /**
@@ -332,7 +337,13 @@ export async function runCmsTool(
   if (body !== null && byteLength(body) > maxBody) throw new ToolInputError(`The arguments of ${name} are over ${maxBody / 1024 / 1024} MiB.`);
   if (!caller.cred) throw new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
   // The gate: the app token for this org and site, the route's permission, then the site's object (or Studio's routes).
+  const started = performance.now();
   const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body, caller.session === true);
+  if (caller.timing) {
+    const inner = res.headers.get("server-timing");
+    if (inner) caller.timing.push(inner);
+    caller.timing.push(`cms;dur=${Math.round(performance.now() - started)}`);
+  }
   const answer: CmsAnswer = { status: res.status, body: await res.json().catch(() => null) };
   const view = () => {
     const b = answer.body;
@@ -342,6 +353,9 @@ export async function runCmsTool(
   const wire = () => (def.wire && answer.status < 400 ? def.wire(answer.body, parsed.data) : answer.body);
   return { answer, view, wire };
 }
+
+/** A Server-Timing value: the call's entries (`CmsCaller.timing`), then the whole call since `started` as `total`. */
+export const serverTiming = (timing: string[], started: number) => [...timing, `total;dur=${Math.round(performance.now() - started)}`].join(", ");
 
 /** UTF-8 bytes of a string (the body limit is in bytes, not characters). */
 export const byteLength = (s: string) => new TextEncoder().encode(s).byteLength;
