@@ -77,7 +77,7 @@ describe("editorFlowError", () => {
 
 describe("saveTiming", () => {
   test("the tools route's header: the Worker's total, the object's call and its own run", () => {
-    expect(saveTiming('do;desc="7 ops 140ms run 180ms";dur=420.4, cms;dur=455, total;dur=470')).toEqual({ do_ms: 420, do_run_ms: 180, server_ms: 470 });
+    expect(saveTiming('do;desc="7 ops 140ms run 180ms";dur=420.4, cms;dur=455, total;dur=470')).toEqual({ do_ms: 420, do_run_ms: 180, do_ops: 7, do_r2_ms: 140, server_ms: 470 });
   });
   test("no header, or one without these entries: nothing", () => {
     expect(saveTiming(null)).toEqual({});
