@@ -964,7 +964,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision:
   - The file is copied from Studio (commit `d7bdaa4`) as `web/editor/optimize-media.ts`, with its tests. Only the encoder load and `sleep` changed.
   - One wrapper (`withOptimizedUploads`) goes around the Host's `AssetsApi` in `web/editor.tsx`, so the standalone app and the MCP app both optimize, before their size checks. A replace is not optimized.
-  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too.
+  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too. (Changed on 2026-12-23: see fix/upload-keep-webp.)
   - `mediabunny` (about 125 KB gzipped) is not in the app bundle. The build writes it as `/studio-modules/v1/media-encoder.js` (the existing CORS headers), and the app imports it on the first video. Inside Studio the app's CSP lists the editor origin (`resourceDomains`) for this import. The work runs in the person's browser: no Worker CPU, no new resource.
 - Other options: bundle `mediabunny` in the app (about 15% more for every load); images only; send the destination from the Worker.
 - Risk: low. Any failure, a timeout, or a browser without an H.264 encoder sends the original file, as before.
@@ -1011,5 +1011,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - An item of a list always asks for its required fields, because a person added the item.
 - Other options: ignore the values that are equal to the schema default. Then the form shows no marker on content that `deco check` refuses.
 - Risk: low. Only markers go away. An optional object with an empty text, but without the key of its required field, shows no marker, and `deco check` still refuses it.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-23 · fix/upload-keep-webp · Optimized uploads follow the real destination
+
+- Agent: claude-opus-5-5
+- Context: Igor approved it. The optimizer always used the VTEX rules, so a WebP or AVIF photo became a JPEG also in a project without VTEX media uploads, where the file goes to the bucket and decoims serves WebP well.
+- Decision:
+  - The assets list (`GET /api/:org/:site/assets` and the MCP tool `list_assets`) returns `vtexMediaUpload`, from the same project read that already decides the upload's destination. No new endpoint and no new Studio call.
+  - `withOptimizedUploads` keeps the value of the last listed page. `false` uses the bucket rules (WebP, a WebM stays WebM); `true` or unknown (no page listed yet) keeps the VTEX rules, which suit both.
+- Other options: put the flag in `SiteAccess`. That adds a Studio project read to every site open, which `siteAccess` avoids now.
+- Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An upload before any list uses the VTEX rules, as before.
 - Undo: Revert this change.
 - Status: open

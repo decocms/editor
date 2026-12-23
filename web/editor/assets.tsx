@@ -38,6 +38,8 @@ export interface AssetPage {
   storage: AssetStorage | null;
   items: Asset[];
   next: string | null;
+  /** The project sends its media to its VTEX store (Studio's VTEX media uploads), else to the storage's bucket. */
+  vtexMediaUpload?: boolean;
 }
 
 /** How the app reaches the site's assets (the Host gives one per transport). */
