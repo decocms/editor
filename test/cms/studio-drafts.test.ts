@@ -61,6 +61,7 @@ describe("drafts table adopt", () => {
 // cmsCall end to end: the real site object over an in-memory R2 and SQLite, Studio faked.
 const realFetch = globalThis.fetch;
 let studioDrafts: () => Response | Promise<Response>;
+let studioProjects: () => unknown[];
 let studioCalls: string[];
 beforeEach(() => {
   resetTokenCaches();
@@ -68,9 +69,11 @@ beforeEach(() => {
   clearSchemaCache();
   studioCalls = [];
   studioDrafts = () => Response.json({ drafts: [studioRow("bia-old", slug("s"))] });
+  studioProjects = () => [];
   globalThis.fetch = fakeStudio(async (url) => {
     studioCalls.push(url);
     if (url === `${STUDIO}/api/cms/acme/drafts`) return studioDrafts();
+    if (url === `${STUDIO}/api/acme-org/mcp/self`) return Response.json({ result: { structuredContent: { items: studioProjects() } } });
     if (url.startsWith("https://delivery")) return new Response("not found", { status: 404 });
     return new Response("unexpected", { status: 599 });
   }).fetch;
@@ -107,6 +110,24 @@ describe("an owned site with Studio's drafts", () => {
     expect(list.body.drafts.map((r: any) => r.name).sort()).toEqual(["ana-new", "bia-old"]);
     expect(list.body.dismissed).toBeUndefined();
     expect((await t.call("GET", "drafts", null, { studio: false })).body.drafts.map((r: any) => r.name)).toEqual(["ana-new"]);
+  });
+
+  test("Studio's draft has the name and color of its row", async () => {
+    const t = harness();
+    studioDrafts = () => Response.json({ drafts: [{ ...studioRow("bia-old", slug("s")), label: "Natal", color: "teal" }, { ...studioRow("bia-new", slug("n")), label: null, color: null }] });
+    const { drafts } = (await t.call("GET", "drafts")).body;
+    expect(drafts.map((r: any) => [r.name, r.label, r.color])).toEqual([
+      ["bia-new", null, null],
+      ["bia-old", "Natal", "teal"],
+    ]);
+    expect(studioCalls).toEqual([`${STUDIO}/api/cms/acme/drafts`]);
+  });
+
+  test("an older Studio's rows have no name: it comes from the project", async () => {
+    const t = harness();
+    studioProjects = () => [{ id: "vir_1", metadata: { siteSlug: "acme", releases: [{ branch: "bia-old", name: "Natal", color: "teal" }] } }];
+    const { drafts } = (await t.call("GET", "drafts")).body;
+    expect(drafts.map((r: any) => [r.name, r.label, r.color])).toEqual([["bia-old", "Natal", "teal"]]);
   });
 
   test("Studio failing or slow: the object's list alone", async () => {
