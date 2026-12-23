@@ -8,8 +8,8 @@ import { StringField } from "../web/studio/components/sections-editor/fields/str
 
 const global = {
   __resolveType: "site/sections/Seo/SeoDefaults.tsx",
-  title: "Resort 27 | Osklen",
-  titleTemplate: "Resort 27 | Osklen",
+  title: "Resort 27 | Acme",
+  titleTemplate: "Resort 27 | Acme",
   description: "Novidades",
   image: "https://img.example.com/fav.png",
   openGraphConfig: { image: "https://img.example.com/og.png" },
@@ -29,8 +29,8 @@ describe("the global SEO block", () => {
 
 describe("what the fields inherit", () => {
   test("title and description through their templates; the share image is OpenGraph's first", () => {
-    expect(inheritedSeo(global)).toEqual({ title: "Resort 27 | Osklen", description: "Novidades", image: "https://img.example.com/og.png", noIndexing: false });
-    expect(inheritedSeo({ title: "Bags", titleTemplate: "%s | Osklen" }).title).toBe("Bags | Osklen");
+    expect(inheritedSeo(global)).toEqual({ title: "Resort 27 | Acme", description: "Novidades", image: "https://img.example.com/og.png", noIndexing: false });
+    expect(inheritedSeo({ title: "Bags", titleTemplate: "%s | Acme" }).title).toBe("Bags | Acme");
     expect(inheritedSeo({ image: "https://img.example.com/a.png" }).image).toBe("https://img.example.com/a.png");
   });
   test("no block, or empty values: nothing", () => {
@@ -39,7 +39,7 @@ describe("what the fields inherit", () => {
   });
   test("the SEO row's title: the page's own wins", () => {
     expect(effectiveSeoTitle({ title: "Home" }, inheritedSeo(global))).toBe("Home");
-    expect(effectiveSeoTitle({}, inheritedSeo(global))).toBe("Resort 27 | Osklen");
+    expect(effectiveSeoTitle({}, inheritedSeo(global))).toBe("Resort 27 | Acme");
     expect(effectiveSeoTitle(undefined, {})).toBeUndefined();
   });
 });
@@ -54,9 +54,9 @@ describe("the fields show it", () => {
         <StringField schema={{ type: "string" }} value={undefined} onChange={() => {}} path="title" label="Title" />
         <InheritedNote path="title" value={undefined} />
       </>,
-      { title: "Resort 27 | Osklen" },
+      { title: "Resort 27 | Acme" },
     );
-    expect(html).toContain('placeholder="Resort 27 | Osklen"');
+    expect(html).toContain('placeholder="Resort 27 | Acme"');
     expect(html).toContain("Inherited from global SEO");
     expect(html).toContain('value=""');
   });
@@ -66,7 +66,7 @@ describe("the fields show it", () => {
         <StringField schema={{ type: "string" }} value="Mine" onChange={() => {}} path="title" label="Title" />
         <InheritedNote path="title" value="Mine" />
       </>,
-      { title: "Resort 27 | Osklen" },
+      { title: "Resort 27 | Acme" },
     );
     expect(html).not.toContain("placeholder=");
     expect(html).not.toContain("Inherited");
