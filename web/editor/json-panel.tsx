@@ -1,6 +1,7 @@
 // The JSON of the open block in a Monaco editor, in place of the form (the Form | JSON switch). Valid edits go into the
 // draft with the form's autosave. Monaco is self-hosted under /monaco/vs (scripts/build.ts);
-// where it can't load (the MCP app's sandboxed frame), the panel falls back to a plain text area.
+// where it can't load (the MCP app's sandboxed frame, or `/app`, whose CSP refuses the loader script), the panel falls
+// back to a plain text area.
 import { tr } from "@/i18n/use-t.ts";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Textarea } from "@decocms/ui/components/textarea.tsx";
@@ -14,6 +15,25 @@ function configure(vs: string) {
   configured = true;
   loader.config({ paths: { vs } });
   (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment = { getWorkerUrl: () => `${vs}/base/worker/workerMain.js` };
+}
+
+/** Whether Monaco loaded, for every panel: a failed load is not tried again. */
+let monacoLoad: "pending" | "ready" | "failed" = "pending";
+
+function useMonacoLoad(vs: string | null): "pending" | "ready" | "failed" {
+  const [state, setState] = useState(monacoLoad);
+  useEffect(() => {
+    if (!vs || monacoLoad !== "pending") return;
+    const init = loader.init();
+    init.then(
+      () => setState((monacoLoad = "ready")),
+      (e: { type?: string } | undefined) => {
+        if (e?.type !== "cancelation") setState((monacoLoad = "failed"));
+      },
+    );
+    return () => init.cancel();
+  }, [vs]);
+  return state;
 }
 
 const dark = () => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
@@ -46,6 +66,7 @@ export function JsonPanel({
     if (mine !== initial) setText(initial);
   }, [initial]);
   if (monacoPath) configure(monacoPath);
+  const monaco = useMonacoLoad(monacoPath);
   const change = (next: string) => {
     setText(next);
     let parsed: unknown;
@@ -78,7 +99,7 @@ export function JsonPanel({
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        {monacoPath ? (
+        {monacoPath && monaco !== "failed" ? (
           <Editor
             language="json"
             value={text}
