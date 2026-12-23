@@ -144,12 +144,19 @@ export const PREVIEW_READY_GRACE_MS = 3_000;
  * channel (before or just after its load). A load without it (an error page, a 500, a page that does not trust this
  * editor) is an `error` with `error_kind: "no_channel"`; a frame `error` event is `load_error`; no load in
  * PREVIEW_LOAD_TIMEOUT_MS after the frame was asked for is a `timeout`. The duration always ends at the load.
+ *
+ * The frame's `load` waits for every image and script of the page, third-party tags included, so the duration is
+ * split by two marks from the same start: `request_ms`, when the frame was asked for (the editor's own share), and
+ * `ready_ms`, when the page said `deco:ready` (an inline script of the page's body: its HTML is arriving). Null when
+ * it did not happen.
  */
 export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number } = {}) {
   const startedAt = performance.now();
   let done = false;
   let ready = false;
   let requested = false;
+  let requestedAt: number | null = null;
+  let readyAt: number | null = null;
   let loadedAt: number | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {
@@ -160,7 +167,8 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
     if (done) return;
     done = true;
     clear();
-    reportEditorFlow("preview_load", outcome, startedAt, { ...props(), page_age_ms: Math.round(startedAt), ...extra }, at);
+    const mark = (t: number | null) => (t === null ? null : Math.round(t - startedAt));
+    reportEditorFlow("preview_load", outcome, startedAt, { ...props(), page_age_ms: Math.round(startedAt), request_ms: mark(requestedAt), ready_ms: mark(readyAt), ...extra }, at);
   };
   return {
     startedAt,
@@ -168,10 +176,12 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
     requested() {
       if (requested || done) return;
       requested = true;
+      requestedAt = performance.now();
       timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
     },
     /** The page said `deco:ready`. */
     ready() {
+      if (!ready && !done) readyAt = performance.now();
       ready = true;
       if (loadedAt !== null) end("ok", loadedAt);
     },

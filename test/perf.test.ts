@@ -253,6 +253,34 @@ describe("previewLoadTracker", () => {
     expect(typeof sent[0]!.page_age_ms).toBe("number");
   });
 
+  test("request_ms and ready_ms split the duration: asked for, then deco:ready, then the load", async () => {
+    capture();
+    const t = make();
+    await wait(5);
+    t.requested();
+    await wait(5);
+    t.ready();
+    t.ready();
+    await wait(5);
+    t.loaded(true);
+    const e = sent[0]!;
+    expect(e.outcome).toBe("ok");
+    const [request, ready, duration] = [e.request_ms as number, e.ready_ms as number, e.duration_ms as number];
+    expect(request).toBeGreaterThanOrEqual(4);
+    expect(ready).toBeGreaterThan(request);
+    expect(duration).toBeGreaterThanOrEqual(ready);
+  });
+
+  test("no deco:ready: ready_ms is null", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.loaded(true);
+    await wait(40);
+    expect(sent[0]).toMatchObject({ outcome: "error", error_kind: "no_channel", ready_ms: null });
+    expect(typeof sent[0]!.request_ms).toBe("number");
+  });
+
   test("deco:ready before the load event: ok at the load", () => {
     capture();
     const t = make();
