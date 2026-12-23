@@ -33,21 +33,31 @@ const PROGRESS_TOAST = "asset-optimize";
 /**
  * `api` with its uploads optimized first. The destination comes from the last listed page (`vtexMediaUpload`, which the
  * Worker sets from the project): a bucket gets WebP (decoims resizes it), the project's VTEX store gets JPEG or PNG
- * (never WebP, which vtexassets does not resize). Before any page is listed it is unknown, so the VTEX rules apply,
+ * (never WebP, which vtexassets does not resize). An image or video uploaded before any page is listed (a file dropped on
+ * a field) lists one page first, once for all uploads; if that fails or the page does not say, the VTEX rules apply,
  * which suit both. Videos go to MP4, the format every browser plays (a WebM stays WebM in a bucket). Any failure sends
  * the original.
  */
 export function withOptimizedUploads(api: AssetsApi, loadEncoder: LoadEncoder | null = mediaEncoderLoader()): AssetsApi {
   let vtexMediaUpload: boolean | undefined;
+  let learning: Promise<unknown> | null = null;
+  const list: AssetsApi["list"] = async (opts) => {
+    const page = await api.list(opts);
+    if (typeof page.vtexMediaUpload === "boolean") vtexMediaUpload = page.vtexMediaUpload;
+    return page;
+  };
   return {
     ...api,
-    list: async (opts) => {
-      const page = await api.list(opts);
-      if (typeof page.vtexMediaUpload === "boolean") vtexMediaUpload = page.vtexMediaUpload;
-      return page;
-    },
+    list,
     upload: async (file, replace, signal) => {
       if (!replace) {
+        if (vtexMediaUpload === undefined && /^(image|video)\//.test(file.type)) {
+          // ponytail: a full first page (the API has no limit), only when the gallery has not listed yet.
+          await (learning ??= list({}).catch(() => {
+            learning = null;
+          }));
+          signal?.throwIfAborted();
+        }
         let shown = -1;
         try {
           file = await optimizeUpload(

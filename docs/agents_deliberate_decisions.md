@@ -1020,8 +1020,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Context: Igor approved it. The optimizer always used the VTEX rules, so a WebP or AVIF photo became a JPEG also in a project without VTEX media uploads, where the file goes to the bucket and decoims serves WebP well.
 - Decision:
   - The assets list (`GET /api/:org/:site/assets` and the MCP tool `list_assets`) returns `vtexMediaUpload`, from the same project read that already decides the upload's destination. No new endpoint and no new Studio call.
-  - `withOptimizedUploads` keeps the value of the last listed page. `false` uses the bucket rules (WebP, a WebM stays WebM); `true` or unknown (no page listed yet) keeps the VTEX rules, which suit both.
+  - `withOptimizedUploads` keeps the value of the last listed page. `false` uses the bucket rules (WebP, a WebM stays WebM); `true` or unknown keeps the VTEX rules, which suit both.
+  - (Changed on 2026-12-23: see fix/upload-flag-before-first.) An image or video upload before any list (a file dropped on a field) first lists one page, once. Concurrent uploads wait for the same list. A failed list uses the VTEX rules, and the next upload lists again.
 - Other options: put the flag in `SiteAccess`. That adds a Studio project read to every site open, which `siteAccess` avoids now.
-- Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An upload before any list uses the VTEX rules, as before.
+- Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An extra list is sent only for the first upload of a session when the gallery has not listed a page.
 - Undo: Revert this change.
 - Status: open
