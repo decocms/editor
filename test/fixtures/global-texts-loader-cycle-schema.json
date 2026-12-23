@@ -2,27 +2,27 @@
  "manifest": {
   "blocks": {
    "sections": {
-    "zeedog-ui/sections/Checkout.tsx": {
-     "$ref": "#/definitions/emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==",
-     "namespace": "zeedog-ui"
+    "acme-ui/sections/Checkout.tsx": {
+     "$ref": "#/definitions/YWNtZS11aS9zZWN0aW9ucy9DaGVja291dC50c3g=",
+     "namespace": "acme-ui"
     }
    },
    "loaders": {
-    "zeedog-ui/loaders/globalTexts.ts": {
-     "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM=",
-     "namespace": "zeedog-ui"
+    "acme-ui/loaders/globalTexts.ts": {
+     "$ref": "#/definitions/YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz",
+     "namespace": "acme-ui"
     }
    }
   }
  },
  "schema": {
   "definitions": {
-   "emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==": {
-    "title": "zeedog-ui/sections/Checkout.tsx",
+   "YWNtZS11aS9zZWN0aW9ucy9DaGVja291dC50c3g=": {
+    "title": "acme-ui/sections/Checkout.tsx",
     "type": "object",
     "allOf": [
      {
-      "$ref": "#/definitions/emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==@Props"
+      "$ref": "#/definitions/YWNtZS11aS9zZWN0aW9ucy9DaGVja291dC50c3g=@Props"
      }
     ],
     "required": [
@@ -32,13 +32,13 @@
      "__resolveType": {
       "type": "string",
       "enum": [
-       "zeedog-ui/sections/Checkout.tsx"
+       "acme-ui/sections/Checkout.tsx"
       ],
-      "default": "zeedog-ui/sections/Checkout.tsx"
+      "default": "acme-ui/sections/Checkout.tsx"
      }
     }
    },
-   "emVlZG9nLXVpL3NlY3Rpb25zL0NoZWNrb3V0LnRzeA==@Props": {
+   "YWNtZS11aS9zZWN0aW9ucy9DaGVja291dC50c3g=@Props": {
     "type": "object",
     "properties": {
      "globalTexts": {
@@ -128,7 +128,7 @@
             "title": "Inline data"
            },
            {
-            "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+            "$ref": "#/definitions/YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz"
            }
           ],
           "nullable": true,
@@ -232,10 +232,10 @@
             "nullable": true,
             "title": "Newsletter"
            },
-           "connectingDogsAndPeopleText": {
+           "brandSloganText": {
             "type": "string",
             "nullable": true,
-            "title": "Connecting Dogs And People Text"
+            "title": "Brand Slogan Text"
            }
           },
           "nullable": true,
@@ -245,7 +245,7 @@
         "title": "Inline data"
        },
        {
-        "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+        "$ref": "#/definitions/YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz"
        }
       ],
       "nullable": true,
@@ -325,8 +325,8 @@
     },
     "description": "`$department`/`$device`/`$url` injected into every section by\n`src/setup/shared-state.ts` (`withSharedState()`). This file used to be called\n`_middleware.ts` \u2014 a deco v1/Fresh naming convention, where the framework\ninvoked it by file name. The new stack has no such hook: the function that\nlived here (`middleware`, injection via `ctx.bag`) has been dead since the\nmigration \u2014 zero importers, confirmed by grep \u2014 and was deleted; the real\nlogic was transcribed to `src/setup/shared-state.ts` (issue #20/#19). Only the\ntype survives, because 30+ files type their props with it."
    },
-   "emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM=": {
-    "title": "zeedog-ui/loaders/globalTexts.ts",
+   "YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz": {
+    "title": "acme-ui/loaders/globalTexts.ts",
     "type": "object",
     "required": [
      "__resolveType"
@@ -335,9 +335,9 @@
      "__resolveType": {
       "type": "string",
       "enum": [
-       "zeedog-ui/loaders/globalTexts.ts"
+       "acme-ui/loaders/globalTexts.ts"
       ],
-      "default": "zeedog-ui/loaders/globalTexts.ts"
+      "default": "acme-ui/loaders/globalTexts.ts"
      },
      "texts": {
       "anyOf": [
@@ -426,7 +426,7 @@
             "title": "Inline data"
            },
            {
-            "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+            "$ref": "#/definitions/YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz"
            }
           ],
           "nullable": true,
@@ -530,10 +530,10 @@
             "nullable": true,
             "title": "Newsletter"
            },
-           "connectingDogsAndPeopleText": {
+           "brandSloganText": {
             "type": "string",
             "nullable": true,
-            "title": "Connecting Dogs And People Text"
+            "title": "Brand Slogan Text"
            }
           },
           "nullable": true,
@@ -543,12 +543,12 @@
         "title": "Inline data"
        },
        {
-        "$ref": "#/definitions/emVlZG9nLXVpL2xvYWRlcnMvZ2xvYmFsVGV4dHMudHM="
+        "$ref": "#/definitions/YWNtZS11aS9sb2FkZXJzL2dsb2JhbFRleHRzLnRz"
        }
       ],
       "nullable": true,
       "title": "Texts",
-      "description": "Only what differs from the UI language defaults (Zee.Dog UI app)."
+      "description": "Only what differs from the UI language defaults (Acme UI app)."
      }
     }
    },

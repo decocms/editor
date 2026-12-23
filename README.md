@@ -41,3 +41,7 @@ Add an MCP connection to `https://editor.decocms.com/mcp` (OAuth: sign in and al
 ## Use from Claude Desktop, Claude Code, Cursor
 
 Add `https://editor.decocms.com/mcp` as a remote MCP server. The client signs you in with deco Studio; the tools act as you.
+
+## License
+
+[MIT](LICENSE)

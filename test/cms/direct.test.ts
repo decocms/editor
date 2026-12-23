@@ -204,7 +204,7 @@ describe("an interrupted publish (the object threw)", () => {
 describe("which sites the editor owns", () => {
   test("a comma list, or * for all", () => {
     expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "demo-storefront")).toBe(true);
-    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "pague-menos")).toBe(false);
+    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "acme-store")).toBe(false);
     expect(ownsSite({ CMS_EDITOR_SITES: " a , b " }, "b")).toBe(true);
     expect(ownsSite({ CMS_EDITOR_SITES: "*" }, "x")).toBe(true);
     expect(ownsSite({}, "x")).toBe(false);

@@ -24,16 +24,16 @@ describe("a pasted address", () => {
     return a && pagesForAddress(pages, a).map((p) => p.path);
   };
   test("a URL of any site keeps its path and query", () => {
-    expect(addressFrom("https://www.paguemenos.com.br/neosaldina-max/p?skuId=1633063")).toBe("/neosaldina-max/p?skuId=1633063");
+    expect(addressFrom("https://www.acme.com.br/blue-shirt/p?skuId=1234567")).toBe("/blue-shirt/p?skuId=1234567");
     expect(addressFrom("www.loja.com.br/a/b")).toBe("/a/b");
   });
   test("other text is made into a path", () => {
-    expect(addressFrom("neosaldina/p?skuId=1")).toBe("/neosaldina/p?skuId=1");
+    expect(addressFrom("shirt/p?skuId=1")).toBe("/shirt/p?skuId=1");
     expect(addressFrom("tenis")).toBe("/tenis");
     expect(addressFrom("a b")).toBeNull();
   });
   test("the most specific template first: /:slug/p before /*", () => {
-    expect(match("https://www.paguemenos.com.br/neosaldina-max/p?skuId=1633063")).toEqual(["/:slug/p", "/*"]);
+    expect(match("https://www.acme.com.br/blue-shirt/p?skuId=1234567")).toEqual(["/:slug/p", "/*"]);
     expect(match("/busca?q=x")).toEqual(["/busca", "/*"]);
     expect(match("/products/largo")).toEqual(["/products/:slug", "/*"]);
     expect(match("/")).toEqual(["/"]);
