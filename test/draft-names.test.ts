@@ -36,5 +36,7 @@ describe("draft names", () => {
     ]);
     expect(applyDraftLabel(releases, { branch: "a-11111111", remove: true }, null)).toEqual([]);
     expect(applyDraftLabel(null, { branch: "a-11111111", remove: true }, null)).toEqual([]);
+    const past300 = Array.from({ length: 301 }, (_, i) => ({ branch: `c-${i}`, name: `Draft ${i + 1}`, color: "orange" }));
+    expect(applyDraftLabel(past300, { branch: "b-22222222", name: "Draft 302" }, null)).toHaveLength(302);
   });
 });

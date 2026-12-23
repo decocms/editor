@@ -477,9 +477,6 @@ function timedChecks(checks: Checks, timing: string[]): Checks {
 
 // ---- Studio's routes for the sites on hold (was `cmsCall` in src/studio.ts), and the labels in `metadata.releases`.
 
-/** Studio's cap on `metadata.releases` (RELEASES_MAX). */
-const DRAFT_LABELS_MAX = 300;
-
 type DraftLabelOp = { branch: string; name?: string; color?: string } | { branch: string; remove: true };
 
 /** Apply a label change to the raw `metadata.releases`, keeping every other entry and field as Studio wrote it. */
@@ -491,7 +488,6 @@ export function applyDraftLabel(releases: unknown, op: DraftLabelOp, who: string
     list[at] = { ...(list[at] as object), ...(op.name !== undefined ? { name: op.name } : {}), ...(op.color !== undefined ? { color: op.color } : {}) };
     return list;
   }
-  if (list.length >= DRAFT_LABELS_MAX) throw new StudioError(400, `A site holds at most ${DRAFT_LABELS_MAX} named drafts.`);
   const entry: Record<string, unknown> = { branch: op.branch, name: op.name ?? op.branch, color: op.color ?? "orange", createdAt: now };
   if (who) entry.createdBy = who;
   return [...list, entry];
