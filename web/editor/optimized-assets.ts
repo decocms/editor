@@ -31,20 +31,28 @@ export function mediaEncoderLoader(origin: string | null = studioModulesOrigin()
 const PROGRESS_TOAST = "asset-optimize";
 
 /**
- * `api` with its uploads optimized first. The browser cannot tell whether a file goes to the project's VTEX store or
- * to a bucket (the Worker decides), so it uses the rules that suit both: JPEG or PNG (never WebP, which vtexassets does
- * not resize) and every video to MP4, the format every browser plays. Any failure sends the original.
+ * `api` with its uploads optimized first. The destination comes from the last listed page (`vtexMediaUpload`, which the
+ * Worker sets from the project): a bucket gets WebP (decoims resizes it), the project's VTEX store gets JPEG or PNG
+ * (never WebP, which vtexassets does not resize). Before any page is listed it is unknown, so the VTEX rules apply,
+ * which suit both. Videos go to MP4, the format every browser plays (a WebM stays WebM in a bucket). Any failure sends
+ * the original.
  */
 export function withOptimizedUploads(api: AssetsApi, loadEncoder: LoadEncoder | null = mediaEncoderLoader()): AssetsApi {
+  let vtexMediaUpload: boolean | undefined;
   return {
     ...api,
+    list: async (opts) => {
+      const page = await api.list(opts);
+      if (typeof page.vtexMediaUpload === "boolean") vtexMediaUpload = page.vtexMediaUpload;
+      return page;
+    },
     upload: async (file, replace, signal) => {
       if (!replace) {
         let shown = -1;
         try {
           file = await optimizeUpload(
             file,
-            "vtex",
+            vtexMediaUpload === false ? "bucket" : "vtex",
             (progress) => {
               const percent = Math.floor(progress * 100);
               if (percent === shown) return;

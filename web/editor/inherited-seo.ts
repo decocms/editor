@@ -2,7 +2,7 @@
 // is written to the page.
 //
 // The block is the one the page's SEO names as its fallback in the v7 `SEOControl` convention, `globalSEO`; a site with
-// no such block falls back to `Site SEO` (osklenbr-faststore's `resolveSourceSeo` does the same). A page whose SEO says
+// no such block falls back to `Site SEO` (a FastStore site's `resolveSourceSeo` does the same). A page whose SEO says
 // `withoutGlobalSeo` has no fallback.
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);

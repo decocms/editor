@@ -373,9 +373,10 @@ api.get("/:org/:site/assets", async (c) => {
   try {
     const r = await storageOf(c);
     if ("fail" in r) return r.fail;
-    if (!r.storage) return c.json({ storage: null, items: [], next: null });
+    const vtexMediaUpload = r.projectId !== null;
+    if (!r.storage) return c.json({ storage: null, items: [], next: null, vtexMediaUpload });
     const page = await listAssets(c.env, r.org, r.auth, r.storage.id, { cursor: c.req.query("cursor"), search: c.req.query("search"), projectId: r.projectId });
-    return c.json({ storage: r.storage, ...page });
+    return c.json({ storage: r.storage, ...page, vtexMediaUpload });
   } catch (e) {
     return studioFail(c, e);
   }

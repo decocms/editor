@@ -33,3 +33,4 @@
 - [ ] Standalone app and MCP app
 - [ ] Light and dark
 - [ ] Tested only on `demo-storefront`, test edits discarded, nothing published
+- [ ] No customer name, slug, domain or data in the code, the commits or this pull request (AGENTS.md, rule 14)

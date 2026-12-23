@@ -282,8 +282,9 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     // The project's VTEX store takes part only with its VTEX media uploads on.
     const vtexProject = project?.vtexMediaUpload ? project.id : undefined;
     if (name === "list_assets") {
-      if (!storage) return { org, site, storage: null, items: [], next: null };
-      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: vtexProject })) };
+      const vtexMediaUpload = vtexProject !== undefined;
+      if (!storage) return { org, site, storage: null, items: [], next: null, vtexMediaUpload };
+      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: vtexProject })), vtexMediaUpload };
     }
     if (!storage) throw new StudioError(409, "This site has no asset storage in Studio.");
     if (name === "delete_asset") {
