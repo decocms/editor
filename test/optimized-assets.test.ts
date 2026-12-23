@@ -76,19 +76,16 @@ describe("withOptimizedUploads", () => {
     expect(await encoderLoadsFor(true, true)).toBe(1);
   });
 
-  test("before any page is listed, or when the page does not say, the VTEX rules apply", async () => {
-    expect(await encoderLoadsFor(false, false)).toBe(1);
+  test("before any page is listed it lists one; when the page does not say, the VTEX rules apply", async () => {
+    expect(await encoderLoadsFor(false, false)).toBe(0);
+    expect(await encoderLoadsFor(true, false)).toBe(1);
     expect(await encoderLoadsFor(undefined, true)).toBe(1);
   });
 });
 
 // Bun has no canvas: a stub decodes any image to opaque pixels and encodes it to a tiny blob of the asked type, so the
 // uploaded type tells the destination (bucket → WebP, VTEX → JPEG).
-const uploadedImageType = async (type: string, list: AssetsApi["list"] | null) => {
-  const { api, sent } = recorder();
-  if (list) api.list = list;
-  const wrapped = withOptimizedUploads(api, null);
-  if (list) await wrapped.list({}).catch(() => {});
+const stubCanvas = async <T,>(run: () => Promise<T>) => {
   const g = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
   const saved = { createImageBitmap: g.createImageBitmap, OffscreenCanvas: g.OffscreenCanvas };
   g.createImageBitmap = async () => ({ width: 10, height: 10, close() {} });
@@ -101,10 +98,19 @@ const uploadedImageType = async (type: string, list: AssetsApi["list"] | null) =
     }
   };
   try {
-    await wrapped.upload(new File([new Uint8Array(500_000)], "a.img", { type }), null);
+    return await run();
   } finally {
     Object.assign(g, saved);
   }
+};
+const photo = (type: string) => new File([new Uint8Array(500_000)], "a.img", { type });
+
+const uploadedImageType = async (type: string, list: AssetsApi["list"] | null) => {
+  const { api, sent } = recorder();
+  if (list) api.list = list;
+  const wrapped = withOptimizedUploads(api, null);
+  if (list) await wrapped.list({}).catch(() => {});
+  await stubCanvas(() => wrapped.upload(photo(type), null));
   return sent[0]!.file.type;
 };
 
@@ -125,6 +131,50 @@ describe("withOptimizedUploads: images", () => {
       throw new Error("list failed");
     };
     expect(await uploadedImageType("image/webp", failed)).toBe("image/jpeg");
+  });
+
+  // A file dropped on a field uploads before the gallery lists a page.
+  const counted = (list: AssetsApi["list"]) => {
+    const { api, sent } = recorder();
+    let lists = 0;
+    api.list = (opts) => {
+      lists++;
+      return list(opts);
+    };
+    return { wrapped: withOptimizedUploads(api, null), sent, lists: () => lists };
+  };
+
+  test("an upload before any list lists one page first, and goes to the bucket as WebP", async () => {
+    const { wrapped, sent, lists } = counted(page(false));
+    await stubCanvas(() => wrapped.upload(photo("image/webp"), null));
+    expect(sent[0]!.file.type).toBe("image/webp");
+    expect(lists()).toBe(1);
+  });
+
+  test("concurrent first uploads share one list", async () => {
+    const { wrapped, sent, lists } = counted(page(false));
+    await stubCanvas(() => Promise.all([wrapped.upload(photo("image/jpeg"), null), wrapped.upload(photo("image/webp"), null)]));
+    expect(sent.map((s) => s.file.type)).toEqual(["image/webp", "image/webp"]);
+    expect(lists()).toBe(1);
+  });
+
+  test("a failed first list uses the VTEX rules, and a later upload lists again", async () => {
+    const { wrapped, sent, lists } = counted(async () => {
+      throw new Error("list failed");
+    });
+    await stubCanvas(() => wrapped.upload(photo("image/webp"), null));
+    expect(sent[0]!.file.type).toBe("image/jpeg");
+    await stubCanvas(() => wrapped.upload(photo("image/webp"), null));
+    expect(lists()).toBe(2);
+  });
+
+  test("a known destination is not listed again", async () => {
+    const { wrapped, sent, lists } = counted(page(false));
+    await wrapped.list({});
+    await stubCanvas(() => wrapped.upload(photo("image/webp"), null));
+    await stubCanvas(() => wrapped.upload(photo("image/webp"), null));
+    expect(sent.map((s) => s.file.type)).toEqual(["image/webp", "image/webp"]);
+    expect(lists()).toBe(1);
   });
 });
 
