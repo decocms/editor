@@ -405,6 +405,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           nonce={nonce}
           viewport={viewport}
           variants={forced}
+          variantsPending={!!selected && pageBody === undefined}
           sections={active?.wire ?? null}
           editing
           focus={screen.kind === "section" ? screen.index : null}
@@ -471,6 +472,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             nonce={nonce}
             viewport={viewport}
             variants={forced}
+            variantsPending={!!selected && pageBody === undefined}
             sections={active?.wire ?? null}
             editing={dock}
             focus={screen.kind === "section" ? screen.index : null}
@@ -1258,14 +1260,15 @@ export function promoteFrame(f: PreviewFrames): PreviewFrames {
  * The `preview_load` flow of one preview (perf.ts `previewLoadTracker`): asked for once a frame is shown, ended by the
  * first load of ANY of its frames. Its address can change before the first frame loads (an edit, a variant): the
  * frame loading behind it then comes on screen first, and its load is the preview's first load, not a timeout. Its
- * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call.
+ * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call, and
+ * `final`: the preview shows the page asked for (`final_ms`).
  */
 export function usePreviewLoadFlow(
   shown: boolean,
   frames: () => readonly (Window | null | undefined)[],
   props: () => EditorFlowProps,
-  opts?: { timeoutMs?: number; graceMs?: number },
-): (ok: boolean) => void {
+  opts?: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number },
+): { loaded: (ok: boolean) => void; final: (at?: number) => void } {
   const [t] = useState(() => previewLoadTracker(props, opts));
   const framesNow = useRef(frames);
   framesNow.current = frames;
@@ -1283,7 +1286,7 @@ export function usePreviewLoadFlow(
   useEffect(() => {
     if (shown) t.requested();
   }, [shown, t]);
-  return t.loaded;
+  return t;
 }
 
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
@@ -1375,8 +1378,11 @@ export function DraftPreview({
   onPick,
   onLink,
   edit = null,
+  variantsPending = false,
 }: {
   path: string;
+  /** The page's variants are not known yet (its block has not arrived): `variants` may still change. */
+  variantsPending?: boolean;
   /** The selected section for the page's own editor (preview-edit.tsx); null: none. */
   edit?: PreviewEditState;
   /** Variants the preview shows whatever their rules (the ones the panel edits). */
@@ -1397,8 +1403,8 @@ export function DraftPreview({
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
   const [reloads, setReloads] = useState(0);
-  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport });
-  live.current = { src, sections, editing, focus, onPick, onLink, viewport };
+  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending });
+  live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending };
   const hostRef = useRef<StudioChannelHost | null>(null);
   /** The section that the page's own editor edits now (preview-edit.tsx). */
   const editingRef = useRef<() => number | null>(() => null);
@@ -1408,6 +1414,20 @@ export function DraftPreview({
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // Flow timings (perf.ts): the preview's first load, and the HTML swap asked last (null: none running).
   const swapAskedAt = useRef<number | null>(null);
+  // The address on screen and since when: a frame's load (the one shown, or the one behind it once it comes on screen)
+  // or an HTML swap's end. `preview_load`'s `final_ms` is when it is the address asked for, its variants known.
+  const onScreen = useRef<{ url: string; at: number } | null>(null);
+  const loadFlow = useRef<{ final: (at?: number) => void } | null>(null);
+  const swapTo = useRef<string | null>(null);
+  const settled = () => {
+    const now = onScreen.current;
+    if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at);
+  };
+  const showing = (url: string | null | undefined) => {
+    if (!url) return;
+    onScreen.current = { url, at: performance.now() };
+    settled();
+  };
   const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
   const renderEnded = (outcome: "ok" | "error" | "timeout") => {
     const at = swapAskedAt.current;
@@ -1444,6 +1464,7 @@ export function DraftPreview({
       onSwapEnd: () => {
         renderEnded("ok");
         setSwapping(false);
+        showing(swapTo.current);
       },
       onSwapFailed: () => {
         renderEnded("error");
@@ -1471,10 +1492,13 @@ export function DraftPreview({
     const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
     if (samePage && hostRef.current?.refresh(src)) {
       swapAskedAt.current = performance.now();
+      swapTo.current = src;
       return setSwapping(true);
     }
     setFrameSrc(src);
   }, [src]);
+  // The address asked for, or what is known of it, changed: it may be the one already on screen.
+  useEffect(settled, [src, variantsPending]); // eslint-disable-line react-hooks/exhaustive-deps
   // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
   // loaded: the preview never blanks, and the old page stays readable for the second or two the new one takes.
   const [frames, setFrames] = useState<PreviewFrames>({ shown: null, incoming: null });
@@ -1489,7 +1513,9 @@ export function DraftPreview({
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const firstLoaded = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
+  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
+  loadFlow.current = loadFlowNow;
+  const firstLoaded = loadFlowNow.loaded;
   useEffect(() => {
     if (!frames.incoming) return;
     const key = frames.incoming.key;
@@ -1571,6 +1597,7 @@ export function DraftPreview({
           src={frames.shown.url}
           title={tr("content.draftPreview")}
           onLoad={() => {
+            showing(frames.shown?.url);
             firstLoaded(true);
             setLoadedKey(frames.shown?.key ?? null);
           }}
@@ -1590,6 +1617,7 @@ export function DraftPreview({
             aria-hidden
             tabIndex={-1}
             onLoad={() => {
+              showing(frames.incoming?.url);
               firstLoaded(true);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);

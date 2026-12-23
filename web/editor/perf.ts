@@ -3,7 +3,8 @@
 // editor's own RUM (web/editor/rum.ts: batched to POST /rum, then D1). Without a sink (tests) nothing is sent.
 //
 // Flows:
-// - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready).
+// - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready);
+//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap).
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint.
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended.
@@ -137,6 +138,8 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
 export const PREVIEW_LOAD_TIMEOUT_MS = 30_000;
 /** After its load, how long the page may take to say `deco:ready` on the Studio channel. */
 export const PREVIEW_READY_GRACE_MS = 3_000;
+/** After an `ok` first load, how long `preview_load` waits for the page asked for (`final_ms`) before it is sent. */
+export const PREVIEW_FINAL_WAIT_MS = 15_000;
 
 /**
  * The `preview_load` flow: from the preview's mount to its frame's first load. The frame's HTTP status cannot be read
@@ -149,8 +152,13 @@ export const PREVIEW_READY_GRACE_MS = 3_000;
  * split by two marks from the same start: `request_ms`, when the frame was asked for (the editor's own share), and
  * `ready_ms`, when the page said `deco:ready` (an inline script of the page's body: its HTML is arriving). Null when
  * it did not happen.
+ *
+ * The first load is not always the page the person asked for: a page with a page-level variant first loads without
+ * it (the variant is known only once the page's block arrives), then the variant reloads the frame or is swapped in.
+ * `final_ms` is when the preview shows the page asked for (`final`): the same load when nothing followed it. An `ok`
+ * flow waits up to `finalWaitMs` for it, then is sent with `final_ms: null`; its outcome and duration never change.
  */
-export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number } = {}) {
+export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number } = {}) {
   const startedAt = performance.now();
   let done = false;
   let ready = false;
@@ -158,30 +166,48 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
   let requestedAt: number | null = null;
   let readyAt: number | null = null;
   let loadedAt: number | null = null;
+  let finalAt: number | null = null;
+  // The outcome, once known; an `ok` one waits for `finalAt` before it is sent.
+  let decided: { outcome: EditorFlowOutcome; at: number; extra: EditorFlowProps } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {
     if (timer) clearTimeout(timer);
     timer = null;
   };
-  const end = (outcome: EditorFlowOutcome, at: number, extra: EditorFlowProps = {}) => {
-    if (done) return;
+  const send = () => {
+    if (done || !decided) return;
     done = true;
     clear();
+    const { outcome, at, extra } = decided;
     const mark = (t: number | null) => (t === null ? null : Math.round(t - startedAt));
-    reportEditorFlow("preview_load", outcome, startedAt, { ...props(), page_age_ms: Math.round(startedAt), request_ms: mark(requestedAt), ready_ms: mark(readyAt), ...extra }, at);
+    reportEditorFlow("preview_load", outcome, startedAt, {
+      ...props(),
+      page_age_ms: Math.round(startedAt),
+      request_ms: mark(requestedAt),
+      ready_ms: mark(readyAt),
+      final_ms: mark(finalAt),
+      ...extra,
+    }, at);
+  };
+  const end = (outcome: EditorFlowOutcome, at: number, extra: EditorFlowProps = {}) => {
+    if (done || decided) return;
+    clear();
+    decided = { outcome, at, extra };
+    if (outcome !== "ok" || finalAt !== null) return send();
+    timer = setTimeout(send, opts.finalWaitMs ?? PREVIEW_FINAL_WAIT_MS);
   };
   return {
     startedAt,
     /** The frame was asked for (a preview address exists): the timeout runs from now on. */
     requested() {
-      if (requested || done) return;
+      if (requested || done || decided) return;
       requested = true;
       requestedAt = performance.now();
       timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
     },
     /** The page said `deco:ready`. */
     ready() {
-      if (!ready && !done) readyAt = performance.now();
+      if (!ready && !done && !decided) readyAt = performance.now();
       ready = true;
       if (loadedAt !== null) end("ok", loadedAt);
     },
@@ -195,12 +221,20 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
       const at = loadedAt;
       timer = setTimeout(() => end("error", at, { error_kind: "no_channel" }), opts.graceMs ?? PREVIEW_READY_GRACE_MS);
     },
-    /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). */
+    /** The preview shows the page asked for (`at`: since when). Only the first counts. */
+    final(at = performance.now()) {
+      if (done || finalAt !== null) return;
+      finalAt = at;
+      if (decided) send();
+    },
+    /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). An outcome already known
+     * is sent as it is, without `final_ms` when the page asked for never showed. */
     dispose() {
       if (!requested) {
         done = true;
         return clear();
       }
+      if (decided) return send();
       end("abandoned", loadedAt ?? performance.now());
     },
   };

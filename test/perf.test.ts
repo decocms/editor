@@ -237,13 +237,14 @@ describe("contentChangeTracker", () => {
 describe("previewLoadTracker", () => {
   const props = () => ({ surface: "draft", backend: EDITOR_BACKEND });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const make = () => previewLoadTracker(props, { timeoutMs: 40, graceMs: 20 });
+  const make = () => previewLoadTracker(props, { timeoutMs: 40, graceMs: 20, finalWaitMs: 30 });
 
   test("loaded and the page said deco:ready: ok, ending at the load", async () => {
     capture();
     const t = make();
     t.requested();
     await wait(5);
+    t.final();
     t.loaded(true);
     await wait(10);
     t.ready();
@@ -263,6 +264,7 @@ describe("previewLoadTracker", () => {
     t.ready();
     await wait(5);
     t.loaded(true);
+    t.final();
     const e = sent[0]!;
     expect(e.outcome).toBe("ok");
     const [request, ready, duration] = [e.request_ms as number, e.ready_ms as number, e.duration_ms as number];
@@ -288,7 +290,80 @@ describe("previewLoadTracker", () => {
     t.ready();
     expect(sent).toHaveLength(0);
     t.loaded(true);
+    t.final();
     expect(sent[0]!.outcome).toBe("ok");
+  });
+
+  test("the first load is the page asked for: final_ms is the load, sent at once", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    t.final();
+    t.loaded(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.final_ms).toBe(sent[0]!.duration_ms);
+  });
+
+  test("a page variant loads after the first load: ok at the first load, final_ms at the variant, sent then", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    t.loaded(true);
+    expect(sent).toHaveLength(0);
+    await wait(10);
+    t.final();
+    t.final();
+    expect(sent).toHaveLength(1);
+    const e = sent[0]!;
+    expect(e.outcome).toBe("ok");
+    expect(e.final_ms as number).toBeGreaterThanOrEqual((e.duration_ms as number) + 9);
+  });
+
+  test("final with a past time (the page on screen was already the one asked for): that time", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    t.loaded(true);
+    const at = performance.now();
+    await wait(10);
+    t.final(at);
+    expect(sent[0]!.final_ms as number).toBeLessThan((sent[0]!.duration_ms as number) + 5);
+  });
+
+  test("the page asked for never shows: still ok, sent after the wait with final_ms null", async () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    t.loaded(true);
+    await wait(10);
+    expect(sent).toHaveLength(0);
+    await wait(30);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "ok", final_ms: null });
+    t.final();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("closed while waiting for the page asked for: ok as decided, final_ms null", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.ready();
+    t.loaded(true);
+    t.dispose();
+    expect(sent.map((e) => [e.outcome, e.final_ms])).toEqual([["ok", null]]);
+  });
+
+  test("an error outcome does not wait for the page asked for", () => {
+    capture();
+    const t = make();
+    t.requested();
+    t.loaded(false);
+    expect(sent[0]).toMatchObject({ outcome: "error", error_kind: "load_error", final_ms: null });
   });
 
   test("loaded without deco:ready (an error page, a 500): error no_channel", async () => {
