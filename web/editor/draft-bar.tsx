@@ -108,7 +108,7 @@ function WritableDraftBar() {
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
   const save = ed.save;
   const list = ed.drafts ?? [];
-  const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
+  const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels, ed.local), [list, ed.draft, ed.labels, ed.local]);
   const show = (name: string) => shown.get(name) ?? { label: name, dot: dotClass(undefined, name), stored: false };
   const isMine = (d: DraftRow) => d.name.startsWith(`${ed.prefix}-`);
   const needle = q.trim();
@@ -213,6 +213,7 @@ function WritableDraftBar() {
           )}
         </DropdownMenuItem>
         {/* Radix opens a sub menu when the pointer rests on its trigger; this one opens only on click, Enter or Space. */}
+        {!ed.local && (
         <DropdownMenuSub open={actionsFor === d.name} onOpenChange={(v) => !v && setActionsFor((n) => (n === d.name ? null : n))}>
           <DropdownMenuSubTrigger
             aria-label={tr("draftBar.moreActions")}
@@ -240,6 +241,7 @@ function WritableDraftBar() {
             )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        )}
       </div>
     );
   };
@@ -320,7 +322,7 @@ function WritableDraftBar() {
                 <a href={live} target="_blank" rel="noreferrer">
                   <span className="size-2 shrink-0 rounded-full bg-success" />
                   <span className="flex-1">
-                    {tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{tr("draftBar.live")}</span>
+                    {ed.local ? tr("local.devServer") : tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{ed.local ? "local" : tr("draftBar.live")}</span>
                   </span>
                   <LinkExternal01 size={14} className="text-muted-foreground" />
                 </a>
@@ -330,17 +332,22 @@ function WritableDraftBar() {
           )}
           {currentRow && (
             <>
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("draftBar.currentDraft2")}</DropdownMenuLabel>
-              {row(currentRow, draftLine(currentRow, people, view.slot === "saving" ? tr("common.saving") : null), view.chip)}
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{ed.local ? tr("local.checkout") : tr("draftBar.currentDraft2")}</DropdownMenuLabel>
+              {row(currentRow, ed.local ? [tr("local.filesInBlocks"), view.slot === "saving" ? tr("common.saving") : null].filter(Boolean).join(" · ") : draftLine(currentRow, people, view.slot === "saving" ? tr("common.saving") : null), view.chip)}
             </>
           )}
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? tr("draftBar.otherDrafts") : tr("common.drafts")}</DropdownMenuLabel>
-          {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
-          {others.map((d) => row(d, draftLine(d, people)))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void ed.newDraft()}>
-            <Plus size={14} /> {tr("common.newDraft")}
-          </DropdownMenuItem>
+          {/* The local backend has one draft (the working tree): no other drafts, no new one. */}
+          {!ed.local && (
+            <>
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? tr("draftBar.otherDrafts") : tr("common.drafts")}</DropdownMenuLabel>
+              {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
+              {others.map((d) => row(d, draftLine(d, people)))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void ed.newDraft()}>
+                <Plus size={14} /> {tr("common.newDraft")}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <PublishDialog open={open} onOpenChange={setOpen} />

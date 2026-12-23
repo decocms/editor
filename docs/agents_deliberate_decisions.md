@@ -704,6 +704,35 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: a direct upload from the app page to this Worker (the page has `connect-src 'none'` and no credential, by design); an upload in parts (new storage for the parts). Studio gives each call one minute, so 20 MB needs a connection of about 4 Mbit/s or more; parts would remove that limit.
 - Risk: medium. Two uploads of 20 MB at the same time in one isolate can pass 128 MB.
 - Undo: lower `MCP_ASSET_MAX_BYTES` in `src/asset-limits.ts`.
+
+### 2026-12-02 · feat/local-backend · Local backend for legacy sites, against rule 5
+
+- Agent: claude-fable-5-2
+- Context: A human asked for a prototype that edits a legacy (v7) site from a local checkout, in a branch. `AGENTS.md` rule 5 says the scope is v8 only, and rule 1 allows tests only on `demo-storefront`.
+- Decision: Add the prototype as a separate server entry (`src/local.ts`, `src/local-cms.ts`) and a `local` host kind. The Worker path does not change. The test ran on a local checkout of a public template site, with its dev server on loopback; no hosted site was opened.
+- Other options: Change the Worker to serve legacy sites (not selected: it changes the hosted path). A separate repository (not selected: the prototype must reuse this UI).
+- Risk: medium
+- Undo: Revert the commits of the branch. The Worker does not use them.
+- Status: open
+
+### 2026-12-02 · feat/local-backend · Own file layer, not `@decocms/blocks` storage
+
+- Agent: claude-fable-5-2
+- Context: The local backend needs atomic writes, git blob hashes and the `HEAD` base for files in `.deco/blocks`.
+- Decision: Write that small layer in `src/local-cms.ts` with `node:fs` and the `git` command.
+- Other options: Add `@decocms/blocks` as a dependency for `protocol/storage/fs` (not selected: a new dependency for approximately 100 lines, and legacy files need their own JSON style kept).
+- Risk: low
+- Undo: Replace `LocalBlocks` with the package's storage.
+- Status: open
+
+### 2026-12-02 · feat/local-backend · Preview mode found by one request
+
+- Agent: claude-fable-5-2
+- Context: Only newer runtimes of legacy sites have the draft pull (`?__draft=`). Older ones show an edit only after the dev server reads the files again.
+- Decision: In `auto` mode the server sends one request with a draft pointer to the site and looks if the runtime asked `/decofile`. If not, it uses the reload mode. `EDITOR_PREVIEW_MODE` overrides the result.
+- Other options: Compare the runtime version from `/live/_meta` (not selected: the first version with the draft pull on local hosts is not recorded here). Reload mode only (not selected: the draft pull shows a save without a wait for the file watcher).
+- Risk: low
+- Undo: Set `EDITOR_PREVIEW_MODE=reload`, or remove `probeDraft`.
 - Status: open
 
 ### 2026-12-16 · feat/remove-page · The only page at `/` can't be deleted
@@ -1041,4 +1070,42 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: a skill folder (`.agents/skills/`), which `docs/writing.md` does not list; a read route on the Worker with its own secret; fixed time windows before and after a deploy instead of builds.
 - Risk: low. The script runs `SELECT` only. The rules change no runtime code.
 - Undo: Revert this change.
+- Status: open
+
+### 2026-12-02 · feat/local-backend · Executable of the local backend: one pack file, no signature
+
+- Agent: claude-fable-5-2
+- Context: A human asked for one executable for each target (`bun build --compile`) with the built app inside, for a person who has no Bun and no clone.
+- Decision: `scripts/build-local.ts` writes every file of `dist/` (13 MB of Monaco too) into one pack file and embeds it. The entry file is made at build time in `out/local/`, so the type check needs no built file. macOS files get an ad hoc signature (`codesign --sign -`), because `codesign -v` refuses the file that Bun writes. If the dev server of the site does not answer, the command shows a warning and continues.
+- Other options: One embedded import for each file (not selected: 113 imports, and the loader of each file type can change the bytes). Leave Monaco out (not selected: the JSON view fails without it, and the file is 77 MB or more with Bun in any case). Stop if the dev server does not answer (not selected: the person can start the two programs in any order).
+- Risk: low
+- Undo: Remove `src/local-cli.ts`, `scripts/build-local.ts`, the `build:local` script and `LocalConfig.assets`.
+- Status: open
+
+### 2026-12-16 · feat/local-backend · The local backend serves the CMS tools
+
+- Agent: claude-opus-5-5
+- Context: Viktor asked to rebase the local backend on main, where the app calls `POST /api/:org/:site/tools/:name` (typed CMS tools) instead of `/cms/drafts/*`, and to have the Blog in local mode. The shell on main is a rail with an org and site switcher.
+- Decision:
+  - `src/local.ts` serves the tools route with the tools' own input schemas and `view` from `src/cms/tools.ts`; the old `/cms/drafts/*` routes are removed (nothing calls them). Tools that have no meaning for a checkout (publish, rollback, releases, draft labels and deletes, settings, schema push, site tokens) answer 409 with a `local_*` code and what to do instead.
+  - The Blog section shows in local mode: its records are blocks, so it needs nothing new on the server.
+  - In local mode the rail shows the checkout's avatar with a "Local" mark instead of the switcher, every page without a site opens the one site, and the account menu has no sign-out.
+  - The Publish dialog in local mode compares code only (`changes.get`: `HEAD` and the working tree). A rendered "before" would be the dev server reading the same files, not `HEAD`.
+- Other options: a local switcher popover with one site (more UI for no choice); `list_releases` answering an empty page (a silent answer; the Releases section is hidden anyway).
+- Risk: low. The Worker path does not change; `src/local.ts` now imports `src/cms/tools.ts` (and, through it, Worker modules that run nothing at import).
+- Undo: revert the commits of this entry on `feat/local-backend`.
+- Status: open
+
+### 2026-12-23 · feat/local-backend · Conflicts, the watch channel and RUM in local mode
+
+- Agent: claude-opus-5-6
+- Context: Viktor asked to rebase the local backend on main. Main's app now sends `ifLive` on a save and `ifMatch` on a discard, opens a watch channel, sends flow timings to `/rum`, and has its interface in two languages.
+- Decision:
+  - `ifLive` is compared with the version in `HEAD`. A conflict answers `data.entries` and `data.draft`, not `data.live`: with `data.live` the dialog says that the live site changed, which is not true for a checkout.
+  - `watch_site` answers 409 `local_no_watch`, and the page does not open the channel in local mode.
+  - The page sends no RUM in local mode.
+  - The texts of local mode are in both dictionaries (`local.*`).
+- Other options: a file watcher that feeds the watch channel (a new feature); ignore `ifLive` (a save could overwrite a change that a pull brought).
+- Risk: low. The Worker path does not change.
+- Undo: revert the commit of this entry on `feat/local-backend`.
 - Status: open

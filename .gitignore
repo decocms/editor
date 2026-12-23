@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-mcp
+out
 .wrangler
 .dev.vars
 test-results

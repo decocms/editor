@@ -472,6 +472,22 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "jsonPanel.notValidJson": "Não é um JSON válido",
   "jsonPanel.readOnly": "Somente leitura",
 
+  // local (the local backend, src/local.ts)
+  "local.changes.one": "{count} alteração na árvore de trabalho",
+  "local.changes.other": "{count} alterações na árvore de trabalho",
+  "local.checkout": "Checkout",
+  "local.checkoutName": "Checkout local: {name}",
+  "local.couldntOpenCheckout": "Não foi possível abrir o checkout",
+  "local.deleteUncommitted": "Ela nunca teve um commit, então depois de removida não dá para trazer de volta.",
+  "local.deleteUntilCommit": "O arquivo dela sai da árvore de trabalho. Até você fazer o commit, dá para trazê-la de volta descartando esta alteração na revisão.",
+  "local.devServer": "Servidor de desenvolvimento",
+  "local.filesInBlocks": "Arquivos em .deco/blocks",
+  "local.mark": "Local",
+  "local.matchesHead": "Os arquivos em .deco/blocks estão iguais ao último commit.",
+  "local.noChanges": "Nenhuma alteração na árvore de trabalho",
+  "local.publishWithGit": "O editor gravou estas alterações nos arquivos de .deco/blocks do seu checkout. Para publicar, faça commit e push com o seu git.",
+  "local.review": "Revisar",
+  "local.workingTree": "Árvore de trabalho",
   // mcpApp
   "mcpApp.couldNotOpenTheSite": "Não foi possível abrir o site.",
   "mcpApp.couldntOpen": "Não foi possível abrir {what}: {error}",

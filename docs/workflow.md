@@ -11,6 +11,8 @@
 | Command | Result |
 |---|---|
 | `bun run dev` | Builds the UI and starts the Worker at `http://127.0.0.1:8798`. Studio's OAuth accepts `http` only on a loopback IP. |
+| `EDITOR_SITE_DIR=<checkout> bun run local` | Builds the UI and starts the local backend at `http://localhost:8799` for a legacy site's checkout (see `README.md`). |
+| `bun run build:local` | Builds the UI and one executable of the local backend for each target, in `out/local/` (not in git). The guide for the person who runs one is `docs/local-testing.md`. |
 | `bun run build` | Builds `dist/` (standalone app) and `dist-mcp/index.html` (MCP app). |
 | `bun test` | Unit tests (`test/`). |
 | `bun run check` | Type check. |
