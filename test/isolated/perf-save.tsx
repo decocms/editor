@@ -112,3 +112,30 @@ describe("the save flow", () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe("the publish call (the `publish` flow's timing)", () => {
+  test("answers with the save that waited, the call and its Server-Timing; the changes are read after, not waited for", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    cms.hooks.timing = 'do;desc="12 ops 360ms run 700ms";dur=760, cms;dur=800, total;dur=820';
+    // The changes read after the publish hangs until released: the publish answers anyway.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    cms.hooks.beforeAnswer = (calls) => (calls.some((c) => c.method === "changes.list") ? held : undefined);
+    let r: Awaited<ReturnType<EditorState["publish"]>> | null = null;
+    await act(async () => void (r = await ed().publish("")));
+    expect(r).toMatchObject({ purgeFailed: false, timing: { server_ms: 820, do_ms: 760, do_run_ms: 700, do_ops: 12, do_r2_ms: 360 } });
+    expect(r!.revision).toBeString();
+    expect(r!.timing.settle_ms).toBeNumber();
+    expect(r!.timing.publish_ms).toBeNumber();
+    expect(Object.keys(ed().changes ?? {})).toEqual(["home"]);
+    release();
+    cms.hooks.beforeAnswer = undefined;
+    for (let i = 0; i < 50 && Object.keys(ed().changes ?? {}).length; i++) await tick();
+    expect(ed().changes).toEqual({});
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Published"]);
+  });
+});

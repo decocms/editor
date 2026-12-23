@@ -9,7 +9,7 @@
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended.
 // - `save`: one autosave's write, conflict reads and saves again included.
-// - `publish`: a click on Publish -> it settled.
+// - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
@@ -69,9 +69,10 @@ export function reportAfterNextPaint(flow: EditorFlow, props: EditorFlowProps) {
 }
 
 /**
- * The server's share of a save, from the tools route's Server-Timing (src/api.ts): `server_ms` the Worker's whole call,
- * `do_ms` the call to the site's object (the hop included), `do_run_ms` the object's own run (src/cms/direct.ts,
- * `x-do-timing`). The rest of the `save` flow is the network between the page and the Worker. Empty without a header.
+ * The server's share of a save or a publish, from the tools route's Server-Timing (src/api.ts): `server_ms` the Worker's
+ * whole call, `do_ms` the call to the site's object (the hop included), `do_run_ms` the object's own run, `do_ops` and
+ * `do_r2_ms` its bucket operations and their summed time (src/cms/direct.ts, `x-do-timing`). The rest of the flow is the
+ * network between the page and the Worker. Empty without a header.
  */
 export function saveTiming(header: string | null | undefined): EditorFlowProps {
   const out: EditorFlowProps = {};
@@ -82,6 +83,11 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
     if (name === "do" && dur !== undefined) out.do_ms = Math.round(Number(dur));
     const run = name === "do" ? /\brun (\d+)ms\b/.exec(part)?.[1] : undefined;
     if (run !== undefined) out.do_run_ms = Number(run);
+    const ops = name === "do" ? /\b(\d+) ops (\d+)ms\b/.exec(part) : null;
+    if (ops) {
+      out.do_ops = Number(ops[1]);
+      out.do_r2_ms = Number(ops[2]);
+    }
   }
   return out;
 }

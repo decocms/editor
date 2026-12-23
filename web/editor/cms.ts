@@ -208,8 +208,9 @@ export class CmsClient {
   deleteDraft = (name: string) => this.json<{ discarded: true }>("delete_draft", { draft: name });
   /** Rename or recolor a draft (its display name; the draft's own name never changes). */
   labelDraft = (name: string, patch: { label?: string; color?: string }) => this.json<DraftRow>("update_draft", { draft: name, ...patch });
-  publish = (name: string, message: string) =>
-    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message });
+  /** `seen`: gets the answer's Server-Timing, for the `publish` flow (perf.ts `saveTiming`). */
+  publish = (name: string, message: string, seen?: { timing?: string | null }) =>
+    this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message }, seen);
   rollback = (revision: string, message: string) => this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("rollback", { revision, message });
   releases = (cursor: string | null) => this.json<ReleasesPage>("list_releases", cursor ? { cursor } : {});
 
