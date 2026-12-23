@@ -1235,6 +1235,20 @@ export function desktopFit(room: { w: number; h: number }, width = DESKTOP_WIDTH
   return { scale, w: width, h: room.h / scale };
 }
 
+/** The desktop preview, scaled by `fit` or at the panel's natural size (scale 1) without one. The same elements either
+ * way: a different tree would remount the iframe, and a remounted iframe loads its page again (on open, when the panel
+ * is first measured, and whenever the panel crosses DESKTOP_WIDTH: the editor hidden or shown, a window resize). */
+export function DesktopFrame({ fit, children }: { fit: ReturnType<typeof desktopFit>; children: ReactNode }) {
+  return (
+    // The wireframe runs inside the frame, in its own coordinates, so its outlines and clicks scale with the page.
+    <div className={fit ? "absolute inset-2 overflow-hidden" : "size-full"} data-testid={fit ? "preview-desktop-fit" : undefined}>
+      <div className="origin-top-left" style={fit ? { width: fit.w, height: fit.h, transform: `scale(${fit.scale})` } : { width: "100%", height: "100%" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /** One preview frame: what it loads, and its React key (a new key is a new document). */
 export type PreviewFrame = { url: string; key: string };
 /** The frame on screen, and the one loading behind it (it replaces the shown one once loaded). */
@@ -1639,19 +1653,8 @@ export function DraftPreview({
     <div ref={setBox} className={PREVIEW_AREA}>
       {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
-      {fit ? (
-        // The page's desktop layout, scaled to the panel: the wireframe runs inside the frame, in its own coordinates,
-        // so its outlines and clicks scale with the page.
-        <div className="absolute inset-2 overflow-hidden" data-testid="preview-desktop-fit">
-          <div
-            className="origin-top-left"
-            style={{ width: fit.w, height: fit.h, transform: `scale(${fit.scale})` }}
-          >
-            {frame}
-          </div>
-        </div>
-      ) : !size ? (
-        <div className="size-full">{frame}</div>
+      {!size ? (
+        <DesktopFrame fit={fit}>{frame}</DesktopFrame>
       ) : (
         <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>
           <div style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>

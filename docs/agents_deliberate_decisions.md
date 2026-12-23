@@ -203,7 +203,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ### 2026-12-04 · main · The /app page frames any https preview
 
 - Agent: claude-opus-5-5
-- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (pague-menos: `paguemenos.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
+- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (for example `acme.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
 - Decision: `frame-src https:` on `/app` (`APP_FRAME_SRC` in `src/app-page.ts`). The srcdoc resource keeps `FRAME_DOMAINS`.
 - Other options: add each store's domain to the list (breaks on every new custom domain); a per-site `/app?site=` with that site's origin (Studio loads one fixed URL).
 - Risk: low. The page has `connect-src 'none'` and frames only the draft's `previewUrl` from Studio; the site's own `frame-ancestors` still decide.
@@ -750,7 +750,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: Gimenes asked to move "Page settings" to the page's "⋯" menu, keep SEO outside it, and remove the "Sections" label as Studio does (deco.chat room c520c345ecef, messages 3780 and 3782). He also agreed that an empty SEO field shows what it inherits. The details below were the agent's.
 - Decision:
-  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of osklenbr-faststore's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
+  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of a FastStore site's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
   - Title and description go through the block's templates (`%s`), as the site renders them. The share image is the block's OpenGraph image, else its image. Canonical and "noindex" are inherited only when the block has them.
   - A text field shows the value as its placeholder, with "Inherited from global SEO" under it. An image field shows a thumbnail with the same note. An unset switch shows the inherited state, with the state in the note. Nothing is written to the page until the person edits the field.
   - The hint is a React context read by Studio's vendored string and boolean fields and by the form's field wrapper. No other form gives the context, so other forms do not change.
@@ -964,7 +964,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision:
   - The file is copied from Studio (commit `d7bdaa4`) as `web/editor/optimize-media.ts`, with its tests. Only the encoder load and `sleep` changed.
   - One wrapper (`withOptimizedUploads`) goes around the Host's `AssetsApi` in `web/editor.tsx`, so the standalone app and the MCP app both optimize, before their size checks. A replace is not optimized.
-  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too.
+  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too. (Changed on 2026-12-23: see fix/upload-keep-webp.)
   - `mediabunny` (about 125 KB gzipped) is not in the app bundle. The build writes it as `/studio-modules/v1/media-encoder.js` (the existing CORS headers), and the app imports it on the first video. Inside Studio the app's CSP lists the editor origin (`resourceDomains`) for this import. The work runs in the person's browser: no Worker CPU, no new resource.
 - Other options: bundle `mediabunny` in the app (about 15% more for every load); images only; send the destination from the Worker.
 - Risk: low. Any failure, a timeout, or a browser without an H.264 encoder sends the original file, as before.
@@ -1013,5 +1013,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - An item of a list always asks for its required fields, because a person added the item.
 - Other options: ignore the values that are equal to the schema default. Then the form shows no marker on content that `deco check` refuses.
 - Risk: low. Only markers go away. An optional object with an empty text, but without the key of its required field, shows no marker, and `deco check` still refuses it.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-23 · fix/upload-keep-webp · Optimized uploads follow the real destination
+
+- Agent: claude-opus-5-5
+- Context: Igor approved it. The optimizer always used the VTEX rules, so a WebP or AVIF photo became a JPEG also in a project without VTEX media uploads, where the file goes to the bucket and decoims serves WebP well.
+- Decision:
+  - The assets list (`GET /api/:org/:site/assets` and the MCP tool `list_assets`) returns `vtexMediaUpload`, from the same project read that already decides the upload's destination. No new endpoint and no new Studio call.
+  - `withOptimizedUploads` keeps the value of the last listed page. `false` uses the bucket rules (WebP, a WebM stays WebM); `true` or unknown (no page listed yet) keeps the VTEX rules, which suit both.
+- Other options: put the flag in `SiteAccess`. That adds a Studio project read to every site open, which `siteAccess` avoids now.
+- Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An upload before any list uses the VTEX rules, as before.
 - Undo: Revert this change.
 - Status: open

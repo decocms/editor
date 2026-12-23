@@ -81,7 +81,11 @@ async function viaMcp(name: string, args: Record<string, unknown>) {
     env,
     { bearer: "oauth-agent" },
   );
-  return ((await res.json()) as { result: { content: unknown; structuredContent: Record<string, unknown>; isError: boolean } }).result;
+  const { _meta, ...result } = ((await res.json()) as { result: { content: unknown; structuredContent: Record<string, unknown>; isError: boolean; _meta?: Record<string, unknown> } }).result;
+  // Every MCP answer carries its Server-Timing in `_meta` (the standalone route sends it as a header): the rest is the
+  // answer the other callers get.
+  expect(_meta?.["deco/server-timing"]).toMatch(/(^|, )total;dur=\d+$/);
+  return result;
 }
 
 /** The standalone UI: `POST /api/:org/:site/tools/:name` with the session cookie and the app's Origin. */

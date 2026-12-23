@@ -68,6 +68,24 @@ export function reportAfterNextPaint(flow: EditorFlow, props: EditorFlowProps) {
   });
 }
 
+/**
+ * The server's share of a save, from the tools route's Server-Timing (src/api.ts): `server_ms` the Worker's whole call,
+ * `do_ms` the call to the site's object (the hop included), `do_run_ms` the object's own run (src/cms/direct.ts,
+ * `x-do-timing`). The rest of the `save` flow is the network between the page and the Worker. Empty without a header.
+ */
+export function saveTiming(header: string | null | undefined): EditorFlowProps {
+  const out: EditorFlowProps = {};
+  for (const part of (header ?? "").split(",")) {
+    const [name, ...params] = part.trim().split(";");
+    const dur = params.map((p) => /^\s*dur=([0-9.]+)\s*$/.exec(p)?.[1]).find((d) => d !== undefined);
+    if (name === "total" && dur !== undefined) out.server_ms = Math.round(Number(dur));
+    if (name === "do" && dur !== undefined) out.do_ms = Math.round(Number(dur));
+    const run = name === "do" ? /\brun (\d+)ms\b/.exec(part)?.[1] : undefined;
+    if (run !== undefined) out.do_run_ms = Number(run);
+  }
+  return out;
+}
+
 /** Where a save ended, for the `save` flow. */
 export type SaveEnd = { outcome: "ok" } | { outcome: "needs_input" } | { outcome: "error"; error: unknown };
 

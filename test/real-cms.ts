@@ -28,7 +28,7 @@ export async function realCms(blocks: Record<string, unknown>) {
     return (await dispatchCmsRpc(storage, handler, request, body, () => {}, async () => draft)).json();
   };
   /** Set by a test: runs before each answer of `content_rpc` reaches the editor (a slow network, someone saving meanwhile). */
-  const hooks: { beforeAnswer?: (calls: Array<{ method: string; params?: unknown }>) => Promise<void> | void; offline?: boolean } = {};
+  const hooks: { beforeAnswer?: (calls: Array<{ method: string; params?: unknown }>) => Promise<void> | void; offline?: boolean; timing?: string } = {};
   const transport = (who: string): CmsTransport => async (tool, args) => {
     await new Promise((r) => setTimeout(r, 1));
     if (hooks.offline && who === "usr_ana") throw new TypeError("Failed to fetch");
@@ -49,7 +49,7 @@ export async function realCms(blocks: Record<string, unknown>) {
     const calls = (args as { calls: Array<{ method: string; params?: unknown }> }).calls;
     const answers = (await rpc(calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: c.method, params: c.params ?? {} })), who, (args as { draft?: string }).draft)) as unknown[];
     await hooks.beforeAnswer?.(calls);
-    return { status: 200, body: { results: answers } };
+    return { status: 200, body: { results: answers }, timing: hooks.timing ?? null };
   };
   const other = new CmsClient(transport("usr_bia"));
   return {

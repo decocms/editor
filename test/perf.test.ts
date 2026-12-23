@@ -9,6 +9,7 @@ import {
   previewLoadTracker,
   reportAfterNextPaint,
   reportEditorFlow,
+  saveTiming,
   setEditorFlowSink,
   type EditorFlowProps,
 } from "../web/editor/perf";
@@ -71,6 +72,16 @@ describe("editorFlowError", () => {
   });
   test("not an Error: its type", () => {
     expect(editorFlowError("secret text")).toEqual({ error_kind: "string" });
+  });
+});
+
+describe("saveTiming", () => {
+  test("the tools route's header: the Worker's total, the object's call and its own run", () => {
+    expect(saveTiming('do;desc="7 ops 140ms run 180ms";dur=420.4, cms;dur=455, total;dur=470')).toEqual({ do_ms: 420, do_run_ms: 180, server_ms: 470 });
+  });
+  test("no header, or one without these entries: nothing", () => {
+    expect(saveTiming(null)).toEqual({});
+    expect(saveTiming("app;dur=3, total")).toEqual({});
   });
 });
 

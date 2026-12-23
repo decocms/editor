@@ -20,7 +20,7 @@ import { peopleOf } from "./site-status";
 import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
-import { callCmsTool, cmsToolList, isCmsTool, type ToolResult } from "./cms/tools";
+import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, StudioError, type Organization, type StudioAuth } from "./studio";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 
@@ -179,9 +179,14 @@ const defaultOrgOf = (ta: ToolAuth) => ta.org ?? (ta.studio && "studioToken" in 
  * A CMS tool (src/cms/tools.ts): the same function the standalone app calls through `POST /api/:org/:site/tools/:name`.
  * The credential decides; an agent and the embedded app get the same answers.
  */
-function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], args: Record<string, unknown>, ta: ToolAuth): Promise<ToolResult> {
+async function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], args: Record<string, unknown>, ta: ToolAuth): Promise<ToolResult> {
   const { org = defaultOrgOf(ta) ?? "", site = "", ...rest } = args;
-  return callCmsTool(env, name, String(org), String(site), rest, { cred: ta.cred, studio: ta.studio });
+  // The call's Server-Timing, as the standalone tools route's header (src/api.ts): an MCP result has no headers, so it
+  // rides in `_meta`. Studio's proxy hands the result to the embedded app as it is, so the app reads it as standalone.
+  const started = performance.now();
+  const timing: string[] = [];
+  const out = await callCmsTool(env, name, String(org), String(site), rest, { cred: ta.cred, studio: ta.studio, timing });
+  return { ...out, _meta: { ...out._meta, [SERVER_TIMING_META]: serverTiming(timing, started) } };
 }
 
 const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
@@ -277,8 +282,9 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     // The project's VTEX store takes part only with its VTEX media uploads on.
     const vtexProject = project?.vtexMediaUpload ? project.id : undefined;
     if (name === "list_assets") {
-      if (!storage) return { org, site, storage: null, items: [], next: null };
-      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: vtexProject })) };
+      const vtexMediaUpload = vtexProject !== undefined;
+      if (!storage) return { org, site, storage: null, items: [], next: null, vtexMediaUpload };
+      return { org, site, storage, ...(await listAssets(env, org, auth, storage.id, { cursor: args.cursor as string | undefined, search: args.search as string | undefined, projectId: vtexProject })), vtexMediaUpload };
     }
     if (!storage) throw new StudioError(409, "This site has no asset storage in Studio.");
     if (name === "delete_asset") {

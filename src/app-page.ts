@@ -19,7 +19,7 @@ export function studioOrigins(env: Pick<Env, "STUDIO_ORIGIN">): string[] {
 
 /**
  * A site's preview is on the host its project names (previewServerUrl or productionUrl), often the store's own domain
- * (paguemenos.vtex.app), which no fixed list can know. This page is served before the site is known and a CSP cannot be
+ * (acme.vtex.app), which no fixed list can know. This page is served before the site is known and a CSP cannot be
  * widened later, so it allows any https frame. The srcdoc resource keeps `FRAME_DOMAINS` (Studio's csp-injector takes
  * hosts and *.wildcards, plus `https:` for frame-src).
  */

@@ -6,7 +6,7 @@ import type { Env } from "./env";
 import { ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
-import { callCmsTool, isCmsTool, restCmsCall, toolError } from "./cms/tools";
+import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
@@ -256,7 +256,11 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
   } catch {
     return c.json(toolError(400, "invalid_arguments", "The arguments must be JSON."), 400);
   }
-  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer });
+  // Server-Timing: the page's `save` flow splits its time into the network, this Worker and the site's object (perf.ts).
+  const started = performance.now();
+  const timing: string[] = [];
+  const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer, timing });
+  c.header("server-timing", serverTiming(timing, started));
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
   return c.json(out, status as 200);
 }
@@ -369,9 +373,10 @@ api.get("/:org/:site/assets", async (c) => {
   try {
     const r = await storageOf(c);
     if ("fail" in r) return r.fail;
-    if (!r.storage) return c.json({ storage: null, items: [], next: null });
+    const vtexMediaUpload = r.projectId !== null;
+    if (!r.storage) return c.json({ storage: null, items: [], next: null, vtexMediaUpload });
     const page = await listAssets(c.env, r.org, r.auth, r.storage.id, { cursor: c.req.query("cursor"), search: c.req.query("search"), projectId: r.projectId });
-    return c.json({ storage: r.storage, ...page });
+    return c.json({ storage: r.storage, ...page, vtexMediaUpload });
   } catch (e) {
     return studioFail(c, e);
   }

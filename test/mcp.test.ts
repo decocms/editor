@@ -175,6 +175,20 @@ describe("mcp", () => {
     expect(studio.calls).toEqual(["/api/auth/jwks", "/api/cms/docs/drafts"]);
   });
 
+  test("a CMS tool's result carries its Server-Timing in _meta, as the standalone route's header", async () => {
+    const viewer = await token({ sub: "usr_viewer", cred: "session" });
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await (await rpc("tools/call", { name, arguments: { site: "docs", ...args } }, { "x-deco-app-token": viewer, "x-studio-token": studioTokenOf("usr_viewer") }, null)).json()) as any).result;
+    // A call to the site's object: its own entry (`do`), the CMS call and the Worker's total.
+    const read = await call("get_site_settings", {});
+    expect(read.isError).toBe(false);
+    expect(read._meta["deco/server-timing"]).toMatch(/^do;desc="[^"]*";dur=\d+, cms;dur=\d+, total;dur=\d+$/);
+    // A refused call has one too (nothing reached the object).
+    const refused = await call("get_draft", { name: "../x" });
+    expect(refused.isError).toBe(true);
+    expect(refused._meta["deco/server-timing"]).toMatch(/^total;dur=\d+$/);
+  });
+
   test("inside Studio, a generic x-studio-token alone never reaches the CMS", async () => {
     const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(true);
