@@ -23,6 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@decocms/ui/components/alert-dialog.tsx";
+import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
@@ -204,7 +205,10 @@ function WritableDraftBar() {
         <DropdownMenuItem onSelect={() => pick(d)} className="min-w-0 flex-1 self-stretch py-2 focus:bg-transparent data-[highlighted]:bg-transparent">
           <span className={cn("size-2.5 shrink-0 rounded-full", dot)} />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="min-w-0 truncate">{label}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate">{label}</span>
+              <ViaPill draft={d} />
+            </span>
             {sub && <span className="truncate text-xs text-muted-foreground">{sub}</span>}
           </span>
           <RowPeople draft={d.name} />
@@ -373,15 +377,24 @@ function draftWhen(d: DraftRow): string {
   return Number.isNaN(days) ? "" : days <= 0 ? tr("draftBar.today") : days === 1 ? tr("draftBar.yesterday") : tr("draftBar.daysAgo", { days });
 }
 
-/** How and when a draft was made: "Studio · 2 days ago". */
-export function draftNote(d: DraftRow): string {
-  return [VIA[d.via] ?? d.via, draftWhen(d)].filter(Boolean).join(" · ");
+/** Where a draft was made: "Editor", "CLI", "API", "Studio". */
+export function draftVia(d: DraftRow): string {
+  return VIA[d.via] ?? d.via;
 }
 
-/** A draft's line in the drafts menu: who made it (an org member's name; nothing when unknown, as for some older
- * drafts), how and when, its own preview host, then `extra`: "Ana Souza · Editor · today · pr-12.deco.site". */
+/** Where a draft was made, as a small muted pill beside its name. */
+export function ViaPill({ draft }: { draft: DraftRow }) {
+  return (
+    <Badge size="sm" variant="muted">
+      {draftVia(draft)}
+    </Badge>
+  );
+}
+
+/** A draft's second line in the drafts menu: who made it (an org member's name; nothing when unknown, as for some
+ * older drafts), when, its own preview host, then `extra`: "Ana Souza · today · pr-12.deco.site". */
 export function draftLine(d: DraftRow, people: Map<string, Person>, ...extra: (string | null)[]): string {
-  return [authorLabel(d.createdBy, people), draftNote(d), previewHostOf(d), ...extra].filter(Boolean).join(" · ");
+  return [authorLabel(d.createdBy, people), draftWhen(d), previewHostOf(d), ...extra].filter(Boolean).join(" · ");
 }
 
 /** The button's status slot: a spinner while loading or saving, a pulse while creating, nothing when idle. */
