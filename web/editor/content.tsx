@@ -27,6 +27,7 @@ import { canAddSectionVariant, flattenMultivariateSection, pickVariantToKeepInde
 import { readVariantValue } from "@/components/sections-editor/variant-shape";
 import { AddVariantPill, PILL_ICON_OUTLINE, SeoPill, VariantManager, VariantPill } from "./variant-pill";
 import {
+  forcedVariantsBeforeBody,
   forcedVariantsOf,
   pageMultivariate,
   pageSectionsAt,
@@ -55,6 +56,7 @@ import { newSectionIndex } from "@/components/sections-editor/parse-sections";
 import { bySection, usePlace, useRoom } from "./presence";
 import { SamePageNote, SectionPeople } from "./presence-ui";
 import { StaleNotice } from "./stale-notice";
+import { versionNow } from "./stale";
 import { AddSectionButton, SectionList, type RawSection } from "@/components/sections-editor/section-list";
 import { PageHeaderInputs } from "@/components/sections-editor/sections-editor-panels";
 import { appendSectionVariant, hideSection, showSection } from "@/components/sections-editor/section-variants";
@@ -266,7 +268,14 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         ? () => setScreen({ kind: "list" })
         : null;
   // The variants the preview shows: the page's, the open section's and every section's picked in the panel.
-  const forced = selected && isObj(pageBody) && active ? forcedVariantsOf(selected, pageBody.sections, pageVariant, active.raw, active.parsed, variantSel, screen.kind === "section" ? screen.index : null) : [];
+  // Before the page's body arrives: the page variant, when this browser read this version of the page before and it
+  // had one (the first address is then already the right one, and the preview loads once).
+  const forced =
+    selected && isObj(pageBody) && active
+      ? forcedVariantsOf(selected, pageBody.sections, pageVariant, active.raw, active.parsed, variantSel, screen.kind === "section" ? screen.index : null)
+      : selected && pageBody === undefined
+        ? forcedVariantsBeforeBody(selected, ed.client.hasPageVariants(versionNow(ed.index, selected)), variantSel)
+        : [];
   const paneHeader = (
     <header className={TOPBAR}>
       <nav aria-label={tr("content.breadcrumb")} className="flex min-w-20 flex-1 items-center gap-1 text-sm">

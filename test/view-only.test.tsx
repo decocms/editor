@@ -24,6 +24,7 @@ function fakeClient(log: string[], none = false) {
     createDraft: async (name: string) => (log.push(`create ${name}`), row(name, "ana", "2026-03-01T00:00:00Z")),
     labelDraft: async () => ({ labels: [] }),
     prefetchBoot: () => {},
+    hasPageVariants: () => false,
     boot: async () => ({ schema: null, index: { notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, changes: { revision: "r", changes: {} } }),
     indexAndChanges: async () => [{ notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, { revision: "r", changes: {} }],
     blocks: async () => ({ blocks: {}, versions: {} }),

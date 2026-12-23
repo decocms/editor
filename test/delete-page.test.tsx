@@ -46,6 +46,7 @@ class FakeCms {
       listDrafts: async () => [row],
       getDraft: async () => ({ ...row, pointer: `p@${this.n}` }),
       prefetchBoot: () => {},
+      hasPageVariants: () => false,
       boot: async () => ({ schema: null, index: this.index(), changes: { revision: "r", changes: this.changes() } }),
       indexAndChanges: async () => [this.index(), { revision: "r", changes: this.changes() }],
       blocks: async () => ({ blocks: {}, versions: {} }),
