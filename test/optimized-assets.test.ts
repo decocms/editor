@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { AssetsApi } from "../web/editor/assets";
 import { MEDIA_ENCODER_PATH, mediaEncoderLoader, withOptimizedUploads } from "../web/editor/optimized-assets";
 
-const recorder = () => {
+const recorder = (vtexMediaUpload?: boolean) => {
   const sent: { file: File; replace: string | null | undefined }[] = [];
   const api: AssetsApi = {
     maxBytes: 1,
-    list: async () => ({ storage: null, items: [], next: null }),
+    list: async () => ({ storage: null, items: [], next: null, vtexMediaUpload }),
     upload: async (file, replace) => {
       sent.push({ file, replace });
       return { key: file.name, publicUrl: `https://x/${file.name}` };
@@ -49,6 +49,36 @@ describe("withOptimizedUploads", () => {
       g.VideoEncoder = encoder;
     }
     expect(sent[0]!.file).toBe(mov);
+  });
+
+  // WebM goes as picked to a bucket and is converted for VTEX, so whether the encoder loads tells the destination.
+  const encoderLoadsFor = async (vtexMediaUpload: boolean | undefined, listFirst: boolean) => {
+    const { api } = recorder(vtexMediaUpload);
+    let loads = 0;
+    const wrapped = withOptimizedUploads(api, async () => {
+      loads++;
+      throw new Error("not used");
+    });
+    if (listFirst) await wrapped.list({});
+    const g = globalThis as { VideoEncoder?: unknown };
+    const encoder = g.VideoEncoder;
+    g.VideoEncoder = class {};
+    try {
+      await wrapped.upload(new File([new Uint8Array(10)], "a.webm", { type: "video/webm" }), null);
+    } finally {
+      g.VideoEncoder = encoder;
+    }
+    return loads;
+  };
+
+  test("the destination follows the listed page: a bucket without VTEX media uploads", async () => {
+    expect(await encoderLoadsFor(false, true)).toBe(0);
+    expect(await encoderLoadsFor(true, true)).toBe(1);
+  });
+
+  test("before any page is listed, or when the page does not say, the VTEX rules apply", async () => {
+    expect(await encoderLoadsFor(false, false)).toBe(1);
+    expect(await encoderLoadsFor(undefined, true)).toBe(1);
   });
 });
 
