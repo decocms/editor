@@ -384,13 +384,25 @@ export function EditorProvider({
   }, []);
   /** The refresh in flight: news waits for it, so what this tab just wrote is in its index. */
   const refreshing = useRef<Promise<void> | null>(null);
+  /** Counts the reads sent and the changes a save put in state: an answer that left before either is old. */
+  const reads = useRef(0);
+  const saved = useRef(0);
   const refresh = useCallback((): Promise<void> => {
     const name = draftRef.current;
     if (!name) return Promise.resolve();
-    const run = readIndex(name).then(([idx, ch]) => void apply(name, idx, ch));
+    const read = ++reads.current;
+    const [writes, at] = [client.writes, saved.current];
+    const run: Promise<void> = readIndex(name).then(([idx, ch]) => {
+      if (draftRef.current !== name) return;
+      // A newer read is out: its answer is the one to show.
+      if (read !== reads.current) return refreshing.current ?? undefined;
+      // This tab wrote, or a save put its changes in, since the read left: the answer can be older. Read again.
+      if (client.writes !== writes || saved.current !== at) return refresh();
+      apply(name, idx, ch);
+    });
     refreshing.current = run;
     return run;
-  }, [readIndex, apply]);
+  }, [client, readIndex, apply]);
 
   useEffect(() => {
     if (!draftName) return;
@@ -573,6 +585,7 @@ export function EditorProvider({
         if (r.draft) showDraft(r.draft);
         else client.getDraft(name).then(showDraft, () => {});
       }
+      saved.current++;
       if (r.changes) {
         if (draftRef.current === name) setChanges(r.changes);
       } else client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});

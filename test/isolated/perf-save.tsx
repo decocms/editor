@@ -138,4 +138,29 @@ describe("the publish call (the `publish` flow's timing)", () => {
     expect(ed().changes).toEqual({});
     expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Published"]);
   });
+  test("an edit saved while the read after the publish is out stays: the older read does not replace it", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    // Only the read after the publish hangs (index + changes, no write in it); the save's own answer goes through.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let holding = true;
+    cms.hooks.beforeAnswer = (calls) =>
+      holding && calls.some((c) => c.method === "changes.list") && !calls.some((c) => c.method === "blocks.apply") ? ((holding = false), held) : undefined;
+    await act(async () => void (await ed().publish("")));
+    await edit(ed, "After");
+    await settled(ed);
+    await tick(50);
+    expect(Object.keys(ed().changes ?? {})).toEqual(["home"]);
+    release();
+    cms.hooks.beforeAnswer = undefined;
+    await tick(200);
+    expect(Object.keys(ed().changes ?? {})).toEqual(["home"]);
+    expect(ed().blocks.home).toBeDefined();
+    expect(((ed().blocks.home!.body as { sections: Obj[] }).sections).map((s) => s.title)).toEqual(["After"]);
+    expect(ed().index!.entries.home!.version).toBe(ed().blocks.home!.version);
+  });
 });
