@@ -88,10 +88,10 @@ export interface DraftsTable extends DraftStoragePort {
   checkSite(site: string): boolean;
   /**
    * Take in a draft that Studio's `drafts` table lists and this index does not (its files are already in the bucket,
-   * under the same slug): the row as Studio has it. Null when the name or the slug is taken here, or the slug was
-   * deleted here before (the index's own draft wins).
+   * under the same slug): the row as Studio has it, with its name and color. Null when the name or the slug is taken
+   * here, or the slug was deleted here before (the index's own draft wins).
    */
-  adopt(row: CmsDraftRow): DraftIndexRow | null;
+  adopt(row: CmsDraftRow & Partial<Pick<DraftIndexRow, "label" | "color">>): DraftIndexRow | null;
   /** The slugs of drafts deleted here: a Studio draft with one of them is not listed again. */
   dismissed(): string[];
   /** Hosts that a past preview server or production address added to releases (no longer trusted once changed). */
@@ -218,12 +218,14 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       if (sql.exec(`SELECT slug FROM dismissed WHERE slug = ?`, row.slug).toArray().length) return null;
       const [r] = sql
         .exec<Row>(
-          `INSERT INTO drafts (name, slug, created_by, via, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
+          `INSERT INTO drafts (name, slug, created_by, via, created_at, label, color) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
           row.name,
           row.slug,
           row.createdBy,
           row.via,
           row.createdAt,
+          row.label ?? null,
+          row.color ?? null,
         )
         .toArray();
       return r ? toRow(row.site, r) : null;

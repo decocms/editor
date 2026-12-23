@@ -282,7 +282,16 @@ export class CmsSite {
         const ok =
           b && typeof b.slug === "string" && /^[A-Za-z0-9_-]{22}$/.test(b.slug) && typeof b.createdBy === "string" && typeof b.via === "string" && typeof b.createdAt === "string" && !Number.isNaN(Date.parse(b.createdAt));
         if (!ok) return c.json({ error: "invalid adopt body", code: "invalid_body" }, 400);
-        const row = table.adopt({ site: c.req.param("site"), name, slug: b.slug as string, createdBy: b.createdBy as string, via: b.via as CmsVia, createdAt: b.createdAt as string });
+        const row = table.adopt({
+          site: c.req.param("site"),
+          name,
+          slug: b.slug as string,
+          createdBy: b.createdBy as string,
+          via: b.via as CmsVia,
+          createdAt: b.createdAt as string,
+          label: typeof b.label === "string" ? b.label : null,
+          color: typeof b.color === "string" ? b.color : null,
+        });
         if (row) console.log(JSON.stringify({ event: "cms.draft.adopted", site: row.site, name, user: ctx.userId, org: ctx.owner.id }));
         return row ? c.json(row) : c.json({ error: "Not adopted", code: "not_adopted" }, 409);
       });
