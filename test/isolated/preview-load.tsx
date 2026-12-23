@@ -8,7 +8,7 @@ import { setEditorFlowSink, type EditorFlowProps } from "../../web/editor/perf";
 
 useDom();
 
-const OPTS = { timeoutMs: 60, graceMs: 30 };
+const OPTS = { timeoutMs: 60, graceMs: 30, finalWaitMs: 40 };
 const props = () => ({ surface: "draft" });
 const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 let sent: EditorFlowProps[] = [];
@@ -17,9 +17,11 @@ afterEach(() => setEditorFlowSink(null));
 /** Two stand-in windows: the frame on screen, and the one loading behind it after the address changed. */
 const shownWin = {} as Window;
 const incomingWin = {} as Window;
-const handle: { loaded: ((ok: boolean) => void) | null } = { loaded: null };
+const handle: { loaded: ((ok: boolean) => void) | null; final: ((at?: number) => void) | null } = { loaded: null, final: null };
 function Preview({ shown }: { shown: boolean }) {
-  handle.loaded = usePreviewLoadFlow(shown, () => [shownWin, incomingWin], props, OPTS);
+  const flow = usePreviewLoadFlow(shown, () => [shownWin, incomingWin], props, OPTS);
+  handle.loaded = flow.loaded;
+  handle.final = flow.final;
   return null;
 }
 const ready = (source: Window) =>
@@ -42,7 +44,10 @@ test("the address changed before the first load: the frame behind it loads, and 
   await wait(20);
   // The first frame never loads; the second (the new address) says deco:ready and loads.
   await ready(incomingWin);
-  await act(async () => handle.loaded!(true));
+  await act(async () => {
+    handle.final!();
+    handle.loaded!(true);
+  });
   await wait(OPTS.timeoutMs + 20);
   expect(sent.map((e) => [e.flow, e.outcome])).toEqual([["preview_load", "ok"]]);
   expect(sent[0]!.duration_ms as number).toBeLessThan(OPTS.timeoutMs);

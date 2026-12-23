@@ -51,6 +51,9 @@ export const RUM_PROPS = {
   do_ms: ms,
   do_run_ms: ms,
   page_age_ms: z.number().check(z.minimum(0), z.maximum(7 * 86_400_000)),
+  request_ms: z.nullable(ms),
+  ready_ms: z.nullable(ms),
+  final_ms: z.nullable(ms),
   waited_for_preview: z.boolean(),
   published: z.boolean(),
 } as const;
