@@ -547,9 +547,9 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
   const [picked, setView] = useState<View | null>(null);
   const view: View = !canRender ? "code" : (picked ?? "split");
   const [device, setDevice] = useState<Device>("desktop");
-  const initial =
-    change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : blockComparePath(change.name, ed.index, ed.changes);
-  const [path, setPath] = useState(initial);
+  const [path, setPath] = useState(() =>
+    change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : blockComparePath(change.name, ed.index, ed.changes),
+  );
   const { before, after } = compareUrls(ed.previewOf, path, device);
   const hint =
     change.kind !== "page"
