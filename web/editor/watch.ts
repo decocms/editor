@@ -90,7 +90,7 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
           tries = 0;
           handlers.onOpen(m.you);
           handlers.onHere?.({ t: "all", here: m.here ?? [] });
-        } else if (m.t === "saved" || m.t === "released") handlers.onChange(m);
+        } else if (m.t === "saved" || m.t === "released" || m.t === "schema" || m.t === "preview") handlers.onChange(m);
         else if (m.t === "here") handlers.onHere?.({ t: "here", tab: m });
         else if (m.t === "gone") handlers.onHere?.(m);
       };
