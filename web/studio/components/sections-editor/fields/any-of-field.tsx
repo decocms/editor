@@ -52,7 +52,7 @@ import { crumbLabel, type Crumb } from "../schema-form-breadcrumb";
 import { suggestBlockId, validateBlockId } from "../page-sections";
 import type { SchemaProperty } from "../resolve-schema";
 import { FieldLabel } from "./field-label";
-import type { FieldProps, SandboxConfig } from "./field-props";
+import type { FieldProps } from "./field-props";
 
 import { toast } from "sonner";
 import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
@@ -713,10 +713,10 @@ function LoadedAnyOfField({
   );
 }
 
-function ConnectedAnyOfField(props: FieldProps & { sandbox: SandboxConfig }) {
+function ConnectedAnyOfField(props: FieldProps) {
   const backend = useContentBackend(
-    props.sandbox.virtualMcpId,
-    props.sandbox.branch,
+    props.sandbox?.virtualMcpId,
+    props.sandbox?.branch,
   );
   const reference =
     backend.kind !== "legacy" && props.decofile && props.value
@@ -738,9 +738,5 @@ function ConnectedAnyOfField(props: FieldProps & { sandbox: SandboxConfig }) {
 
 /** Saved references can be selected without their parent page referencing them yet. */
 export function AnyOfField(props: FieldProps) {
-  return props.sandbox ? (
-    <ConnectedAnyOfField {...props} sandbox={props.sandbox} />
-  ) : (
-    <LoadedAnyOfField {...props} />
-  );
+  return <ConnectedAnyOfField {...props} />;
 }

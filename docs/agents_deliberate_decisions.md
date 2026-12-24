@@ -1040,5 +1040,12 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Unlike deco.chat's loop, this loop does not merge or deploy, and it keeps at most one draft pull request open.
 - Other options: a skill folder (`.agents/skills/`), which `docs/writing.md` does not list; a read route on the Worker with its own secret; fixed time windows before and after a deploy instead of builds.
 - Risk: low. The script runs `SELECT` only. The rules change no runtime code.
+### 2026-12-23 · fix/saved-block-field-and-section-items · JSON panel: text area when Monaco fails
+
+- Agent: claude-opus-5-5
+- Context: Inside Studio, the JSON panel showed "Loading..." and never opened. Studio opens the editor at `/app`, whose CSP has no `'self'` in `script-src`, so the browser refuses `/monaco/vs/loader.js`. Thales asked to fix the editor problems found in a QA of a v8 blog; the choice below was the agent's.
+- Decision: When Monaco does not load, the panel shows the text area that the sandboxed MCP frame already uses. The CSP of `/app` does not change.
+- Other options: add `'self'` to `script-src` of `/app`, so that Monaco loads there too.
+- Risk: low. People in Studio get a text area instead of Monaco: no highlight and no folding.
 - Undo: Revert this change.
 - Status: open

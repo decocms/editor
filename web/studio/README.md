@@ -17,6 +17,8 @@ Parts of newer Studio changes:
 - `components/sections-editor/object-field-expansion.tsx` and the `expansion` prop of `schema-form.tsx`: decocms/studio#8719.
 - `components/sections-editor/field-deep-link.ts` (unchanged), `content-link.tsx` (without Studio's router-based `useContentLink`: links are built in `web/editor/content-link.tsx`), the `data-field-path` wrapper and gutter link button in `schema-form.tsx`, `initialExpanded` in `object-field-expansion.tsx` and `onCopyLink` in `section-list.tsx`: decocms/studio#8721 and #8724.
 - `readOnly` in `section-list.tsx` is ours (deco Editor's view-only mode). `markOf` (and `mark`) in it is ours too: who else is in a section.
+- `AnyOfField` in `fields/any-of-field.tsx` is ours: it always goes through `ConnectedAnyOfField`, also without a `sandbox`. Studio uses it only with a sandbox, and this editor has none, so a field bound to a saved block opened its index stub (empty fields). Now `CmsBlockBoundary` loads the body first.
+- `focused: compact` on the item editor of `fields/array-field.tsx` (an open item of a `Section[]` list shows its props, not a "Section" row that opens another one): the same change as decocms/studio#9097.
 - `hooks/use-stable-callback.ts`, and `SchemaFormFields` and `SchemaFormField` in `schema-form.tsx`: decocms/studio#8882. Here `SchemaFormField` has an explicit `memo`, because this repository has no React Compiler.
 
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.
