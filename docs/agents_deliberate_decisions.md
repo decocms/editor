@@ -1049,3 +1049,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. People in Studio get a text area instead of Monaco: no highlight and no folding.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-24 · fix/compare-block-on-its-page · Compare a block on a page that uses it
+
+- Agent: claude-opus-5-5
+- Context: The publish review compared a changed block (a loader, a global section) on `/`. On a site whose root redirects, the redirect drops `__draft`, so Before and After showed the same page. Thales asked to fix it; the choices below were the agent's.
+- Decision: The path comes from the draft's index (`meta.refs`, also through other blocks): the home page first, then static pages by path, then dynamic ones (their pattern, to fill in). A page that the draft adds is used only when no other page uses the block. With no page, the path stays `/`. Not checked with `wrangler dev` on `demo-storefront`: the unit test covers the choice, and the review's layout does not change.
+- Other options: always `/` and a better hint; the page open in the preview; a check that the site root does not redirect.
+- Risk: low. Only the first path of a block's review changes; the person can type another one.
+- Undo: Revert this change.
+- Status: open

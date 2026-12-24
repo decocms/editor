@@ -513,6 +513,33 @@ export function compareUrls(previewOf: (path: string) => string | null, path: st
   return { before: b.toString(), after: a.toString() };
 }
 
+/** The page a changed block compares on, from the draft's index: a page that uses it (through other blocks too), the
+ * home page first, then static pages, then dynamic ones (their pattern, to fill in). A page the draft adds only when no
+ * other page uses the block: it has no published side. `/` when no page uses it. Not `/` first: a site root can
+ * redirect, and a redirect drops `__draft`, so both sides show the same page. */
+export function blockComparePath(name: string, index: ContentIndex | null, changes: Record<string, Change> | null): string {
+  const entries = index?.entries ?? {};
+  const isPage = (n: string) => typeof entries[n]?.meta?.path === "string";
+  const shown = new Set([name]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [n, e] of Object.entries(entries)) {
+      if (shown.has(n) || isPage(n) || !e.meta?.refs?.some((r) => shown.has(r))) continue;
+      shown.add(n);
+      grew = true;
+    }
+  }
+  const pages = Object.keys(entries).filter(
+    (n) => n !== name && isPage(n) && index?.draft[n]?.operation !== "delete" && entries[n]!.meta!.refs?.some((r) => shown.has(r)),
+  );
+  const published = pages.filter((n) => changes?.[n]?.baseVersion !== null);
+  const rank = (path: string) => (path === "/" ? 0 : /(^|\/)[:*]/.test(path) ? 2 : 1);
+  const [first] = (published.length > 0 ? published : pages)
+    .map((n) => entries[n]!.meta!.path!)
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  return first ?? "/";
+}
+
 /** The review pane (Studio's PublishCompare): the change's page as published and with the changes, or its JSON. */
 function PublishCompare({ change, sides, sidesPending }: { change: PublishChange; sides: Sides | undefined; sidesPending: boolean }) {
   const ed = useEditor();
@@ -520,7 +547,8 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
   const [picked, setView] = useState<View | null>(null);
   const view: View = !canRender ? "code" : (picked ?? "split");
   const [device, setDevice] = useState<Device>("desktop");
-  const initial = change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : "/";
+  const initial =
+    change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : blockComparePath(change.name, ed.index, ed.changes);
   const [path, setPath] = useState(initial);
   const { before, after } = compareUrls(ed.previewOf, path, device);
   const hint =

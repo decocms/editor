@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { autoNote, changeDigest, compareUrls, diffParts, lineDiff, previewFromSettings, publishChanges } from "../web/editor/publish-dialog";
+import { autoNote, blockComparePath, changeDigest, compareUrls, diffParts, lineDiff, previewFromSettings, publishChanges } from "../web/editor/publish-dialog";
 
 const index = {
   revision: "r",
@@ -30,6 +30,21 @@ describe("publish dialog", () => {
     expect(new URL(u.after!).searchParams.get("__draft")).toBe("ptr");
     expect(new URL(u.after!).searchParams.get("deviceHint")).toBe("mobile");
     expect(compareUrls(() => "x", "/p/:slug", "desktop").after).toBeNull();
+  });
+  test("a block compares on a page that uses it, not on / (a root redirect drops __draft)", () => {
+    const entries = {
+      posts: { version: "1", meta: { type: "loader" } },
+      featured: { version: "1", meta: { type: "section", refs: ["posts"] } },
+      "pages-blog": { version: "1", meta: { type: "page", path: "/blog", refs: ["featured"] } },
+      "pages-new": { version: "1", meta: { type: "page", path: "/a-new", refs: ["posts"] } },
+      "pages-item": { version: "1", meta: { type: "page", path: "/p/:slug", refs: ["posts"] } },
+      popup: { version: "1", meta: { type: "section" } },
+    };
+    const idx = { ...index, entries } as never;
+    const added = { "pages-new": { kind: "set", version: "1", baseVersion: null } } as const;
+    expect(blockComparePath("posts", idx, added)).toBe("/blog");
+    expect(blockComparePath("posts", idx, null)).toBe("/a-new");
+    expect(blockComparePath("popup", idx, null)).toBe("/");
   });
   test("line diff", () => {
     expect(lineDiff(["a", "b"], ["a", "c"]).map((r) => r.op + r.line)).toEqual([" a", "-b", "+c"]);
