@@ -52,7 +52,8 @@ function site() {
     acceptWebSocket: (ws: Socket, tags: string[]) => void sockets.push(Object.assign(ws, { tags })),
     getWebSockets: (tag?: string) => sockets.filter((s) => s.closed === null && (!tag || s.tags.includes(tag))),
   };
-  const object = new CmsSite(state as never, { DELIVERY: fakeR2().bucket, CF_PURGE_API_TOKEN: "t", CF_DELIVERY_ZONE_ID: "z" } as never);
+  const r2 = fakeR2();
+  const object = new CmsSite(state as never, { DELIVERY: r2.bucket, CF_PURGE_API_TOKEN: "t", CF_DELIVERY_ZONE_ID: "z" } as never);
   const send = (path: string, init: RequestInit, who: string, more: Record<string, string> = {}) => object.fetch(new Request(`https://cms-site/acme/${path}`, { ...init, headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx(who))), ...more } }));
   const post = async (path: string, body: unknown, who: string) => (await send(path, { method: "POST", body: JSON.stringify(body) }, who, { "content-type": "application/json" })).json() as Promise<any>;
   let n = 0;
@@ -61,7 +62,9 @@ function site() {
     return { res, socket: res.ok ? sockets.at(-1)! : null };
   };
   const save = (who: string, body: object, ifMatch: string | null = null) => post("drafts/d1/rpc", [{ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { home: body }, ifMatch: { home: ifMatch } } }], who);
-  return { object, post, watch, save, sockets };
+  /** A call with another method; answers the status. */
+  const call = async (method: string, path: string, body: unknown, who: string) => (await send(path, { method, body: JSON.stringify(body) }, who, { "content-type": "application/json" })).status;
+  return { object, post, call, watch, save, sockets, r2 };
 }
 const changes = (s: Socket | null) => s!.sent.filter((m) => m.t !== "hello");
 
@@ -161,5 +164,41 @@ describe("who is here", () => {
     const { socket } = await s.watch("usr_ana");
     for (let i = 0; i < 130 && socket!.closed === null; i++) say(s, socket, here());
     expect(socket!.closed).toBe(1008);
+  });
+});
+
+describe("a draft's own schema and preview address", () => {
+  test("a schema push to one draft tells its name, after it succeeded; a refused push tells nothing", async () => {
+    const s = site();
+    await s.r2.bucket.put("sites/acme/schema.json", JSON.stringify({ blocksMajor: 8, v: "main" }));
+    await s.post("drafts", { name: "pr" }, "usr_ana");
+    await s.post("drafts", { name: "other" }, "usr_ana");
+    const { socket } = await s.watch("usr_bia");
+    expect(await s.call("PUT", "drafts/nope/schema", { v: 1 }, "usr_ana")).toBe(404);
+    expect(await s.call("PUT", "drafts/pr/schema", [1], "usr_ana")).toBe(400);
+    expect(changes(socket)).toEqual([]);
+    expect(await s.call("PUT", "drafts/pr/schema", { blocksMajor: 8, v: "pr" }, "usr_ana")).toBe(200);
+    expect(changes(socket)).toEqual([{ t: "schema", draft: "pr", by: "usr_ana", at: expect.any(Number) }]);
+    // The site's schema and the other draft's do not change.
+    expect(JSON.parse(s.r2.objects.get("sites/acme/schema.json")!.text).v).toBe("main");
+    const schemaOf = async (draft: string) => (await s.post(`drafts/${draft}/rpc`, [{ jsonrpc: "2.0", id: 1, method: "schema.get", params: {} }], "usr_bia"))[0].result.schema.v;
+    expect(await schemaOf("other")).toBe("main");
+    expect(await schemaOf("pr")).toBe("pr");
+  });
+
+  test("a new preview address tells the draft and the address; a label change or a refused one tells nothing", async () => {
+    const s = site();
+    await s.post("drafts", { name: "pr" }, "usr_ana");
+    const { socket } = await s.watch("usr_bia");
+    expect(await s.call("PATCH", "drafts/pr", { label: "PR 1" }, "usr_ana")).toBe(200);
+    expect(await s.call("PATCH", "drafts/pr", { previewServerUrl: "ftp://x" }, "usr_ana")).toBe(400);
+    expect(await s.call("PATCH", "drafts/nope", { previewServerUrl: "https://pr-1.acme.example.com" }, "usr_ana")).toBe(404);
+    expect(changes(socket)).toEqual([]);
+    expect(await s.call("PATCH", "drafts/pr", { previewServerUrl: "https://pr-1.acme.example.com" }, "usr_ana")).toBe(200);
+    expect(await s.call("PATCH", "drafts/pr", { previewServerUrl: null }, "usr_ana")).toBe(200);
+    expect(changes(socket)).toEqual([
+      { t: "preview", draft: "pr", previewServerUrl: "https://pr-1.acme.example.com", by: "usr_ana", at: expect.any(Number) },
+      { t: "preview", draft: "pr", previewServerUrl: null, by: "usr_ana", at: expect.any(Number) },
+    ]);
   });
 });

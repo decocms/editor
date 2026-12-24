@@ -67,6 +67,15 @@ test("a page with no origin of its own (srcdoc) has no channel", () => {
   expect(watchOf("null", "o", "s", async () => ({ ticket: "" }), FakeSocket as never)).toBeNull();
 });
 
+test("a draft's new schema and preview address reach the editor; an unknown message does not", async () => {
+  await start();
+  FakeSocket.all[0]!.say({ t: "hello", you: "usr_ana" });
+  FakeSocket.all[0]!.say({ t: "schema", draft: "pr", by: "x", at: 1 });
+  FakeSocket.all[0]!.say({ t: "preview", draft: "pr", previewServerUrl: null, by: "x", at: 1 });
+  FakeSocket.all[0]!.say({ t: "other", draft: "pr" });
+  expect(log).toEqual(["open usr_ana", "schema", "preview"]);
+});
+
 test("a lost connection comes back with a new ticket and opens again; then it compares (onOpen)", async () => {
   await start();
   FakeSocket.all[0]!.say({ t: "hello", you: "usr_ana" });

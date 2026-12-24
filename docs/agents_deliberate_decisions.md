@@ -1049,3 +1049,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. People in Studio get a text area instead of Monaco: no highlight and no folding.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-24 · perf-loop/live-draft-schema · Live news of a draft's schema and address
+
+- Agent: claude-opus-5-5
+- Context: The open draft must show its new schema and preview address without a reload. The request named the result, not each design choice.
+- Decision: Two new watch messages, `schema` and `preview`, with the draft's name only. The tab reads `schema.get` and `get_draft` again; it does not build a URL or use a schema from the message. A `PATCH` with `previewServerUrl` is news also when the address did not change. The live schema read does not write the browser's schema cache.
+- Other options: put the schema in the message (large, and the channel never sends content); compare the old and new address in the object (more code, a repeated message costs one small read); broadcast the site's schema push from the Worker (the Worker has no socket; out of scope).
+- Risk: low
+- Undo: revert the commit. Old tabs ignore an unknown message type.
+- Status: open

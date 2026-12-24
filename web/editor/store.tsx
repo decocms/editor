@@ -734,9 +734,25 @@ export function EditorProvider({
         return;
       }
     };
+    /** The open draft's own schema or preview address changed: read it again. Another draft's is no news here. */
+    const reread = async (c: Extract<ChannelChange, { t: "schema" | "preview" }>) => {
+      const name = c.draft;
+      if (draftRef.current !== name) return;
+      if (c.t === "schema") {
+        const schema = await client.schema(name);
+        // The person opened another draft meanwhile: its own boot set its schema.
+        if (!ended && draftRef.current === name) setMeta(schema);
+        return;
+      }
+      // The draft's row resolves its preview address (its own, else the site's), as on the first read.
+      const row = await client.getDraft(name);
+      if (!ended && draftRef.current === name) setDraft(row);
+    };
     const onChange = async (c: ChannelChange) => {
       await ownDone();
-      if (ended || (c.t === "saved" && c.draft !== draftRef.current)) return;
+      if (ended) return;
+      if (c.t === "schema" || c.t === "preview") return reread(c);
+      if (c.t === "saved" && c.draft !== draftRef.current) return;
       if (c.t === "released" || !c.blocks) return compare(authorOfChange(c));
       let read = false;
       for (const [k, v] of Object.entries(c.blocks)) {

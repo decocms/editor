@@ -107,9 +107,16 @@ function writtenBlocks(request: unknown, answer: unknown): Record<string, string
 
 /** What a successful call changed for the other tabs, or null. `path` is the object's (`/<site>/drafts/...`). */
 export function changeOf(method: string, path: string, request: string | null, answer: unknown, by: string): Change | null {
-  if (method !== "POST") return null;
   const [, root, id, action] = path.split("/").slice(1);
   const at = nowS();
+  // A draft's own schema and preview address. The site's schema (`PUT schema`) is the Worker's, not this object's: no news.
+  if (method === "PUT") return root === "drafts" && id && action === "schema" ? { t: "schema", draft: decodeURIComponent(id), by, at } : null;
+  if (method === "PATCH") {
+    if (root !== "drafts" || !id || action !== undefined || !request || !("previewServerUrl" in rec(JSON.parse(request)))) return null;
+    const url = rec(answer).previewServerUrl;
+    return { t: "preview", draft: decodeURIComponent(id), previewServerUrl: typeof url === "string" ? url : null, by, at };
+  }
+  if (method !== "POST") return null;
   if ((root === "drafts" && action === "publish") || (root === "releases" && action === "rollback")) {
     if (rec(answer).result !== "published") return null;
     return { t: "released", by, at, draft: root === "drafts" ? decodeURIComponent(id!) : null };

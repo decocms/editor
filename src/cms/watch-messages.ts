@@ -11,7 +11,11 @@ export type Change =
   /** Someone saved blocks of a draft: their new versions (null: deleted, discarded or not known). `blocks` null: many. */
   | { t: "saved"; draft: string; blocks: Record<string, string | null> | null; by: string; at: number }
   /** The live site changed: a publish of `draft`, or a rollback (null). */
-  | { t: "released"; draft: string | null; by: string; at: number };
+  | { t: "released"; draft: string | null; by: string; at: number }
+  /** Someone pushed the draft's own schema (`push_schema` with `draft`). Only that draft's form changes. */
+  | { t: "schema"; draft: string; by: string; at: number }
+  /** Someone set the draft's own preview address (`update_draft` with `previewServerUrl`; null: the site's again). */
+  | { t: "preview"; draft: string; previewServerUrl: string | null; by: string; at: number };
 
 /** Where a tab is: its draft, the block it has open (a page) and the section in it (position and label). */
 export interface Place {
