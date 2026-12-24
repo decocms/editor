@@ -170,7 +170,8 @@ export class CmsSite {
 
   /** Tells the open tabs what a successful call changed; the answer goes on as it is. Never fails the call. */
   private async announce(res: Response, method: string, path: string, text: string | null, ctx: EditorContext): Promise<Response> {
-    if (!ANNOUNCED.has(method) || !res.ok) return res;
+    // An answer without a body (204) can't be rebuilt with one, and says nothing: it goes on as it is.
+    if (!ANNOUNCED.has(method) || !res.ok || res.status === 204 || res.body === null) return res;
     const open = this.state.getWebSockets?.() ?? []; // (the tests of the CMS routes give a state without sockets)
     if (!open.length) return res;
     const body = await res.text();
