@@ -34,7 +34,7 @@ Read the thread doc at the start of each round (`read_room` with `epic_id: "799f
 | `bun scripts/rum-report.ts --days 7 --remote` | p50 / p95 of each flow by build. |
 | `gh run list -R decocms/editor --workflow deploy.yml --branch main --limit 5` | The deploys of `main`, with their commit and time. |
 
-The flows are `preview_load`, `section_open`, `content_change` (an edit until the preview shows it), `preview_render`, `save` and `publish` (`web/editor/perf.ts`). Durations are of `ok` rows only. The build of a row is the short git SHA of the deploy (`scripts/build.ts`).
+The flows are `preview_load`, `section_open`, `content_change` (an edit until the preview shows it), `preview_render`, `save` and `publish` (`web/editor/perf.ts`). Durations are of `ok` rows only. A `section_open` row also has `waited_blocks`, `blocks_outcome` and `final_ms`: the saved blocks its form had to load first, and the time until they were loaded and drawn. The build of a row is the short git SHA of the deploy (`scripts/build.ts`).
 
 The minimum sample rules are in `scripts/rum-loop.ts`:
 

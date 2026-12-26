@@ -5,7 +5,8 @@
 // Flows:
 // - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready);
 //   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap).
-// - `section_open`: a section picked (a click in the preview or in the list) -> the next paint.
+// - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
+//   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended.
 // - `save`: one autosave's write, conflict reads and saves again included.
@@ -56,16 +57,108 @@ export function reportEditorFlow(flow: EditorFlow, outcome: EditorFlowOutcome, s
   }
 }
 
-/**
- * Times an interaction whose result renders synchronously: from now to the frame painted after it. A task queued from
- * `requestAnimationFrame` runs once that frame was presented.
- */
-export function reportAfterNextPaint(flow: EditorFlow, props: EditorFlowProps) {
-  if (!sink || typeof requestAnimationFrame !== "function") return;
-  const startedAt = performance.now();
+/** Runs `fn` once the next frame was presented: a task queued from `requestAnimationFrame` runs after it. */
+function afterNextPaint(fn: () => void) {
   requestAnimationFrame(() => {
-    setTimeout(() => reportEditorFlow(flow, "ok", startedAt, props), 0);
+    setTimeout(fn, 0);
   });
+}
+
+/** How long a `section_open` waits for the saved blocks its form loads (`final_ms`) before it is sent. */
+export const SECTION_OPEN_FINAL_WAIT_MS = 15_000;
+
+/** How the wait for saved blocks ended: loaded, a load failed, not loaded in time, or another section was opened. */
+type BlocksEnd = "ok" | "error" | "timeout" | "abandoned";
+
+interface SectionOpen {
+  startedAt: number;
+  props: EditorFlowProps;
+  paintedAt: number | null;
+  /** The saved blocks the form had to load, and those whose load failed. */
+  names: Set<string>;
+  failed: Set<string>;
+  /** Loads not ended yet. */
+  pending: number;
+  end: { blocks: BlocksEnd; at: number } | null;
+  sent: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/** The open whose form's loads are counted: the latest one, until it is sent or another one starts. */
+let currentOpen: SectionOpen | null = null;
+
+function sendSectionOpen(open: SectionOpen) {
+  if (open.sent || open.paintedAt === null || !open.end) return;
+  open.sent = true;
+  if (open.timer) clearTimeout(open.timer);
+  if (currentOpen === open) currentOpen = null;
+  const waited = open.names.size;
+  const { blocks, at } = open.end;
+  const props: EditorFlowProps = { ...open.props, waited_blocks: waited, blocks_failed: open.failed.size };
+  if (waited === 0) props.final_ms = Math.max(0, Math.round(open.paintedAt - open.startedAt));
+  else {
+    props.final_ms = blocks === "ok" ? Math.max(0, Math.round(at - open.startedAt)) : null;
+    props.blocks_outcome = blocks;
+  }
+  // The outcome and duration are the first paint's, as before saved blocks were timed: the rows stay comparable.
+  reportEditorFlow("section_open", "ok", open.startedAt, props, open.paintedAt);
+}
+
+/** The first end wins; it is sent once the first paint happened. */
+function endSectionOpen(open: SectionOpen, blocks: BlocksEnd, at = performance.now()) {
+  if (open.end || open.sent) return;
+  open.end = { blocks, at };
+  sendSectionOpen(open);
+}
+
+/** No load is running: the open ends at once (a failure, or nothing waited for), else at the next paint, when the
+ *  loaded blocks' fields are drawn. A load that starts in between (a block inside a loaded one) is waited for too. */
+function settleSectionOpen(open: SectionOpen) {
+  if (open.end || open.paintedAt === null || open.pending > 0) return;
+  if (open.failed.size > 0) return endSectionOpen(open, "error");
+  if (open.names.size === 0) return endSectionOpen(open, "ok", open.paintedAt);
+  afterNextPaint(() => {
+    if (open.pending === 0 && open.failed.size === 0) endSectionOpen(open, "ok");
+  });
+}
+
+/**
+ * The `section_open` flow: a section was picked. Its duration is from now to the frame painted after it (the form
+ * renders synchronously). A form field that points at a saved block not loaded yet shows a spinner and loads it
+ * (web/studio/cms/block-boundary.tsx, `sectionOpenLoads`): then the flow waits for those loads, up to `finalWaitMs`,
+ * and is sent with `waited_blocks` (how many blocks), `blocks_failed`, `blocks_outcome` and `final_ms` (until they are
+ * loaded and drawn; null when they were not). With nothing to load, `final_ms` is the duration and it is sent at once.
+ * Opening another section ends the wait of the one before (`abandoned`).
+ */
+export function reportSectionOpen(props: EditorFlowProps, opts: { finalWaitMs?: number } = {}) {
+  if (!sink || typeof requestAnimationFrame !== "function") return;
+  const previous = currentOpen;
+  const open: SectionOpen = { startedAt: performance.now(), props, paintedAt: null, names: new Set(), failed: new Set(), pending: 0, end: null, sent: false, timer: null };
+  currentOpen = open;
+  if (previous && previous.pending > 0) endSectionOpen(previous, "abandoned");
+  open.timer = setTimeout(() => endSectionOpen(open, "timeout"), opts.finalWaitMs ?? SECTION_OPEN_FINAL_WAIT_MS);
+  afterNextPaint(() => {
+    open.paintedAt = performance.now();
+    if (open.end) return sendSectionOpen(open);
+    settleSectionOpen(open);
+  });
+}
+
+/** The form started loading saved blocks (`load`): the section open being timed, if any, waits for it. */
+export function sectionOpenLoads(names: readonly string[], load: Promise<unknown>) {
+  const open = currentOpen;
+  if (!open || open.end || open.sent) return;
+  for (const n of names) open.names.add(n);
+  open.pending++;
+  const done = (ok: boolean) => {
+    open.pending--;
+    if (!ok) for (const n of names) open.failed.add(n);
+    settleSectionOpen(open);
+  };
+  load.then(
+    () => done(true),
+    () => done(false),
+  );
 }
 
 /**

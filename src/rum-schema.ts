@@ -55,6 +55,9 @@ export const RUM_PROPS = {
   ready_ms: z.nullable(ms),
   final_ms: z.nullable(ms),
   waited_for_preview: z.boolean(),
+  waited_blocks: count,
+  blocks_failed: count,
+  blocks_outcome: z.enum(["ok", "error", "timeout", "abandoned"]),
   published: z.boolean(),
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
