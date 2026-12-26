@@ -1,14 +1,15 @@
 // The editor's flow timings (web/editor/perf.ts): the event's shape, no message in an error, the content_change span,
 // and nothing without a sink.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CmsError } from "../web/editor/cms";
 import {
   contentChangeTracker,
   EDITOR_BACKEND,
   editorFlowError,
   previewLoadTracker,
-  reportAfterNextPaint,
   reportEditorFlow,
+  reportSectionOpen,
+  sectionOpenLoads,
   saveTiming,
   setEditorFlowSink,
   type EditorFlowProps,
@@ -85,32 +86,136 @@ describe("saveTiming", () => {
   });
 });
 
-describe("reportAfterNextPaint", () => {
-  test("reports after the next frame", async () => {
-    capture();
-    const raf = globalThis.requestAnimationFrame;
+describe("reportSectionOpen", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // A frame every 5 ms.
+  let raf: typeof requestAnimationFrame;
+  beforeEach(() => {
+    raf = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 5)) as typeof raf;
-    try {
-      reportAfterNextPaint("section_open", { source: "list", backend: EDITOR_BACKEND });
-      expect(sent).toHaveLength(0);
-      await new Promise((r) => setTimeout(r, 30));
-      expect(sent).toHaveLength(1);
-      expect(sent[0]).toMatchObject({ flow: "section_open", outcome: "ok", source: "list", editor: "v8" });
-    } finally {
-      globalThis.requestAnimationFrame = raf;
-    }
   });
-  test("no sink: no frame is asked for", () => {
+  afterEach(() => {
+    globalThis.requestAnimationFrame = raf;
+  });
+  const deferred = () => {
+    let resolve!: () => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+    return { promise, resolve, reject };
+  };
+
+  test("nothing to load: sent after the next frame, waited_blocks 0, final_ms is the duration", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
+    expect(sent).toHaveLength(0);
+    await wait(30);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ flow: "section_open", outcome: "ok", source: "list", editor: "v8", waited_blocks: 0, blocks_failed: 0 });
+    expect(sent[0]!.final_ms).toBe(sent[0]!.duration_ms);
+    expect(sent[0]).not.toHaveProperty("blocks_outcome");
+  });
+
+  test("the form loads saved blocks: ok at the first paint, final_ms once they are loaded and drawn", async () => {
+    capture();
+    reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
+    const a = deferred();
+    const b = deferred();
+    sectionOpenLoads(["Header"], a.promise);
+    sectionOpenLoads(["Footer", "Header"], b.promise);
+    await wait(30);
+    expect(sent).toHaveLength(0);
+    a.resolve();
+    await wait(20);
+    expect(sent).toHaveLength(0);
+    b.resolve();
+    await wait(30);
+    expect(sent).toHaveLength(1);
+    const e = sent[0]!;
+    expect(e).toMatchObject({ flow: "section_open", outcome: "ok", waited_blocks: 2, blocks_failed: 0, blocks_outcome: "ok" });
+    // The duration is the first paint; final_ms comes after both loads (50 ms after the click at least).
+    expect(e.final_ms as number).toBeGreaterThanOrEqual(50);
+    expect((e.final_ms as number) - (e.duration_ms as number)).toBeGreaterThanOrEqual(20);
+  });
+
+  test("a load that starts once another ended (a block inside a loaded one) is waited for too", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
+    const a = deferred();
+    const b = deferred();
+    sectionOpenLoads(["Shelf"], a.promise);
+    await wait(20);
+    a.resolve();
+    await Promise.resolve();
+    sectionOpenLoads(["Product"], b.promise);
+    await wait(30);
+    expect(sent).toHaveLength(0);
+    b.resolve();
+    await wait(30);
+    expect(sent[0]).toMatchObject({ waited_blocks: 2, blocks_outcome: "ok" });
+  });
+
+  test("a load that fails: blocks_failed, blocks_outcome error, final_ms null, the open still ok", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
+    const a = deferred();
+    sectionOpenLoads(["Header"], a.promise);
+    await wait(20);
+    a.reject(new Error("gone"));
+    await wait(5);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "ok", waited_blocks: 1, blocks_failed: 1, blocks_outcome: "error", final_ms: null });
+  });
+
+  test("not loaded in time: blocks_outcome timeout, final_ms null; a late load adds nothing", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND }, { finalWaitMs: 40 });
+    const a = deferred();
+    sectionOpenLoads(["Header"], a.promise);
+    await wait(60);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "ok", waited_blocks: 1, blocks_outcome: "timeout", final_ms: null });
+    a.resolve();
+    await wait(30);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("another section opened while waiting: the first is abandoned, the loads after count for the second", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
+    const a = deferred();
+    sectionOpenLoads(["Header"], a.promise);
+    await wait(20);
+    reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ source: "list", outcome: "ok", waited_blocks: 1, blocks_outcome: "abandoned", final_ms: null });
+    const b = deferred();
+    sectionOpenLoads(["Footer"], b.promise);
+    a.resolve();
+    b.resolve();
+    await wait(30);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ source: "preview", waited_blocks: 1, blocks_outcome: "ok" });
+  });
+
+  test("a load with no open being timed (the open was already sent) is not counted", async () => {
+    capture();
+    reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
+    await wait(30);
+    const a = deferred();
+    sectionOpenLoads(["Header"], a.promise);
+    a.resolve();
+    await wait(30);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ waited_blocks: 0 });
+  });
+
+  test("no sink: no frame is asked for, and a load is ignored", () => {
     setEditorFlowSink(null);
     let asked = false;
-    const raf = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = (() => ((asked = true), 0)) as typeof raf;
-    try {
-      reportAfterNextPaint("section_open", {});
-      expect(asked).toBe(false);
-    } finally {
-      globalThis.requestAnimationFrame = raf;
-    }
+    reportSectionOpen({});
+    expect(asked).toBe(false);
+    expect(() => sectionOpenLoads(["Header"], Promise.reject(new Error("x")))).not.toThrow();
   });
 });
 

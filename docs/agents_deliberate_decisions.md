@@ -1068,3 +1068,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Only the first path of a block's review changes; the person can type another one.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-26 · perf-loop/section-open-final · section_open stays ok while it waits for blocks
+
+- Agent: claude-opus-5-5
+- Context: Since #236, a section form whose field points at a saved block not loaded yet paints a spinner and loads the block. `section_open` ended at that first paint, so the wait for the block was not measured. The performance loop asked for it; the choices below were the agent's.
+- Decision: One row per open, sent when the wait ends (at most 15 s). `outcome` and `duration_ms` stay the first paint's, so the rows stay comparable with the builds before. New props: `waited_blocks`, `blocks_failed`, `blocks_outcome` (`ok`, `error`, `timeout`, `abandoned`) and `final_ms` (click until the blocks are loaded and drawn; the duration when nothing was loaded; null when they were not). The loads of a form count for the latest open that is not sent yet; a new open ends the wait of the one before as `abandoned`.
+- Other options: an outcome `timeout` or `error` for the whole row (the loop's "not ok" share would rise for a change that is only telemetry); a second flow for the wait (a new flow name in the schema and the loop).
+- Risk: low. Telemetry only: no network call and no UI change. A row comes up to 15 s later than before.
+- Undo: Revert this change.
+- Status: open

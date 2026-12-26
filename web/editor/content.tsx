@@ -71,7 +71,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow, type EditorFlowProps } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportEditorFlow, reportSectionOpen, type EditorFlowProps } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -411,7 +411,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           focus={screen.kind === "section" ? screen.index : null}
           edit={previewEdit}
           onPick={(index) => {
-            reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
+            reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
             setJson(false);
             setScreen({ kind: "section", index });
             focus.setSheet("edit");
@@ -478,7 +478,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             focus={screen.kind === "section" ? screen.index : null}
             edit={previewEdit}
             onPick={(index) => {
-              reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
+              reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
               setDock(true);
               setJson(false);
               setScreen({ kind: "section", index });
@@ -1077,7 +1077,7 @@ function BlockPanel({
                 decofile={listDecofile}
                 selectedIndex={null}
                 onSelect={(index) => {
-                  reportAfterNextPaint("section_open", { source: "list", backend: EDITOR_BACKEND });
+                  reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
                   setScreen({ kind: "section", index });
                 }}
                 onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}

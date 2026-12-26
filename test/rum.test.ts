@@ -194,6 +194,14 @@ test("the server's share of a save stays (perf.ts saveTiming)", () => {
   expect(JSON.parse(row!.props)).toEqual({ server_ms: 470, do_ms: 420, do_run_ms: 180 });
 });
 
+test("section_open's wait for saved blocks stays (perf.ts reportSectionOpen)", () => {
+  const props = { source: "list", waited_blocks: 2, blocks_failed: 0, blocks_outcome: "ok", final_ms: 840 };
+  const [row] = rumRows(RumReport.parse(report({ events: [event({ flow: "section_open", props })] })), 1_800_000_000_000);
+  expect(JSON.parse(row!.props)).toEqual(props);
+  const [bad] = rumRows(RumReport.parse(report({ events: [event({ flow: "section_open", props: { waited_blocks: -1, blocks_outcome: "needs_input" } })] })), 1_800_000_000_000);
+  expect(JSON.parse(bad!.props)).toEqual({});
+});
+
 describe("the loop's query", () => {
   test("p50 / p95 of ok flows by build, and the count of the others, in the window", async () => {
     const db = d1();
