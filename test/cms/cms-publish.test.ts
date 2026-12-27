@@ -194,6 +194,47 @@ describe("publishCmsDraft", () => {
     expect(index.blocks.b3).toEqual({ version: blockVersion({ i: 3 }) });
   });
 
+  it("writes the block objects, then the draft markers, each group in parallel; latest.json between them, alone", async () => {
+    const { delivery, deps, draft, save, seed } = setup();
+    await seed({ a: { v: 0 } });
+    for (const n of ["a", "b", "c", "d"]) await save(n, { v: n });
+    // Each put waits a tick of its own: puts that overlap are in flight together.
+    let inFlight = 0;
+    const peaks: Array<{ key: string; inFlight: number }> = [];
+    const putText = delivery.store.putText.bind(delivery.store);
+    const putJson = delivery.store.putJson.bind(delivery.store);
+    const slow =
+      <A extends [string, ...unknown[]]>(put: (...a: A) => Promise<{ etag: string | null }>) =>
+      async (...a: A) => {
+        inFlight++;
+        peaks.push({ key: a[0], inFlight });
+        await new Promise((r) => setTimeout(r, 5));
+        try {
+          return await put(...a);
+        } finally {
+          inFlight--;
+        }
+      };
+    const store = { ...delivery.store, putText: slow(putText), putJson: slow(putJson) };
+    const result = await publishCmsDraft({ ...deps, store }, draft, "");
+    expect(result).toMatchObject({ result: "published", draftEmptied: true });
+    const markerKeys = ["a", "b", "c", "d"].map((n) => deliveryKeys.draftFile(SITE, draft.slug, n));
+    const isMarker = (k: string) => markerKeys.includes(k);
+    const at = (part: string) => peaks.filter((p) => p.key.includes(part));
+    // Four new block objects at once, all before the revision; four markers at once, all after latest.json.
+    expect(Math.max(...at("/blocks/").map((p) => p.inFlight))).toBe(4);
+    expect(Math.max(...peaks.filter((p) => isMarker(p.key)).map((p) => p.inFlight))).toBe(4);
+    const order = peaks.map((p) => p.key);
+    const last = (part: string) => order.findLastIndex((k) => k.includes(part));
+    const first = (part: string) => order.findIndex((k) => k.includes(part));
+    const latest = order.indexOf(deliveryKeys.latest(SITE));
+    expect(last("/blocks/")).toBeLessThan(first("/revisions/"));
+    expect(last("/revisions/")).toBeLessThan(latest);
+    expect(at(deliveryKeys.latest(SITE))[0]!.inFlight).toBe(1);
+    expect(latest).toBeLessThan(order.findIndex(isMarker));
+    expect(order.findLastIndex(isMarker)).toBeLessThan(order.lastIndexOf(deliveryKeys.draftIndex(SITE, draft.slug)));
+  });
+
   it("applies sets and deletes over the live index; new names are appended in code-unit order", async () => {
     const { deps, draft, save, remove, seed, delivery } = setup();
     await seed({ a: { v: 1 }, b: { v: 1 }, c: { v: 1 } });

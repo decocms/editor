@@ -1,10 +1,12 @@
 // SHIM (deco Editor): stands in for Studio's module of the same path; see web/studio/README.md.
-// Loads the saved blocks a form opens (they come as index stubs until then), through the editor around the form.
+// Loads the saved blocks a form opens (they come as index stubs until then), through the editor around the form. The
+// section open being timed waits for these loads (web/editor/perf.ts, `section_open`'s `final_ms`).
 import { tr } from "@/i18n/use-t.ts";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import { useFormHost } from "../../editor/form-host";
+import { sectionOpenLoads } from "../../editor/perf";
 
 export function CmsBlockBoundary({ names, children }: { scope: unknown; names: readonly string[]; listing: Record<string, unknown>; children: ReactNode }) {
   const host = useFormHost();
@@ -15,7 +17,9 @@ export function CmsBlockBoundary({ names, children }: { scope: unknown; names: r
   useEffect(() => {
     if (!missing.length) return;
     setFailed(false);
-    host.load(missing).catch(() => setFailed(true));
+    const load = host.load(missing);
+    sectionOpenLoads(missing, load);
+    load.catch(() => setFailed(true));
   }, [key, attempt]);
   if (!missing.length) return children;
   if (failed)

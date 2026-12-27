@@ -64,6 +64,7 @@ import {
   type DraftFileRead,
   type DraftState,
   holdsName,
+  mapBounded,
   readDraftState,
   updateDraftIndex,
   writeDraftFile,
@@ -135,6 +136,9 @@ export class PublishConflictError extends Error {
     this.name = "PublishConflictError";
   }
 }
+
+/** R2 writes a publish runs at once (block objects, step 3; draft markers, step 8). */
+const WRITE_CONCURRENCY = 16;
 
 /** Bodies in a `PublishConflictError`: at most this many blocks carry them (the rest only their versions). */
 const CONFLICT_BODIES = 20;
@@ -476,7 +480,8 @@ async function emptyDraft(
   const held = heldFiles(state);
   if (held.length === 0) return false;
   const landed = new Set<string>();
-  for (const [name, read] of held) {
+  // Independent files, each `If-Match` its own read: written in parallel (bounded), the index after all of them.
+  await mapBounded(held, WRITE_CONCURRENCY, async ([name, read]) => {
     try {
       await writeDraftFile(
         store,
@@ -505,7 +510,7 @@ async function emptyDraft(
         });
       }
     }
-  }
+  });
   if (landed.size > 0) {
     try {
       await updateDraftIndex(store, site, slug, (names) =>
@@ -627,9 +632,11 @@ export async function publishCmsDraft(
       }
       texts.set(version, text);
     }
-    for (const [version, text] of texts) {
-      await writeBlockObject(store, site, version, text);
-    }
+    // Create-only content-addressed objects, independent of each other: in parallel (bounded). All of them land
+    // before the revision and latest.json (writeAndPoint) are written.
+    await mapBounded([...texts], WRITE_CONCURRENCY, ([version, text]) =>
+      writeBlockObject(store, site, version, text),
+    );
     const id = await writeAndPoint(
       deps,
       base

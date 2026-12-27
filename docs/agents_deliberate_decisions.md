@@ -1040,5 +1040,41 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Unlike deco.chat's loop, this loop does not merge or deploy, and it keeps at most one draft pull request open.
 - Other options: a skill folder (`.agents/skills/`), which `docs/writing.md` does not list; a read route on the Worker with its own secret; fixed time windows before and after a deploy instead of builds.
 - Risk: low. The script runs `SELECT` only. The rules change no runtime code.
+### 2026-12-23 · fix/saved-block-field-and-section-items · JSON panel: text area when Monaco fails
+
+- Agent: claude-opus-5-5
+- Context: Inside Studio, the JSON panel showed "Loading..." and never opened. Studio opens the editor at `/app`, whose CSP has no `'self'` in `script-src`, so the browser refuses `/monaco/vs/loader.js`. Thales asked to fix the editor problems found in a QA of a v8 blog; the choice below was the agent's.
+- Decision: When Monaco does not load, the panel shows the text area that the sandboxed MCP frame already uses. The CSP of `/app` does not change.
+- Other options: add `'self'` to `script-src` of `/app`, so that Monaco loads there too.
+- Risk: low. People in Studio get a text area instead of Monaco: no highlight and no folding.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-24 · perf-loop/live-draft-schema · Live news of a draft's schema and address
+
+- Agent: claude-opus-5-5
+- Context: The open draft must show its new schema and preview address without a reload. The request named the result, not each design choice.
+- Decision: Two new watch messages, `schema` and `preview`, with the draft's name only. The tab reads `schema.get` and `get_draft` again; it does not build a URL or use a schema from the message. A `PATCH` with `previewServerUrl` is news also when the address did not change. The live schema read does not write the browser's schema cache.
+- Other options: put the schema in the message (large, and the channel never sends content); compare the old and new address in the object (more code, a repeated message costs one small read); broadcast the site's schema push from the Worker (the Worker has no socket; out of scope).
+- Risk: low
+- Undo: revert the commit. Old tabs ignore an unknown message type.
+
+### 2026-12-24 · fix/compare-block-on-its-page · Compare a block on a page that uses it
+
+- Agent: claude-opus-5-5
+- Context: The publish review compared a changed block (a loader, a global section) on `/`. On a site whose root redirects, the redirect drops `__draft`, so Before and After showed the same page. Thales asked to fix it; the choices below were the agent's.
+- Decision: The path comes from the draft's index (`meta.refs`, also through other blocks): the home page first, then static pages by path, then dynamic ones (their pattern, to fill in). A page that the draft adds is used only when no other page uses the block. With no page, the path stays `/`. Not checked with `wrangler dev` on `demo-storefront`: the unit test covers the choice, and the review's layout does not change.
+- Other options: always `/` and a better hint; the page open in the preview; a check that the site root does not redirect.
+- Risk: low. Only the first path of a block's review changes; the person can type another one.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-26 · perf-loop/section-open-final · section_open stays ok while it waits for blocks
+
+- Agent: claude-opus-5-5
+- Context: Since #236, a section form whose field points at a saved block not loaded yet paints a spinner and loads the block. `section_open` ended at that first paint, so the wait for the block was not measured. The performance loop asked for it; the choices below were the agent's.
+- Decision: One row per open, sent when the wait ends (at most 15 s). `outcome` and `duration_ms` stay the first paint's, so the rows stay comparable with the builds before. New props: `waited_blocks`, `blocks_failed`, `blocks_outcome` (`ok`, `error`, `timeout`, `abandoned`) and `final_ms` (click until the blocks are loaded and drawn; the duration when nothing was loaded; null when they were not). The loads of a form count for the latest open that is not sent yet; a new open ends the wait of the one before as `abandoned`.
+- Other options: an outcome `timeout` or `error` for the whole row (the loop's "not ok" share would rise for a change that is only telemetry); a second flow for the wait (a new flow name in the schema and the loop).
+- Risk: low. Telemetry only: no network call and no UI change. A row comes up to 15 s later than before.
 - Undo: Revert this change.
 - Status: open

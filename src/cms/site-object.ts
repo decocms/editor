@@ -170,7 +170,8 @@ export class CmsSite {
 
   /** Tells the open tabs what a successful call changed; the answer goes on as it is. Never fails the call. */
   private async announce(res: Response, method: string, path: string, text: string | null, ctx: EditorContext): Promise<Response> {
-    if (method !== "POST" || !res.ok) return res;
+    // An answer without a body (204) can't be rebuilt with one, and says nothing: it goes on as it is.
+    if (!ANNOUNCED.has(method) || !res.ok || res.status === 204 || res.body === null) return res;
     const open = this.state.getWebSockets?.() ?? []; // (the tests of the CMS routes give a state without sockets)
     if (!open.length) return res;
     const body = await res.text();
@@ -439,6 +440,9 @@ const watcherOf = (ws: WebSocket) => ws.deserializeAttachment() as Watcher | nul
 
 const presenceOf = (w: Watcher | null): Presence | null =>
   w?.place ? { id: w.ticket, user: w.user, writes: w.writes, ...w.place, idle: Math.max(0, Math.floor(Date.now() / 1000) - (w.active ?? 0)) } : null;
+
+/** The methods whose success can be news (./watch.ts `changeOf`): saves, publishes, a draft's own schema and preview address. */
+const ANNOUNCED = new Set(["POST", "PUT", "PATCH"]);
 
 /** Sends to a tab, or closes a socket whose app token ended: nothing is told without a token that is valid now. */
 function tell(ws: WebSocket, message: WatchMessage) {
