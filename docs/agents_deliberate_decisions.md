@@ -1078,3 +1078,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Telemetry only: no network call and no UI change. A row comes up to 15 s later than before.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-27 · feat/mcp-app-model-context · The open draft goes to the host's model
+
+- Agent: claude-opus-5-5
+- Context: In deco Studio, the chat next to the editor did not know which draft was open, so it changed `.deco/blocks` in the repository. Thais asked for the chat's content edits to go to the open draft. The choices below were the agent's.
+- Decision: The MCP app sends `ui/update-model-context` with the org, the site, the draft's name, its label (one line, at most 60 characters, quoted as JSON) and the preview address. It tells the model to write with `content_rpc` `blocks.apply` on that draft, and not to publish or roll back without the person's explicit request. A person who may only read gets no write instruction. The app sends only when the text changes and clears it when the editor closes. The standalone app sends nothing.
+- Other options: `ui/message` (it starts a turn of the chat on each draft switch); only `structuredContent` (Studio reads only text blocks); a new tool that answers the open draft (the server does not know which tab is open).
+- Risk: low. A hint to the model only; access stays the app token's. Studio's chat cannot call the CMS tools until Studio gives its hosted runs an app token.
+- Undo: Revert this change.
+- Status: open

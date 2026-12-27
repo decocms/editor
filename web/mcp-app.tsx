@@ -22,6 +22,9 @@ import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector
 import { readRecent, rememberRecent } from "./landing/logic";
 import { startEditorRum } from "./editor/rum";
 import { studioModulesOrigin } from "./studio-modules-origin";
+import { useEditor } from "./editor/store";
+import { displayDrafts } from "./editor/draft-names";
+import { modelContextSender } from "./model-context";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -73,6 +76,22 @@ const host: Host = {
   // The CMS tools are the ones agents call (src/cms/tools.ts); a refusal is a result with its status, not a throw.
   cms: (org, site) => async (tool, args) => toolAnswer(await app.callServerTool({ name: tool, arguments: { ...args, org, site } })),
 };
+
+// The open draft goes to the host's model (web/model-context.ts), so a chat next to the app edits that draft.
+const modelContext = modelContextSender((params) =>
+  app.getHostCapabilities()?.updateModelContext ? app.updateModelContext(params) : Promise.resolve(),
+);
+
+/** Tells the host's model which site and draft are open, each time they change; clears it when the editor closes. */
+function DraftModelContext({ org, site, canWrite }: { org: string; site: string; canWrite: boolean }) {
+  const { draft, drafts, labels } = useEditor();
+  const label = draft && drafts ? displayDrafts(drafts, labels).get(draft.name)?.label : undefined;
+  useEffect(() => {
+    modelContext.set({ org, site, draft: draft?.name ?? null, label, previewUrl: draft?.previewUrl, canWrite });
+  }, [org, site, draft?.name, draft?.previewUrl, label, canWrite]);
+  useEffect(() => () => modelContext.clear(), []);
+  return null;
+}
 
 let setOpened: (o: State) => void = () => {};
 let pending: State | null = null;
@@ -149,6 +168,7 @@ function Root() {
       )}
       <div className="flex min-h-0 flex-1 flex-col">
         <SiteEditor access={opened.access} host={host}>
+          <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)}>
               <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
