@@ -38,7 +38,7 @@ export async function realCms(blocks: Record<string, unknown>) {
       const name = (args as { draft: string }).draft;
       const deps = { store: delivery.store, purge: delivery.purge, site: SITE, previewHosts: [], author: who, via: "editor" as const };
       try {
-        return { status: 200, body: await publishCmsDraft(deps, { name, slug: slugs[name]! }, "") };
+        return { status: 200, body: await publishCmsDraft(deps, { name, slug: slugs[name]! }, ""), timing: hooks.timing ?? null };
       } catch (e) {
         const conflicts = (e as { conflicts?: unknown }).conflicts;
         if (conflicts) return { status: 409, body: { error: (e as Error).message, code: "publish_conflict", data: { conflicts } } };
