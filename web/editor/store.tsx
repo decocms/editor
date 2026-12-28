@@ -122,6 +122,13 @@ export interface EditorState {
   load(names: string[]): Promise<void>;
   /** Change a block body locally; it is saved into the draft after a pause. */
   edit(name: string, body: unknown): void;
+  /**
+   * Change a whole block from outside the form (a chat's change, web/handoff.ts): the form starts again from it, and it
+   * is saved at once with the same guard as an edit. "conflict": someone else changed it, and the conflict dialog asks.
+   */
+  put(name: string, body: unknown): Promise<"saved" | "conflict">;
+  /** The block has an edit of this tab that is not saved yet (waiting, in flight or in a conflict). */
+  editsWaiting(name: string): boolean;
   /** Delete a saved block in the draft, after the edits that wait are saved. A conflict (someone else changed it in the
    * same draft) throws, with the draft read again: a second call deletes what is there now. */
   remove(name: string): Promise<void>;
@@ -993,6 +1000,17 @@ export function EditorProvider({
       },
       load,
       edit,
+      async put(name, body) {
+        // View only: the server refuses it too.
+        if (!canWrite) throw new Error("This person may only read the site.");
+        show(name, body, undefined, true);
+        pending.current.set(name, body);
+        touch();
+        writeJournal();
+        await flush();
+        return conflictsRef.current[name] ? "conflict" : "saved";
+      },
+      editsWaiting: (name) => pending.current.has(name) || sending.current.has(name) || !!conflictsRef.current[name],
       async remove(name) {
         // Saved first, so a delete that fails loses no edit.
         if (timer.current) clearTimeout(timer.current);

@@ -105,3 +105,17 @@ test("a section is marked by its place, or by its name when the list moved; neve
   expect([...bySection([at(1, "Shelf"), at(1, "Footer"), at(0, "Shelf"), at(0, "Gone")], labels).keys()].sort()).toEqual([1, 3]);
   expect(bySection([at(0, "Hero"), { ...at(0, "Hero"), user: "b" }], labels).get(0)).toHaveLength(2);
 });
+
+test("this tab's place: a new object after each move, told to who listens (the model context, web/mcp-app.tsx)", () => {
+  const moved: string[] = [];
+  const stop = room.onMove(() => moved.push(room.here().page ?? "none"));
+  const before = room.here();
+  room.setPage("home", null);
+  expect(room.here()).toEqual({ draft: "d1", page: "home", section: null });
+  expect(room.here()).not.toBe(before);
+  room.setPage("home", null);
+  room.setPage(null, null);
+  stop();
+  room.setPage("about", null);
+  expect(moved).toEqual(["home", "none"]);
+});
