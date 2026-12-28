@@ -62,10 +62,12 @@ export const RUM_PROPS = {
   request_ms: z.nullable(ms),
   ready_ms: z.nullable(ms),
   final_ms: z.nullable(ms),
-  // preview_load: which page it loaded: the open page's block name and the path asked for, redacted (perf.ts
-  // previewPageProps). Null: no page open, or no path.
+  // preview_load and preview_render: which page it loaded or rendered: the open page's block name and the path asked
+  // for, redacted (perf.ts previewPageProps). Null: no page open, or no path. preview_render also says how many
+  // sections the page has (`sections`, capped at 500; null: not known).
   page_block: z.nullable(label),
   page_path: z.nullable(pagePath),
+  sections: z.nullable(z.int().check(z.minimum(0), z.maximum(500))),
   waited_for_preview: z.boolean(),
   waited_blocks: count,
   blocks_failed: count,

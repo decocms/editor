@@ -2,7 +2,7 @@
 // (web/editor/content.tsx `reloadAfterStuckSwap`, StudioChannelHost `abandonSwap`): each swap asked for is closed once,
 // a replaced one as `abandoned`, and a swap the bar gave up on reloads the frame instead of leaving the old content.
 import { afterEach, describe, expect, jest, test } from "bun:test";
-import { previewRenderTracker, setEditorFlowSink, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
+import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
 import { fromSaveNow, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
 import { StudioChannelHost, SWAP_START_TIMEOUT_MS, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
@@ -59,6 +59,46 @@ describe("preview_render: every swap asked for is closed once", () => {
     r.asked();
     r.ended("abandoned");
     expect(outcomes()).toEqual([["preview_render", "abandoned"]]);
+  });
+});
+
+describe("preview_render: which page it rendered, read at the ask", () => {
+  test("every outcome carries the page asked, not the one open when it ended", () => {
+    jest.useFakeTimers();
+    try {
+      capture();
+      const r = previewRenderTracker(props, { lateStartWaitMs: 100 });
+      const home = previewRenderPageProps("pages-Home-1", "/", 12);
+      const plp = previewRenderPageProps("pages-PLP-2", "/medicamentos?page=3", 40);
+      const pdp = previewRenderPageProps("pages-PDP-3", "/dipirona-1234567/p", 600);
+      // ok
+      r.asked({ ...home, trigger: "save" });
+      r.ended("ok");
+      // abandoned (replaced by a newer ask), then timeout
+      r.asked({ ...plp, trigger: "save" });
+      r.asked({ ...pdp, trigger: "variant" });
+      r.ended("timeout");
+      // error (no_start, sent after its wait)
+      r.asked({ ...home, trigger: "pointer" });
+      r.ended("error", { error_kind: "no_start" });
+      jest.advanceTimersByTime(100);
+      // abandoned: the preview went away
+      r.asked({ ...plp, trigger: "save" });
+      r.dispose();
+      expect(sent.map((e) => [e.outcome, e.page_block, e.page_path, e.sections])).toEqual([
+        ["ok", "pages-Home-1", "/", 12],
+        ["abandoned", "pages-PLP-2", "/medicamentos", 40],
+        ["timeout", "pages-PDP-3", "/:id/p", 500],
+        ["error", "pages-Home-1", "/", 12],
+        ["abandoned", "pages-PLP-2", "/medicamentos", 40],
+      ]);
+      for (const e of sent) {
+        const ev = rumEvent({ flow: e.flow, outcome: e.outcome, duration_ms: 1, props: e });
+        expect(ev?.props).toMatchObject({ page_block: e.page_block, page_path: e.page_path, sections: e.sections });
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

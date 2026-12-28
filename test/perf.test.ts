@@ -8,6 +8,9 @@ import {
   editorFlowError,
   previewLoadTracker,
   previewPageProps,
+  previewRenderPageProps,
+  RUM_SECTIONS_MAX,
+  rumSectionCount,
   reportEditorFlow,
   rumPageBlock,
   rumPagePath,
@@ -607,5 +610,34 @@ describe("preview_load's page", () => {
     expect(keep({ page_path: "/a@b.com" })).toEqual({});
     expect(keep({ page_path: "https://x.com/" })).toEqual({});
     expect(keep({ page_path: "/" + "a".repeat(100) })).toEqual({});
+  });
+});
+
+describe("preview_render's page", () => {
+  test("the page's block, path and section count, redacted as preview_load's", () => {
+    expect(previewRenderPageProps("pages-PLP-7", "/medicamentos/dor?page=2", 14)).toEqual({ page_block: "pages-PLP-7", page_path: "/medicamentos/dor", sections: 14 });
+    expect(previewRenderPageProps(null, null, undefined)).toEqual({ page_block: null, page_path: null, sections: null });
+  });
+
+  test("the section count is an integer from 0 to the cap; null when not known", () => {
+    expect(rumSectionCount(0)).toBe(0);
+    expect(rumSectionCount(37)).toBe(37);
+    expect(rumSectionCount(10_000)).toBe(RUM_SECTIONS_MAX);
+    expect(rumSectionCount(2.7)).toBe(2);
+    expect(rumSectionCount(-1)).toBeNull();
+    expect(rumSectionCount(Number.NaN)).toBeNull();
+    expect(rumSectionCount(null)).toBeNull();
+    expect(rumSectionCount(undefined)).toBeNull();
+  });
+
+  test("the Worker keeps them on preview_render, and drops a bad section count or path", () => {
+    const keep = (props: Record<string, unknown>) => rumEvent({ flow: "preview_render", outcome: "ok", duration_ms: 1, props })?.props;
+    expect(keep(previewRenderPageProps("pages-Home-1", "/dipirona-1234567/p?skuId=9", 600))).toEqual({ page_block: "pages-Home-1", page_path: "/:id/p", sections: 500 });
+    expect(keep({ page_block: null, page_path: null, sections: null })).toEqual({ page_block: null, page_path: null, sections: null });
+    expect(keep({ sections: 501 })).toEqual({});
+    expect(keep({ sections: -1 })).toEqual({});
+    expect(keep({ sections: 1.5 })).toEqual({});
+    expect(keep({ sections: "12" })).toEqual({});
+    expect(keep({ page_path: "/pedido/12345" })).toEqual({});
   });
 });
