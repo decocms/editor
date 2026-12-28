@@ -4,7 +4,7 @@
 import { createRoot, useDom } from "../dom";
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { type PreviewFrames, promoteFrame, requestFrame, usePreviewNoResponse, withAnswer } from "../../web/editor/content";
+import { PreviewNoChannel, type PreviewFrames, promoteFrame, requestFrame, usePreviewNoResponse, withAnswer } from "../../web/editor/content";
 
 useDom();
 
@@ -17,7 +17,7 @@ const onlyFirst: PreviewFrames = requestFrame({ shown: null, incoming: null }, f
 const reloading = requestFrame(onlyFirst, second);
 
 const wins = { shown: {} as Window, incoming: {} as Window };
-const now = { noResponse: false, noChannel: false, answer: (_: string | null | undefined) => {} };
+const now = { noResponse: false, noChannel: false, answer: (_: string | null | undefined) => {}, dismiss: () => {} };
 function Preview({ frames }: { frames: PreviewFrames }) {
   Object.assign(now, usePreviewNoResponse(frames, () => wins, LATE, GRACE));
   return null;
@@ -164,4 +164,41 @@ test("Try again and a reload start a new grace: a connected reload clears it", a
   expect(now.noChannel).toBe(false);
   await show({ shown: null, incoming: null });
   expect(now.noChannel).toBe(false);
+});
+
+test("closing 'did not connect' hides it for that frame only: a reload that does not connect either shows it again", async () => {
+  const show = await mount(onlyFirst);
+  await act(async () => now.answer(first.key));
+  await wait(GRACE + 20);
+  expect(now.noChannel).toBe(true);
+  await act(async () => now.dismiss());
+  expect(now.noChannel).toBe(false);
+  await wait(GRACE + 20);
+  expect(now.noChannel).toBe(false);
+  await show(reloading);
+  await act(async () => now.answer(second.key));
+  await show(promoteFrame(reloading));
+  expect(now.noChannel).toBe(false);
+  await wait(GRACE + 20);
+  expect(now.noChannel).toBe(true);
+});
+
+test("the 'did not connect' banner: Try again and a close button with its own label", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const calls: string[] = [];
+  await act(async () => root.render(<PreviewNoChannel onRetry={() => calls.push("retry")} onDismiss={() => calls.push("dismiss")} />));
+  unmount = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  };
+  const banner = host.querySelector('[data-testid="preview-no-channel"]')!;
+  expect(banner.getAttribute("role")).toBe("status");
+  const close = banner.querySelector('button[aria-label]') as HTMLButtonElement;
+  expect(close.getAttribute("aria-label")).toBeTruthy();
+  expect(close.getAttribute("aria-label")).not.toBe("content.hidePageDidNotConnect");
+  await act(async () => close.click());
+  const retry = [...banner.querySelectorAll("button")].find((b) => b !== close)!;
+  await act(async () => retry.click());
+  expect(calls).toEqual(["dismiss", "retry"]);
 });

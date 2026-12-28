@@ -205,6 +205,7 @@ export const editorEn = {
   "content.draftPreviewLoading": "Draft preview (loading)",
   "content.form": "Form",
   "content.globalSectionChangesApplyToEvery": "Global section: changes apply to every page that uses it.",
+  "content.hidePageDidNotConnect": "Hide this notice",
   "content.hideTheEditor": "Hide the editor",
   "content.iphone18Pro402874": "iPhone 18 Pro · 402×874",
   "content.loadingThePreview": "Loading the preview",

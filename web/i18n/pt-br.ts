@@ -206,6 +206,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "content.draftPreviewLoading": "Visualização do rascunho (carregando)",
   "content.form": "Formulário",
   "content.globalSectionChangesApplyToEvery": "Seção global: as alterações valem para todas as páginas que a usam.",
+  "content.hidePageDidNotConnect": "Ocultar este aviso",
   "content.hideTheEditor": "Ocultar o editor",
   "content.iphone18Pro402874": "iPhone 18 Pro · 402×874",
   "content.loadingThePreview": "Carregando a visualização",
