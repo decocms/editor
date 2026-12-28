@@ -34,6 +34,16 @@ export function versionNow(index: Pick<ContentIndex, "entries" | "draft">, name:
 }
 
 /**
+ * The stale blocks that this tab updates by itself, with no notice: the newer version is a save of this same person
+ * (another tab of theirs, or a chat's change that another frame of the editor applied), in this draft, not a delete,
+ * and this tab has no edit of the block (`waiting`: not saved, in flight, or a conflict). Every other change keeps the
+ * notice: someone else's, a publish, a delete, or one under an edit of this tab (its save asks, conflict-dialog.tsx).
+ */
+export function ownUpdates(stale: Record<string, StaleBlock>, waiting: (name: string) => boolean): string[] {
+  return Object.entries(stale).flatMap(([k, s]) => (s.you && s.kind === "copy" && s.how === "saved" && s.version !== null && !waiting(k) ? [k] : []));
+}
+
+/**
  * The saved blocks that `name` uses, each once: in its sections, their variants and fields, and in the saved blocks those
  * use. A loaded body says it itself (with the edits of this tab); for the rest, the index does (`meta.refs`).
  */

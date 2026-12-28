@@ -6,13 +6,19 @@
 // The card shows nothing in the chat: the outcome goes to the host's model (outcomeLine), which tells the person.
 //
 // The protocol: the card offers the change (`offer`); each open editor answers whether it can take it (`answer`); the
-// card picks one (a visible one first) and sends it the change (`apply`); that editor answers with the outcome
-// (`done`). A change is applied at most once: its id is kept in this origin's localStorage.
+// card picks one (the one the person looks at: see pickAnswer) and sends it the change (`apply`); that editor answers
+// with the outcome (`done`). A change is applied at most once: its id is kept in this origin's localStorage.
 import { HANDOFF_TTL_MS, HandoffPathError, setAt, type Handoff, type HandoffChange } from "../src/handoff";
 
 export const HANDOFF_CHANNEL = "deco-editor:handoff";
 /** How long the card waits for the open editors to answer an offer. */
 export const ANSWER_MS = 800;
+/**
+ * After the first visible editor answers, the card waits this long for the others: in one Studio page every editor
+ * frame is "visible" (the chat's earlier editor cards and the one beside the chat), so the first to answer is not
+ * always the one the person looks at.
+ */
+export const TIE_MS = 120;
 /** How long the card waits for the open editor to apply and save. */
 export const DONE_MS = 30_000;
 
@@ -45,7 +51,11 @@ export type Outcome =
   | { status: "conflict"; draft: string; blocks: string[] }
   | { status: "refused"; reason: RefuseReason; detail?: string; openDraft?: string | null };
 
-type Answer = { t: "answer"; id: string; rx: string; visible: boolean } & ({ ok: true } | { ok: false; reason: RefuseReason; openDraft?: string | null });
+/**
+ * `visible`: the page (tab) is visible. `onScreen`: this frame is drawn in the viewport (not scrolled away or hidden).
+ * `activeAt`: when the person last used this frame (ms), or when it opened. The last two are absent in older editors.
+ */
+type Answer = { t: "answer"; id: string; rx: string; visible: boolean; onScreen?: boolean; activeAt?: number } & ({ ok: true } | { ok: false; reason: RefuseReason; openDraft?: string | null });
 type Message =
   | { t: "offer"; id: string; org: string; site: string; draft: string }
   | Answer
@@ -101,10 +111,19 @@ export function answerOffer(open: OpenEditor | null, offer: { org: string; site:
 /** The refusals that say the most come first: an editor on the same site says more than one on another site. */
 const SPECIFIC: RefuseReason[] = ["read-only", "other-draft", "no-draft", "other-site", "no-editor"];
 
-/** The editor to send the change to (a visible one first), or the refusal to show when none can take it. */
+/**
+ * The editor to send the change to, or the refusal to show when none can take it. Of the editors on the draft: a
+ * visible one, then one drawn on screen, then the one the person used last; else the first that answered.
+ */
 export function pickAnswer(answers: Answer[]): { rx: string } | { refused: Extract<Outcome, { status: "refused" }> } {
   const ok = answers.filter((a) => a.ok);
-  const best = ok.find((a) => a.visible) ?? ok[0];
+  const rank = (a: Answer): [number, number, number] => [a.visible ? 1 : 0, a.onScreen === false ? 0 : 1, a.activeAt ?? 0];
+  const better = (a: Answer, b: Answer) => {
+    const [x, y] = [rank(a), rank(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i]! > y[i]!;
+    return false;
+  };
+  const best = ok.reduce<Answer | undefined>((b, a) => (!b || better(a, b) ? a : b), undefined);
   if (best) return { rx: best.rx };
   const no = answers.filter((a): a is Extract<Answer, { ok: false }> => !a.ok);
   no.sort((a, b) => SPECIFIC.indexOf(a.reason) - SPECIFIC.indexOf(b.reason));
@@ -113,7 +132,7 @@ export function pickAnswer(answers: Answer[]): { rx: string } | { refused: Extra
 }
 
 /** The card's side: hands the change to an open editor and waits for its outcome. Applies a change at most once. */
-export async function deliver(h: Handoff, deps: { bus: Bus | null; ledger: Ledger; now?: number; answerMs?: number; doneMs?: number }): Promise<Outcome> {
+export async function deliver(h: Handoff, deps: { bus: Bus | null; ledger: Ledger; now?: number; answerMs?: number; doneMs?: number; tieMs?: number }): Promise<Outcome> {
   const { bus, ledger } = deps;
   const known = ledger.get(h.id);
   if (known && known !== "applying") return known;
@@ -124,13 +143,15 @@ export async function deliver(h: Handoff, deps: { bus: Bus | null; ledger: Ledge
   const answers: Answer[] = [];
   let chosen: string | null = null;
   let onAnswer: () => void = () => {};
+  let tie: ReturnType<typeof setTimeout> | null = null;
   let onDone: (o: Outcome) => void = () => {};
   bus.onmessage = (e) => {
     const m = e.data as Message;
     if (!m || typeof m !== "object" || m.id !== h.id) return;
     if (m.t === "answer" && !chosen) {
       answers.push(m);
-      if (m.ok && m.visible) onAnswer();
+      // A visible editor answered: the others get a moment, so the one the person looks at can win.
+      if (m.ok && m.visible && !tie) tie = setTimeout(() => onAnswer(), deps.tieMs ?? TIE_MS);
     } else if (m.t === "done" && m.rx === chosen) onDone(m.outcome);
   };
   try {
@@ -149,6 +170,7 @@ export async function deliver(h: Handoff, deps: { bus: Bus | null; ledger: Ledge
     });
     return end(outcome ?? { status: "refused", reason: "error", detail: "The editor did not answer. Look at the editor before you ask again." });
   } finally {
+    if (tie) clearTimeout(tie);
     bus.onmessage = null;
     bus.close();
   }
@@ -160,7 +182,7 @@ export async function deliver(h: Handoff, deps: { bus: Bus | null; ledger: Ledge
  */
 export function listenForHandoffs(
   bus: Bus,
-  deps: { rx?: string; open(): OpenEditor | null; visible(): boolean; apply(h: Handoff): Promise<Outcome>; ledger: Ledger; onOutcome?(h: Handoff, o: Outcome): void },
+  deps: { rx?: string; open(): OpenEditor | null; visible(): boolean; onScreen?(): boolean; activeAt?(): number; apply(h: Handoff): Promise<Outcome>; ledger: Ledger; onOutcome?(h: Handoff, o: Outcome): void },
 ): () => void {
   const rx = deps.rx ?? crypto.randomUUID();
   bus.onmessage = (e) => {
@@ -168,7 +190,8 @@ export function listenForHandoffs(
     if (!m || typeof m !== "object" || typeof m.id !== "string") return;
     if (m.t === "offer") {
       const a = answerOffer(deps.open(), m);
-      bus.postMessage({ t: "answer", id: m.id, rx, visible: deps.visible(), ...a } satisfies Message);
+      const where = { ...(deps.onScreen ? { onScreen: deps.onScreen() } : {}), ...(deps.activeAt ? { activeAt: deps.activeAt() } : {}) };
+      bus.postMessage({ t: "answer", id: m.id, rx, visible: deps.visible(), ...where, ...a } satisfies Message);
       return;
     }
     if (m.t !== "apply" || m.rx !== rx) return;

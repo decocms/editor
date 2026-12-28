@@ -1,6 +1,6 @@
 // What changed in a page elsewhere, section by section, and which version a tab would read now (web/editor/stale.ts).
 import { expect, test } from "bun:test";
-import { liveMoved, pageChanges, usedBlocks, versionNow } from "../web/editor/stale";
+import { liveMoved, ownUpdates, pageChanges, usedBlocks, versionNow, type StaleBlock } from "../web/editor/stale";
 
 const s = (type: string, title = type) => ({ __resolveType: `site/sections/${type}.tsx`, title, size: 1, tone: "a" });
 const page = (sections: unknown, more: object = {}) => ({ __resolveType: "page", name: "Home", path: "/", sections, ...more });
@@ -51,4 +51,19 @@ test("the saved blocks a page uses: in its sections, variants and fields, and ne
   expect(usedBlocks("home", index, blocks).sort()).toEqual(["Header", "Menu", "Sale", "Shelf"]);
   // The loaded body wins over the index: a section that this tab just added or removed counts.
   expect(usedBlocks("Other", index, { Other: { body: page([ref("Shelf")]) } })).toEqual(["Shelf"]);
+});
+
+test("updated by itself: only a save of this same person in the draft, over a block without an edit here", () => {
+  const b = (over: Partial<StaleBlock>): StaleBlock => ({ kind: "copy", version: "v2", by: "usr_ana", at: 1, how: "saved", openedAt: null, you: true, ...over });
+  const stale = {
+    mine: b({}),
+    typing: b({}),
+    theirs: b({ by: "usr_bia", you: false }),
+    published: b({ how: "published" }),
+    deleted: b({ version: null }),
+    live: b({ kind: "live" }),
+    unknown: b({ by: null, how: null, you: false }),
+  };
+  expect(ownUpdates(stale, (k) => k === "typing")).toEqual(["mine"]);
+  expect(ownUpdates({}, () => false)).toEqual([]);
 });
