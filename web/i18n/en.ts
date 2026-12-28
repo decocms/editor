@@ -233,6 +233,8 @@ export const editorEn = {
   "content.editSeo": "Edit SEO",
   "content.setOneInSettingsToSee": "Set one in Settings to see drafts as you edit.",
   "content.showMore": "Show more ({count})",
+  "content.siteDidNotRespond": "The site did not respond",
+  "content.siteDidNotRespondBody": "The page can still appear if it arrives late.",
   "content.theStoreAnswersByItselfCreate": "The store answers {path} by itself. Create a page at this path to edit it here.",
   "content.thisChangeCantBeSaved": "This change can't be saved.",
   "content.thisLinkGoesToAnotherSite": "This link goes to another site",

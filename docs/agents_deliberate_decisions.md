@@ -1108,3 +1108,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Studio keeps a frame of at least 150 px with a border for each app card, so an empty box shows until Studio lets a card be 0 px high (a Studio change). The model hears the outcome only on the next message: in the same turn it says what it handed, not that it was saved.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-28 · fix/preview-no-response · The preview says when the site is silent
+
+- Agent: claude-opus-5-6
+- Context: When a site never answered the preview's request, the preview stayed white, with no message and no action. A person could not tell whether the editor or the site failed.
+- Decision: After 15 s without a load and without `deco:ready`, a message covers the blank frame, with "Try again". The wait is `PREVIEW_BUSY_TIMEOUT_MS`, so the message comes when the progress bar gives up. The frame continues to load below the message, and a late page removes it. "Try again" removes the blank frame, then loads a new one: Chrome holds a second request for the same address until the first one answers, so a frame behind the blank one waits too. The RUM flows do not change: `preview_load` still runs from the first ask to the first load, retries included.
+- Other options: A shorter wait (a slow page that is on its way would show the message, and the bar would still say "loading"); an automatic retry (it adds load to a site that already does not respond); a new RUM prop for the retry (it needs a change to the schema, which another open pull request also changes).
+- Risk: low. A page that takes more than 15 s to send its HTML shows the message until it arrives.
+- Undo: Revert this change.
+- Status: open
