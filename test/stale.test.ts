@@ -1,6 +1,6 @@
 // What changed in a page elsewhere, section by section, and which version a tab would read now (web/editor/stale.ts).
 import { expect, test } from "bun:test";
-import { liveMoved, ownUpdates, pageChanges, usedBlocks, versionNow, type StaleBlock } from "../web/editor/stale";
+import { editingInForm, liveMoved, ownUpdates, pageChanges, usedBlocks, versionNow, type StaleBlock } from "../web/editor/stale";
 
 const s = (type: string, title = type) => ({ __resolveType: `site/sections/${type}.tsx`, title, size: 1, tone: "a" });
 const page = (sections: unknown, more: object = {}) => ({ __resolveType: "page", name: "Home", path: "/", sections, ...more });
@@ -66,4 +66,14 @@ test("updated by itself: only a save of this same person in the draft, over a bl
   };
   expect(ownUpdates(stale, (k) => k === "typing")).toEqual(["mine"]);
   expect(ownUpdates({}, () => false)).toEqual([]);
+});
+
+test("a field with the focus in a block's form counts as an edit of that block, while the page has the focus", () => {
+  const field = (block: string | null) => ({ closest: (sel: string) => (sel === "[data-form-block]" && block ? { getAttribute: () => block } : null) });
+  const doc = (focus: boolean, block: string | null) => ({ hasFocus: () => focus, activeElement: field(block) }) as unknown as Document;
+  expect(editingInForm("home", doc(true, "home"))).toBe(true);
+  expect(editingInForm("home", doc(true, "Header"))).toBe(false); // another block's form
+  expect(editingInForm("home", doc(true, null))).toBe(false); // not in a form
+  expect(editingInForm("home", doc(false, "home"))).toBe(false); // the person is in another frame (the chat) or tab
+  expect(editingInForm("home", undefined)).toBe(false);
 });

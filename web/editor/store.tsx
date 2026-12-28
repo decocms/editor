@@ -12,7 +12,7 @@ import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, ne
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
-import { authorOfChange, liveMoved, ownUpdates, versionNow, type Author, type StaleBlock } from "./stale";
+import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type Author, type StaleBlock } from "./stale";
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
@@ -915,7 +915,8 @@ export function EditorProvider({
   const ownUpdating = useRef(false);
   useEffect(() => {
     if (ownUpdating.current) return;
-    if (!ownUpdates(stale, (k) => pending.current.has(k) || sending.current.has(k) || !!conflictsRef.current[k]).length) return;
+    // A field with the focus in the block's form counts as an edit: some keep what is typed until the focus leaves.
+    if (!ownUpdates(stale, (k) => pending.current.has(k) || sending.current.has(k) || !!conflictsRef.current[k] || editingInForm(k)).length) return;
     const d = draftRef.current;
     if (!d) return;
     ownUpdating.current = true;

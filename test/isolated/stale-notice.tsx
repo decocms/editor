@@ -39,6 +39,9 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
       <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" watch={watch}>
         <Grab />
         <StaleNotice name="home" isPage />
+        <div data-form-block="home">
+          <input id="home-field" />
+        </div>
         <ConflictDialog />
       </EditorProvider>,
     ),
@@ -130,6 +133,19 @@ describe("a page that changed elsewhere", () => {
     expect(notice()).toBeNull();
     await act(() => t.ed().load(["home"])); // the form reads it again, as after "Update page"
     expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Other tab");
+  });
+
+  test("the same person elsewhere while a field of the block's form has the focus: the notice stays", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const t = await open(cms);
+    // A rich text's link or color box keeps what is typed until the focus leaves: nothing is pending yet.
+    (document.getElementById("home-field") as HTMLInputElement).focus();
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
+    await t.say(saved(await versionOf(cms), "usr_ana"));
+    await tick(60);
+    expect(notice()).toContain("another tab");
+    expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Hello");
+    (document.activeElement as HTMLElement | null)?.blur();
   });
 
   test("the same person elsewhere, over an edit of this tab that is not saved: the notice stays, and the save asks", async () => {
