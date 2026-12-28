@@ -87,7 +87,10 @@ describe("mcp", () => {
 
   test("lists the editor tool with its ui resource", async () => {
     const out = (await (await rpc("tools/list")).json()) as any;
-    expect(out.result.tools.find((t: any) => t.name === "open_site_editor")._meta.ui.resourceUri).toBe("ui://sites/editor");
+    const open = out.result.tools.find((t: any) => t.name === "open_site_editor");
+    expect(open._meta.ui.resourceUri).toBe("ui://sites/editor");
+    // The name that MCP hosts show for the app.
+    expect(open.title).toBe("deco Editor");
   });
 
   test("serves the app with frame domains for the nested preview", async () => {
