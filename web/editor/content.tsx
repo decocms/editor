@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, previewRenderTracker, reportSectionOpen, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1610,9 +1610,10 @@ export function DraftPreview({
     window.addEventListener("message", listen);
     return () => {
       window.removeEventListener("message", listen);
+      const progress = host.swapProgress;
       host.dispose();
       hostRef.current = null;
-      render.dispose();
+      render.dispose(swapStageProps(progress));
     };
   }, []);
   useEffect(sync, [sections, editing]);
@@ -1628,12 +1629,14 @@ export function DraftPreview({
     if (!step || !src) return;
     asking.current = src;
     const host = hostRef.current;
+    // Where the swap this one replaces had stopped: `refresh` forgets it.
+    const replaced = swapStageProps(host?.swapProgress ?? null);
     if (prev && step.swap && host?.refresh(src)) {
       const readyAt = host.readyAt;
       render.asked({
         trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
         since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
-      });
+      }, replaced);
       swapTo.current = src;
       return setSwapping(true);
     }
@@ -1655,7 +1658,10 @@ export function DraftPreview({
   editingRef.current = pageEdit.editing;
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
-  useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    render.frameLoad();
+    setFrames((f) => requestFrame(f, want));
+  }, [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps, {
     page: () => previewPageProps(live.current.page, live.current.path),
   });
@@ -1702,7 +1708,7 @@ export function DraftPreview({
       setStuck(true);
       const { src: want } = live.current;
       const reload = reloadAfterStuckSwap({ swapPending: render.pending, src: want, incomingUrl: framesNow.current.incoming?.url ?? null });
-      render.ended("timeout");
+      render.ended("timeout", { ...swapStageProps(hostRef.current?.swapProgress ?? null), frame_loading: !!framesNow.current.incoming });
       setSwapping(false);
       if (reload) {
         // Its late end (or the reload's deco:ready) must not end anything now.
