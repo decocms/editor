@@ -251,32 +251,65 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
   };
 }
 
+/** How long a `no_start` error of `preview_render` waits for the page's late `start` (`late_start_ms`) before it is sent. */
+export const LATE_START_WAIT_MS = 10_000;
+
 /**
  * The `preview_render` flow of the draft preview: one HTML swap, from the ask to its end. Each ask is closed exactly
  * once: `ok` or `error` from the page, `timeout` when the preview's bar gave up waiting (content.tsx
  * PREVIEW_BUSY_TIMEOUT_MS), and `abandoned` when a newer swap replaced it (the page stops the older one and never
  * reports it) or the preview went away. Before, a replaced ask was dropped without a row.
+ *
+ * `asked(extra)` carries what is known at the ask (`trigger`, `since_ready_ms`), `ended(outcome, extra)` what is known
+ * at the end (`error_kind`, `frame_loading`). An `error` whose `error_kind` is `no_start` (the page never said
+ * `html-swap:start` in time) waits up to `lateStartWaitMs` for that `start` to arrive after all (`lateStart`): then
+ * `late_start_ms` says the page was busy, not gone; null when it never came. Its duration still ends at the failure.
  */
-export function previewRenderTracker(props: () => EditorFlowProps) {
-  let askedAt: number | null = null;
-  const end = (outcome: EditorFlowOutcome) => {
-    const at = askedAt;
-    askedAt = null;
-    if (at === null) return false;
-    reportEditorFlow("preview_render", outcome, at, props());
+export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateStartWaitMs?: number } = {}) {
+  const lateStartWaitMs = opts.lateStartWaitMs ?? LATE_START_WAIT_MS;
+  let asked: { at: number; extra: EditorFlowProps } | null = null;
+  // A `no_start` error waiting for its late `start`.
+  let held: { at: number; endedAt: number; extra: EditorFlowProps; timer: ReturnType<typeof setTimeout> } | null = null;
+  const flush = (lateMs: number | null) => {
+    const h = held;
+    if (!h) return;
+    held = null;
+    clearTimeout(h.timer);
+    reportEditorFlow("preview_render", "error", h.at, { ...props(), ...h.extra, late_start_ms: lateMs }, h.endedAt);
+  };
+  const end = (outcome: EditorFlowOutcome, extra: EditorFlowProps = {}) => {
+    const a = asked;
+    asked = null;
+    if (a === null) return false;
+    const all = { ...a.extra, ...extra };
+    if (outcome === "error" && all.error_kind === "no_start") {
+      flush(null);
+      held = { at: a.at, endedAt: performance.now(), extra: all, timer: setTimeout(() => flush(null), lateStartWaitMs) };
+      return true;
+    }
+    reportEditorFlow("preview_render", outcome, a.at, { ...props(), ...all });
     return true;
   };
   return {
     /** A swap was asked for: one still running is replaced (`abandoned`). */
-    asked() {
+    asked(extra: EditorFlowProps = {}) {
       end("abandoned");
-      askedAt = performance.now();
+      asked = { at: performance.now(), extra };
     },
     /** The swap asked last ended; false when none was running (already closed). */
     ended: end,
+    /** The late `start` of the last `no_start` swap came, `ms` after its ask. */
+    lateStart(ms: number) {
+      flush(Math.round(ms));
+    },
+    /** The preview went away: a running swap is `abandoned`, a waiting `no_start` error is sent. */
+    dispose() {
+      end("abandoned");
+      flush(null);
+    },
     /** A swap is running. */
     get pending() {
-      return askedAt !== null;
+      return asked !== null;
     },
   };
 }
