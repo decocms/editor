@@ -90,7 +90,7 @@ describe("mcp", () => {
     const open = out.result.tools.find((t: any) => t.name === "open_site_editor");
     expect(open._meta.ui.resourceUri).toBe("ui://sites/editor");
     // The name that MCP hosts show for the app.
-    expect(open.title).toBe("deco Editor");
+    expect(open.title).toBe("Editor");
   });
 
   test("serves the app with frame domains for the nested preview", async () => {
