@@ -482,6 +482,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "mcpApp.openingTheSite": "Abrindo o site…",
   "mcpApp.siteSections": "Seções do site",
   "mcpApp.thisOrganization": "esta organização",
+  "mcpApp.tryAgain": "Tentar de novo",
   "mcpApp.uploadLargerFilesIn": "Envie arquivos maiores em editor.decocms.com.",
   "mcpApp.uploadTookTooLong": "O envio demorou demais. Tente de novo em uma conexão mais rápida ou envie em editor.decocms.com.",
 
@@ -778,6 +779,14 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "siteWidget.frameTitle": "{label}: editor do site",
   "siteWidget.loading": "Carregando o editor do site…",
   "siteWidget.unavailable": "O editor do site para este campo não carregou. Use o formulário abaixo.",
+  // signIn
+  "signIn.body": "Sua sessão terminou. Entre de novo com a mesma conta, e o editor abre aqui.",
+  "signIn.bodyOpen": "Sua sessão terminou. Suas alterações continuam aqui. Entre de novo com a mesma conta, e o editor as salva.",
+  "signIn.button": "Entrar",
+  "signIn.openPage": "A nova aba não abriu? Abra a página de login",
+  "signIn.title": "Entre na deco para continuar",
+  "signIn.waiting": "Aguardando seu login. Pode levar até um minuto depois da confirmação.",
+
   // standalone
   "standalone.aNewSiteInNameIt": "Um novo site em {orgName}: dê um nome e depois conecte o repositório.",
   "standalone.account": "Conta",

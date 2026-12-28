@@ -1118,3 +1118,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A page that takes more than 15 s to send its HTML shows the message until it arrives.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-28 · fix/session-sign-in · Logins share renewals through KV, no lock
+
+- Agent: claude-opus-5-6
+- Context: `/authorize` copied the browser session into each MCP grant, with the same refresh token. The first record to renew used the token. The other one sent it again later, and Studio then ended every login of the person in the editor. Parallel requests and old KV reads did the same.
+- Decision: The records that come from one sign-in share a `chain`, with their newest tokens in KV. The request that renews also writes the new tokens under the hash of the token it used. A request with an old session finds them there. All tries stay inside Studio's 30 seconds.
+- Other options: A Durable Object per login (strict, but a new binding in `wrangler.jsonc`); a lock in `CmsSite` (that object belongs to one site); a separate Studio sign-in for each grant (a second trip through Studio at each connection, and parallel requests can still end it).
+- Risk: medium. KV gives no guarantee. If Studio renews and three answers in a row are lost, the login ends and the person must sign in. Records made before this change have no `chain`: an old pair can end one last time.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-28 · fix/session-sign-in · A refused tool call carries the sign-in link
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked that the app itself asks for the login, and never tells a person to reconnect the server.
+- Decision: The `signed_out` answer has the link, for the app and in the text for agents. The app waits up to 10 minutes and asks every 4 seconds with `list_organizations`. For 90 seconds after a sign-in, a refused call is tried again with no question, because KV can still give the old login.
+- Other options: A new tool that makes the link (hosts that keep an old list of tools could refuse it); a link only for the app (an agent with no UI would still have to reconnect).
+- Risk: low. The model of the host can see the link. It is useless without a Studio login of the same person.
+- Undo: Revert this change.
+- Status: open

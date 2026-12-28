@@ -481,6 +481,7 @@ export const editorEn = {
   "mcpApp.openingTheSite": "Opening the site…",
   "mcpApp.siteSections": "Site sections",
   "mcpApp.thisOrganization": "this organization",
+  "mcpApp.tryAgain": "Try again",
   "mcpApp.uploadLargerFilesIn": "Upload larger files in editor.decocms.com.",
   "mcpApp.uploadTookTooLong": "It took too long to send. Try again on a faster connection, or upload it in editor.decocms.com.",
 
@@ -777,6 +778,14 @@ export const editorEn = {
   "siteWidget.frameTitle": "{label}: the site's editor",
   "siteWidget.loading": "Loading the site's editor…",
   "siteWidget.unavailable": "The site's editor for this field did not load. Use the form below.",
+  // signIn
+  "signIn.body": "Your sign-in ended. Sign in again with the same account, and the editor opens here.",
+  "signIn.bodyOpen": "Your sign-in ended. Your changes are still here. Sign in again with the same account, and the editor saves them.",
+  "signIn.button": "Sign in",
+  "signIn.openPage": "No new tab? Open the sign-in page",
+  "signIn.title": "Sign in to deco to continue",
+  "signIn.waiting": "Waiting for your sign-in. It can take up to a minute after you confirm.",
+
   // standalone
   "standalone.aNewSiteInNameIt": "A new site in {orgName}: name it, then connect its repository.",
   "standalone.account": "Account",

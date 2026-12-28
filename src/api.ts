@@ -37,6 +37,13 @@ api.use("*", async (c, next) => {
   await next();
 });
 
+api.onError((e, c) => {
+  // `currentSession` throws when Studio did not answer a renewal: not a 401, the person is still signed in.
+  if (e instanceof StudioError) return studioFail(c, e);
+  console.error(e);
+  return c.text("Internal Server Error", 500);
+});
+
 /** Studio's status for the client: 401/403/404 as they are, the rest as 502. 400 carries Studio's message. An app token refusal keeps its own answer. */
 function studioFail(c: import("hono").Context, e: unknown) {
   if (e instanceof AppTokenError) return e.response();
