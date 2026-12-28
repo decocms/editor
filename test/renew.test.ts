@@ -9,6 +9,8 @@ const { auth, freshSession } = await import("../src/auth");
 const { renew, signInLink, maskEmail } = await import("../src/renew");
 const { handleMcp } = await import("../src/mcp");
 const { signInOf } = await import("../src/signed-out");
+mock.module("cloudflare:workers", () => ({ WorkerEntrypoint: class {} }));
+const { connect } = await import("../src/connect");
 
 const ORIGIN = "https://editor.test";
 const ANA = "ana@acme.example.com";
@@ -128,6 +130,24 @@ describe("the sign-in link of a grant", () => {
     expect(await r.text()).toContain("Este link não vale mais");
     expect((await req("/auth/renew/short")).status).toBe(410);
   });
+});
+
+test("connecting never makes a grant from a login that Studio ended: it signs in first", async () => {
+  const { cookie } = await signIn("/auth/studio/start", ANA);
+  const made: unknown[] = [];
+  const oauth = {
+    parseAuthRequest: async () => ({ clientId: "c", redirectUri: "https://host.example.com/cb", scope: ["sites"], state: "s" }),
+    lookupClient: async () => ({ clientName: "Host" }),
+    completeAuthorization: async (o: { props: unknown }) => (made.push(o.props), { redirectTo: "https://host.example.com/cb?code=1" }),
+  };
+  const authorize = (method: "GET" | "POST") =>
+    connect.request(new Request(`${ORIGIN}/authorize?client_id=c`, { method, headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, ...(method === "POST" ? { body: "decision=approve&q=%3Fclient_id%3Dc" } : {}) }), undefined, { ...env, OAUTH_PROVIDER: oauth } as never);
+  expect((await authorize("GET")).status).toBe(200);
+  studio.endAll(ANA);
+  for (const method of ["GET", "POST"] as const) expect((await authorize(method)).headers.get("location")).toStartWith("/auth/studio/start?next=");
+  studio.state.mode = "down";
+  expect((await authorize("POST")).status).toBe(503);
+  expect(made).toEqual([]);
 });
 
 describe("tool calls of a signed-out grant", () => {

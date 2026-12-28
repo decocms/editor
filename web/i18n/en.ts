@@ -821,6 +821,8 @@ export const editorEn = {
   "standalone.switchOrganization": "Switch organization",
   "standalone.switchOrganizationOrSite": "{label}, switch organization or site",
   "standalone.thisOrganizationHasNoSiteYet": "This organization has no site yet. Create one, or pick another organization.",
+  "standalone.studioDidNotAnswer": "deco Studio did not answer",
+  "standalone.studioDidNotAnswerBody": "You are still signed in. Try again in a moment.",
   "standalone.today": "today {time}",
   "standalone.tomorrow": "tomorrow {time}",
   "standalone.unpublishedChanges.one": "{count} unpublished change",

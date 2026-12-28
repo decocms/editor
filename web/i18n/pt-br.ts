@@ -822,6 +822,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "standalone.switchOrganization": "Trocar de organização",
   "standalone.switchOrganizationOrSite": "{label}, trocar de organização ou site",
   "standalone.thisOrganizationHasNoSiteYet": "Esta organização ainda não tem sites. Crie um ou escolha outra organização.",
+  "standalone.studioDidNotAnswer": "O deco Studio não respondeu",
+  "standalone.studioDidNotAnswerBody": "Você continua conectado. Tente de novo daqui a pouco.",
   "standalone.today": "hoje {time}",
   "standalone.tomorrow": "amanhã {time}",
   "standalone.unpublishedChanges.one": "{count} alteração não publicada",

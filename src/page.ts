@@ -16,8 +16,8 @@ p{margin:0;font-size:.875rem;line-height:1.25rem;color:var(--muted-foreground)}
 .field{display:flex;flex-direction:column;gap:4px}.label{font-size:.75rem;color:var(--muted-foreground)}
 .value{font-size:.875rem;word-break:break-all}code.value{font-family:"CommitMono",ui-monospace,monospace;font-weight:500}
 strong{color:var(--foreground);font-weight:500}
-form{display:flex;gap:8px;margin:0}
-button{flex:1;height:36px;padding:0 16px;border-radius:var(--radius);font:inherit;font-size:.875rem;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
+form{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+button{flex:1 0 auto;white-space:nowrap;height:36px;padding:0 16px;border-radius:var(--radius);font:inherit;font-size:.875rem;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
 button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .outline{order:-1}.primary{background:var(--primary);color:var(--primary-foreground);border:1px solid var(--primary)}.primary:hover{background:var(--primary-hover)}
 .outline{background:var(--card);color:var(--foreground);border:1px solid var(--border)}.outline:hover{background:var(--secondary-hover)}`;
