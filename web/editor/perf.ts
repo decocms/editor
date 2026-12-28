@@ -252,6 +252,23 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
   };
 }
 
+/**
+ * Where a swap the preview gave up on (`timeout`) or replaced (`abandoned`) had stopped, from the host's
+ * `swapProgress` (studio-channel-host.ts):
+ * - `not_asked`: the host was not waiting on it (it had already let it go);
+ * - `asked`: the page never said `html-swap:start` (its 2 s start timeout did not fire either);
+ * - `started`: the page said `start` and never `end`;
+ * - `ended_elsewhere`: the page said `end` (or `error`), but from the document asked, after a frame began loading
+ *   behind it: the host hears only the newest frame, so it never heard that end.
+ */
+export type SwapStage = "not_asked" | "asked" | "started" | "ended_elsewhere";
+
+/** The `swap_stage` and `start_ms` of a swap closed while still pending, from the host's `swapProgress`. */
+export function swapStageProps(progress: { startMs: number | null; endedElsewhere: boolean } | null): EditorFlowProps {
+  const stage: SwapStage = !progress ? "not_asked" : progress.endedElsewhere ? "ended_elsewhere" : progress.startMs !== null ? "started" : "asked";
+  return { swap_stage: stage, start_ms: progress?.startMs == null ? null : Math.round(progress.startMs) };
+}
+
 /** How long a `no_start` error of `preview_render` waits for the page's late `start` (`late_start_ms`) before it is sent. */
 export const LATE_START_WAIT_MS = 10_000;
 
@@ -265,10 +282,11 @@ export const LATE_START_WAIT_MS = 10_000;
  * at the end (`error_kind`, `frame_loading`). An `error` whose `error_kind` is `no_start` (the page never said
  * `html-swap:start` in time) waits up to `lateStartWaitMs` for that `start` to arrive after all (`lateStart`): then
  * `late_start_ms` says the page was busy, not gone; null when it never came. Its duration still ends at the failure.
+ * `timeout` and `abandoned` rows also carry `frame_reloads`: the frame loads asked (`frameLoad`) while it ran.
  */
 export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateStartWaitMs?: number } = {}) {
   const lateStartWaitMs = opts.lateStartWaitMs ?? LATE_START_WAIT_MS;
-  let asked: { at: number; extra: EditorFlowProps } | null = null;
+  let asked: { at: number; extra: EditorFlowProps; reloads: number } | null = null;
   // A `no_start` error waiting for its late `start`.
   let held: { at: number; endedAt: number; extra: EditorFlowProps; timer: ReturnType<typeof setTimeout> } | null = null;
   const flush = (lateMs: number | null) => {
@@ -282,7 +300,8 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     const a = asked;
     asked = null;
     if (a === null) return false;
-    const all = { ...a.extra, ...extra };
+    const all: EditorFlowProps = { ...a.extra, ...extra };
+    if (outcome === "timeout" || outcome === "abandoned") all.frame_reloads = a.reloads;
     if (outcome === "error" && all.error_kind === "no_start") {
       flush(null);
       held = { at: a.at, endedAt: performance.now(), extra: all, timer: setTimeout(() => flush(null), lateStartWaitMs) };
@@ -292,10 +311,14 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     return true;
   };
   return {
-    /** A swap was asked for: one still running is replaced (`abandoned`). */
-    asked(extra: EditorFlowProps = {}) {
-      end("abandoned");
-      asked = { at: performance.now(), extra };
+    /** A swap was asked for: one still running is replaced (`abandoned`, with `replaced`: where it had stopped). */
+    asked(extra: EditorFlowProps = {}, replaced: EditorFlowProps = {}) {
+      end("abandoned", replaced);
+      asked = { at: performance.now(), extra, reloads: 0 };
+    },
+    /** The preview asked its frame to load (a reload or another address) while a swap may be running. */
+    frameLoad() {
+      if (asked) asked.reloads++;
     },
     /** The swap asked last ended; false when none was running (already closed). */
     ended: end,
@@ -303,9 +326,9 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     lateStart(ms: number) {
       flush(Math.round(ms));
     },
-    /** The preview went away: a running swap is `abandoned`, a waiting `no_start` error is sent. */
-    dispose() {
-      end("abandoned");
+    /** The preview went away: a running swap is `abandoned` (with `extra`), a waiting `no_start` error is sent. */
+    dispose(extra: EditorFlowProps = {}) {
+      end("abandoned", extra);
       flush(null);
     },
     /** A swap is running. */
