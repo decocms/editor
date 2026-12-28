@@ -84,7 +84,7 @@ import { usePreviewEdit, type PreviewEditState } from "./preview-edit";
 import type { EditFrame } from "./preview-edit-protocol";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
-import { useEditor } from "./store";
+import { type SaveState, useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
 import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
@@ -1315,6 +1315,52 @@ export function usePreviewLoadFlow(
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
 export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
 
+
+/**
+ * What the preview does when its address becomes `src`, `asked` being the address the frame was last asked to show
+ * (its load, or an HTML swap): nothing when it is the same; else an HTML swap when it is the same page, and otherwise
+ * (no swap, or another page) a reload when the frame's own src is already `src` (a swap moved it away: a variant
+ * picked and then picked back), or a load of `src`. Before, an address back to the frame's src did nothing, so the
+ * preview kept the variant swapped in last.
+ */
+export function previewAddressStep(asked: string | null | undefined, src: string | null | undefined, frameSrc: string | null | undefined): { swap: boolean; otherwise: "reload" | "load" } | null {
+  if (!src || src === asked) return null;
+  const samePage = !!asked && new URL(src).pathname === new URL(asked).pathname;
+  return { swap: samePage, otherwise: src === frameSrc ? "reload" : "load" };
+}
+
+/** A new pointer this soon after a save ended is the save's (RUM's own grouping of `preview_render` uses 3 s too). */
+export const SAVE_TRIGGER_MS = 3_000;
+
+/** Whether a new pointer now is a save's: one is running, or one ended at most SAVE_TRIGGER_MS ago. */
+export function fromSaveNow(save: SaveState, now = Date.now()): boolean {
+  return save.kind === "saving" || (save.kind === "saved" && now - save.at <= SAVE_TRIGGER_MS);
+}
+
+/** The `__draft` pointer of a preview address split in its location (variants included) and its version. */
+function draftParts(url: string): { location: string; version: string } | null {
+  try {
+    const pointer = new URL(url).searchParams.get("__draft");
+    const at = pointer ? pointer.lastIndexOf("@") : -1;
+    return pointer && at > 0 ? { location: pointer.slice(0, at), version: pointer.slice(at + 1) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What asked the preview for an HTML swap from `prev` to `next` (the `trigger` of `preview_render`): a new draft
+ * version right after a save (`save`) or without one (`pointer`: a publish, a refresh that read another person's
+ * change), the same version with other forced variants (`variant`), or anything else (`other`).
+ */
+export function swapTrigger(prev: string, next: string, fromSave: boolean): "save" | "variant" | "pointer" | "other" {
+  const a = draftParts(prev);
+  const b = draftParts(next);
+  if (!a || !b) return "other";
+  if (a.version !== b.version) return fromSave ? "save" : "pointer";
+  return a.location !== b.location ? "variant" : "other";
+}
+
 /**
  * The bar gave up (PREVIEW_BUSY_TIMEOUT_MS) on an HTML swap that started in the page and never ended (the page's fetch
  * of the new draft, its stylesheets or its own router hung): the frame then still shows the content from before the
@@ -1435,6 +1481,7 @@ export function DraftPreview({
   const incomingRef = useRef<HTMLIFrameElement | null>(null);
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
+  const asking = useRef(src);
   const [reloads, setReloads] = useState(0);
   const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending });
   live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending };
@@ -1494,12 +1541,13 @@ export function DraftPreview({
         setSwapping(false);
         showing(swapTo.current);
       },
-      onSwapFailed: () => {
-        render.ended("error");
+      onSwapFailed: (reason) => {
+        render.ended("error", { error_kind: reason, frame_loading: !!framesNow.current.incoming });
         setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);
       },
+      onLateStart: (ms) => render.lateStart(ms),
     });
     hostRef.current = host;
     const listen = (e: MessageEvent) => void host.handle(e);
@@ -1508,23 +1556,33 @@ export function DraftPreview({
       window.removeEventListener("message", listen);
       host.dispose();
       hostRef.current = null;
-      render.ended("abandoned");
+      render.dispose();
     };
   }, []);
   useEffect(sync, [sections, editing]);
   useEffect(() => {
     if (focus !== null) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
   }, [focus]);
-  // A new draft pointer for the same page (a save): HTML swap shows it in place when the page has it; anything else loads.
+  // A new draft pointer for the same page (a save) or a variant picked: HTML swap shows it in place when the page has
+  // it; anything else loads. `asking`: the address the frame was last asked to show (its load or a swap), so a variant
+  // picked back after a swap is shown again (the frame's own src is still the one it loaded).
   useEffect(() => {
-    if (!src || src === frameSrc) return;
-    const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
-    if (samePage && hostRef.current?.refresh(src)) {
-      render.asked();
+    const prev = asking.current;
+    const step = previewAddressStep(prev, src, frameSrc);
+    if (!step || !src) return;
+    asking.current = src;
+    const host = hostRef.current;
+    if (prev && step.swap && host?.refresh(src)) {
+      const readyAt = host.readyAt;
+      render.asked({
+        trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
+        since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
+      });
       swapTo.current = src;
       return setSwapping(true);
     }
-    setFrameSrc(src);
+    if (step.otherwise === "reload") setReloads((n) => n + 1);
+    else setFrameSrc(src);
   }, [src]);
   // The address asked for, or what is known of it, changed: it may be the one already on screen.
   useEffect(settled, [src, variantsPending]); // eslint-disable-line react-hooks/exhaustive-deps
