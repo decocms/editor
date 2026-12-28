@@ -39,8 +39,11 @@ export function useHeldBlock(name: string): HeldBlock {
   return { block: h.reading && failed ? undefined : h.block, reading: h.reading, reads: h.reads + (h.block?.rev ?? 0) };
 }
 
-/** The scroll area around a form. Key it by what the form edits; `reads` makes only the form again. */
-export function FormPanel({ reads, children }: { reads: number; children: ReactNode }) {
+/**
+ * The scroll area around a form. Key it by what the form edits; `reads` makes only the form again. `block`: the block
+ * the form edits, for the store (a field with the focus there is an edit: stale.ts `editingInForm`).
+ */
+export function FormPanel({ block, reads, children }: { block: string; reads: number; children: ReactNode }) {
   const shared = useContext(FormCrumbs);
   const [own, setOwn] = useState<Crumb[]>([]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
@@ -118,7 +121,7 @@ export function FormPanel({ reads, children }: { reads: number; children: ReactN
         className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block"
       >
         <div className="min-w-0 max-w-full overflow-x-hidden px-6 py-4">
-          <div key={reads} className="mx-auto max-w-2xl">
+          <div key={reads} className="mx-auto max-w-2xl" data-form-block={block}>
             {/* View only (no editor:draft.write): the browser disables every field and button of the form. */}
             <fieldset disabled={!canWrite} className="contents" data-view-only={canWrite ? undefined : ""}>
               {!canWrite && <ViewOnlyNotice className="mb-3" />}

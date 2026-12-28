@@ -50,6 +50,30 @@ export function storeHandoffEditor(get: () => EditorState): HandoffEditor {
 }
 
 /**
+ * Where this frame is for the person: drawn in the viewport (IntersectionObserver sees through the parent frames; a
+ * frame scrolled away in the chat, or hidden, is not), and when they last used it (the time it opened, at first).
+ * Returns the reads and the stop function.
+ */
+export function watchAttention(win: Window = window): { onScreen(): boolean; activeAt(): number; stop(): void } {
+  let onScreen = true;
+  let activeAt = Date.now();
+  const used = () => void (activeAt = Date.now());
+  const events = ["pointerdown", "keydown", "wheel", "focus"] as const;
+  for (const e of events) win.addEventListener(e, used, { capture: true, passive: true });
+  const Observer = (win as Window & { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver;
+  const io = Observer ? new Observer((entries) => void (onScreen = entries.some((e) => e.isIntersecting))) : null;
+  io?.observe(win.document.documentElement);
+  return {
+    onScreen: () => onScreen,
+    activeAt: () => activeAt,
+    stop() {
+      io?.disconnect();
+      for (const e of events) win.removeEventListener(e, used, { capture: true });
+    },
+  };
+}
+
+/**
  * The open editor's end: while it is mounted, it takes the changes that a chat's card hands to this site and draft,
  * and applies them as the person, through the store (the same save, guard and conflict dialog as the form).
  */
@@ -64,13 +88,21 @@ export function useHandoffReceiver(org: string, site: string, onOutcome: (h: Han
   useEffect(() => {
     const bus = openBus();
     if (!bus) return;
-    return listenForHandoffs(bus, {
+    const seen = watchAttention();
+    const stop = listenForHandoffs(bus, {
       // A draft counts once its index is read: the change is checked against it.
       open: () => ({ org, site, draft: ref.current.index ? (ref.current.draft?.name ?? null) : null, canWrite: ref.current.canWrite }),
       visible: () => document.visibilityState === "visible",
+      // In one Studio page every editor frame is visible: the one on screen, then the one used last, takes the change.
+      onScreen: seen.onScreen,
+      activeAt: seen.activeAt,
       ledger: localLedger,
       onOutcome: (h, o) => told.current(h, o),
       apply: (h) => applyHandoff(h, storeHandoffEditor(() => ref.current)),
     });
+    return () => {
+      stop();
+      seen.stop();
+    };
   }, [org, site]);
 }

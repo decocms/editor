@@ -9,7 +9,8 @@
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
 //   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
-// - `preview_render`: an HTML swap asked of the page -> it ended.
+// - `preview_render`: an HTML swap asked of the page -> it ended; `page_block`, `page_path` and `sections`: which page
+//   it rendered, read at the ask (previewRenderPageProps).
 // - `save`: one autosave's write, conflict reads and saves again included.
 // - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
@@ -278,7 +279,7 @@ export const LATE_START_WAIT_MS = 10_000;
  * PREVIEW_BUSY_TIMEOUT_MS), and `abandoned` when a newer swap replaced it (the page stops the older one and never
  * reports it) or the preview went away. Before, a replaced ask was dropped without a row.
  *
- * `asked(extra)` carries what is known at the ask (`trigger`, `since_ready_ms`), `ended(outcome, extra)` what is known
+ * `asked(extra)` carries what is known at the ask (`trigger`, `since_ready_ms`, the page: previewRenderPageProps), `ended(outcome, extra)` what is known
  * at the end (`error_kind`, `frame_loading`). An `error` whose `error_kind` is `no_start` (the page never said
  * `html-swap:start` in time) waits up to `lateStartWaitMs` for that `start` to arrive after all (`lateStart`): then
  * `late_start_ms` says the page was busy, not gone; null when it never came. Its duration still ends at the failure.
@@ -393,6 +394,21 @@ export function rumPagePath(path: string | null | undefined): string | null {
  *  template page such as `/:slug/p` previews another address, `/` until a link is followed). */
 export function previewPageProps(block: string | null | undefined, path: string | null | undefined): EditorFlowProps {
   return { page_block: rumPageBlock(block), page_path: rumPagePath(path) };
+}
+
+/** The most sections `sections` says; a page with more says this. */
+export const RUM_SECTIONS_MAX = 500;
+
+/** A page's section count for RUM: an integer from 0 to RUM_SECTIONS_MAX (more is capped); null when not known. */
+export function rumSectionCount(n: number | null | undefined): number | null {
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return null;
+  return Math.min(Math.floor(n), RUM_SECTIONS_MAX);
+}
+
+/** `preview_render`'s page, read when the swap is asked: as `preview_load`'s (previewPageProps), plus how many sections
+ *  the open page has (`sections`; null: not known yet), so a slow swap can be told apart by page and by size. */
+export function previewRenderPageProps(block: string | null | undefined, path: string | null | undefined, sections: number | null | undefined): EditorFlowProps {
+  return { ...previewPageProps(block, path), sections: rumSectionCount(sections) };
 }
 
 /**

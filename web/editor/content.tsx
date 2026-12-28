@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -575,7 +575,7 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
     );
   return (
     <div className="contents" inert={reading}>
-      <FormPanel reads={reads}>
+      <FormPanel block={name} reads={reads}>
         <LinkScopeProvider block={name}>
           <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
         </LinkScopeProvider>
@@ -940,7 +940,7 @@ function BlockPanel({
       form
     );
   const panel = (key: string, children: ReactNode) => (
-    <FormPanel key={key} reads={reads}>
+    <FormPanel key={key} block={name} reads={reads}>
       {children}
     </FormPanel>
   );
@@ -1544,7 +1544,7 @@ export function DraftPreview({
   variantsPending = false,
 }: {
   path: string;
-  /** The open page's block name (RUM's `preview_load` says which page it loaded); null: none. */
+  /** The open page's block name (RUM's `preview_load` and `preview_render` say which page); null: none. */
   page?: string | null;
   /** The page's variants are not known yet (its block has not arrived): `variants` may still change. */
   variantsPending?: boolean;
@@ -1664,6 +1664,7 @@ export function DraftPreview({
     if (prev && step.swap && host?.refresh(src)) {
       const readyAt = host.readyAt;
       render.asked({
+        ...previewRenderPageProps(live.current.page, live.current.path, live.current.sections?.labels.length),
         trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
         since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
       }, replaced);

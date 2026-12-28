@@ -34,6 +34,27 @@ export function versionNow(index: Pick<ContentIndex, "entries" | "draft">, name:
 }
 
 /**
+ * The stale blocks that this tab updates by itself, with no notice: the newer version is a save of this same person
+ * (another tab of theirs, or a chat's change that another frame of the editor applied), in this draft, not a delete,
+ * and this tab has no edit of the block (`waiting`: not saved, in flight, or a conflict). Every other change keeps the
+ * notice: someone else's, a publish, a delete, or one under an edit of this tab (its save asks, conflict-dialog.tsx).
+ */
+export function ownUpdates(stale: Record<string, StaleBlock>, waiting: (name: string) => boolean): string[] {
+  return Object.entries(stale).flatMap(([k, s]) => (s.you && s.kind === "copy" && s.how === "saved" && s.version !== null && !waiting(k) ? [k] : []));
+}
+
+/**
+ * The person is in the open form of `name` now: this page has the focus and it is on a field of that form (a rich text's
+ * link or color box too, which keeps its value until the focus leaves, so nothing is `pending` yet). Forms say their
+ * block with `data-form-block` (form-panel.tsx).
+ */
+export function editingInForm(name: string, doc: Document | undefined = globalThis.document): boolean {
+  if (!doc?.hasFocus?.()) return false;
+  const form = doc.activeElement?.closest?.("[data-form-block]");
+  return !!form && form.getAttribute("data-form-block") === name;
+}
+
+/**
  * The saved blocks that `name` uses, each once: in its sections, their variants and fields, and in the saved blocks those
  * use. A loaded body says it itself (with the edits of this tab); for the rest, the index does (`meta.refs`).
  */

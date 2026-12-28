@@ -72,6 +72,19 @@ describe("answerOffer and pickAnswer", () => {
     expect(pickAnswer([a("x", true, { ok: false, reason: "other-site" }), a("y", true, { ok: false, reason: "other-draft", openDraft: "d2" })])).toEqual({ refused: { status: "refused", reason: "other-draft", openDraft: "d2" } });
     expect(pickAnswer([])).toEqual({ refused: { status: "refused", reason: "no-editor" } });
   });
+  test("of several visible editors (frames of one Studio page): the one on screen, then the one used last", () => {
+    const a = (rx: string, x: object) => ({ t: "answer" as const, id: "1", rx, visible: true, ok: true, ...x }) as any;
+    // An editor card scrolled away in the chat answers first; the one beside the chat is on screen.
+    expect(pickAnswer([a("old-card", { onScreen: false, activeAt: 9 }), a("beside", { onScreen: true, activeAt: 1 })])).toEqual({ rx: "beside" });
+    // Both on screen: the one the person used last.
+    expect(pickAnswer([a("a", { onScreen: true, activeAt: 1 }), a("b", { onScreen: true, activeAt: 5 })])).toEqual({ rx: "b" });
+    // A hidden tab never wins over a visible one, wherever it is.
+    expect(pickAnswer([a("tab", { visible: false, onScreen: true, activeAt: 9 }), a("here", { onScreen: false, activeAt: 1 })])).toEqual({ rx: "here" });
+    // An older editor that does not say: as before, the first visible one.
+    expect(pickAnswer([a("x", {}), a("y", {})])).toEqual({ rx: "x" });
+    // An editor on another draft is never picked, however recent.
+    expect(pickAnswer([a("other", { ok: false, reason: "other-draft", activeAt: 9 }), a("d1", { onScreen: false, activeAt: 1 })])).toEqual({ rx: "d1" });
+  });
 });
 
 /** Frames of one page: a message reaches every other bus, never its own, after a tick (as BroadcastChannel). */
@@ -128,6 +141,23 @@ describe("deliver and listenForHandoffs", () => {
     const s2 = editor(bus(), ledger, open, { visible: true, applied: shown });
     await deliver(handoff(), { bus: bus(), ledger, answerMs: 50 });
     expect([hidden.length, shown.length]).toEqual([0, 1]);
+    s1();
+    s2();
+  });
+
+  test("two visible editors on the draft: the one on screen applies, also when it answers last", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const [away, here]: [Handoff[], Handoff[]] = [[], []];
+    // Plain buses: the off-screen editor answers at once, the on-screen one 30ms later (inside the tie window).
+    const slow = (b: Bus): Bus => {
+      const post = b.postMessage.bind(b);
+      return { ...b, postMessage: (m) => void setTimeout(() => post(m), (m as { t?: string }).t === "answer" ? 30 : 0), get onmessage() { return b.onmessage; }, set onmessage(f) { b.onmessage = f; }, close: () => b.close() };
+    };
+    const s1 = listenForHandoffs(bus(), { open: () => open, visible: () => true, onScreen: () => false, activeAt: () => 1, ledger, apply: async (h) => (away.push(h), { status: "saved", draft: h.draft, blocks: ["home"] }) });
+    const s2 = listenForHandoffs(slow(bus()), { open: () => open, visible: () => true, onScreen: () => true, activeAt: () => 1, ledger, apply: async (h) => (here.push(h), { status: "saved", draft: h.draft, blocks: ["home"] }) });
+    await deliver(handoff(), { bus: bus(), ledger, answerMs: 500, tieMs: 100 });
+    expect([away.length, here.length]).toEqual([0, 1]);
     s1();
     s2();
   });

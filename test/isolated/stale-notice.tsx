@@ -39,6 +39,9 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
       <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" watch={watch}>
         <Grab />
         <StaleNotice name="home" isPage />
+        <div data-form-block="home">
+          <input id="home-field" />
+        </div>
         <ConflictDialog />
       </EditorProvider>,
     ),
@@ -123,10 +126,45 @@ describe("a page that changed elsewhere", () => {
     await t.say(saved(versions[1]!, "usr_ana"));
     await t.say(saved(versions[0]!, "usr_ana"));
     expect(notice()).toBeNull();
-    // Another tab of the same person is news.
+    // Another tab of the same person (or a chat's change that another frame applied): updated by itself, no notice.
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
     await t.say(saved(await versionOf(cms), "usr_ana"));
+    await tick(60);
+    expect(notice()).toBeNull();
+    await act(() => t.ed().load(["home"])); // the form reads it again, as after "Update page"
+    expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Other tab");
+  });
+
+  test("the same person elsewhere while a field of the block's form has the focus: the notice stays", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const t = await open(cms);
+    // A rich text's link or color box keeps what is typed until the focus leaves: nothing is pending yet.
+    (document.getElementById("home-field") as HTMLInputElement).focus();
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
+    await t.say(saved(await versionOf(cms), "usr_ana"));
+    await tick(60);
     expect(notice()).toContain("another tab");
+    expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Hello");
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+
+  test("the same person elsewhere, over an edit of this tab that is not saved: the notice stays, and the save asks", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const t = await open(cms);
+    cms.hooks.offline = true;
+    await t.edit((b) => ({ ...b, sections: [hero("Mine")] }));
+    await tick(400);
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
+    await t.say(saved(await versionOf(cms), "usr_ana"));
+    cms.hooks.offline = false;
+    await tick(60);
+    expect(notice()).toContain("another tab");
+    expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Mine");
+    await press("Compare versions");
+    expect(t.ed().conflicts).toMatchObject([{ name: "home", mine: home([hero("Mine")]), theirs: home([hero("Other tab")]) }]);
+    await act(() => t.ed().resolveConflict("home", "mine"));
+    await tick(40);
+    expect(((await cms.body("home")) as { sections: Obj[] }).sections[0]!.title).toBe("Mine");
   });
 
   test("the news of an own save that comes before its answer waits for it", async () => {

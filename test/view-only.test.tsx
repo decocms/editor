@@ -78,7 +78,7 @@ describe("view only (no editor:draft.write)", () => {
     await mount(false, () => (
       <>
         <DraftBar />
-        <FormPanel reads={0}>
+        <FormPanel block="home" reads={0}>
           <input id="title" />
         </FormPanel>
       </>
@@ -93,7 +93,7 @@ describe("view only (no editor:draft.write)", () => {
 describe("an editor (editor:draft.write)", () => {
   test("does not open someone else's draft by default, and the form is enabled", async () => {
     const { ed } = await mount(true, () => (
-      <FormPanel reads={0}>
+      <FormPanel block="home" reads={0}>
         <input id="title" />
       </FormPanel>
     ));
