@@ -867,7 +867,7 @@ describe("resolveActiveFieldKey", () => {
   });
 
   test("narrows to the sibling section whose SCHEMA owns a @titleBy-labelled array item", () => {
-    // casaevideo NotFoundChallenge: drilling a URL-labelled coupon in `children` (MountedPDP.pdpCupons, @titleBy couponCode) must not drift to `fallback` (NotFound.categories) — the value scan can't see the title/titleBy, so ownership falls back to the target schema.
+    // A NotFoundChallenge section: drilling a URL-labelled coupon in `children` (MountedPDP.pdpCupons, @titleBy couponCode) must not drift to `fallback` (NotFound.categories) — the value scan can't see the title/titleBy, so ownership falls back to the target schema.
     const mountedPdpSchema: Record<string, unknown> = {
       type: "object",
       properties: {
@@ -935,7 +935,7 @@ describe("resolveActiveFieldKey", () => {
       },
     } satisfies Record<string, SchemaProperty>;
     const couponUrl =
-      "https://www.casaevideo.com.br/3393?map=productClusterIds&order=OrderByTopSaleDESC";
+      "https://www.acme.com.br/3393?map=productClusterIds&order=OrderByTopSaleDESC";
     const objValue = {
       children: {
         __resolveType: "site/sections/Product/MountedPDP.tsx",

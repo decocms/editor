@@ -1386,7 +1386,7 @@ function buildSchema(
     let lazyBlock = false;
     if (depth < MAX_STRUCTURE_DEPTH && !cyclicRef && !cyclicLeafRef) {
       // A union's `$ref` branches are merged into these fields: they are entered as much as `v`'s own `$ref`. Without
-      // this, a def reached only through such a merge re-enters forever (zeedog's `globalTexts.ts` loader is a branch
+      // this, a def reached only through such a merge re-enters forever (a site's `globalTexts.ts` loader is a branch
       // of every nested field of its own return type, `texts`): exponential, and the tab runs out of memory.
       const mergedRefs = new Set<string>();
       const nestedRaw = collectProps(resolved, unionSeen, 0, mergedRefs);

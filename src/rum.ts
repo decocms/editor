@@ -79,9 +79,10 @@ export async function scheduledRum(env: RumEnv & { RUM?: Pick<D1Database, "prepa
 }
 
 /** The loop's read: per flow and editor build over [from, to): all rows, the ones not `ok`, and p50 / p95 of the `ok`
- *  ones (nearest rank). Also in scripts/rum-report.ts. */
-export const RUM_QUANTILES_SQL = `WITH w AS (
-  SELECT build, flow, outcome, duration_ms FROM rum_editor_flow WHERE ts >= ?1 AND ts < ?2
+ *  ones (nearest rank). With `allBuilds`, one row per flow, its build `*`. Used by scripts/rum-report.ts and
+ *  scripts/rum-loop.ts. */
+export const rumQuantilesSql = (allBuilds = false) => `WITH w AS (
+  SELECT ${allBuilds ? "'*' AS build" : "build"}, flow, outcome, duration_ms FROM rum_editor_flow WHERE ts >= ?1 AND ts < ?2
 ), ok AS (
   SELECT build, flow, duration_ms,
     ROW_NUMBER() OVER (PARTITION BY build, flow ORDER BY duration_ms) AS rn,
@@ -98,6 +99,13 @@ export const RUM_QUANTILES_SQL = `WITH w AS (
 SELECT t.flow, t.build, t.total, t.not_ok, COALESCE(q.ok, 0) AS ok, q.p50, q.p95
 FROM t LEFT JOIN q ON q.build = t.build AND q.flow = t.flow
 ORDER BY t.flow, t.build`;
+export const RUM_QUANTILES_SQL = rumQuantilesSql();
+
+/** The builds seen over [from, to), oldest first by their first row: a build id is the deploy's short git SHA
+ *  (scripts/build.ts), so a new build here is a deploy that reached people. An old tab keeps its old build. */
+export const RUM_BUILDS_SQL = `SELECT build, MIN(ts) AS first_ts, MAX(ts) AS last_ts, COUNT(*) AS total
+FROM rum_editor_flow WHERE ts >= ?1 AND ts < ?2 GROUP BY build ORDER BY first_ts`;
+export type RumBuildRow = { build: string; first_ts: number; last_ts: number; total: number };
 
 export type RumQuantileRow = { flow: string; build: string; total: number; not_ok: number; ok: number; p50: number | null; p95: number | null };
 

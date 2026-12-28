@@ -203,7 +203,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 ### 2026-12-04 · main · The /app page frames any https preview
 
 - Agent: claude-opus-5-5
-- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (pague-menos: `paguemenos.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
+- Context: Inside Studio the editor runs from `/app`. Its `frame-src` was `FRAME_DOMAINS`, so a site whose preview is on its own domain (for example `acme.vtex.app`) showed a blocked frame. The page is the same for every site and a CSP cannot be widened after load.
 - Decision: `frame-src https:` on `/app` (`APP_FRAME_SRC` in `src/app-page.ts`). The srcdoc resource keeps `FRAME_DOMAINS`.
 - Other options: add each store's domain to the list (breaks on every new custom domain); a per-site `/app?site=` with that site's origin (Studio loads one fixed URL).
 - Risk: low. The page has `connect-src 'none'` and frames only the draft's `previewUrl` from Studio; the site's own `frame-ancestors` still decide.
@@ -750,7 +750,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: Gimenes asked to move "Page settings" to the page's "⋯" menu, keep SEO outside it, and remove the "Sections" label as Studio does (deco.chat room c520c345ecef, messages 3780 and 3782). He also agreed that an empty SEO field shows what it inherits. The details below were the agent's.
 - Decision:
-  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of osklenbr-faststore's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
+  - The global SEO block is `globalSEO`; when the draft has none, `Site SEO`. This is the order of a FastStore site's `resolveSourceSeo` (`globalSeo: 'globalSEO'`, then `Site SEO`). A page SEO with `withoutGlobalSeo: true` inherits nothing. A draft with neither block shows no hint. Studio's guess (the first SEO block that it finds) is not used.
   - Title and description go through the block's templates (`%s`), as the site renders them. The share image is the block's OpenGraph image, else its image. Canonical and "noindex" are inherited only when the block has them.
   - A text field shows the value as its placeholder, with "Inherited from global SEO" under it. An image field shows a thumbnail with the same note. An unset switch shows the inherited state, with the state in the note. Nothing is written to the page until the person edits the field.
   - The hint is a React context read by Studio's vendored string and boolean fields and by the form's field wrapper. No other form gives the context, so other forms do not change.
@@ -964,7 +964,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision:
   - The file is copied from Studio (commit `d7bdaa4`) as `web/editor/optimize-media.ts`, with its tests. Only the encoder load and `sleep` changed.
   - One wrapper (`withOptimizedUploads`) goes around the Host's `AssetsApi` in `web/editor.tsx`, so the standalone app and the MCP app both optimize, before their size checks. A replace is not optimized.
-  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too.
+  - The browser does not know if a file goes to the VTEX store or to a bucket, so it always uses Studio's VTEX rules: JPEG or PNG, never WebP, and every video (WebM and MOV too) becomes an H.264 MP4. These outputs are correct for a bucket too. (Changed on 2026-12-23: see fix/upload-keep-webp.)
   - `mediabunny` (about 125 KB gzipped) is not in the app bundle. The build writes it as `/studio-modules/v1/media-encoder.js` (the existing CORS headers), and the app imports it on the first video. Inside Studio the app's CSP lists the editor origin (`resourceDomains`) for this import. The work runs in the person's browser: no Worker CPU, no new resource.
 - Other options: bundle `mediabunny` in the app (about 15% more for every load); images only; send the destination from the Worker.
 - Risk: low. Any failure, a timeout, or a browser without an H.264 encoder sends the original file, as before.
@@ -994,6 +994,8 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - `POST /rum` takes only this Worker's own origin, at most 16 KB (bytes, read with a cap) and 20 events, and 10 reports per minute per client address: the Rate Limiting binding `RUM_LIMIT` (namespace `8301`, not used by another decocms Worker that the org's code shows), else the isolate's memory. The `/app` CSP adds `connect-src https://<this Worker>/rum` only.
   - The page sends a report at 10 events, 60 s after the oldest waiting event, when it is hidden or goes away, and before the open site changes, with `sendBeacon` (text/plain, as deco.chat) and a `fetch` with `keepalive` when the beacon is refused. An event may wait up to 24 h (`ago_ms`, a tab asleep). The standalone app sends too. A srcdoc page (opaque origin) is refused by the origin check.
   - `preview_load` is `ok` only when the page also says `deco:ready` on the Studio channel within 3 s of its load: the frame's HTTP status cannot be read from another origin. A load without it is `error` (`no_channel`), so a v8 page that does not trust this editor also counts as an error. No load in 30 s is a `timeout`.
+  - `preview_load` also carries `request_ms` (the frame asked for) and `ready_ms` (the page's `deco:ready`), both from the preview's mount: the frame's `load` waits for every image and third-party tag of the page, and these two marks split that wait into the editor's share, the page's HTML and the rest (perf loop, 23/12/2026).
+  - `preview_load` also carries `final_ms`: when the preview shows the page asked for. A page with a page-level variant first loads without it (the variant is known only once the page's block arrives), then reloads or swaps it in, ~0.7–0.9 s later on demo-storefront; the duration ends at that first load, so it under-counts these opens. The duration and outcome stay as they were (the loop compares builds on them); an `ok` flow waits up to 15 s for `final_ms`, else sends it null (perf loop, 23/12/2026).
   - `content_change` ends when the preview stays idle for 300 ms; its end time is the moment it went idle (the save's answer and the HTML swap it starts are a few renders apart).
   - A daily cron at 04:17 UTC prunes rows older than 30 days, 5 000 per query and 40 queries per run.
 - Other options: deco.chat's hourly rollup; no session id; `preview_load` `ok` on any load (documented as "the iframe loaded"); a larger `ago_ms` instead of the timed send.
@@ -1011,5 +1013,68 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - An item of a list always asks for its required fields, because a person added the item.
 - Other options: ignore the values that are equal to the schema default. Then the form shows no marker on content that `deco check` refuses.
 - Risk: low. Only markers go away. An optional object with an empty text, but without the key of its required field, shows no marker, and `deco check` still refuses it.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-23 · fix/upload-keep-webp · Optimized uploads follow the real destination
+
+- Agent: claude-opus-5-5
+- Context: Igor approved it. The optimizer always used the VTEX rules, so a WebP or AVIF photo became a JPEG also in a project without VTEX media uploads, where the file goes to the bucket and decoims serves WebP well.
+- Decision:
+  - The assets list (`GET /api/:org/:site/assets` and the MCP tool `list_assets`) returns `vtexMediaUpload`, from the same project read that already decides the upload's destination. No new endpoint and no new Studio call.
+  - `withOptimizedUploads` keeps the value of the last listed page. `false` uses the bucket rules (WebP, a WebM stays WebM); `true` or unknown keeps the VTEX rules, which suit both.
+  - (Changed on 2026-12-23: see fix/upload-flag-before-first.) An image or video upload before any list (a file dropped on a field) first lists one page, once. Concurrent uploads wait for the same list. A failed list uses the VTEX rules, and the next upload lists again.
+- Other options: put the flag in `SiteAccess`. That adds a Studio project read to every site open, which `siteAccess` avoids now.
+- Risk: low. VTEX projects are unchanged, and so is the 2560 px cap. An extra list is sent only for the first upload of a session when the gallery has not listed a page.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-22 · feat/perf-loop · The performance loop's manual and its read
+
+- Agent: claude-opus-5-5
+- Context: Thais and Gimenes asked for an hourly loop that reads the editor's RUM, judges the last deploy and opens a draft pull request with evidence, as deco.chat's operational loop does. That loop runs from a deco.chat room reminder that mentions an agent; its rules live in the thread doc and a handover file. The details below were the agent's.
+- Decision:
+  - The rules are in `docs/perf-loop.md` (the repo), and the state (backlog, last judged build, open loop pull request) is in the doc of thread `799f1ebe` (the room), because the repo keeps no reports or plans.
+  - `scripts/rum-loop.ts` gives one round's numbers: 1 h, 24 h and 7 d per flow over all builds, the builds by first row, and a verdict of the newest build against the one before it.
+  - Verdict rules: 30 `ok` rows on each side for a p50, 100 for a p95, 10% for a change, 5 points for a rise of not-`ok` rows. Under the minimum the verdict is `not_enough_data`.
+  - Unlike deco.chat's loop, this loop does not merge or deploy, and it keeps at most one draft pull request open.
+- Other options: a skill folder (`.agents/skills/`), which `docs/writing.md` does not list; a read route on the Worker with its own secret; fixed time windows before and after a deploy instead of builds.
+- Risk: low. The script runs `SELECT` only. The rules change no runtime code.
+### 2026-12-23 · fix/saved-block-field-and-section-items · JSON panel: text area when Monaco fails
+
+- Agent: claude-opus-5-5
+- Context: Inside Studio, the JSON panel showed "Loading..." and never opened. Studio opens the editor at `/app`, whose CSP has no `'self'` in `script-src`, so the browser refuses `/monaco/vs/loader.js`. Thales asked to fix the editor problems found in a QA of a v8 blog; the choice below was the agent's.
+- Decision: When Monaco does not load, the panel shows the text area that the sandboxed MCP frame already uses. The CSP of `/app` does not change.
+- Other options: add `'self'` to `script-src` of `/app`, so that Monaco loads there too.
+- Risk: low. People in Studio get a text area instead of Monaco: no highlight and no folding.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-24 · perf-loop/live-draft-schema · Live news of a draft's schema and address
+
+- Agent: claude-opus-5-5
+- Context: The open draft must show its new schema and preview address without a reload. The request named the result, not each design choice.
+- Decision: Two new watch messages, `schema` and `preview`, with the draft's name only. The tab reads `schema.get` and `get_draft` again; it does not build a URL or use a schema from the message. A `PATCH` with `previewServerUrl` is news also when the address did not change. The live schema read does not write the browser's schema cache.
+- Other options: put the schema in the message (large, and the channel never sends content); compare the old and new address in the object (more code, a repeated message costs one small read); broadcast the site's schema push from the Worker (the Worker has no socket; out of scope).
+- Risk: low
+- Undo: revert the commit. Old tabs ignore an unknown message type.
+
+### 2026-12-24 · fix/compare-block-on-its-page · Compare a block on a page that uses it
+
+- Agent: claude-opus-5-5
+- Context: The publish review compared a changed block (a loader, a global section) on `/`. On a site whose root redirects, the redirect drops `__draft`, so Before and After showed the same page. Thales asked to fix it; the choices below were the agent's.
+- Decision: The path comes from the draft's index (`meta.refs`, also through other blocks): the home page first, then static pages by path, then dynamic ones (their pattern, to fill in). A page that the draft adds is used only when no other page uses the block. With no page, the path stays `/`. Not checked with `wrangler dev` on `demo-storefront`: the unit test covers the choice, and the review's layout does not change.
+- Other options: always `/` and a better hint; the page open in the preview; a check that the site root does not redirect.
+- Risk: low. Only the first path of a block's review changes; the person can type another one.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-26 · perf-loop/section-open-final · section_open stays ok while it waits for blocks
+
+- Agent: claude-opus-5-5
+- Context: Since #236, a section form whose field points at a saved block not loaded yet paints a spinner and loads the block. `section_open` ended at that first paint, so the wait for the block was not measured. The performance loop asked for it; the choices below were the agent's.
+- Decision: One row per open, sent when the wait ends (at most 15 s). `outcome` and `duration_ms` stay the first paint's, so the rows stay comparable with the builds before. New props: `waited_blocks`, `blocks_failed`, `blocks_outcome` (`ok`, `error`, `timeout`, `abandoned`) and `final_ms` (click until the blocks are loaded and drawn; the duration when nothing was loaded; null when they were not). The loads of a form count for the latest open that is not sent yet; a new open ends the wait of the one before as `abandoned`.
+- Other options: an outcome `timeout` or `error` for the whole row (the loop's "not ok" share would rise for a change that is only telemetry); a second flow for the wait (a new flow name in the schema and the loop).
+- Risk: low. Telemetry only: no network call and no UI change. A row comes up to 15 s later than before.
 - Undo: Revert this change.
 - Status: open

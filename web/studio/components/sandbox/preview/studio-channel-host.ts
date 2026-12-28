@@ -18,7 +18,9 @@
  * doesn't navigate; preview.tsx `nextFrameSwap`). It is
  * false when the page has no HTML swap, or when `url` isn't on the origin the
  * frame's document spoke from (a frame that navigated away never learns a
- * draft pointer): the preview loads the frame then;
+ * draft pointer), or while the frame is a new document that has not said
+ * `deco:ready` and loaded HTML swap yet (a reload loading behind the page on
+ * screen): the preview loads the frame then;
  * a swap that fails, or doesn't start in {@link SWAP_START_TIMEOUT_MS},
  * reports `onSwapFailed` so the preview reloads after all.
  */
@@ -61,6 +63,8 @@ type Timer = ReturnType<typeof setTimeout>;
 
 export class StudioChannelHost {
   private origin: string | null = null;
+  /** The window whose document said `deco:ready` last: `loaded` and `origin` are its. */
+  private readyWindow: Window | null = null;
   private readonly urls: Record<StudioModuleName, string>;
   private loaded = new Set<StudioModuleName>();
   private swapId = 0;
@@ -76,9 +80,13 @@ export class StudioChannelHost {
     ) as Record<StudioModuleName, string>;
   }
 
-  /** Whether `name` is loaded in the frame's current document. */
+  /**
+   * Whether `name` is loaded in the frame's current document. A frame loading
+   * behind the shown one (a reload: `frame` names it at once) has none until
+   * its own document says `deco:ready`: what the shown one loaded is not its.
+   */
   has(name: StudioModuleName): boolean {
-    return this.loaded.has(name);
+    return this.loaded.has(name) && this.isReadyFrame();
   }
 
   /** Handles one `message` event of Studio's window; true when it was the channel's. */
@@ -168,18 +176,30 @@ export class StudioChannelHost {
     return true;
   }
 
+  /**
+   * Stop waiting for the swap asked last, without a callback: the preview
+   * gave up on it (it reloads instead). Its late `html-swap:end` or `error`,
+   * and the next document's `deco:ready`, no longer end it.
+   */
+  abandonSwap(): void {
+    this.clearStartTimer();
+    this.pendingSwap = null;
+  }
+
   /** The frame is going away (unmount, a new base): forget it and stop waiting. */
   dispose(): void {
     this.clearStartTimer();
     this.pendingSwap = null;
     this.loaded.clear();
     this.origin = null;
+    this.readyWindow = null;
   }
 
   private ready(origin: string) {
     // A new document: the old one's modules are gone with it. One loaded
     // while a swap was pending was fetched since, so it shows the save.
     this.origin = origin;
+    this.readyWindow = this.options.frame();
     if (this.loaded.size) {
       this.loaded.clear();
       this.options.onModulesChange?.();
@@ -200,9 +220,16 @@ export class StudioChannelHost {
 
   private post(name: StudioModuleName, message: WireframeIn | HtmlSwapIn) {
     const frame = this.options.frame();
-    if (!frame || !this.origin || !this.loaded.has(name)) return false;
+    // Posted to a document that never loaded the module, nothing hears it: a
+    // swap then waited SWAP_START_TIMEOUT_MS, failed and reloaded once more.
+    if (!frame || !this.origin || !this.has(name)) return false;
     frame.postMessage(message, this.origin);
     return true;
+  }
+
+  private isReadyFrame(): boolean {
+    const frame = this.options.frame();
+    return !!frame && frame === this.readyWindow;
   }
 
   private isFrameOrigin(url: string): boolean {

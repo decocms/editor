@@ -31,5 +31,6 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/theme.ts` | Follows the system dark mode. |
 | `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
 | `scripts/rum-report.ts` | The loop's read of the RUM: p50 / p95 per flow and editor build over a window. |
+| `scripts/rum-loop.ts` | One round's read for the performance loop (`docs/perf-loop.md`): windows, builds and the verdict of the newest build. |
 | `test/` | Unit tests. `test/cms/` has Studio's tests of the vendored code and the editor's own CMS tests. |
 | `docs/` | The documents that `AGENTS.md` lists. |

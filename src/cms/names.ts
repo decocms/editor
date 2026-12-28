@@ -9,3 +9,8 @@
 export const DRAFT_NAME = /^(?=.{1,255}$)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9._-]+)*$/;
 /** A release (revision) id: `<12 hex>-<UUIDv7>` (src/cms/studio/revision-id.ts). */
 export const REVISION_ID = /^[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/**
+ * The `_meta` key of a CMS tool result over MCP that carries the call's Server-Timing (src/mcp.ts), as the standalone
+ * tools route sends it in its header (src/api.ts): the site's object (`do`, with its own run), the CMS call, the total.
+ */
+export const SERVER_TIMING_META = "deco/server-timing";

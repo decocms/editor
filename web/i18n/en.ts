@@ -54,7 +54,7 @@ export const editorEn = {
   "common.saving": "Saving…",
   "common.scheduled": "Scheduled",
   "common.search": "Search",
-  "common.searchDrafts": "Search drafts",
+  "common.searchDrafts": "Search by name or person",
   "common.searchSites": "Search sites",
   "common.sections": "Sections",
   "common.selectASite": "Select a site",

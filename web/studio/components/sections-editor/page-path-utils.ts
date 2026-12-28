@@ -54,7 +54,7 @@ export type PathToken =
 
 /**
  * Expand optional literal segments `{x}?` to their inner literal, treated as
- * always present (e.g. `/{granado/}?*` → `/granado/*`, `/bf{/70-off}?` →
+ * always present (e.g. `/{brand/}?*` → `/brand/*`, `/bf{/70-off}?` →
  * `/bf/70-off`). Deco/TanStack route templates use this for optional path
  * segments; the preview always renders the fuller form so the URL resolves.
  */

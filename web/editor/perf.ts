@@ -3,12 +3,14 @@
 // editor's own RUM (web/editor/rum.ts: batched to POST /rum, then D1). Without a sink (tests) nothing is sent.
 //
 // Flows:
-// - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready).
-// - `section_open`: a section picked (a click in the preview or in the list) -> the next paint.
+// - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready);
+//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap).
+// - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
+//   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended.
 // - `save`: one autosave's write, conflict reads and saves again included.
-// - `publish`: a click on Publish -> it settled.
+// - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
@@ -55,16 +57,132 @@ export function reportEditorFlow(flow: EditorFlow, outcome: EditorFlowOutcome, s
   }
 }
 
-/**
- * Times an interaction whose result renders synchronously: from now to the frame painted after it. A task queued from
- * `requestAnimationFrame` runs once that frame was presented.
- */
-export function reportAfterNextPaint(flow: EditorFlow, props: EditorFlowProps) {
-  if (!sink || typeof requestAnimationFrame !== "function") return;
-  const startedAt = performance.now();
+/** Runs `fn` once the next frame was presented: a task queued from `requestAnimationFrame` runs after it. */
+function afterNextPaint(fn: () => void) {
   requestAnimationFrame(() => {
-    setTimeout(() => reportEditorFlow(flow, "ok", startedAt, props), 0);
+    setTimeout(fn, 0);
   });
+}
+
+/** How long a `section_open` waits for the saved blocks its form loads (`final_ms`) before it is sent. */
+export const SECTION_OPEN_FINAL_WAIT_MS = 15_000;
+
+/** How the wait for saved blocks ended: loaded, a load failed, not loaded in time, or another section was opened. */
+type BlocksEnd = "ok" | "error" | "timeout" | "abandoned";
+
+interface SectionOpen {
+  startedAt: number;
+  props: EditorFlowProps;
+  paintedAt: number | null;
+  /** The saved blocks the form had to load, and those whose load failed. */
+  names: Set<string>;
+  failed: Set<string>;
+  /** Loads not ended yet. */
+  pending: number;
+  end: { blocks: BlocksEnd; at: number } | null;
+  sent: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/** The open whose form's loads are counted: the latest one, until it is sent or another one starts. */
+let currentOpen: SectionOpen | null = null;
+
+function sendSectionOpen(open: SectionOpen) {
+  if (open.sent || open.paintedAt === null || !open.end) return;
+  open.sent = true;
+  if (open.timer) clearTimeout(open.timer);
+  if (currentOpen === open) currentOpen = null;
+  const waited = open.names.size;
+  const { blocks, at } = open.end;
+  const props: EditorFlowProps = { ...open.props, waited_blocks: waited, blocks_failed: open.failed.size };
+  if (waited === 0) props.final_ms = Math.max(0, Math.round(open.paintedAt - open.startedAt));
+  else {
+    props.final_ms = blocks === "ok" ? Math.max(0, Math.round(at - open.startedAt)) : null;
+    props.blocks_outcome = blocks;
+  }
+  // The outcome and duration are the first paint's, as before saved blocks were timed: the rows stay comparable.
+  reportEditorFlow("section_open", "ok", open.startedAt, props, open.paintedAt);
+}
+
+/** The first end wins; it is sent once the first paint happened. */
+function endSectionOpen(open: SectionOpen, blocks: BlocksEnd, at = performance.now()) {
+  if (open.end || open.sent) return;
+  open.end = { blocks, at };
+  sendSectionOpen(open);
+}
+
+/** No load is running: the open ends at once (a failure, or nothing waited for), else at the next paint, when the
+ *  loaded blocks' fields are drawn. A load that starts in between (a block inside a loaded one) is waited for too. */
+function settleSectionOpen(open: SectionOpen) {
+  if (open.end || open.paintedAt === null || open.pending > 0) return;
+  if (open.failed.size > 0) return endSectionOpen(open, "error");
+  if (open.names.size === 0) return endSectionOpen(open, "ok", open.paintedAt);
+  afterNextPaint(() => {
+    if (open.pending === 0 && open.failed.size === 0) endSectionOpen(open, "ok");
+  });
+}
+
+/**
+ * The `section_open` flow: a section was picked. Its duration is from now to the frame painted after it (the form
+ * renders synchronously). A form field that points at a saved block not loaded yet shows a spinner and loads it
+ * (web/studio/cms/block-boundary.tsx, `sectionOpenLoads`): then the flow waits for those loads, up to `finalWaitMs`,
+ * and is sent with `waited_blocks` (how many blocks), `blocks_failed`, `blocks_outcome` and `final_ms` (until they are
+ * loaded and drawn; null when they were not). With nothing to load, `final_ms` is the duration and it is sent at once.
+ * Opening another section ends the wait of the one before (`abandoned`).
+ */
+export function reportSectionOpen(props: EditorFlowProps, opts: { finalWaitMs?: number } = {}) {
+  if (!sink || typeof requestAnimationFrame !== "function") return;
+  const previous = currentOpen;
+  const open: SectionOpen = { startedAt: performance.now(), props, paintedAt: null, names: new Set(), failed: new Set(), pending: 0, end: null, sent: false, timer: null };
+  currentOpen = open;
+  if (previous && previous.pending > 0) endSectionOpen(previous, "abandoned");
+  open.timer = setTimeout(() => endSectionOpen(open, "timeout"), opts.finalWaitMs ?? SECTION_OPEN_FINAL_WAIT_MS);
+  afterNextPaint(() => {
+    open.paintedAt = performance.now();
+    if (open.end) return sendSectionOpen(open);
+    settleSectionOpen(open);
+  });
+}
+
+/** The form started loading saved blocks (`load`): the section open being timed, if any, waits for it. */
+export function sectionOpenLoads(names: readonly string[], load: Promise<unknown>) {
+  const open = currentOpen;
+  if (!open || open.end || open.sent) return;
+  for (const n of names) open.names.add(n);
+  open.pending++;
+  const done = (ok: boolean) => {
+    open.pending--;
+    if (!ok) for (const n of names) open.failed.add(n);
+    settleSectionOpen(open);
+  };
+  load.then(
+    () => done(true),
+    () => done(false),
+  );
+}
+
+/**
+ * The server's share of a save or a publish, from the tools route's Server-Timing (src/api.ts): `server_ms` the Worker's
+ * whole call, `do_ms` the call to the site's object (the hop included), `do_run_ms` the object's own run, `do_ops` and
+ * `do_r2_ms` its bucket operations and their summed time (src/cms/direct.ts, `x-do-timing`). The rest of the flow is the
+ * network between the page and the Worker. Empty without a header.
+ */
+export function saveTiming(header: string | null | undefined): EditorFlowProps {
+  const out: EditorFlowProps = {};
+  for (const part of (header ?? "").split(",")) {
+    const [name, ...params] = part.trim().split(";");
+    const dur = params.map((p) => /^\s*dur=([0-9.]+)\s*$/.exec(p)?.[1]).find((d) => d !== undefined);
+    if (name === "total" && dur !== undefined) out.server_ms = Math.round(Number(dur));
+    if (name === "do" && dur !== undefined) out.do_ms = Math.round(Number(dur));
+    const run = name === "do" ? /\brun (\d+)ms\b/.exec(part)?.[1] : undefined;
+    if (run !== undefined) out.do_run_ms = Number(run);
+    const ops = name === "do" ? /\b(\d+) ops (\d+)ms\b/.exec(part) : null;
+    if (ops) {
+      out.do_ops = Number(ops[1]);
+      out.do_r2_ms = Number(ops[2]);
+    }
+  }
+  return out;
 }
 
 /** Where a save ended, for the `save` flow. */
@@ -133,10 +251,42 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
   };
 }
 
+/**
+ * The `preview_render` flow of the draft preview: one HTML swap, from the ask to its end. Each ask is closed exactly
+ * once: `ok` or `error` from the page, `timeout` when the preview's bar gave up waiting (content.tsx
+ * PREVIEW_BUSY_TIMEOUT_MS), and `abandoned` when a newer swap replaced it (the page stops the older one and never
+ * reports it) or the preview went away. Before, a replaced ask was dropped without a row.
+ */
+export function previewRenderTracker(props: () => EditorFlowProps) {
+  let askedAt: number | null = null;
+  const end = (outcome: EditorFlowOutcome) => {
+    const at = askedAt;
+    askedAt = null;
+    if (at === null) return false;
+    reportEditorFlow("preview_render", outcome, at, props());
+    return true;
+  };
+  return {
+    /** A swap was asked for: one still running is replaced (`abandoned`). */
+    asked() {
+      end("abandoned");
+      askedAt = performance.now();
+    },
+    /** The swap asked last ended; false when none was running (already closed). */
+    ended: end,
+    /** A swap is running. */
+    get pending() {
+      return askedAt !== null;
+    },
+  };
+}
+
 /** A preview that has not loaded by then is a `timeout`. */
 export const PREVIEW_LOAD_TIMEOUT_MS = 30_000;
 /** After its load, how long the page may take to say `deco:ready` on the Studio channel. */
 export const PREVIEW_READY_GRACE_MS = 3_000;
+/** After an `ok` first load, how long `preview_load` waits for the page asked for (`final_ms`) before it is sent. */
+export const PREVIEW_FINAL_WAIT_MS = 15_000;
 
 /**
  * The `preview_load` flow: from the preview's mount to its frame's first load. The frame's HTTP status cannot be read
@@ -144,34 +294,67 @@ export const PREVIEW_READY_GRACE_MS = 3_000;
  * channel (before or just after its load). A load without it (an error page, a 500, a page that does not trust this
  * editor) is an `error` with `error_kind: "no_channel"`; a frame `error` event is `load_error`; no load in
  * PREVIEW_LOAD_TIMEOUT_MS after the frame was asked for is a `timeout`. The duration always ends at the load.
+ *
+ * The frame's `load` waits for every image and script of the page, third-party tags included, so the duration is
+ * split by two marks from the same start: `request_ms`, when the frame was asked for (the editor's own share), and
+ * `ready_ms`, when the page said `deco:ready` (an inline script of the page's body: its HTML is arriving). Null when
+ * it did not happen.
+ *
+ * The first load is not always the page the person asked for: a page with a page-level variant first loads without
+ * it (the variant is known only once the page's block arrives), then the variant reloads the frame or is swapped in.
+ * `final_ms` is when the preview shows the page asked for (`final`): the same load when nothing followed it. An `ok`
+ * flow waits up to `finalWaitMs` for it, then is sent with `final_ms: null`; its outcome and duration never change.
  */
-export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number } = {}) {
+export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number } = {}) {
   const startedAt = performance.now();
   let done = false;
   let ready = false;
   let requested = false;
+  let requestedAt: number | null = null;
+  let readyAt: number | null = null;
   let loadedAt: number | null = null;
+  let finalAt: number | null = null;
+  // The outcome, once known; an `ok` one waits for `finalAt` before it is sent.
+  let decided: { outcome: EditorFlowOutcome; at: number; extra: EditorFlowProps } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {
     if (timer) clearTimeout(timer);
     timer = null;
   };
-  const end = (outcome: EditorFlowOutcome, at: number, extra: EditorFlowProps = {}) => {
-    if (done) return;
+  const send = () => {
+    if (done || !decided) return;
     done = true;
     clear();
-    reportEditorFlow("preview_load", outcome, startedAt, { ...props(), page_age_ms: Math.round(startedAt), ...extra }, at);
+    const { outcome, at, extra } = decided;
+    const mark = (t: number | null) => (t === null ? null : Math.round(t - startedAt));
+    reportEditorFlow("preview_load", outcome, startedAt, {
+      ...props(),
+      page_age_ms: Math.round(startedAt),
+      request_ms: mark(requestedAt),
+      ready_ms: mark(readyAt),
+      final_ms: mark(finalAt),
+      ...extra,
+    }, at);
+  };
+  const end = (outcome: EditorFlowOutcome, at: number, extra: EditorFlowProps = {}) => {
+    if (done || decided) return;
+    clear();
+    decided = { outcome, at, extra };
+    if (outcome !== "ok" || finalAt !== null) return send();
+    timer = setTimeout(send, opts.finalWaitMs ?? PREVIEW_FINAL_WAIT_MS);
   };
   return {
     startedAt,
     /** The frame was asked for (a preview address exists): the timeout runs from now on. */
     requested() {
-      if (requested || done) return;
+      if (requested || done || decided) return;
       requested = true;
+      requestedAt = performance.now();
       timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
     },
     /** The page said `deco:ready`. */
     ready() {
+      if (!ready && !done && !decided) readyAt = performance.now();
       ready = true;
       if (loadedAt !== null) end("ok", loadedAt);
     },
@@ -185,12 +368,20 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
       const at = loadedAt;
       timer = setTimeout(() => end("error", at, { error_kind: "no_channel" }), opts.graceMs ?? PREVIEW_READY_GRACE_MS);
     },
-    /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). */
+    /** The preview shows the page asked for (`at`: since when). Only the first counts. */
+    final(at = performance.now()) {
+      if (done || finalAt !== null) return;
+      finalAt = at;
+      if (decided) send();
+    },
+    /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). An outcome already known
+     * is sent as it is, without `final_ms` when the page asked for never showed. */
     dispose() {
       if (!requested) {
         done = true;
         return clear();
       }
+      if (decided) return send();
       end("abandoned", loadedAt ?? performance.now());
     },
   };

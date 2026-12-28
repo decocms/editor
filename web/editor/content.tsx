@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportAfterNextPaint, reportEditorFlow, type EditorFlowProps } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewRenderTracker, reportSectionOpen, type EditorFlowProps } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -414,12 +414,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           nonce={nonce}
           viewport={viewport}
           variants={forced}
+          variantsPending={!!selected && pageBody === undefined}
           sections={active?.wire ?? null}
           editing
           focus={screen.kind === "section" ? screen.index : null}
           edit={previewEdit}
           onPick={(index) => {
-            reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
+            reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
             setJson(false);
             setScreen({ kind: "section", index });
             focus.setSheet("edit");
@@ -480,12 +481,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             nonce={nonce}
             viewport={viewport}
             variants={forced}
+            variantsPending={!!selected && pageBody === undefined}
             sections={active?.wire ?? null}
             editing={dock}
             focus={screen.kind === "section" ? screen.index : null}
             edit={previewEdit}
             onPick={(index) => {
-              reportAfterNextPaint("section_open", { source: "preview", backend: EDITOR_BACKEND });
+              reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
               setDock(true);
               setJson(false);
               setScreen({ kind: "section", index });
@@ -1084,7 +1086,7 @@ function BlockPanel({
                 decofile={listDecofile}
                 selectedIndex={null}
                 onSelect={(index) => {
-                  reportAfterNextPaint("section_open", { source: "list", backend: EDITOR_BACKEND });
+                  reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
                   setScreen({ kind: "section", index });
                 }}
                 onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}
@@ -1242,6 +1244,20 @@ export function desktopFit(room: { w: number; h: number }, width = DESKTOP_WIDTH
   return { scale, w: width, h: room.h / scale };
 }
 
+/** The desktop preview, scaled by `fit` or at the panel's natural size (scale 1) without one. The same elements either
+ * way: a different tree would remount the iframe, and a remounted iframe loads its page again (on open, when the panel
+ * is first measured, and whenever the panel crosses DESKTOP_WIDTH: the editor hidden or shown, a window resize). */
+export function DesktopFrame({ fit, children }: { fit: ReturnType<typeof desktopFit>; children: ReactNode }) {
+  return (
+    // The wireframe runs inside the frame, in its own coordinates, so its outlines and clicks scale with the page.
+    <div className={fit ? "absolute inset-2 overflow-hidden" : "size-full"} data-testid={fit ? "preview-desktop-fit" : undefined}>
+      <div className="origin-top-left" style={fit ? { width: fit.w, height: fit.h, transform: `scale(${fit.scale})` } : { width: "100%", height: "100%" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /** One preview frame: what it loads, and its React key (a new key is a new document). */
 export type PreviewFrame = { url: string; key: string };
 /** The frame on screen, and the one loading behind it (it replaces the shown one once loaded). */
@@ -1267,14 +1283,15 @@ export function promoteFrame(f: PreviewFrames): PreviewFrames {
  * The `preview_load` flow of one preview (perf.ts `previewLoadTracker`): asked for once a frame is shown, ended by the
  * first load of ANY of its frames. Its address can change before the first frame loads (an edit, a variant): the
  * frame loading behind it then comes on screen first, and its load is the preview's first load, not a timeout. Its
- * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call.
+ * deco:ready counts from any of `frames` too. Returns what the frames' `load` (true) and `error` (false) call, and
+ * `final`: the preview shows the page asked for (`final_ms`).
  */
 export function usePreviewLoadFlow(
   shown: boolean,
   frames: () => readonly (Window | null | undefined)[],
   props: () => EditorFlowProps,
-  opts?: { timeoutMs?: number; graceMs?: number },
-): (ok: boolean) => void {
+  opts?: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number },
+): { loaded: (ok: boolean) => void; final: (at?: number) => void } {
   const [t] = useState(() => previewLoadTracker(props, opts));
   const framesNow = useRef(frames);
   framesNow.current = frames;
@@ -1292,11 +1309,21 @@ export function usePreviewLoadFlow(
   useEffect(() => {
     if (shown) t.requested();
   }, [shown, t]);
-  return t.loaded;
+  return t;
 }
 
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
 export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
+
+/**
+ * The bar gave up (PREVIEW_BUSY_TIMEOUT_MS) on an HTML swap that started in the page and never ended (the page's fetch
+ * of the new draft, its stylesheets or its own router hung): the frame then still shows the content from before the
+ * save, and nothing else brings it. Reload it, as for a failed swap, unless a frame with the address asked for is
+ * already loading behind it (restarting it would only lose its progress).
+ */
+export function reloadAfterStuckSwap(s: { swapPending: boolean; src: string | null; incomingUrl: string | null }): boolean {
+  return s.swapPending && !!s.src && s.incomingUrl !== s.src;
+}
 
 /** Whether the preview is pending (Studio's progress bar): a save in flight, an HTML swap asked for and not yet ended,
  * a frame loading behind the shown one, or the shown frame's first load. A failed save is not pending. */
@@ -1384,8 +1411,11 @@ export function DraftPreview({
   onPick,
   onLink,
   edit = null,
+  variantsPending = false,
 }: {
   path: string;
+  /** The page's variants are not known yet (its block has not arrived): `variants` may still change. */
+  variantsPending?: boolean;
   /** The selected section for the page's own editor (preview-edit.tsx); null: none. */
   edit?: PreviewEditState;
   /** Variants the preview shows whatever their rules (the ones the panel edits). */
@@ -1406,8 +1436,8 @@ export function DraftPreview({
   // What the frame loaded; a save that HTML swap shows keeps it (the new draft pointer goes to the swap instead).
   const [frameSrc, setFrameSrc] = useState(src);
   const [reloads, setReloads] = useState(0);
-  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport });
-  live.current = { src, sections, editing, focus, onPick, onLink, viewport };
+  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending });
+  live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending };
   const hostRef = useRef<StudioChannelHost | null>(null);
   /** The section that the page's own editor edits now (preview-edit.tsx). */
   const editingRef = useRef<() => number | null>(() => null);
@@ -1415,14 +1445,23 @@ export function DraftPreview({
   const [swapping, setSwapping] = useState(false);
   // The shown frame's key once its document loaded.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  // Flow timings (perf.ts): the preview's first load, and the HTML swap asked last (null: none running).
-  const swapAskedAt = useRef<number | null>(null);
-  const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
-  const renderEnded = (outcome: "ok" | "error" | "timeout") => {
-    const at = swapAskedAt.current;
-    swapAskedAt.current = null;
-    if (at !== null) reportEditorFlow("preview_render", outcome, at, flowProps());
+  // The address on screen and since when: a frame's load (the one shown, or the one behind it once it comes on screen)
+  // or an HTML swap's end. `preview_load`'s `final_ms` is when it is the address asked for, its variants known.
+  const onScreen = useRef<{ url: string; at: number } | null>(null);
+  const loadFlow = useRef<{ final: (at?: number) => void } | null>(null);
+  const swapTo = useRef<string | null>(null);
+  const settled = () => {
+    const now = onScreen.current;
+    if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at);
   };
+  const showing = (url: string | null | undefined) => {
+    if (!url) return;
+    onScreen.current = { url, at: performance.now() };
+    settled();
+  };
+  const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
+  // The `preview_render` flow (perf.ts): the HTML swap asked last.
+  const [render] = useState(() => previewRenderTracker(flowProps));
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1451,11 +1490,12 @@ export function DraftPreview({
         else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
       },
       onSwapEnd: () => {
-        renderEnded("ok");
+        render.ended("ok");
         setSwapping(false);
+        showing(swapTo.current);
       },
       onSwapFailed: () => {
-        renderEnded("error");
+        render.ended("error");
         setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);
@@ -1468,6 +1508,7 @@ export function DraftPreview({
       window.removeEventListener("message", listen);
       host.dispose();
       hostRef.current = null;
+      render.ended("abandoned");
     };
   }, []);
   useEffect(sync, [sections, editing]);
@@ -1479,11 +1520,14 @@ export function DraftPreview({
     if (!src || src === frameSrc) return;
     const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
     if (samePage && hostRef.current?.refresh(src)) {
-      swapAskedAt.current = performance.now();
+      render.asked();
+      swapTo.current = src;
       return setSwapping(true);
     }
     setFrameSrc(src);
   }, [src]);
+  // The address asked for, or what is known of it, changed: it may be the one already on screen.
+  useEffect(settled, [src, variantsPending]); // eslint-disable-line react-hooks/exhaustive-deps
   // A reload (a save the page can't swap in, a manual reload) loads behind the page on screen and replaces it once
   // loaded: the preview never blanks, and the old page stays readable for the second or two the new one takes.
   const [frames, setFrames] = useState<PreviewFrames>({ shown: null, incoming: null });
@@ -1498,7 +1542,9 @@ export function DraftPreview({
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const firstLoaded = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
+  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
+  loadFlow.current = loadFlowNow;
+  const firstLoaded = loadFlowNow.loaded;
   useEffect(() => {
     if (!frames.incoming) return;
     const key = frames.incoming.key;
@@ -1530,8 +1576,16 @@ export function DraftPreview({
     if (!busy) return;
     const t = setTimeout(() => {
       setStuck(true);
-      renderEnded("timeout");
+      const { src: want } = live.current;
+      const reload = reloadAfterStuckSwap({ swapPending: render.pending, src: want, incomingUrl: framesNow.current.incoming?.url ?? null });
+      render.ended("timeout");
       setSwapping(false);
+      if (reload) {
+        // Its late end (or the reload's deco:ready) must not end anything now.
+        hostRef.current?.abandonSwap();
+        setFrameSrc(want);
+        setReloads((n) => n + 1);
+      }
     }, PREVIEW_BUSY_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1580,6 +1634,7 @@ export function DraftPreview({
           src={frames.shown.url}
           title={tr("content.draftPreview")}
           onLoad={() => {
+            showing(frames.shown?.url);
             firstLoaded(true);
             setLoadedKey(frames.shown?.key ?? null);
           }}
@@ -1599,6 +1654,7 @@ export function DraftPreview({
             aria-hidden
             tabIndex={-1}
             onLoad={() => {
+              showing(frames.incoming?.url);
               firstLoaded(true);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
@@ -1620,19 +1676,8 @@ export function DraftPreview({
     <div ref={setBox} className={PREVIEW_AREA}>
       {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
-      {fit ? (
-        // The page's desktop layout, scaled to the panel: the wireframe runs inside the frame, in its own coordinates,
-        // so its outlines and clicks scale with the page.
-        <div className="absolute inset-2 overflow-hidden" data-testid="preview-desktop-fit">
-          <div
-            className="origin-top-left"
-            style={{ width: fit.w, height: fit.h, transform: `scale(${fit.scale})` }}
-          >
-            {frame}
-          </div>
-        </div>
-      ) : !size ? (
-        <div className="size-full">{frame}</div>
+      {!size ? (
+        <DesktopFrame fit={fit}>{frame}</DesktopFrame>
       ) : (
         <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>
           <div style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>

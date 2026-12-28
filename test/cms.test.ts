@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { cmsRouteAllowed } from "../src/studio";
-import { blockLabel, pagesOf, type ContentIndex } from "../web/editor/cms";
+import { blockLabel, pagesOf, toolAnswer, type ContentIndex } from "../web/editor/cms";
 
 describe("cms proxy allowlist", () => {
   test("editing routes pass", () => {
@@ -30,6 +30,18 @@ describe("cms proxy allowlist", () => {
       ["DELETE", "releases"],
     ] as const)
       expect(cmsRouteAllowed(m, p)).toBe(false);
+  });
+});
+
+describe("toolAnswer", () => {
+  const timing = 'do;desc="1 ops 2ms run 3ms";dur=40, cms;dur=45, total;dur=47';
+  test("an MCP result's _meta Server-Timing is the answer's timing, on a success and on a refusal", () => {
+    expect(toolAnswer({ isError: false, structuredContent: { a: 1 }, _meta: { "deco/server-timing": timing } })).toEqual({ status: 200, body: { a: 1 }, timing });
+    expect(toolAnswer({ isError: true, structuredContent: { status: 409, error: "x" }, _meta: { "deco/server-timing": timing } })).toEqual({ status: 409, body: { status: 409, error: "x" }, timing });
+  });
+  test("no _meta, or one without a string there: no timing", () => {
+    expect(toolAnswer({ isError: false, structuredContent: {} }).timing).toBeNull();
+    expect(toolAnswer({ isError: false, structuredContent: {}, _meta: { "deco/server-timing": 5 } }).timing).toBeNull();
   });
 });
 

@@ -15,7 +15,7 @@ import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } f
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
-import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, type SaveEnd } from "./perf";
+import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, saveTiming, type EditorFlowProps, type SaveEnd } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -127,8 +127,12 @@ export interface EditorState {
   remove(name: string): Promise<void>;
   /** Save a new block (a new page) into the draft at once, guarded to not exist yet, and reread the index. */
   create(name: string, body: unknown): Promise<void>;
-  /** The new release (null: nothing new), and whether the CDN purge of latest.json failed (the edge may lag 1 h). */
-  publish(message: string): Promise<{ revision: string | null; purgeFailed: boolean }>;
+  /**
+   * The new release (null: nothing new), and whether the CDN purge of latest.json failed (the edge may lag 1 h).
+   * `timing`: where the time went, for the `publish` flow (perf.ts): the save that waited, the publish call and its
+   * Server-Timing. The draft's changes are read again after it answers, not waited for.
+   */
+  publish(message: string): Promise<{ revision: string | null; purgeFailed: boolean; timing: EditorFlowProps }>;
   discardChanges(names: string[]): Promise<void>;
   refresh(): Promise<void>;
   /** Send the edits of a failed save again. */
@@ -380,13 +384,25 @@ export function EditorProvider({
   }, []);
   /** The refresh in flight: news waits for it, so what this tab just wrote is in its index. */
   const refreshing = useRef<Promise<void> | null>(null);
+  /** Counts the reads sent and the changes a save put in state: an answer that left before either is old. */
+  const reads = useRef(0);
+  const saved = useRef(0);
   const refresh = useCallback((): Promise<void> => {
     const name = draftRef.current;
     if (!name) return Promise.resolve();
-    const run = readIndex(name).then(([idx, ch]) => void apply(name, idx, ch));
+    const read = ++reads.current;
+    const [writes, at] = [client.writes, saved.current];
+    const run: Promise<void> = readIndex(name).then(([idx, ch]) => {
+      if (draftRef.current !== name) return;
+      // A newer read is out: its answer is the one to show.
+      if (read !== reads.current) return refreshing.current ?? undefined;
+      // This tab wrote, or a save put its changes in, since the read left: the answer can be older. Read again.
+      if (client.writes !== writes || saved.current !== at) return refresh();
+      apply(name, idx, ch);
+    });
     refreshing.current = run;
     return run;
-  }, [readIndex, apply]);
+  }, [client, readIndex, apply]);
 
   useEffect(() => {
     if (!draftName) return;
@@ -474,9 +490,13 @@ export function EditorProvider({
     let startedAt: number | null = null;
     let blocks = 0;
     let rounds = 0;
+    // The server's share of this flow's last round (perf.ts `saveTiming`): kept only for a flow of one round, where it
+    // covers the whole flow (a conflict's reads and refused rounds are not timed).
+    const server: { timing: EditorFlowProps } = { timing: {} };
     const ended = (end: SaveEnd) => {
       if (startedAt === null) return;
-      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+      const split = rounds === 1 && end.outcome === "ok" ? server.timing : {};
+      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
     };
     for (let round = 0; ; round++) {
       while (inflight.current) await inflight.current;
@@ -487,7 +507,7 @@ export function EditorProvider({
       blocks = Math.max(blocks, ready.length);
       rounds++;
       saveEnd.current = { outcome: "ok" };
-      const run = saveNow(name, ready, round >= MAX_REBASES);
+      const run = saveNow(name, ready, round >= MAX_REBASES, server);
       inflight.current = run.then(() => {});
       let again = false;
       try {
@@ -508,7 +528,7 @@ export function EditorProvider({
     setBlocks((b) => ({ ...b, [k]: { body, version: version ?? b[k]?.version ?? "", rev: (b[k]?.rev ?? 0) + (remount ? 1 : 0) } }));
 
   /** Saves `names` (their waiting bodies). True when a conflict was solved without the person: save again. */
-  async function saveNow(name: string, names: string[], noMoreRebases: boolean): Promise<boolean> {
+  async function saveNow(name: string, names: string[], noMoreRebases: boolean, server?: { timing: EditorFlowProps }): Promise<boolean> {
     const set: Record<string, unknown> = {};
     const ifMatch: Record<string, Guard> = {};
     const ifLive: Record<string, string | null> = {};
@@ -529,6 +549,7 @@ export function EditorProvider({
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
+      if (server) server.timing = saveTiming(r.timing);
       for (const k of names) {
         sending.current.delete(k);
         // The draft's copy starts here, from the live version that it was made on.
@@ -564,6 +585,7 @@ export function EditorProvider({
         if (r.draft) showDraft(r.draft);
         else client.getDraft(name).then(showDraft, () => {});
       }
+      saved.current++;
       if (r.changes) {
         if (draftRef.current === name) setChanges(r.changes);
       } else client.changes(name).then((c) => draftRef.current === name && setChanges(c.changes), () => {});
@@ -729,9 +751,25 @@ export function EditorProvider({
         return;
       }
     };
+    /** The open draft's own schema or preview address changed: read it again. Another draft's is no news here. */
+    const reread = async (c: Extract<ChannelChange, { t: "schema" | "preview" }>) => {
+      const name = c.draft;
+      if (draftRef.current !== name) return;
+      if (c.t === "schema") {
+        const schema = await client.schema(name);
+        // The person opened another draft meanwhile: its own boot set its schema.
+        if (!ended && draftRef.current === name) setMeta(schema);
+        return;
+      }
+      // The draft's row resolves its preview address (its own, else the site's), as on the first read.
+      const row = await client.getDraft(name);
+      if (!ended && draftRef.current === name) setDraft(row);
+    };
     const onChange = async (c: ChannelChange) => {
       await ownDone();
-      if (ended || (c.t === "saved" && c.draft !== draftRef.current)) return;
+      if (ended) return;
+      if (c.t === "schema" || c.t === "preview") return reread(c);
+      if (c.t === "saved" && c.draft !== draftRef.current) return;
       if (c.t === "released" || !c.blocks) return compare(authorOfChange(c));
       let read = false;
       for (const [k, v] of Object.entries(c.blocks)) {
@@ -1005,12 +1043,15 @@ export function EditorProvider({
       },
       async publish(message) {
         const d = draftRef.current;
-        if (!d) return { revision: null, purgeFailed: false };
+        if (!d) return { revision: null, purgeFailed: false, timing: {} };
+        const t0 = performance.now();
         // Never a publish without the edits on screen: they are saved first, or it stops.
         await settle();
+        const t1 = performance.now();
+        const seen: { timing?: string | null } = {};
         let r: Awaited<ReturnType<CmsClient["publish"]>>;
         try {
-          r = await client.publish(d, message);
+          r = await client.publish(d, message, seen);
         } catch (e) {
           // Interrupted (the server cannot tell whether it went live): Releases reloads to show what is live.
           if (e instanceof CmsError && e.code === "publish_unknown") releasesChanged();
@@ -1029,10 +1070,13 @@ export function EditorProvider({
           const labels = found.map((c) => blockLabel(c.name, c.theirs ?? c.mine));
           throw new CmsError(tr("conflict.publishRefused", { blocks: labels.join(", ") }), (e as CmsError).status, (e as CmsError).code, (e as CmsError).data);
         }
+        const timing: EditorFlowProps = { settle_ms: Math.round(t1 - t0), publish_ms: Math.round(performance.now() - t1), ...saveTiming(seen.timing) };
         if (r.result === "published") releasesChanged();
-        await refresh();
+        // The draft's changes after the publish: read in the background (one more round trip the person need not wait
+        // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
+        void refresh().catch(() => {});
         client.getDraft(d).then(setDraft, () => {});
-        return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false };
+        return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false, timing };
       },
       async discardChanges(names) {
         const d = draftRef.current;

@@ -55,7 +55,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "common.saving": "Salvando…",
   "common.scheduled": "Agendada",
   "common.search": "Buscar",
-  "common.searchDrafts": "Buscar rascunhos",
+  "common.searchDrafts": "Buscar por nome ou pessoa",
   "common.searchSites": "Buscar sites",
   "common.sections": "Seções",
   "common.selectASite": "Escolha um site",

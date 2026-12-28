@@ -9,11 +9,11 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { displayDrafts } from "./draft-names";
+import { displayDrafts, draftMatches } from "./draft-names";
 import { pillView } from "./draft-pill";
 import { draftLine } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
-import { usePeople } from "./people";
+import { authorLabel, usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { PublishDialog } from "./publish-dialog";
@@ -240,8 +240,8 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
   const list = ed.drafts ?? [];
   const all = ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list;
   const shown = useMemo(() => displayDrafts(all, ed.labels), [all, ed.labels]);
-  const needle = q.trim().toLowerCase();
-  const match = (d: (typeof all)[number]) => !needle || `${shown.get(d.name)?.label ?? ""} ${d.name}`.toLowerCase().includes(needle);
+  const needle = q.trim();
+  const match = (d: (typeof all)[number]) => draftMatches(needle, shown.get(d.name)?.label, d.name, authorLabel(d.createdBy, people));
   const current = ed.draft && match(ed.draft) ? all.find((d) => d.name === ed.draft!.name) : undefined;
   const others = all.filter((d) => d.name !== ed.draft?.name && match(d)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
@@ -328,7 +328,7 @@ export function FocusSheetFrame({ open, title, onClose, bare, from = "bottom", c
             {tr("common.done")}
           </button>
         </DrawerHeader>
-        {bare ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pb-6">{children}</div>}
+        {bare ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">{children}</div>}
       </DrawerContent>
     </Drawer>
   );

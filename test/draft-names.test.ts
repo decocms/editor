@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyDraftLabel } from "../src/cms/legacy";
-import { displayDrafts, draftAuthor, nextDraftColor, nextDraftName } from "../web/editor/draft-names";
+import { displayDrafts, draftAuthor, draftMatches, nextDraftColor, nextDraftName } from "../web/editor/draft-names";
 
 const row = (name: string, createdAt: string) => ({ name, slug: name, createdBy: "u", via: "studio", createdAt });
 
@@ -19,6 +19,13 @@ describe("draft names", () => {
     expect(out.get("rui-bbbbbbbb")).toEqual({ label: "Draft 2", dot: "bg-teal-500", stored: true });
     expect(out.get("ana-cccccccc")).toMatchObject({ label: "Draft 3", stored: false });
     expect(out.get("ana-dddddddd")).toEqual({ label: "Promo", dot: "bg-pink-500", stored: true });
+  });
+
+  test("a search finds a draft by its names or by who made it, whatever the case and accents", () => {
+    const found = (q: string, author: string | null = "João Lima") => draftMatches(q, "Lançamento de verão", "joao-aaaaaaaa", author);
+    for (const q of ["", "  ", "lancamento", "VERÃO", " joao l", "aaaa"]) expect(found(q), q).toBe(true);
+    expect(found("ana")).toBe(false);
+    expect(found("lima", null)).toBe(false);
   });
 
   test("the author is You for the person's own drafts, else the name's owner", () => {

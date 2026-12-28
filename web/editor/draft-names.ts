@@ -3,6 +3,7 @@
 // `color` of its row in the drafts list (`PATCH drafts/:name` changes them). A draft without a label gets "Draft N" by
 // creation order.
 import { tr } from "@/i18n/use-t.ts";
+import { foldText } from "./campaign-calendar";
 import type { DraftRow } from "./cms";
 
 /** A draft's display name and color (`branch` is the draft's name). */
@@ -88,6 +89,11 @@ export function displayDrafts(drafts: readonly DraftRow[], labels: readonly Draf
     out.set(d.name, { label: `Draft ${n}`, dot: dotClass(undefined, d.name), stored: false });
   }
   return out;
+}
+
+/** Does a search find the draft that these texts name (its display name, its own name, who made it)? Case and accents don't count. */
+export function draftMatches(q: string, ...texts: (string | null | undefined)[]): boolean {
+  return foldText(texts.filter(Boolean).join(" ")).includes(foldText(q.trim()));
 }
 
 /** Who made a draft, from its name (`tavano-bta0bjsm` → "tavano"); "You" for the person's own. */

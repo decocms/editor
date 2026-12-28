@@ -64,6 +64,14 @@ const cli = (path: string, init: { method?: string; body?: unknown; token?: stri
 
 const SCHEMA = { blocksMajor: 8, blocks: { Hero: { type: "object" } } };
 
+describe("the tools route's Server-Timing", () => {
+  test("a content_rpc answer says the site object's time, the CMS call's and the Worker's total", async () => {
+    const res = await cli(`${ORG}/${SITE}/tools/content_rpc`, { body: { draft: "d1", calls: [{ method: "changes.list", params: {} }] } });
+    expect(objectCalls).toBe(1);
+    expect(res.headers.get("server-timing")).toMatch(/^do;desc="[^"]*";dur=\d+, cms;dur=\d+, total;dur=\d+$/);
+  });
+});
+
 describe("push_schema", () => {
   test("writes the site's schema.json (the key schema.get reads), with no Studio switch read", async () => {
     const res = await cli(`${ORG}/${SITE}/tools/push_schema`, { body: { schema: SCHEMA } });

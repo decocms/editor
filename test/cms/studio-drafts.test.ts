@@ -31,6 +31,13 @@ describe("mergeDrafts", () => {
   test("same slug, another name: the object's wins", () => {
     expect(mergeDrafts([ownRow("x", slug("a"))], [studioRow("y", slug("a"))], []).map((r) => r.name)).toEqual(["x"]);
   });
+  test("a Studio draft here has Studio's name and color until someone names it here", () => {
+    const natal = [{ branch: "x", name: "Natal", color: "teal" }];
+    const listed = (own: DraftIndexRow, studio: CmsDraftRow) => mergeDrafts([own], [studio], [], natal).map((r) => [r.label, r.color]);
+    expect(listed(ownRow("x", slug("a")), studioRow("x", slug("a")))).toEqual([["Natal", "teal"]]);
+    expect(listed({ ...ownRow("x", slug("a")), label: "Verão" }, studioRow("x", slug("a")))).toEqual([["Verão", "teal"]]);
+    expect(listed(ownRow("x", slug("a")), studioRow("x", slug("b")))).toEqual([[null, null]]);
+  });
   test("a slug deleted here is not listed again", () => {
     expect(mergeDrafts([], [studioRow("y", slug("a"))], [slug("a")])).toEqual([]);
   });
@@ -61,6 +68,7 @@ describe("drafts table adopt", () => {
 // cmsCall end to end: the real site object over an in-memory R2 and SQLite, Studio faked.
 const realFetch = globalThis.fetch;
 let studioDrafts: () => Response | Promise<Response>;
+let studioProjects: () => unknown[];
 let studioCalls: string[];
 beforeEach(() => {
   resetTokenCaches();
@@ -68,9 +76,11 @@ beforeEach(() => {
   clearSchemaCache();
   studioCalls = [];
   studioDrafts = () => Response.json({ drafts: [studioRow("bia-old", slug("s"))] });
+  studioProjects = () => [];
   globalThis.fetch = fakeStudio(async (url) => {
     studioCalls.push(url);
     if (url === `${STUDIO}/api/cms/acme/drafts`) return studioDrafts();
+    if (url === `${STUDIO}/api/acme-org/mcp/self`) return Response.json({ result: { structuredContent: { items: studioProjects() } } });
     if (url.startsWith("https://delivery")) return new Response("not found", { status: 404 });
     return new Response("unexpected", { status: 599 });
   }).fetch;
@@ -109,6 +119,24 @@ describe("an owned site with Studio's drafts", () => {
     expect((await t.call("GET", "drafts", null, { studio: false })).body.drafts.map((r: any) => r.name)).toEqual(["ana-new"]);
   });
 
+  test("Studio's draft has the name and color of its row", async () => {
+    const t = harness();
+    studioDrafts = () => Response.json({ drafts: [{ ...studioRow("bia-old", slug("s")), label: "Natal", color: "teal" }, { ...studioRow("bia-new", slug("n")), label: null, color: null }] });
+    const { drafts } = (await t.call("GET", "drafts")).body;
+    expect(drafts.map((r: any) => [r.name, r.label, r.color])).toEqual([
+      ["bia-new", null, null],
+      ["bia-old", "Natal", "teal"],
+    ]);
+    expect(studioCalls).toEqual([`${STUDIO}/api/cms/acme/drafts`]);
+  });
+
+  test("an older Studio's rows have no name: it comes from the project", async () => {
+    const t = harness();
+    studioProjects = () => [{ id: "vir_1", metadata: { siteSlug: "acme", releases: [{ branch: "bia-old", name: "Natal", color: "teal" }] } }];
+    const { drafts } = (await t.call("GET", "drafts")).body;
+    expect(drafts.map((r: any) => [r.name, r.label, r.color])).toEqual([["bia-old", "Natal", "teal"]]);
+  });
+
   test("Studio failing or slow: the object's list alone", async () => {
     const t = harness();
     await t.call("POST", "drafts", { name: "ana-new" });
@@ -126,6 +154,14 @@ describe("an owned site with Studio's drafts", () => {
     expect(t.db.query("SELECT name, slug FROM drafts").all()).toEqual([{ name: "bia-old", slug: slug("s") }]);
     studioDrafts = () => new Response("down", { status: 500 });
     expect((await t.call("GET", "drafts/bia-old")).status).toBe(200);
+  });
+
+  test("a draft opened here keeps the name and color it had in Studio", async () => {
+    const t = harness();
+    studioDrafts = () => Response.json({ drafts: [{ ...studioRow("bia-old", slug("s")), label: "Natal", color: "teal" }] });
+    expect((await t.call("GET", "drafts/bia-old")).status).toBe(200);
+    studioDrafts = () => new Response("down", { status: 500 });
+    expect((await t.call("GET", "drafts")).body.drafts.map((r: any) => [r.name, r.label, r.color])).toEqual([["bia-old", "Natal", "teal"]]);
   });
 
   test("writes adopt too: a label, then a delete that keeps it out of the list", async () => {
