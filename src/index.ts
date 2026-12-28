@@ -5,6 +5,7 @@ import { auth } from "./auth";
 import { connect, providerFor } from "./connect";
 import type { Env } from "./env";
 import { handleMcp } from "./mcp";
+import { renew } from "./renew";
 import { handleRum, scheduledRum } from "./rum";
 import { RUM_PATH } from "./rum-schema";
 
@@ -13,6 +14,7 @@ export { CmsSite } from "./cms/site-object";
 const app = new Hono<{ Bindings: Env }>();
 
 app.route("/auth", auth);
+app.route("/auth", renew);
 app.route("/api", api);
 app.route("/", connect);
 // The MCP app page on this origin, for hosts that render it with iframe src (see src/app-page.ts).

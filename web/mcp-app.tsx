@@ -5,6 +5,7 @@ import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { Button } from "@decocms/ui/components/button.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
 import { followHostLocale, useLocale } from "./i18n/locale-store";
@@ -21,11 +22,13 @@ import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
 import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector";
 import { readRecent, rememberRecent } from "./landing/logic";
+import { SignInScreen, signInGate } from "./sign-in";
 import { startEditorRum } from "./editor/rum";
 import { studioModulesOrigin } from "./studio-modules-origin";
 import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
+import { signInOf } from "../src/signed-out";
 import { HANDOFF_TOOL, isHandoff, type Handoff } from "../src/handoff";
 import { outcomeLine, type Outcome } from "./handoff";
 import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
@@ -46,8 +49,15 @@ type PickingOrg = { org: null; site: null; organizations: Org[] };
 type Card = { handoff: Handoff } | { card: true };
 type State = Opened | Picking | PickingOrg | Card | { error: string };
 
+/** Every tool call of the app goes through it: a call that needs a new sign-in waits for the person (web/sign-in.tsx). */
+const gate = signInGate({
+  call: (params: Parameters<typeof app.callServerTool>[0], options?: Parameters<typeof app.callServerTool>[1]) => app.callServerTool(params, options),
+  probe: () => app.callServerTool({ name: "list_organizations", arguments: {} }),
+  open: async (url) => !(await app.openLink({ url })).isError,
+});
+
 async function call<T>(name: string, args: Record<string, unknown>, options?: { timeout?: number; signal?: AbortSignal }): Promise<T> {
-  const r = await app.callServerTool({ name, arguments: args }, options);
+  const r = await gate.call({ name, arguments: args }, options);
   if (r.isError) throw new Error((r.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.failed", { name }));
   return r.structuredContent as T;
 }
@@ -80,7 +90,7 @@ const host: Host = {
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),
   // The CMS tools are the ones agents call (src/cms/tools.ts); a refusal is a result with its status, not a throw.
-  cms: (org, site) => async (tool, args) => toolAnswer(await app.callServerTool({ name: tool, arguments: { ...args, org, site } })),
+  cms: (org, site) => async (tool, args) => toolAnswer(await gate.call({ name: tool, arguments: { ...args, org, site } })),
 };
 
 // The open draft goes to the host's model (web/model-context.ts), so a chat next to the app edits that draft.
@@ -130,14 +140,20 @@ const toCard = () => {
   flushSync(() => setOpened(pending!));
 };
 
+/** What the host opened the app with, to open it again after a sign-in or a failure. */
+let openArgs: Record<string, unknown> = {};
+const openAgain = () => gate.call({ name: "open_site_editor", arguments: openArgs }).then(showOpened, (e: unknown) => showOpened({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] }));
+
 // The arguments come first: a card shows nothing (not the editor's skeleton) until its result lands.
 app.ontoolinput = ({ arguments: args }) => {
+  openArgs = args ?? {};
   if (args && Array.isArray(args.changes) && typeof args.summary === "string") toCard();
 };
 /** Tells the host's model how a change handed from this card ended (the card itself shows nothing). */
 const reportOutcome = (h: Handoff, o: Outcome) => {
   if (app.getHostCapabilities()?.updateModelContext) app.updateModelContext({ content: [{ type: "text", text: outcomeLine(h, o) }] }).catch(() => {});
 };
+type ToolResult = Parameters<NonNullable<typeof app.ontoolresult>>[0];
 app.ontoolresult = (result) => {
   // An `edit_open_draft` call: this frame is its card in the chat, and hands the change to the open editor.
   if (!result.isError && isHandoff(result.structuredContent)) {
@@ -147,6 +163,11 @@ app.ontoolresult = (result) => {
   }
   // A refused `edit_open_draft` call: the model reads the error in the tool result; the card stays empty.
   if (pending && "card" in pending) return;
+  // The call that opened the app was refused for want of a sign-in (perhaps long ago, in a chat read again): ask now.
+  if (signInOf(result) !== undefined) return void openAgain();
+  showOpened(result);
+};
+function showOpened(result: ToolResult) {
   const value = result.isError
     ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.couldNotOpenTheSite") }
     : (result.structuredContent as Opened | Picking | PickingOrg);
@@ -157,7 +178,7 @@ app.ontoolresult = (result) => {
     pendingView = view;
     setView(view);
   }
-};
+}
 const followHost = (ctx: ReturnType<typeof app.getHostContext>) => {
   followHostTheme(ctx);
   followHostLocale(ctx);
@@ -165,6 +186,26 @@ const followHost = (ctx: ReturnType<typeof app.getHostContext>) => {
 app.onhostcontextchanged = followHost;
 
 function Root() {
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const back = () => document.visibilityState === "visible" && gate.back();
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, []);
+  return (
+    <>
+      <Screen onSite={setOver} />
+      <SignInScreen gate={gate} over={over} />
+    </>
+  );
+}
+
+/** `onSite`: whether a site is open (its screen stays under the sign-in). */
+function Screen({ onSite }: { onSite(open: boolean): void }) {
   useLocale();
   const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>(pendingView ?? "editor");
@@ -176,6 +217,8 @@ function Root() {
     setView = setSection;
     setStudio = setStudioState;
   }, []);
+  const siteOpen = !!opened && "access" in opened;
+  useEffect(() => onSite(siteOpen), [siteOpen, onSite]);
   if (!opened)
     return section === "editor" ? (
       <div className="flex h-dvh min-h-[520px] flex-col bg-background">
@@ -184,7 +227,22 @@ function Root() {
     ) : (
       <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>
     );
-  if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
+  if ("error" in opened)
+    return (
+      <div className="flex flex-col items-start gap-3 p-6">
+        <p className="text-sm text-muted-foreground">{opened.error}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            set(null);
+            void openAgain();
+          }}
+        >
+          {tr("mcpApp.tryAgain")}
+        </Button>
+      </div>
+    );
   if ("handoff" in opened) return <HandoffCard handoff={opened.handoff} report={reportOutcome} />;
   if ("card" in opened) return null;
   if (opened.site === null) {

@@ -14,6 +14,11 @@ export interface Session {
   refreshToken: string | null;
   /** Unix ms when the access token expires (best effort; Studio may revoke earlier). */
   expiresAt: number;
+  /**
+   * Set on records that share one Studio login (the browser's and the MCP grants approved from it). The newest tokens of
+   * that login are in KV `studio-tokens:<chain>`, so no record presents a refresh token that another one already used.
+   */
+  chain?: string;
 }
 
 const enc = new TextEncoder();

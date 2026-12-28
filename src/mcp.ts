@@ -20,8 +20,9 @@ import { peopleOf } from "./site-status";
 import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
+import { SIGNED_OUT, STUDIO_SILENT_CODE, type SignIn } from "./signed-out";
 import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
-import { organizations, projects, siteAccess, StudioError, type Organization, type StudioAuth } from "./studio";
+import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, type Handoff } from "./handoff";
 
@@ -355,8 +356,27 @@ export function withEditorOrigin(html: string, origin: string): string {
   return /<head(\s[^>]*)?>/i.test(html) ? html.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`) : `${meta}${html}`;
 }
 
-/** `grant`: the Studio token of the person who connected this client (from the OAuth grant), or null. */
-export async function handleMcp(request: Request, env: Env, grant: { bearer: string } | null): Promise<Response> {
+/** What an OAuth client (outside Studio) gets when its grant has no usable Studio login. */
+export interface NoGrant {
+  /** A link where the person signs in again for this grant (src/renew.ts). */
+  signIn: () => Promise<SignIn>;
+  /** Studio did not answer the renewal: the login may still be good, so nobody is asked to sign in. */
+  silent: boolean;
+}
+
+/** The person must sign in again. `content` is for an agent (it gives the person the link), `structuredContent` for the app. */
+async function signedOut(none: NoGrant): Promise<ToolResult> {
+  const signIn = await none.signIn().catch(() => null);
+  const error = "Your deco sign-in ended.";
+  const how = signIn ? `Open this link in a browser and sign in with the same account, then call this tool again (the link works once, for a few minutes): ${signIn.url}` : "Reconnect this server to sign in again.";
+  return { content: [{ type: "text", text: `${error} ${how}` }], structuredContent: { status: 401, code: SIGNED_OUT, error, signIn }, isError: true };
+}
+
+/**
+ * `grant`: the Studio token of the person who connected this client (from the OAuth grant), or null. `none`: for an OAuth
+ * grant, what to answer when that token is missing or Studio refuses it.
+ */
+export async function handleMcp(request: Request, env: Env, grant: { bearer: string } | null, none: NoGrant | null = null): Promise<Response> {
   if (request.method !== "POST") return new Response("MCP endpoint: POST JSON-RPC", { status: 405 });
 
   // Refused before it is read: a body this size can take the Worker's memory.
@@ -365,6 +385,11 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
   if (!body || typeof body.method !== "string") return rpcError(null, -32600, "Invalid Request", 400);
   if (body.id === undefined) return new Response(null, { status: 202 });
   const p = body.params ?? {};
+  /** The call acts with the OAuth grant, not with Studio's own tokens. */
+  let outside = false;
+  // After a 401 for a token that looked good: did Studio end the login (the person signed out there, access was
+  // revoked)? Asked, not assumed: a 401 can have another cause, and then a sign-in would not help.
+  const loginEnded = async () => outside && !!grant && !!none && !(await tokenAccepted(env, grant.bearer).catch(() => true));
   try {
     let result: unknown;
     switch (body.method) {
@@ -393,7 +418,18 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           cred: appToken ? { appToken } : embedded ? null : grant ? { studioBearer: grant.bearer } : null,
           org: null,
         };
-        if (!ta.studio && !ta.cred) throw new StudioError(401, "Your deco session expired. Reconnect this server.");
+        if (!ta.studio && !ta.cred) {
+          if (none?.silent) {
+            result = { content: [{ type: "text", text: STUDIO_SILENT }], structuredContent: { status: 503, code: STUDIO_SILENT_CODE, error: STUDIO_SILENT }, isError: true };
+            break;
+          }
+          if (none) {
+            result = await signedOut(none);
+            break;
+          }
+          throw new StudioError(401, "Your deco session expired. Reconnect this server.");
+        }
+        outside = !embedded;
         // An app token never mixes with another person's credential: not with an OAuth grant (that is a client outside
         // Studio adding the header), and inside Studio its user and org must be the x-studio-token's.
         if (appToken && grant) throw new AppTokenError(401, "mixed_credentials", "An app token is accepted only from deco Studio's proxy.");
@@ -408,7 +444,8 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
         const args = p.arguments && typeof p.arguments === "object" ? (p.arguments as Record<string, unknown>) : {};
         const name = String(p.name);
         if (isCmsTool(name)) {
-          result = await callCmsToolAs(env, name, args, ta);
+          const out = await callCmsToolAs(env, name, args, ta);
+          result = out.isError && out.structuredContent.status === 401 && (await loginEnded()) ? await signedOut(none!) : out;
           break;
         }
         const out = await callTool(env, name, args, ta, file);
@@ -436,6 +473,9 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
     }
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
   } catch (e) {
+    if ((e instanceof AppTokenError || e instanceof StudioError) && e.status === 401 && (await loginEnded())) {
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: await signedOut(none!) });
+    }
     if (e instanceof AppTokenError && body.method === "tools/call") {
       const text = e.status === 404 ? "Site not found in this organization." : e.status === 403 ? "You do not have access to this site." : e.message;
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
