@@ -1136,5 +1136,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision: The `signed_out` answer has the link, for the app and in the text for agents. The app waits up to 10 minutes and asks every 4 seconds with `list_organizations`. For 90 seconds after a sign-in, a refused call is tried again with no question, because KV can still give the old login.
 - Other options: A new tool that makes the link (hosts that keep an old list of tools could refuse it); a link only for the app (an agent with no UI would still have to reconnect).
 - Risk: low. The model of the host can see the link. It is useless without a Studio login of the same person.
+
+### 2026-12-28 · fix/handoff-own-change-no-reload · Own saves elsewhere update the tab
+
+- Agent: claude-opus-5-5
+- Context: A chat's change (`edit_open_draft`) gave the stale notice "You changed it in another tab or with an agent" in the editor the person looked at, and they pressed F5 to see it. In one Studio page every editor frame (the earlier editor cards in the chat and the editor beside it) answers the card as visible, and the card took the first answer, so another frame could apply the change. Thais asked for the change to appear without a reload prompt; the choices below were the agent's.
+- Decision: (1) An editor answers also whether its frame is drawn on screen (IntersectionObserver) and when the person last used it. The card waits `TIE_MS` (120 ms) after the first visible answer and picks: visible tab, then on screen, then used last. (2) A stale block whose newer version is a save of the same person in this draft (not a publish, not a delete, not live under a copy), with no edit of this tab (waiting, in flight, a conflict, or a field of its form with the focus while the page has it: a rich text's link or color box keeps its value until the focus leaves), is read again by itself, as "Update page" does, with no notice. Every other case keeps the notice.
+- Other options: Apply the change in every editor on the draft (two writers race on one block); only the pick (a second editor frame or tab of the same person would still show the notice); also update a publish or a delete by the same person by itself (a page that disappears with no word is a surprise).
+- Risk: low. Each handoff takes up to 120 ms more. A block the person did not touch here follows their own save elsewhere, the same as a press on "Update page"; a block with an edit here keeps the guard and the question.
 - Undo: Revert this change.
 - Status: open

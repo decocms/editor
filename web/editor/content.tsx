@@ -575,7 +575,7 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
     );
   return (
     <div className="contents" inert={reading}>
-      <FormPanel reads={reads}>
+      <FormPanel block={name} reads={reads}>
         <LinkScopeProvider block={name}>
           <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
         </LinkScopeProvider>
@@ -940,7 +940,7 @@ function BlockPanel({
       form
     );
   const panel = (key: string, children: ReactNode) => (
-    <FormPanel key={key} reads={reads}>
+    <FormPanel key={key} block={name} reads={reads}>
       {children}
     </FormPanel>
   );

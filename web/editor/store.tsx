@@ -3,7 +3,8 @@
 // the draft that the edit started from, and the server refuses it when someone changed the block since. Then the store
 // reads their version, merges the two when only one answer is possible, and else asks the person (conflict-dialog.tsx).
 // Nothing reads the draft again on a timer. The watch channel (watch.ts) says when a loaded block changed elsewhere: the
-// page shows a notice (stale-notice.tsx), and what is on screen changes only when the person asks.
+// page shows a notice (stale-notice.tsx), and what is on screen changes only when the person asks. One exception: a save
+// of this same person elsewhere (another tab, a chat's change) over a block without an edit here updates by itself.
 import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -11,7 +12,7 @@ import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, ne
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
-import { authorOfChange, liveMoved, versionNow, type Author, type StaleBlock } from "./stale";
+import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type Author, type StaleBlock } from "./stale";
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
@@ -907,6 +908,27 @@ export function EditorProvider({
   }
   if (JSON.stringify(staleNow) !== JSON.stringify(staleRef.current)) staleRef.current = staleNow;
   const stale = staleRef.current;
+
+  // A newer version that this same person saved elsewhere (another tab, a chat's change that another frame applied),
+  // over a block without an edit of this tab: read again by itself, as "Update page" does, without the notice. The
+  // guard is not moved under an edit: a block with one keeps the notice, and its save asks (reconcile).
+  const ownUpdating = useRef(false);
+  useEffect(() => {
+    if (ownUpdating.current) return;
+    // A field with the focus in the block's form counts as an edit: some keep what is typed until the focus leaves.
+    if (!ownUpdates(stale, (k) => pending.current.has(k) || sending.current.has(k) || !!conflictsRef.current[k] || editingInForm(k)).length) return;
+    const d = draftRef.current;
+    if (!d) return;
+    ownUpdating.current = true;
+    refresh()
+      .catch(() => {})
+      .finally(() => {
+        ownUpdating.current = false;
+        touch();
+        // The preview follows the draft's pointer of now.
+        if (draftRef.current === d) client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
+      });
+  }, [stale]); // oxlint-disable-line react-hooks/exhaustive-deps -- the rest are refs, setters and the client
 
   const [previewCycle, setPreviewCycle] = useState(false);
   const value = useMemo<EditorState>(
