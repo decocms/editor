@@ -4,8 +4,9 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./env";
-import { endSession, randomId, readSession, sameOrigin, startSession, writeSessionKv, b64url, type Session } from "./session";
-import { authorizeScope, callbackUrl, exchangeCode, refreshToken, studioClient, studioOrigin, userinfo } from "./studio";
+import { sha256hex } from "./app-token";
+import { endSession, MAX_AGE, randomId, readSession, sameOrigin, startSession, writeSessionKv, b64url, type Session } from "./session";
+import { authorizeScope, callbackUrl, exchangeCode, refreshToken, STUDIO_SILENT, studioClient, studioOrigin, StudioError, tokenAccepted, userinfo } from "./studio";
 
 export const auth = new Hono<{ Bindings: Env }>();
 
@@ -38,6 +39,8 @@ auth.get("/studio/start", async (c) => {
     state,
     code_challenge: await sha256(verifier),
     code_challenge_method: "S256",
+    // "Use another account" (src/renew.ts): Studio asks who signs in, even with a Studio session in this browser.
+    ...(c.req.query("switch") === "1" ? { prompt: "login" } : {}),
   }).toString();
   return c.redirect(url.toString());
 });
@@ -54,7 +57,7 @@ auth.get("/studio/callback", async (c) => {
   const origin = new URL(c.req.url).origin;
   const clientId = await c.env.OAUTH_KV.get(`studio-client:${origin}`);
   if (!clientId) return fail("client");
-  const tok = await exchangeCode(c.env, { code, origin, clientId, verifier });
+  const { token: tok } = await exchangeCode(c.env, { code, origin, clientId, verifier });
   if (!tok) return fail("token");
   const who = await userinfo(c.env, tok.access_token);
   if (!who) return fail("userinfo");
@@ -74,29 +77,118 @@ auth.post("/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-/** The signed-in session with a usable Studio access token (refreshed when it is about to expire), or null. */
-export async function currentSession(c: Context<{ Bindings: Env }>): Promise<Session | null> {
+/** The browser's session record with a usable Studio access token (renewed when it is about to expire), or null. */
+async function currentRecord(c: Context<{ Bindings: Env }>): Promise<{ id: string; session: Session } | null> {
   const found = await readSession(c);
   if (!found) return null;
-  return freshSession(c.env, new URL(c.req.url).origin, found.id, found.session);
+  const session = await freshSession(c.env, new URL(c.req.url).origin, found.id, found.session);
+  return session && { id: found.id, session };
 }
 
-/** A session (browser or MCP grant) with a usable Studio access token, refreshing it when it is about to expire. */
+/** The signed-in session with a usable Studio access token, or null. Throws StudioError 503 when Studio does not answer. */
+export async function currentSession(c: Context<{ Bindings: Env }>): Promise<Session | null> {
+  return (await currentRecord(c))?.session ?? null;
+}
+
+/**
+ * As `currentSession`, for a page that gives this login to an MCP grant: Studio itself must still accept the token. A
+ * login that Studio ended looks good here until its access token expires, and a grant made from it is dead from the start.
+ */
+export async function acceptedSession(c: Context<{ Bindings: Env }>): Promise<Session | null> {
+  const session = await currentSession(c);
+  return session && (await tokenAccepted(c.env, session.accessToken)) ? session : null;
+}
+
+/** Copies the browser's login to the record of the MCP grant `sid`. From then on the two share their renewals (`chain`). */
+export async function shareSession(c: Context<{ Bindings: Env }>, sid: string): Promise<Session | null> {
+  const found = await currentRecord(c);
+  if (!found) return null;
+  let { session } = found;
+  if (session.refreshToken && !session.chain) {
+    session = { ...session, chain: randomId() };
+    await writeTokens(c.env, `studio-tokens:${session.chain}`, session, MAX_AGE);
+    await writeSessionKv(c.env, found.id, session);
+  }
+  await writeSessionKv(c.env, sid, session);
+  return session;
+}
+
+type Tokens = Pick<Session, "accessToken" | "refreshToken" | "expiresAt">;
+
+const writeTokens = (env: Env, key: string, { accessToken, refreshToken, expiresAt }: Tokens, ttl: number) =>
+  env.OAUTH_KV.put(key, JSON.stringify({ accessToken, refreshToken, expiresAt } satisfies Tokens), { expirationTtl: ttl });
+
+const renewedKey = async (refresh: string) => `renewed:${await sha256hex(refresh)}`;
+
+/** Longer than a KV read can be stale (about a minute). */
+const RENEWED_TTL_S = 600;
+const EARLY_MS = 60_000;
+/** Studio answers a repeated renewal with the same tokens for 30 seconds: all tries stay well inside them. */
+const RETRY_MS = [400, 1_200];
+
+/** The newest tokens of this login that another request, isolate or record already got, else the session as it is. */
+async function newestTokens(env: Env, session: Session): Promise<Session> {
+  let best = session;
+  const take = (t: Tokens | null) => {
+    if (t && t.expiresAt > best.expiresAt) best = { ...best, ...t };
+  };
+  if (session.chain) take(await env.OAUTH_KV.get<Tokens>(`studio-tokens:${session.chain}`, "json"));
+  if (best.refreshToken) take(await env.OAUTH_KV.get<Tokens>(await renewedKey(best.refreshToken), "json"));
+  return best;
+}
+
+/**
+ * A session (browser or MCP grant) with a usable Studio access token, renewed when it is about to expire. Null when the
+ * person must sign in again; throws StudioError 503 when Studio did not answer (the session may still be good).
+ *
+ * Studio replaces the refresh token at each use. For 30 seconds a second use gets the same answer; after that it ends
+ * EVERY login of this person in the editor. So a used token must never be sent again later. KV can give an old session
+ * for a minute, and it has no lock. So the winner also writes its tokens under the hash of the token it used: a request
+ * with an old session looks there first, at a key that its location has not cached.
+ */
 export async function freshSession(env: Env, origin: string, id: string, session?: Session | null): Promise<Session | null> {
   session ??= await env.OAUTH_KV.get<Session>(`session:${id}`, "json");
   if (!session) return null;
-  if (session.expiresAt - Date.now() > 60_000) return session;
-  if (!session.refreshToken) return session.expiresAt > Date.now() ? session : null;
+  const fresh = (s: Session) => s.expiresAt - Date.now() > EARLY_MS;
+  if (fresh(session)) return session;
   const clientId = await env.OAUTH_KV.get(`studio-client:${origin}`);
-  if (!clientId) return null;
-  const tok = await refreshToken(env, { refreshToken: session.refreshToken, clientId });
-  if (!tok) return null;
-  const next: Session = {
-    ...session,
-    accessToken: tok.access_token,
-    refreshToken: tok.refresh_token ?? session.refreshToken,
-    expiresAt: Date.now() + (tok.expires_in ?? 3600) * 1000,
-  };
-  await writeSessionKv(env, id, next);
-  return next;
+  let refused = false;
+  for (let i = 0; ; i++) {
+    const known = await newestTokens(env, session);
+    if (fresh(known)) {
+      await writeSessionKv(env, id, known);
+      return known;
+    }
+    session = known;
+    if (!session.refreshToken || !clientId) {
+      refused = true;
+      break;
+    }
+    const used = session.refreshToken;
+    const answer = await refreshToken(env, { refreshToken: used, clientId });
+    if (answer.token) {
+      const next: Session = {
+        ...session,
+        accessToken: answer.token.access_token,
+        refreshToken: answer.token.refresh_token ?? used,
+        expiresAt: Date.now() + (answer.token.expires_in ?? 3600) * 1000,
+      };
+      // All are tried even if one fails: the used token is gone, and the next request needs the new one.
+      const key = await renewedKey(used);
+      const writes = await Promise.allSettled([
+        writeTokens(env, key, next, RENEWED_TTL_S),
+        ...(next.chain ? [writeTokens(env, `studio-tokens:${next.chain}`, next, MAX_AGE)] : []),
+        writeSessionKv(env, id, next),
+      ]);
+      if (writes.some((w) => w.status === "rejected")) console.warn("studio renewal not stored everywhere");
+      return next;
+    }
+    refused = answer.refused;
+    // Also after a refusal: a request that loses a race is refused until the winner's answer is stored.
+    if (i === RETRY_MS.length) break;
+    await new Promise((r) => setTimeout(r, RETRY_MS[i]));
+  }
+  if (session.expiresAt > Date.now()) return session;
+  if (refused) return null;
+  throw new StudioError(503, STUDIO_SILENT);
 }

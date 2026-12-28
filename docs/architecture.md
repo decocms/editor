@@ -16,9 +16,19 @@ deco Studio is the identity provider (Gimenes, 2026-12-04). It authenticates peo
 | Entry point | Who acts | How |
 |---|---|---|
 | Standalone app | The signed-in person | OAuth 2.1 + PKCE against Studio (`/api/auth/mcp/*`). The cookie holds a signed random id. KV `session:<id>` holds the Studio access and refresh tokens. For the CMS, the access token is exchanged for an app token (below). |
-| `/mcp`, any client | The person who connected the client | `@cloudflare/workers-oauth-provider` in front of `/mcp` (dynamic client registration, PKCE). `/authorize` signs the person in with Studio and asks for consent. The grant's props hold only `{ email, sid }`; `sid` points to the grant's own copy of the Studio tokens in KV. |
+| `/mcp`, any client | The person who connected the client | `@cloudflare/workers-oauth-provider` in front of `/mcp` (dynamic client registration, PKCE). `/authorize` signs the person in with Studio and asks for consent. The grant's props hold only `{ email, sid }`; `sid` points to the grant's own session record in KV. When the Studio login behind a grant ends, a tool call answers `signed_out` with a sign-in link (see "Studio logins and their renewal"). |
 | `/mcp`, inside Studio | The person who is viewing | Studio's proxy to the org's editor connection (`editor_<orgId>`, the `editorV8` project flag) sends the viewer's app token in `x-deco-app-token` and Studio's generic `x-studio-token`. The CMS takes only the app token; the generic token goes only to Studio's own routes (hosting, assets, monitoring, the pickers). Without an app token the CMS answers 401. Both tokens must name the same user (`sub`) and org slug, and an app token on a call that carries an OAuth grant (a client outside Studio) is refused (`mixed_credentials`). |
 | `deco` CLI | The person who signed in to the CLI, or a Studio API key (`DECO_TOKEN`) | `Authorization: Bearer` on the CLI's API `POST /api/cli/v1/:org/:site/tools/:name` and `GET /api/cli/v1/sites/:site` (the site's org), on `POST /api/:org/:site/tools/:name` (the CMS tools; see "Editor"), or on `/api/:org/:site/cms/*` (Studio's paths, each one run as a tool): an app token (preferred), or the CLI's Studio OAuth token, which is exchanged. |
+
+**Studio logins and their renewal** (`freshSession` in `src/auth.ts`, `src/renew.ts`):
+
+- Studio replaces the refresh token at each use. For 30 seconds, a second use gets the same answer. After that, a second use ends every login of the person in this editor. A refresh token that nobody uses ends after 7 days.
+- The browser session and the grants approved from it share one login (`Session.chain`). Before a renewal, the Worker reads the newest tokens of that login, and then the tokens that replaced the token it holds. KV can give an old value for a minute, and it has no lock.
+- If Studio does not answer, the login is not ended: the answer is 503 for MCP and 502 for the standalone app.
+- `/authorize` asks Studio if it still accepts the login before it gives the login to a grant.
+- When the login ended, a tool call does nothing and answers `isError` with `structuredContent.code` `signed_out` and a link. The MCP app shows a sign-in, opens the link in a new tab, waits, and then makes the refused calls again (`web/sign-in.tsx`). The text of the answer gives the link to an agent.
+- The link holds a random ticket. It ends after 10 minutes, works one time, and renews only its own grant. Only a Studio login with the email of the grant can use it, and the person confirms on the page. KV has no atomic delete: for about a minute, another location can accept a used link, from the same person and for the same grant.
+- A call that Studio's proxy sends never gets a link.
 
 ### The app token
 
@@ -77,7 +87,7 @@ Monitoring, hosting and assets ask the same app token for `editor:site.read` bef
 
 | Store | Contents |
 |---|---|
-| KV `OAUTH_KV` | `session:<id>` (Studio tokens of a browser session or an MCP grant), `studio-client:<origin>` (this origin's OAuth client at Studio), `app-token:<sha256 of the OAuth token>:<org>:<site>` (an app token, until it expires), and the OAuth provider's clients, grants and tokens. |
+| KV `OAUTH_KV` | `session:<id>` (Studio tokens of a browser session or an MCP grant), `studio-tokens:<chain>` (the newest tokens of a login that a browser session and its grants share), `renewed:<sha256 of a used refresh token>` (the tokens that replaced it, 10 minutes), `sign-in:<ticket>` and `sign-in-of:<sid>` (the link that renews a grant, 10 minutes), `studio-client:<origin>` (this origin's OAuth client at Studio), `app-token:<sha256 of the OAuth token>:<org>:<site>` (an app token, until it expires), and the OAuth provider's clients, grants and tokens. |
 | Durable Object `CmsSite` | One per site, next to the bucket. Its SQLite holds the site's drafts index (`drafts`: name, slug, creator, `via`, date, label, color, the draft's own preview address `preview_url`, and `own_schema`), `meta.owner_org` (the owning org's Studio id) and `meta.settings` (the site's settings). It runs every CMS route of the sites the editor owns. Backup: the Durable Object's 30-day point-in-time recovery (no export; Gimenes, 2026-12-04). |
 | D1 `RUM` (`editor-rum`) | The editor's RUM: one row per finished editor flow (`rum_editor_flow`: time, the org and site slugs of the open site, a random page session id, the editor build, flow, outcome, duration and props JSON), written by `POST /rum` (`src/rum.ts`). No email or user id. Schema in `migrations/`. A daily cron deletes rows older than 30 days (`pruneRum`). `POST /rum` is limited by the Rate Limiting binding `RUM_LIMIT` per client address. |
 | R2 `DELIVERY` (`deco-delivery`) | The hosted CMS's delivery bucket, shared with Studio and the CLI: drafts, block objects, revisions and `latest.json` (publish and rollback of the owned sites), with Studio's own code and conditions. The Worker never writes `schema.json`. |

@@ -4,11 +4,13 @@
 //
 // Flows:
 // - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready);
-//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap).
+//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap); `page_block` and
+//   `page_path`: which page it loaded (previewPageProps).
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
 //   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
-// - `preview_render`: an HTML swap asked of the page -> it ended.
+// - `preview_render`: an HTML swap asked of the page -> it ended; `page_block`, `page_path` and `sections`: which page
+//   it rendered, read at the ask (previewRenderPageProps).
 // - `save`: one autosave's write, conflict reads and saves again included.
 // - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
@@ -251,6 +253,23 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
   };
 }
 
+/**
+ * Where a swap the preview gave up on (`timeout`) or replaced (`abandoned`) had stopped, from the host's
+ * `swapProgress` (studio-channel-host.ts):
+ * - `not_asked`: the host was not waiting on it (it had already let it go);
+ * - `asked`: the page never said `html-swap:start` (its 2 s start timeout did not fire either);
+ * - `started`: the page said `start` and never `end`;
+ * - `ended_elsewhere`: the page said `end` (or `error`), but from the document asked, after a frame began loading
+ *   behind it: the host hears only the newest frame, so it never heard that end.
+ */
+export type SwapStage = "not_asked" | "asked" | "started" | "ended_elsewhere";
+
+/** The `swap_stage` and `start_ms` of a swap closed while still pending, from the host's `swapProgress`. */
+export function swapStageProps(progress: { startMs: number | null; endedElsewhere: boolean } | null): EditorFlowProps {
+  const stage: SwapStage = !progress ? "not_asked" : progress.endedElsewhere ? "ended_elsewhere" : progress.startMs !== null ? "started" : "asked";
+  return { swap_stage: stage, start_ms: progress?.startMs == null ? null : Math.round(progress.startMs) };
+}
+
 /** How long a `no_start` error of `preview_render` waits for the page's late `start` (`late_start_ms`) before it is sent. */
 export const LATE_START_WAIT_MS = 10_000;
 
@@ -260,14 +279,15 @@ export const LATE_START_WAIT_MS = 10_000;
  * PREVIEW_BUSY_TIMEOUT_MS), and `abandoned` when a newer swap replaced it (the page stops the older one and never
  * reports it) or the preview went away. Before, a replaced ask was dropped without a row.
  *
- * `asked(extra)` carries what is known at the ask (`trigger`, `since_ready_ms`), `ended(outcome, extra)` what is known
+ * `asked(extra)` carries what is known at the ask (`trigger`, `since_ready_ms`, the page: previewRenderPageProps), `ended(outcome, extra)` what is known
  * at the end (`error_kind`, `frame_loading`). An `error` whose `error_kind` is `no_start` (the page never said
  * `html-swap:start` in time) waits up to `lateStartWaitMs` for that `start` to arrive after all (`lateStart`): then
  * `late_start_ms` says the page was busy, not gone; null when it never came. Its duration still ends at the failure.
+ * `timeout` and `abandoned` rows also carry `frame_reloads`: the frame loads asked (`frameLoad`) while it ran.
  */
 export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateStartWaitMs?: number } = {}) {
   const lateStartWaitMs = opts.lateStartWaitMs ?? LATE_START_WAIT_MS;
-  let asked: { at: number; extra: EditorFlowProps } | null = null;
+  let asked: { at: number; extra: EditorFlowProps; reloads: number } | null = null;
   // A `no_start` error waiting for its late `start`.
   let held: { at: number; endedAt: number; extra: EditorFlowProps; timer: ReturnType<typeof setTimeout> } | null = null;
   const flush = (lateMs: number | null) => {
@@ -281,7 +301,8 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     const a = asked;
     asked = null;
     if (a === null) return false;
-    const all = { ...a.extra, ...extra };
+    const all: EditorFlowProps = { ...a.extra, ...extra };
+    if (outcome === "timeout" || outcome === "abandoned") all.frame_reloads = a.reloads;
     if (outcome === "error" && all.error_kind === "no_start") {
       flush(null);
       held = { at: a.at, endedAt: performance.now(), extra: all, timer: setTimeout(() => flush(null), lateStartWaitMs) };
@@ -291,10 +312,14 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     return true;
   };
   return {
-    /** A swap was asked for: one still running is replaced (`abandoned`). */
-    asked(extra: EditorFlowProps = {}) {
-      end("abandoned");
-      asked = { at: performance.now(), extra };
+    /** A swap was asked for: one still running is replaced (`abandoned`, with `replaced`: where it had stopped). */
+    asked(extra: EditorFlowProps = {}, replaced: EditorFlowProps = {}) {
+      end("abandoned", replaced);
+      asked = { at: performance.now(), extra, reloads: 0 };
+    },
+    /** The preview asked its frame to load (a reload or another address) while a swap may be running. */
+    frameLoad() {
+      if (asked) asked.reloads++;
     },
     /** The swap asked last ended; false when none was running (already closed). */
     ended: end,
@@ -302,9 +327,9 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     lateStart(ms: number) {
       flush(Math.round(ms));
     },
-    /** The preview went away: a running swap is `abandoned`, a waiting `no_start` error is sent. */
-    dispose() {
-      end("abandoned");
+    /** The preview went away: a running swap is `abandoned` (with `extra`), a waiting `no_start` error is sent. */
+    dispose(extra: EditorFlowProps = {}) {
+      end("abandoned", extra);
       flush(null);
     },
     /** A swap is running. */
@@ -320,6 +345,71 @@ export const PREVIEW_LOAD_TIMEOUT_MS = 30_000;
 export const PREVIEW_READY_GRACE_MS = 3_000;
 /** After an `ok` first load, how long `preview_load` waits for the page asked for (`final_ms`) before it is sent. */
 export const PREVIEW_FINAL_WAIT_MS = 15_000;
+
+/** The longest `page_path` sent; a longer one is cut. */
+export const RUM_PAGE_PATH_MAX = 96;
+/** The most path segments `page_path` keeps. */
+const PAGE_PATH_SEGMENTS = 6;
+
+/** The open page's block name as a RUM label (rum-schema LABEL): a character it does not allow becomes `_`. A page
+ *  block's name is the site's own (`pages-Home-123`), not a person's; null when no page is open. */
+export function rumPageBlock(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const s = name.replace(/[^A-Za-z0-9_.:-]+/g, "_").slice(0, 64);
+  return s || null;
+}
+
+/**
+ * The path the preview asked for, redacted to group by page and never carry an id or text typed by someone: no query
+ * string or hash, at most PAGE_PATH_SEGMENTS segments, a segment with 4 digits in a row, a long hex run or more than
+ * 48 characters becomes `:id`, and one with any other character than `A-Za-z0-9_.-` (a space, an `@`, an accent)
+ * becomes `:x`. `/dipirona-500mg-1234567/p?skuId=9` -> `/:id/p`. Null when it is not a path or URL.
+ */
+export function rumPagePath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  let p = path.split(/[?#]/)[0]!;
+  if (!p.startsWith("/")) {
+    try {
+      p = new URL(path).pathname;
+    } catch {
+      return null;
+    }
+  }
+  const segments = p.split("/").filter(Boolean);
+  const out = segments.slice(0, PAGE_PATH_SEGMENTS).map((seg) => {
+    let s = seg;
+    try {
+      s = decodeURIComponent(seg);
+    } catch {
+      // A malformed escape: judged as it is.
+    }
+    if (/\d{4}/.test(s) || /[0-9a-f]{12}/i.test(s) || s.length > 48) return ":id";
+    return /^[A-Za-z0-9_.-]+$/.test(s) ? s : ":x";
+  });
+  if (segments.length > PAGE_PATH_SEGMENTS) out.push(":more");
+  return `/${out.join("/")}`.slice(0, RUM_PAGE_PATH_MAX);
+}
+
+/** `preview_load`'s page: the open page's block (`page_block`) and the path the preview asked for (`page_path`; a
+ *  template page such as `/:slug/p` previews another address, `/` until a link is followed). */
+export function previewPageProps(block: string | null | undefined, path: string | null | undefined): EditorFlowProps {
+  return { page_block: rumPageBlock(block), page_path: rumPagePath(path) };
+}
+
+/** The most sections `sections` says; a page with more says this. */
+export const RUM_SECTIONS_MAX = 500;
+
+/** A page's section count for RUM: an integer from 0 to RUM_SECTIONS_MAX (more is capped); null when not known. */
+export function rumSectionCount(n: number | null | undefined): number | null {
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return null;
+  return Math.min(Math.floor(n), RUM_SECTIONS_MAX);
+}
+
+/** `preview_render`'s page, read when the swap is asked: as `preview_load`'s (previewPageProps), plus how many sections
+ *  the open page has (`sections`; null: not known yet), so a slow swap can be told apart by page and by size. */
+export function previewRenderPageProps(block: string | null | undefined, path: string | null | undefined, sections: number | null | undefined): EditorFlowProps {
+  return { ...previewPageProps(block, path), sections: rumSectionCount(sections) };
+}
 
 /**
  * The `preview_load` flow: from the preview's mount to its frame's first load. The frame's HTTP status cannot be read
@@ -337,9 +427,15 @@ export const PREVIEW_FINAL_WAIT_MS = 15_000;
  * it (the variant is known only once the page's block arrives), then the variant reloads the frame or is swapped in.
  * `final_ms` is when the preview shows the page asked for (`final`): the same load when nothing followed it. An `ok`
  * flow waits up to `finalWaitMs` for it, then is sent with `final_ms: null`; its outcome and duration never change.
+ *
+ * `page`: which page the frame was asked for (previewPageProps), read when it is asked for, so a later page opened in
+ * the editor does not take its name.
  */
-export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number } = {}) {
+export type PreviewLoadOpts = { timeoutMs?: number; graceMs?: number; finalWaitMs?: number; page?: () => EditorFlowProps };
+
+export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLoadOpts = {}) {
   const startedAt = performance.now();
+  let page: EditorFlowProps = {};
   let done = false;
   let ready = false;
   let requested = false;
@@ -362,6 +458,7 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
     const mark = (t: number | null) => (t === null ? null : Math.round(t - startedAt));
     reportEditorFlow("preview_load", outcome, startedAt, {
       ...props(),
+      ...page,
       page_age_ms: Math.round(startedAt),
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
@@ -383,6 +480,11 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
       if (requested || done || decided) return;
       requested = true;
       requestedAt = performance.now();
+      try {
+        page = opts.page?.() ?? {};
+      } catch {
+        // Telemetry never breaks the editor.
+      }
       timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
     },
     /** The page said `deco:ready`. */

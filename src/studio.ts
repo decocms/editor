@@ -62,15 +62,21 @@ export async function studioClient(env: Env, origin: string): Promise<string | n
 
 export const authorizeScope = SCOPE;
 
-async function tokenRequest(env: Env, body: Record<string, string>): Promise<Token | null> {
+const TOKEN_TIMEOUT_MS = 10_000;
+
+/** `refused`: Studio said that this code or token is no good. Otherwise it did not answer as it should: ask again later. */
+export type TokenAnswer = { token: Token } | { token: null; refused: boolean };
+
+async function tokenRequest(env: Env, body: Record<string, string>): Promise<TokenAnswer> {
   const res = await fetch(`${studioOrigin(env)}/api/auth/mcp/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams(body),
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
   }).catch(() => null);
-  if (!res?.ok) return null;
+  if (!res?.ok) return { token: null, refused: res?.status === 400 || res?.status === 401 };
   const parsed = Token.safeParse(await res.json().catch(() => null));
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? { token: parsed.data } : { token: null, refused: false };
 }
 
 export const exchangeCode = (env: Env, p: { code: string; origin: string; clientId: string; verifier: string }) =>
@@ -94,6 +100,17 @@ export async function userinfo(env: Env, accessToken: string) {
   return parsed.success ? parsed.data : null;
 }
 
+/** Whether Studio still accepts this access token (it can end a login early). Throws when Studio does not answer. */
+export async function tokenAccepted(env: Env, accessToken: string): Promise<boolean> {
+  const res = await fetch(`${studioOrigin(env)}/api/auth/mcp/userinfo`, {
+    headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+  }).catch(() => null);
+  if (res?.ok) return true;
+  if (res?.status === 401) return false;
+  throw new StudioError(503, STUDIO_SILENT);
+}
+
 /**
  * How a call to Studio (not the CMS) proves who the user is: the session's OAuth access token, or the x-studio-token
  * Studio sends to MCP. The CMS never takes the x-studio-token: it takes only an app token (src/app-token.ts).
@@ -102,6 +119,8 @@ export type StudioAuth = { bearer: string } | { studioToken: string };
 
 // Studio accepts its own x-studio-token as a Bearer token on its routes (hosting, assets, monitoring, the pickers).
 export const authHeaders = (auth: StudioAuth): Record<string, string> => ({ authorization: `Bearer ${"bearer" in auth ? auth.bearer : auth.studioToken}` });
+
+export const STUDIO_SILENT = "deco Studio did not answer. Try again in a moment.";
 
 export class StudioError extends Error {
   constructor(

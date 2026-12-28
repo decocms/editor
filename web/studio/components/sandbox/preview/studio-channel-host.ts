@@ -71,6 +71,17 @@ export interface StudioChannelHostOptions {
   onLateStart?: (ms: number) => void;
 }
 
+/**
+ * Where the swap asked last stands while it is still pending (only measured):
+ * when the page said `html-swap:start` (ms after the ask, null if it hasn't),
+ * and whether its end (or error) came from a window the host no longer hears
+ * (the document it was asked of, once a frame loads behind it).
+ */
+export interface SwapProgress {
+  startMs: number | null;
+  endedElsewhere: boolean;
+}
+
 type Timer = ReturnType<typeof setTimeout>;
 
 export class StudioChannelHost {
@@ -80,7 +91,7 @@ export class StudioChannelHost {
   private readonly urls: Record<StudioModuleName, string>;
   private loaded = new Set<StudioModuleName>();
   private swapId = 0;
-  private pendingSwap: { id: number; started: boolean; at: number } | null = null;
+  private pendingSwap: { id: number; started: boolean; at: number; startedAt: number | null; endedElsewhere: boolean } | null = null;
   private startTimer: Timer | null = null;
   /** The last swap that failed as `no_start`: its late `start` is measured. */
   private timedOut: { id: number; at: number; window: Window | null } | null = null;
@@ -110,11 +121,21 @@ export class StudioChannelHost {
     return this.readyAtMs;
   }
 
+  /** The swap asked last, while it is pending (see {@link SwapProgress}); null when none is. */
+  get swapProgress(): SwapProgress | null {
+    const p = this.pendingSwap;
+    if (!p) return null;
+    return { startMs: p.startedAt === null ? null : p.startedAt - p.at, endedElsewhere: p.endedElsewhere };
+  }
+
   /** Handles one `message` event of Studio's window; true when it was the channel's. */
   handle(event: Pick<MessageEvent, "data" | "origin" | "source">): boolean {
     if (this.lateStart(event)) return true;
     const frame = this.options.frame();
-    if (!frame || event.source !== frame) return false;
+    if (!frame || event.source !== frame) {
+      this.noteElsewhere(event);
+      return false;
+    }
     const data = event.data as { type?: unknown } | null;
     if (!data || typeof data.type !== "string") return false;
     if (data.type === CHANNEL_MESSAGE.ready) {
@@ -151,6 +172,7 @@ export class StudioChannelHost {
       case "html-swap:start":
         if (this.pendingSwap?.id === message.id) {
           this.pendingSwap.started = true;
+          this.pendingSwap.startedAt ??= performance.now();
           this.clearStartTimer();
         }
         return true;
@@ -187,7 +209,7 @@ export class StudioChannelHost {
       ? { type: "html-swap:refresh", id, url }
       : { type: "html-swap:refresh", id };
     if (!this.post("html-swap", message)) return false;
-    this.pendingSwap = { id, started: false, at: performance.now() };
+    this.pendingSwap = { id, started: false, at: performance.now(), startedAt: null, endedElsewhere: false };
     this.clearStartTimer();
     this.startTimer = setTimeout(() => {
       this.startTimer = null;
@@ -290,6 +312,18 @@ export class StudioChannelHost {
     this.timedOut = null;
     this.options.onLateStart?.(performance.now() - late.at);
     return true;
+  }
+
+  /**
+   * The pending swap's end (or error) from a window that is not the frame the
+   * host hears now (a frame loading behind the one it was asked of): ignored
+   * as before, only noted for {@link swapProgress}.
+   */
+  private noteElsewhere(event: Pick<MessageEvent, "data" | "origin" | "source">) {
+    const pending = this.pendingSwap;
+    const data = event.data as { type?: unknown; id?: unknown } | null;
+    if (!pending || event.source !== this.readyWindow || event.origin !== this.origin) return;
+    if ((data?.type === "html-swap:end" || data?.type === "html-swap:error") && data.id === pending.id) pending.endedElsewhere = true;
   }
 
   private clearStartTimer() {

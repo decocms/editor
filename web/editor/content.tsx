@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewRenderTracker, reportSectionOpen, type EditorFlowProps } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -411,6 +411,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {selected && focus.sheet !== "edit" && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} />}
         <DraftPreview
           path={previewPath}
+          page={selected}
           nonce={nonce}
           viewport={viewport}
           variants={forced}
@@ -478,6 +479,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           {topbar}
           <DraftPreview
             path={previewPath}
+            page={selected}
             nonce={nonce}
             viewport={viewport}
             variants={forced}
@@ -1290,7 +1292,7 @@ export function usePreviewLoadFlow(
   shown: boolean,
   frames: () => readonly (Window | null | undefined)[],
   props: () => EditorFlowProps,
-  opts?: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number },
+  opts?: PreviewLoadOpts,
 ): { loaded: (ok: boolean) => void; final: (at?: number) => void } {
   const [t] = useState(() => previewLoadTracker(props, opts));
   const framesNow = useRef(frames);
@@ -1499,6 +1501,7 @@ export function editFrames(pairs: [HTMLIFrameElement | null, PreviewFrame | null
  * the HTML swap (a save shows in place, without reloading the frame). A page without the channel just loads. */
 export function DraftPreview({
   path,
+  page = null,
   nonce = 0,
   viewport = "desktop",
   sections = null,
@@ -1511,6 +1514,8 @@ export function DraftPreview({
   variantsPending = false,
 }: {
   path: string;
+  /** The open page's block name (RUM's `preview_load` and `preview_render` say which page); null: none. */
+  page?: string | null;
   /** The page's variants are not known yet (its block has not arrived): `variants` may still change. */
   variantsPending?: boolean;
   /** The selected section for the page's own editor (preview-edit.tsx); null: none. */
@@ -1534,8 +1539,8 @@ export function DraftPreview({
   const [frameSrc, setFrameSrc] = useState(src);
   const asking = useRef(src);
   const [reloads, setReloads] = useState(0);
-  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending });
-  live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending };
+  const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page });
+  live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page };
   const hostRef = useRef<StudioChannelHost | null>(null);
   /** The section that the page's own editor edits now (preview-edit.tsx). */
   const editingRef = useRef<() => number | null>(() => null);
@@ -1605,9 +1610,10 @@ export function DraftPreview({
     window.addEventListener("message", listen);
     return () => {
       window.removeEventListener("message", listen);
+      const progress = host.swapProgress;
       host.dispose();
       hostRef.current = null;
-      render.dispose();
+      render.dispose(swapStageProps(progress));
     };
   }, []);
   useEffect(sync, [sections, editing]);
@@ -1623,12 +1629,15 @@ export function DraftPreview({
     if (!step || !src) return;
     asking.current = src;
     const host = hostRef.current;
+    // Where the swap this one replaces had stopped: `refresh` forgets it.
+    const replaced = swapStageProps(host?.swapProgress ?? null);
     if (prev && step.swap && host?.refresh(src)) {
       const readyAt = host.readyAt;
       render.asked({
+        ...previewRenderPageProps(live.current.page, live.current.path, live.current.sections?.labels.length),
         trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
         since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
-      });
+      }, replaced);
       swapTo.current = src;
       return setSwapping(true);
     }
@@ -1650,8 +1659,13 @@ export function DraftPreview({
   editingRef.current = pageEdit.editing;
   const wantUrl = frameSrc ?? src;
   const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
-  useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
+  useEffect(() => {
+    render.frameLoad();
+    setFrames((f) => requestFrame(f, want));
+  }, [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps, {
+    page: () => previewPageProps(live.current.page, live.current.path),
+  });
   loadFlow.current = loadFlowNow;
   const { answer, noResponse } = usePreviewNoResponse(frames, () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }));
   // The blank frame goes first: the browser holds a second request for the same address until the first one answers, so a
@@ -1695,7 +1709,7 @@ export function DraftPreview({
       setStuck(true);
       const { src: want } = live.current;
       const reload = reloadAfterStuckSwap({ swapPending: render.pending, src: want, incomingUrl: framesNow.current.incoming?.url ?? null });
-      render.ended("timeout");
+      render.ended("timeout", { ...swapStageProps(hostRef.current?.swapProgress ?? null), frame_loading: !!framesNow.current.incoming });
       setSwapping(false);
       if (reload) {
         // Its late end (or the reload's deco:ready) must not end anything now.

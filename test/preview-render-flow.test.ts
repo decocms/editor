@@ -2,7 +2,7 @@
 // (web/editor/content.tsx `reloadAfterStuckSwap`, StudioChannelHost `abandonSwap`): each swap asked for is closed once,
 // a replaced one as `abandoned`, and a swap the bar gave up on reloads the frame instead of leaving the old content.
 import { afterEach, describe, expect, jest, test } from "bun:test";
-import { previewRenderTracker, setEditorFlowSink, type EditorFlowProps } from "../web/editor/perf";
+import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
 import { fromSaveNow, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
 import { StudioChannelHost, SWAP_START_TIMEOUT_MS, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
@@ -59,6 +59,46 @@ describe("preview_render: every swap asked for is closed once", () => {
     r.asked();
     r.ended("abandoned");
     expect(outcomes()).toEqual([["preview_render", "abandoned"]]);
+  });
+});
+
+describe("preview_render: which page it rendered, read at the ask", () => {
+  test("every outcome carries the page asked, not the one open when it ended", () => {
+    jest.useFakeTimers();
+    try {
+      capture();
+      const r = previewRenderTracker(props, { lateStartWaitMs: 100 });
+      const home = previewRenderPageProps("pages-Home-1", "/", 12);
+      const plp = previewRenderPageProps("pages-PLP-2", "/medicamentos?page=3", 40);
+      const pdp = previewRenderPageProps("pages-PDP-3", "/dipirona-1234567/p", 600);
+      // ok
+      r.asked({ ...home, trigger: "save" });
+      r.ended("ok");
+      // abandoned (replaced by a newer ask), then timeout
+      r.asked({ ...plp, trigger: "save" });
+      r.asked({ ...pdp, trigger: "variant" });
+      r.ended("timeout");
+      // error (no_start, sent after its wait)
+      r.asked({ ...home, trigger: "pointer" });
+      r.ended("error", { error_kind: "no_start" });
+      jest.advanceTimersByTime(100);
+      // abandoned: the preview went away
+      r.asked({ ...plp, trigger: "save" });
+      r.dispose();
+      expect(sent.map((e) => [e.outcome, e.page_block, e.page_path, e.sections])).toEqual([
+        ["ok", "pages-Home-1", "/", 12],
+        ["abandoned", "pages-PLP-2", "/medicamentos", 40],
+        ["timeout", "pages-PDP-3", "/:id/p", 500],
+        ["error", "pages-Home-1", "/", 12],
+        ["abandoned", "pages-PLP-2", "/medicamentos", 40],
+      ]);
+      for (const e of sent) {
+        const ev = rumEvent({ flow: e.flow, outcome: e.outcome, duration_ms: 1, props: e });
+        expect(ev?.props).toMatchObject({ page_block: e.page_block, page_path: e.page_path, sections: e.sections });
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -364,4 +404,124 @@ describe("the preview's next step when its address changes", () => {
     expect(previewAddressStep(B, A, A)).toEqual({ swap: true, otherwise: "reload" }));
   test("another page: a load", () => expect(previewAddressStep(A, OTHER, A)).toEqual({ swap: false, otherwise: "load" }));
   test("the first address: a load", () => expect(previewAddressStep(null, A, null)).toEqual({ swap: false, otherwise: "load" }));
+});
+
+// A swap the bar gave up on (`timeout`, 15 s) said nothing of where it had stopped: on montecarlo-tanstack the timeouts
+// went 0.6% -> 2.5% (all saves) once the 2 s `no_start` errors were gone. Each `timeout` / `abandoned` row now says
+// whether the page had started the swap, when, whether its end went to a window no longer heard, and the frame loads.
+describe("preview_render: where a swap the preview gave up on had stopped", () => {
+  const STUDIO = "https://editor.test";
+  const SITE = "https://site.test";
+  const setup = () => {
+    const frameA = { postMessage: () => {} };
+    const frameB = { postMessage: () => {} };
+    let frame: unknown = frameA;
+    const seen: string[] = [];
+    const host = new StudioChannelHost({
+      studioOrigin: STUDIO,
+      build: "",
+      frame: () => frame as never,
+      onSwapEnd: () => void seen.push("end"),
+      onSwapFailed: (r) => void seen.push(`failed:${r}`),
+    });
+    const from = (source: unknown, data: unknown, origin = SITE) => host.handle({ origin, source: source as never, data });
+    from(frameA, { type: "deco:ready" });
+    from(frameA, { type: "deco:loaded", url: studioModuleUrl(STUDIO, "html-swap", "") });
+    return { host, from, seen, frameA, frameB, setFrame: (f: unknown) => (frame = f) };
+  };
+
+  test("swapStageProps: each stage", () => {
+    expect(swapStageProps(null)).toEqual({ swap_stage: "not_asked", start_ms: null });
+    expect(swapStageProps({ startMs: null, endedElsewhere: false })).toEqual({ swap_stage: "asked", start_ms: null });
+    expect(swapStageProps({ startMs: 41.6, endedElsewhere: false })).toEqual({ swap_stage: "started", start_ms: 42 });
+    expect(swapStageProps({ startMs: 12, endedElsewhere: true })).toEqual({ swap_stage: "ended_elsewhere", start_ms: 12 });
+  });
+
+  test("host: no swap, asked, then started (start_ms from the ask, the first start only)", () => {
+    const h = setup();
+    expect(h.host.swapProgress).toBeNull();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    expect(h.host.swapProgress).toEqual({ startMs: null, endedElsewhere: false });
+    h.from(h.frameA, { type: "html-swap:start", id: 1 });
+    const first = h.host.swapProgress?.startMs;
+    expect(first).toBeGreaterThanOrEqual(0);
+    h.from(h.frameA, { type: "html-swap:start", id: 1 });
+    expect(h.host.swapProgress).toEqual({ startMs: first!, endedElsewhere: false });
+    h.from(h.frameA, { type: "html-swap:end", id: 1 });
+    expect(h.host.swapProgress).toBeNull();
+    expect(h.seen).toEqual(["end"]);
+  });
+
+  test("host: an end from the document asked, once a frame loads behind it, is still ignored but noted", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.from(h.frameA, { type: "html-swap:start", id: 1 });
+    h.setFrame(h.frameB);
+    // Another swap's id, another origin, or a window never ready: not this swap's end.
+    expect(h.from(h.frameA, { type: "html-swap:end", id: 7 })).toBe(false);
+    expect(h.from(h.frameA, { type: "html-swap:end", id: 1 }, "https://evil.test")).toBe(false);
+    expect(h.from({ postMessage: () => {} }, { type: "html-swap:end", id: 1 })).toBe(false);
+    expect(h.host.swapProgress?.endedElsewhere).toBe(false);
+    expect(h.from(h.frameA, { type: "html-swap:end", id: 1 })).toBe(false);
+    expect(h.seen).toEqual([]);
+    expect(h.host.swapProgress?.endedElsewhere).toBe(true);
+    expect(swapStageProps(h.host.swapProgress).swap_stage).toBe("ended_elsewhere");
+  });
+
+  test("host: an error from there counts too; the abandoned swap is forgotten", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.setFrame(h.frameB);
+    h.from(h.frameA, { type: "html-swap:error", id: 1, message: "x" });
+    expect(h.host.swapProgress?.endedElsewhere).toBe(true);
+    expect(h.seen).toEqual([]);
+    h.host.abandonSwap();
+    expect(h.host.swapProgress).toBeNull();
+  });
+
+  test("timeout row: the stage, start_ms, frame_loading and the frame loads while it ran", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.frameLoad(); // before any ask: not counted
+    r.asked({ trigger: "save", since_ready_ms: 12_000 });
+    r.frameLoad();
+    r.frameLoad();
+    r.ended("timeout", { ...swapStageProps({ startMs: 180, endedElsewhere: false }), frame_loading: true });
+    expect(sent[0]).toMatchObject({ outcome: "timeout", trigger: "save", swap_stage: "started", start_ms: 180, frame_loading: true, frame_reloads: 2 });
+  });
+
+  test("abandoned rows: replaced (where the old one stopped) and on dispose; ok and error rows carry none of it", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.ended("ok");
+    r.asked({ trigger: "variant" });
+    r.asked({ trigger: "save" }, swapStageProps({ startMs: null, endedElsewhere: false }));
+    r.frameLoad();
+    r.dispose(swapStageProps(null));
+    expect(sent.map((e) => [e.outcome, e.swap_stage, e.frame_reloads])).toEqual([
+      ["ok", undefined, undefined],
+      ["abandoned", "asked", 0],
+      ["abandoned", "not_asked", 1],
+    ]);
+  });
+
+  test("the new props pass the RUM schema; malformed ones are dropped", () => {
+    const ok = rumEvent({
+      flow: "preview_render",
+      outcome: "timeout",
+      duration_ms: 15_000,
+      props: { trigger: "save", swap_stage: "started", start_ms: 180, frame_reloads: 0, frame_loading: false },
+    });
+    expect(ok?.props).toEqual({ trigger: "save", swap_stage: "started", start_ms: 180, frame_reloads: 0, frame_loading: false });
+    expect(rumEvent({ flow: "preview_render", outcome: "timeout", duration_ms: 1, props: { start_ms: null } })?.props).toEqual({ start_ms: null });
+    const bad = rumEvent({
+      flow: "preview_render",
+      outcome: "timeout",
+      duration_ms: 1,
+      props: { swap_stage: "hung", start_ms: -5, frame_reloads: 1.5 },
+    });
+    expect(bad?.props).toEqual({});
+    expect(rumEvent({ flow: "preview_render", outcome: "timeout", duration_ms: 1, props: { start_ms: "180", frame_reloads: -1 } })?.props).toEqual({});
+  });
 });

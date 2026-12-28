@@ -265,16 +265,23 @@ function useRoute(): [Route, (path: string) => void] {
 
 function App() {
   useLocale();
-  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [me, setMe] = useState<Me | null | undefined | "unavailable">(undefined);
   const [route, go] = useRoute();
   useEffect(() => {
     fetch("/api/me").then(
-      async (r) => setMe(r.ok ? await r.json() : null),
-      () => setMe(null),
+      // Only a 401 is a signed-out person: when Studio (or the network) does not answer, the session is still there.
+      async (r) => setMe(r.ok ? await r.json() : r.status === 401 ? null : "unavailable"),
+      () => setMe("unavailable"),
     );
   }, []);
   if (me === undefined) return <div className="h-dvh bg-sidebar" />;
   if (me === null) return <SignIn />;
+  if (me === "unavailable")
+    return (
+      <div className="flex h-dvh items-center justify-center bg-sidebar p-4">
+        <Empty kind="error" title={tr("standalone.studioDidNotAnswer")} body={tr("standalone.studioDidNotAnswerBody")} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />
+      </div>
+    );
   return (
     <TooltipProvider delayDuration={300}>
       <Shell me={me} route={route} go={go} onOrg={(org) => setMe({ ...me, organizations: [...me.organizations.filter((o) => o.id !== org.id), org] })} />

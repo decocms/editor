@@ -8,6 +8,8 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/auth.ts` | Sign-in with deco Studio (OAuth + PKCE) and token refresh (`freshSession`). |
 | `src/session.ts` | The session cookie and the KV records of sessions. |
 | `src/connect.ts` | The OAuth provider in front of `/mcp`, and the consent page (`/authorize`). |
+| `src/renew.ts`, `src/signed-out.ts` | The page where a person signs in again for an MCP grant, and the `signed_out` answer that leads to it. |
+| `src/page.ts` | The look of the Worker's own pages (consent, sign-in for a grant). |
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/app-token.ts` | Studio's app token: local verification (Studio's key set, claims, org, site, permission per route) and the exchange of a Studio OAuth token for one (cached per token, org and site). |
@@ -20,6 +22,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
+| `web/sign-in.tsx` | The sign-in of the MCP app: refused tool calls wait for it and then run again. |
 | `web/selector.tsx` | The org / site selector that both apps share: the bar, its switcher, the home and org page cards. |
 | `web/model-context.ts` | What the MCP app tells the host's model (the open draft and block). |
 | `web/handoff.ts`, `web/handoff-ui.tsx` | A chat's change handed to the open editor (`edit_open_draft`): the protocol, the (empty) card and the receiver. |

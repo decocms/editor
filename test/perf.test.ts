@@ -7,13 +7,20 @@ import {
   EDITOR_BACKEND,
   editorFlowError,
   previewLoadTracker,
+  previewPageProps,
+  previewRenderPageProps,
+  RUM_SECTIONS_MAX,
+  rumSectionCount,
   reportEditorFlow,
+  rumPageBlock,
+  rumPagePath,
   reportSectionOpen,
   sectionOpenLoads,
   saveTiming,
   setEditorFlowSink,
   type EditorFlowProps,
 } from "../web/editor/perf";
+import { rumEvent } from "../src/rum-schema";
 
 let sent: EditorFlowProps[] = [];
 const capture = () => {
@@ -527,5 +534,110 @@ describe("previewLoadTracker", () => {
     t.dispose();
     t.loaded(true);
     expect(sent.map((e) => e.outcome)).toEqual(["abandoned"]);
+  });
+});
+
+describe("preview_load's page", () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  test("the page's block and path, read when the frame was asked for, not when it is sent", async () => {
+    capture();
+    let page = { block: "pages-Home-123", path: "/" };
+    const t = previewLoadTracker(() => ({ surface: "draft" }), {
+      timeoutMs: 40,
+      graceMs: 20,
+      finalWaitMs: 30,
+      page: () => previewPageProps(page.block, page.path),
+    });
+    t.requested();
+    page = { block: "pages-PDP-9", path: "/x/p" };
+    t.ready();
+    t.loaded(true);
+    t.final();
+    await wait(1);
+    expect(sent[0]).toMatchObject({ flow: "preview_load", outcome: "ok", page_block: "pages-Home-123", page_path: "/" });
+  });
+
+  test("no page getter: no page props; one that throws breaks nothing", async () => {
+    capture();
+    const a = previewLoadTracker(() => ({}), { timeoutMs: 40 });
+    a.requested();
+    a.ready();
+    a.loaded(true);
+    a.final();
+    const b = previewLoadTracker(() => ({}), {
+      timeoutMs: 40,
+      page: () => {
+        throw new Error("x");
+      },
+    });
+    b.requested();
+    b.ready();
+    b.loaded(true);
+    b.final();
+    expect(sent).toHaveLength(2);
+    for (const e of sent) expect("page_block" in e || "page_path" in e).toBe(false);
+  });
+
+  test("the block name is a RUM label", () => {
+    expect(rumPageBlock("pages-Home-3f2a")).toBe("pages-Home-3f2a");
+    expect(rumPageBlock("Black Friday / Ofertas")).toBe("Black_Friday_Ofertas");
+    expect(rumPageBlock("x".repeat(100))).toHaveLength(64);
+    expect(rumPageBlock(null)).toBeNull();
+    expect(rumPageBlock("")).toBeNull();
+  });
+
+  test("the path: no query or hash, ids and odd segments redacted", () => {
+    expect(rumPagePath("/")).toBe("/");
+    expect(rumPagePath("/medicamentos/dor-e-febre?page=2#top")).toBe("/medicamentos/dor-e-febre");
+    expect(rumPagePath("/dipirona-500mg-10-comprimidos-1234567/p?skuId=9")).toBe("/:id/p");
+    expect(rumPagePath("/pedido/2024/a1b2c3d4e5f6a7b8")).toBe("/pedido/:id/:id");
+    expect(rumPagePath("/conta/joao@example.com")).toBe("/conta/:x");
+    expect(rumPagePath("/busca/protetor%20solar")).toBe("/busca/:x");
+    expect(rumPagePath("/s/" + "a".repeat(60))).toBe("/s/:id");
+    expect(rumPagePath("/a/b/c/d/e/f/g/h")).toBe("/a/b/c/d/e/f/:more");
+    expect(rumPagePath("https://www.site.com/cat/x?q=1")).toBe("/cat/x");
+    expect(rumPagePath("not a path")).toBeNull();
+    expect(rumPagePath(null)).toBeNull();
+  });
+
+  test("the Worker keeps both, and drops a path that is not redacted", () => {
+    const keep = (props: Record<string, unknown>) => rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 1, props })?.props;
+    expect(keep(previewPageProps("pages-Home-1", "/dipirona-1234567/p?skuId=9"))).toEqual({ page_block: "pages-Home-1", page_path: "/:id/p" });
+    expect(keep({ page_block: null, page_path: null })).toEqual({ page_block: null, page_path: null });
+    expect(keep({ page_block: "a b", page_path: "/p?q=1" })).toEqual({});
+    expect(keep({ page_path: "/pedido/12345" })).toEqual({});
+    expect(keep({ page_path: "/a@b.com" })).toEqual({});
+    expect(keep({ page_path: "https://x.com/" })).toEqual({});
+    expect(keep({ page_path: "/" + "a".repeat(100) })).toEqual({});
+  });
+});
+
+describe("preview_render's page", () => {
+  test("the page's block, path and section count, redacted as preview_load's", () => {
+    expect(previewRenderPageProps("pages-PLP-7", "/medicamentos/dor?page=2", 14)).toEqual({ page_block: "pages-PLP-7", page_path: "/medicamentos/dor", sections: 14 });
+    expect(previewRenderPageProps(null, null, undefined)).toEqual({ page_block: null, page_path: null, sections: null });
+  });
+
+  test("the section count is an integer from 0 to the cap; null when not known", () => {
+    expect(rumSectionCount(0)).toBe(0);
+    expect(rumSectionCount(37)).toBe(37);
+    expect(rumSectionCount(10_000)).toBe(RUM_SECTIONS_MAX);
+    expect(rumSectionCount(2.7)).toBe(2);
+    expect(rumSectionCount(-1)).toBeNull();
+    expect(rumSectionCount(Number.NaN)).toBeNull();
+    expect(rumSectionCount(null)).toBeNull();
+    expect(rumSectionCount(undefined)).toBeNull();
+  });
+
+  test("the Worker keeps them on preview_render, and drops a bad section count or path", () => {
+    const keep = (props: Record<string, unknown>) => rumEvent({ flow: "preview_render", outcome: "ok", duration_ms: 1, props })?.props;
+    expect(keep(previewRenderPageProps("pages-Home-1", "/dipirona-1234567/p?skuId=9", 600))).toEqual({ page_block: "pages-Home-1", page_path: "/:id/p", sections: 500 });
+    expect(keep({ page_block: null, page_path: null, sections: null })).toEqual({ page_block: null, page_path: null, sections: null });
+    expect(keep({ sections: 501 })).toEqual({});
+    expect(keep({ sections: -1 })).toEqual({});
+    expect(keep({ sections: 1.5 })).toEqual({});
+    expect(keep({ sections: "12" })).toEqual({});
+    expect(keep({ page_path: "/pedido/12345" })).toEqual({});
   });
 });

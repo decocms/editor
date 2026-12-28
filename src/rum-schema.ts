@@ -1,7 +1,8 @@
 // The editor's RUM (real-user monitoring) wire format: the flow timings of web/editor/perf.ts, sent by the page with
 // POST /rum (web/editor/rum.ts) and written to D1 by the Worker (src/rum.ts). As deco.chat's RUM (decocms/chat,
 // shared/rum.ts): one schema shared by the page and the Worker, a small body, and no personal data: no email, no user
-// id, no URL, no message text. A page session has a random id that is not stored in the browser.
+// id, no URL (a page's path only redacted: no query, no id), no message text. A page session has a random id that is
+// not stored in the browser.
 // Browser-safe, no I/O.
 import * as z from "zod/mini";
 
@@ -28,6 +29,9 @@ export const LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
 const label = z.string().check(z.regex(LABEL));
 const ms = z.number().check(z.minimum(0), z.maximum(RUM_MAX_DURATION_MS));
 const count = z.int().check(z.minimum(0), z.maximum(100_000));
+/** A redacted path (perf.ts rumPagePath): `/` and segments of `A-Za-z0-9_.:-`, no 4 digits in a row, no query. */
+export const PAGE_PATH = /^(?!.*\d{4})\/(?:[A-Za-z0-9_.:-]+(?:\/[A-Za-z0-9_.:-]+)*)?$/;
+const pagePath = z.string().check(z.maxLength(96), z.regex(PAGE_PATH));
 
 /** The props a flow may carry besides flow, outcome and duration_ms (Studio's `perf_editor_flow` props). A prop that
  *  is not here, or not of its shape, is dropped (the event stays). */
@@ -58,6 +62,12 @@ export const RUM_PROPS = {
   request_ms: z.nullable(ms),
   ready_ms: z.nullable(ms),
   final_ms: z.nullable(ms),
+  // preview_load and preview_render: which page it loaded or rendered: the open page's block name and the path asked
+  // for, redacted (perf.ts previewPageProps). Null: no page open, or no path. preview_render also says how many
+  // sections the page has (`sections`, capped at 500; null: not known).
+  page_block: z.nullable(label),
+  page_path: z.nullable(pagePath),
+  sections: z.nullable(z.int().check(z.minimum(0), z.maximum(500))),
   waited_for_preview: z.boolean(),
   waited_blocks: count,
   blocks_failed: count,
@@ -70,6 +80,11 @@ export const RUM_PROPS = {
   since_ready_ms: z.nullable(ms),
   frame_loading: z.boolean(),
   late_start_ms: z.nullable(ms),
+  // preview_render `timeout` / `abandoned`: where the swap had stopped (perf.ts SwapStage), when the page said
+  // `html-swap:start` (from the ask; null: never), and how many frame loads were asked while it ran.
+  swap_stage: z.enum(["not_asked", "asked", "started", "ended_elsewhere"]),
+  start_ms: z.nullable(ms),
+  frame_reloads: count,
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
 
