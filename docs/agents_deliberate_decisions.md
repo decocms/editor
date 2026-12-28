@@ -1078,3 +1078,33 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Telemetry only: no network call and no UI change. A row comes up to 15 s later than before.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-27 · feat/mcp-app-model-context · The open draft goes to the host's model
+
+- Agent: claude-opus-5-5
+- Context: In deco Studio, the chat next to the editor did not know which draft was open, so it changed `.deco/blocks` in the repository. Thais asked for the chat's content edits to go to the open draft. The choices below were the agent's.
+- Decision: The MCP app sends `ui/update-model-context` with the org, the site, the draft's name, its label (one line, at most 60 characters, quoted as JSON), the preview address and the open block (its body up to 12,000 characters, else an outline of its sections; JSON with no backtick, marked as people's content). It tells the model to hand content changes to the open editor with `edit_open_draft` (next entry), not to write the draft another way, and not to publish or roll back without the person's explicit request. A person who may only read gets no change instruction. The app sends only when the text changes (600 ms after the last change) and clears it when the editor closes. The standalone app sends nothing.
+- Other options: `ui/message` (it starts a turn of the chat on each draft switch); only `structuredContent` (Studio reads only text blocks); a new tool that answers the open draft (the server does not know which tab is open); no block body (the chat run cannot read the draft: it has no app token).
+- Risk: low. A hint to the model only; access stays the app token's. The open block's content goes into the chat's system prompt on each turn (at most about 12,000 characters).
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-28 · feat/mcp-app-model-context · The chat hands changes to the open editor
+
+- Agent: claude-opus-5-5
+- Context: Studio gives its hosted chat runs no editor app token (2026-12-05, accepted), so the chat knew the open draft but the CMS refused its writes. Thais asked for a way with no new token: the chat hands the change to the editor open on the person's screen, which applies it with its own session.
+- Decision: A tool `edit_open_draft` that writes nothing and declares the editor's UI. Studio already shows a tool's UI as the call's card in the chat, with the tool result. The card is this app; it hands the change to the open editor over a `BroadcastChannel` (same origin: both are `/app`), and the open editor saves it through its store, as a form edit, with the person's app token. Changes are JSON Pointer sets in a block's body. A change is applied once (id in localStorage), by one editor (a visible one first), and only on the draft the chat named; an old card (15 minutes) does not apply. The person's unsaved edits of a block win (refused). No Studio change.
+- Other options: a Studio change that routes a tool result to the open app view (rule 2 of AGENTS.md: no Studio change); app-provided tools (Studio's host does not offer an app's tools to its chat's model); a server mailbox in the site's object that the open editor reads (a write path for callers with no app token); the card writes the draft itself through its own tool calls (works, but the open editor would not show the change in its form until it reads again, and two writers would race on the same block); whole block bodies only (large pages; the model cannot read them).
+- Risk: medium. It needs Studio to load both frames by URL (the `editor_v8` project switch and the origin allowlist); a srcdoc card says that no editor is reachable. The model chooses the paths; a wrong path is refused whole, and a right path with a wrong value is a draft edit that the person can see and undo before a publish.
+- Undo: Revert this change.
+- Status: open
+
+### 2026-12-28 · feat/mcp-app-model-context · No visible card for a chat's change
+
+- Agent: claude-opus-5-5
+- Context: Thais asked for no notes ("recadinhos") in the chat: the chat model tells the person what changed or why not. The choices below were the agent's.
+- Decision: The card of `edit_open_draft` stays as the relay but renders nothing in every outcome (also before its result and when the call fails); the App SDK then reports a height of 0. The card sends the outcome to the model with `ui/update-model-context` (only for a change it handed now, not for a chat read again or an old card), and the open editor keeps its own line. The line says what happened, why and what the person can do, and asks the model to tell the person. The model context and the tool's answer say that no card shows the result. The card's texts left the i18n files.
+- Other options: `ui/message` (a visible message in the chat, and a new turn); a tool that waits for the outcome (the card gets the change only from the tool's answer, so the tool cannot wait for it without a server mailbox); a one-line status in the card (it is a note).
+- Risk: medium. Studio keeps a frame of at least 150 px with a border for each app card, so an empty box shows until Studio lets a card be 0 px high (a Studio change). The model hears the outcome only on the next message: in the same turn it says what it handed, not that it was saved.
+- Undo: Revert this change.
+- Status: open

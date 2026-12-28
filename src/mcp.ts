@@ -23,6 +23,7 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, StudioError, type Organization, type StudioAuth } from "./studio";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
+import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, type Handoff } from "./handoff";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -56,6 +57,7 @@ const siteArgs = {
 const TOOLS = [
   {
     name: "open_site_editor",
+    title: "deco Editor",
     description:
       "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker. Elsewhere, with no org, the app opens the person's only org or shows an org picker.",
     inputSchema: {
@@ -141,8 +143,41 @@ const TOOLS = [
     description: "Create a site in an organization: a deco Studio project whose site slug comes from the name (a random suffix when taken). Open it with open_site_editor.",
     inputSchema: { type: "object", properties: { name: { type: "string" }, org: siteArgs.properties.org }, required: ["name"] },
   },
+  {
+    name: HANDOFF_TOOL,
+    description:
+      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body (\"/sections/0/props/title\"), \"\" for a whole body (a new block). Never publishes.",
+    inputSchema: {
+      ...siteArgs,
+      properties: {
+        ...siteArgs.properties,
+        draft: { type: "string", description: "The open draft's name, from the editor's App Context." },
+        summary: { type: "string", description: "One short line for the person: what changes (\"Home banner title: Summer sale\")." },
+        changes: {
+          type: "array",
+          maxItems: HANDOFF_MAX_CHANGES,
+          items: {
+            type: "object",
+            properties: {
+              block: { type: "string", description: "The block's name (a page, or a saved block)." },
+              path: { type: "string", description: "JSON Pointer in the block's body; \"\" for the whole body." },
+              value: { description: "The new value (any JSON; null too)." },
+            },
+            required: ["block", "path", "value"],
+          },
+        },
+      },
+      required: ["site", "draft", "summary", "changes"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    _meta: { ui: { resourceUri: EDITOR_URI } },
+  },
   ...cmsToolList(siteArgs),
 ];
+
+/** What the model reads back from edit_open_draft: the change is not saved yet, and where its outcome comes. */
+export const handoffText = (h: Handoff) =>
+  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). The open editor saves it as the person in a moment; no card in the chat shows the result. Tell the person in your own words what you changed and in which draft. How it ended (saved, refused and why, or waiting for the person's choice) comes in the App Context ("The last change handed from the chat …") on the next turn: if it was not applied, tell the person why. Do not repeat the call, do not write the draft another way, and do not publish.`;
 
 /** The largest body of a call: the largest file as base64, and its other arguments. */
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
@@ -225,6 +260,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const siteName = cleanName(args.name);
     if (!siteName) throw new Error("name is required (at most 255 characters).");
     return { org, site: await createSite(env, org, auth, { name: siteName }, await projects(env, org, auth)) };
+  }
+  if (name === HANDOFF_TOOL) {
+    // Writes nothing and reads nothing: no credential is used. The open editor applies it with its own (web/handoff.ts).
+    const org = String(args.org ?? defaultOrg ?? "");
+    const site = String(args.site ?? "");
+    if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
+    const handoff: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...parseHandoffArgs(args) };
+    return handoff;
   }
   if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   let org = String(args.org ?? defaultOrg ?? "");
@@ -331,7 +374,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
           instructions:
-            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish.",
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. Inside deco Studio, when the editor is open next to the chat, hand content changes to it with edit_open_draft instead.",
         };
         break;
       case "ping":
@@ -369,7 +412,8 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           break;
         }
         const out = await callTool(env, name, args, ta, file);
-        result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
+        const text = name === HANDOFF_TOOL ? handoffText(out as Handoff) : JSON.stringify(out);
+        result = { content: [{ type: "text", text }], structuredContent: out, isError: false };
         break;
       }
       case "resources/list":

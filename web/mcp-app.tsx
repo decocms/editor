@@ -2,7 +2,8 @@
 // tool call with the user's identity, so the page never holds a token or the Worker URL.
 import { tr } from "@/i18n/use-t.ts";
 import { App } from "@modelcontextprotocol/ext-apps";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
@@ -22,6 +23,12 @@ import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector
 import { readRecent, rememberRecent } from "./landing/logic";
 import { startEditorRum } from "./editor/rum";
 import { studioModulesOrigin } from "./studio-modules-origin";
+import { useEditor } from "./editor/store";
+import { displayDrafts } from "./editor/draft-names";
+import { modelContextSender } from "./model-context";
+import { HANDOFF_TOOL, isHandoff, type Handoff } from "../src/handoff";
+import { outcomeLine, type Outcome } from "./handoff";
+import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -35,7 +42,9 @@ type Picking = { org: string; site: null; sites: SiteRow[] };
 type Org = { slug: string; name: string; logo?: string | null };
 /** open_site_editor without an org outside Studio: the person's orgs to pick from (one org opens directly). */
 type PickingOrg = { org: null; site: null; organizations: Org[] };
-type State = Opened | Picking | PickingOrg | { error: string };
+/** The card of an `edit_open_draft` call (web/handoff-ui.tsx), not the editor: it shows nothing, in every outcome. */
+type Card = { handoff: Handoff } | { card: true };
+type State = Opened | Picking | PickingOrg | Card | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>, options?: { timeout?: number; signal?: AbortSignal }): Promise<T> {
   const r = await app.callServerTool({ name, arguments: args }, options);
@@ -74,6 +83,35 @@ const host: Host = {
   cms: (org, site) => async (tool, args) => toolAnswer(await app.callServerTool({ name: tool, arguments: { ...args, org, site } })),
 };
 
+// The open draft goes to the host's model (web/model-context.ts), so a chat next to the app edits that draft.
+const modelContext = modelContextSender((params) =>
+  app.getHostCapabilities()?.updateModelContext ? app.updateModelContext(params) : Promise.resolve(),
+);
+
+/** The context waits this long after the last change: the open block's body moves with each key. */
+const CONTEXT_DELAY_MS = 600;
+
+/**
+ * Tells the host's model which site, draft and block are open, each time they change, and clears it when the editor
+ * closes. Takes the changes a chat's card hands to this draft (web/handoff.ts) and tells the model how the last ended.
+ */
+function DraftModelContext({ org, site, canWrite }: { org: string; site: string; canWrite: boolean }) {
+  const { draft, drafts, labels, blocks, room } = useEditor();
+  const label = draft && drafts ? displayDrafts(drafts, labels).get(draft.name)?.label : undefined;
+  const page = useSyncExternalStore(room.onMove, room.here).page;
+  const body = page ? blocks[page]?.body : undefined;
+  const [lastChange, setLastChange] = useState<string | null>(null);
+  useHandoffReceiver(org, site, (h: Handoff, o: Outcome) => setLastChange(outcomeLine(h, o)));
+  useEffect(() => {
+    const t = setTimeout(() => {
+      modelContext.set({ org, site, draft: draft?.name ?? null, label, previewUrl: draft?.previewUrl, canWrite, page: page && body !== undefined ? { name: page, body } : null, lastChange });
+    }, CONTEXT_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [org, site, draft?.name, draft?.previewUrl, label, canWrite, page, body, lastChange]);
+  useEffect(() => () => modelContext.clear(), []);
+  return null;
+}
+
 let setOpened: (o: State) => void = () => {};
 let pending: State | null = null;
 const SECTION_IDS = SECTIONS.map((s) => s.id as Section);
@@ -83,7 +121,32 @@ let setStudio: (v: boolean) => void = () => {};
 /** Studio already lists the sections in its sidebar, so the tab bar is hidden there. */
 const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() as { project?: unknown } | undefined);
 
+/** This frame is the card of an `edit_open_draft` call: the host names the tool, or the arguments are a change. */
+const isCardFrame = () => (app.getHostContext()?.toolInfo?.tool as { name?: unknown } | undefined)?.name === HANDOFF_TOOL;
+const toCard = () => {
+  if (pending) return;
+  pending = { card: true };
+  // Before the App SDK measures the page: the editor's skeleton would ask the chat for a tall card.
+  flushSync(() => setOpened(pending!));
+};
+
+// The arguments come first: a card shows nothing (not the editor's skeleton) until its result lands.
+app.ontoolinput = ({ arguments: args }) => {
+  if (args && Array.isArray(args.changes) && typeof args.summary === "string") toCard();
+};
+/** Tells the host's model how a change handed from this card ended (the card itself shows nothing). */
+const reportOutcome = (h: Handoff, o: Outcome) => {
+  if (app.getHostCapabilities()?.updateModelContext) app.updateModelContext({ content: [{ type: "text", text: outcomeLine(h, o) }] }).catch(() => {});
+};
 app.ontoolresult = (result) => {
+  // An `edit_open_draft` call: this frame is its card in the chat, and hands the change to the open editor.
+  if (!result.isError && isHandoff(result.structuredContent)) {
+    pending = { handoff: result.structuredContent };
+    setOpened(pending);
+    return;
+  }
+  // A refused `edit_open_draft` call: the model reads the error in the tool result; the card stays empty.
+  if (pending && "card" in pending) return;
   const value = result.isError
     ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.couldNotOpenTheSite") }
     : (result.structuredContent as Opened | Picking | PickingOrg);
@@ -122,6 +185,8 @@ function Root() {
       <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>
     );
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
+  if ("handoff" in opened) return <HandoffCard handoff={opened.handoff} report={reportOutcome} />;
+  if ("card" in opened) return null;
   if (opened.site === null) {
     // The list open_site_editor just gave is the freshest one.
     if (opened.org !== null) sitesCache.set(opened.org, Promise.resolve(opened.sites));
@@ -149,6 +214,7 @@ function Root() {
       )}
       <div className="flex min-h-0 flex-1 flex-col">
         <SiteEditor access={opened.access} host={host}>
+          <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)}>
               <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
@@ -260,6 +326,7 @@ startEditorRum(studioModulesOrigin());
 
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
+  if (isCardFrame()) toCard();
   followHost(app.getHostContext());
   setStudio(inStudio());
 });

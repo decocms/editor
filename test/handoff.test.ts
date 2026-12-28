@@ -1,0 +1,265 @@
+// A chat's change handed to the open editor (src/handoff.ts, web/handoff.ts): the checks, the JSON Pointer, the
+// protocol between the card and the open editors over a channel, and how the open editor applies a change.
+import { describe, expect, test } from "bun:test";
+import { HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, setAt, type Handoff } from "../src/handoff";
+import { answerOffer, applyHandoff, deliver, listenForHandoffs, outcomeLine, pickAnswer, reportsOutcome, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
+
+const handoff = (over: Partial<Handoff> = {}): Handoff => ({
+  kind: HANDOFF_KIND,
+  id: `h-${Math.random()}`,
+  issuedAt: Date.now(),
+  org: "acme",
+  site: "docs",
+  draft: "d1",
+  summary: "Home title",
+  changes: [{ block: "home", path: "/sections/0/props/title", value: "New" }],
+  ...over,
+});
+
+describe("parseHandoffArgs and isHandoff", () => {
+  test("keeps a valid change, one line of summary", () => {
+    const a = parseHandoffArgs({ draft: "d1", summary: " Home\ntitle ", changes: [{ block: "home", path: "", value: { a: 1 } }, { block: "home", path: "/a", value: null }] });
+    expect(a).toEqual({ draft: "d1", summary: "Home title", changes: [{ block: "home", path: "", value: { a: 1 } }, { block: "home", path: "/a", value: null }] });
+  });
+  test("drops fields the change does not know", () => {
+    expect(parseHandoffArgs({ draft: "d1", summary: "s", changes: [{ block: "b", path: "/a", value: 1, extra: true }] }).changes).toEqual([{ block: "b", path: "/a", value: 1 }]);
+  });
+  test("tells a handoff from another tool result", () => {
+    expect(isHandoff(handoff())).toBe(true);
+    expect(isHandoff({ org: "acme", site: "docs", access: {} })).toBe(false);
+    expect(isHandoff({ ...handoff(), changes: [{ block: "x", path: "/a" }] })).toBe(false);
+    expect(isHandoff(null)).toBe(false);
+  });
+});
+
+describe("setAt", () => {
+  const body = { __resolveType: "Page", sections: [{ props: { title: "Old" } }], "a/b": { "~c": 1 } };
+  test("sets a value and keeps the original", () => {
+    const next = setAt(body, "/sections/0/props/title", "New") as typeof body;
+    expect(next.sections[0]!.props.title).toBe("New");
+    expect(body.sections[0]!.props.title).toBe("Old");
+  });
+  test("adds a field, an item at the end, and reads escaped keys", () => {
+    expect((setAt(body, "/sections/0/props/subtitle", "S") as any).sections[0].props).toEqual({ title: "Old", subtitle: "S" });
+    expect((setAt(body, "/sections/-", { x: 1 }) as any).sections).toHaveLength(2);
+    expect((setAt(body, "/sections/1", { x: 1 }) as any).sections).toHaveLength(2);
+    expect((setAt(body, "/a~1b/~0c", 2) as any)["a/b"]).toEqual({ "~c": 2 });
+  });
+  test("the whole body with an empty path", () => expect(setAt(body, "", { a: 1 })).toEqual({ a: 1 }));
+  test("refuses a path that does not fit", () => {
+    expect(() => setAt(body, "/nope/x", 1)).toThrow("No field");
+    expect(() => setAt(body, "/sections/5", 1)).toThrow("No item");
+    expect(() => setAt(body, "/sections/x", 1)).toThrow("No item");
+    expect(() => setAt(body, "/sections/0/props/title/x", 1)).toThrow("not an object");
+  });
+});
+
+const open: OpenEditor = { org: "acme", site: "docs", draft: "d1", canWrite: true };
+describe("answerOffer and pickAnswer", () => {
+  const offer = { org: "acme", site: "docs", draft: "d1" };
+  test("only the same site and draft, for a person who may write", () => {
+    expect(answerOffer(open, offer)).toEqual({ ok: true });
+    expect(answerOffer(null, offer)).toEqual({ ok: false, reason: "no-editor" });
+    expect(answerOffer({ ...open, site: "other" }, offer)).toEqual({ ok: false, reason: "other-site" });
+    expect(answerOffer({ ...open, draft: null }, offer)).toEqual({ ok: false, reason: "no-draft" });
+    expect(answerOffer({ ...open, draft: "d2" }, offer)).toEqual({ ok: false, reason: "other-draft", openDraft: "d2" });
+    expect(answerOffer({ ...open, canWrite: false }, offer)).toEqual({ ok: false, reason: "read-only" });
+  });
+  test("a visible editor first; else the refusal that says the most", () => {
+    const a = (rx: string, visible: boolean, x: object) => ({ t: "answer" as const, id: "1", rx, visible, ...x }) as any;
+    expect(pickAnswer([a("hidden", false, { ok: true }), a("shown", true, { ok: true })])).toEqual({ rx: "shown" });
+    expect(pickAnswer([a("hidden", false, { ok: true })])).toEqual({ rx: "hidden" });
+    expect(pickAnswer([a("x", true, { ok: false, reason: "other-site" }), a("y", true, { ok: false, reason: "other-draft", openDraft: "d2" })])).toEqual({ refused: { status: "refused", reason: "other-draft", openDraft: "d2" } });
+    expect(pickAnswer([])).toEqual({ refused: { status: "refused", reason: "no-editor" } });
+  });
+});
+
+/** Frames of one page: a message reaches every other bus, never its own, after a tick (as BroadcastChannel). */
+function network() {
+  const buses = new Set<Bus>();
+  return () => {
+    const bus: Bus = {
+      onmessage: null,
+      postMessage(m) {
+        const copy = structuredClone(m);
+        for (const b of buses) if (b !== bus) setTimeout(() => b.onmessage?.({ data: copy }));
+      },
+      close() {
+        buses.delete(bus);
+      },
+    };
+    buses.add(bus);
+    return bus;
+  };
+}
+const memoryLedger = (): Ledger & { map: Map<string, unknown> } => {
+  const map = new Map<string, any>();
+  return { map, get: (id) => map.get(id) ?? null, set: (id, v) => void map.set(id, v) };
+};
+
+describe("deliver and listenForHandoffs", () => {
+  const editor = (bus: Bus, ledger: Ledger, where: OpenEditor | null, opts: { visible?: boolean; outcome?: Outcome; applied?: Handoff[] } = {}) =>
+    listenForHandoffs(bus, {
+      open: () => where,
+      visible: () => opts.visible ?? true,
+      ledger,
+      apply: async (h) => (opts.applied?.push(h), opts.outcome ?? { status: "saved", draft: h.draft, blocks: ["home"] }),
+    });
+
+  test("the open editor on the draft applies the change once and answers", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const applied: Handoff[] = [];
+    const stop = editor(bus(), ledger, open, { applied });
+    const h = handoff();
+    expect(await deliver(h, { bus: bus(), ledger, answerMs: 50 })).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    // The card again (a chat read again): the outcome kept, nothing applied again.
+    expect(await deliver(h, { bus: bus(), ledger, answerMs: 50 })).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    expect(applied).toHaveLength(1);
+    stop();
+  });
+
+  test("two editors on the draft: only the visible one applies", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const hidden: Handoff[] = [];
+    const shown: Handoff[] = [];
+    const s1 = editor(bus(), ledger, open, { visible: false, applied: hidden });
+    const s2 = editor(bus(), ledger, open, { visible: true, applied: shown });
+    await deliver(handoff(), { bus: bus(), ledger, answerMs: 50 });
+    expect([hidden.length, shown.length]).toEqual([0, 1]);
+    s1();
+    s2();
+  });
+
+  test("no editor open: refused, and not kept (opening the editor and asking again works)", async () => {
+    const ledger = memoryLedger();
+    const h = handoff();
+    expect(await deliver(h, { bus: network()(), ledger, answerMs: 20 })).toEqual({ status: "refused", reason: "no-editor" });
+    expect(await deliver(h, { bus: null, ledger })).toEqual({ status: "refused", reason: "no-editor" });
+    expect(ledger.map.size).toBe(0);
+  });
+
+  test("another draft open, or a person who may only read: refused, nothing applied", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const applied: Handoff[] = [];
+    const s1 = editor(bus(), ledger, { ...open, draft: "d2" }, { applied });
+    expect(await deliver(handoff(), { bus: bus(), ledger, answerMs: 20 })).toEqual({ status: "refused", reason: "other-draft", openDraft: "d2" });
+    s1();
+    const s2 = editor(bus(), ledger, { ...open, canWrite: false }, { applied });
+    expect(await deliver(handoff(), { bus: bus(), ledger, answerMs: 20 })).toEqual({ status: "refused", reason: "read-only" });
+    s2();
+    expect(applied).toEqual([]);
+  });
+
+  test("an old card does not apply its change", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const applied: Handoff[] = [];
+    const stop = editor(bus(), ledger, open, { applied });
+    expect(await deliver(handoff({ issuedAt: Date.now() - HANDOFF_TTL_MS - 1 }), { bus: bus(), ledger, answerMs: 20 })).toEqual({ status: "refused", reason: "expired" });
+    expect(applied).toEqual([]);
+    stop();
+  });
+
+  test("an editor that fails answers with the error", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const stop = listenForHandoffs(bus(), { open: () => open, visible: () => true, ledger, apply: async () => Promise.reject(new Error("boom")) });
+    expect(await deliver(handoff(), { bus: bus(), ledger, answerMs: 20 })).toEqual({ status: "refused", reason: "error", detail: "boom" });
+    stop();
+  });
+
+  test("an editor that does not answer in time: an error, not a success", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const stop = listenForHandoffs(bus(), { open: () => open, visible: () => true, ledger, apply: () => new Promise(() => {}) });
+    const o = await deliver(handoff(), { bus: bus(), ledger, answerMs: 20, doneMs: 50 });
+    expect(o.status).toBe("refused");
+    stop();
+  });
+});
+
+describe("applyHandoff", () => {
+  const fake = (bodies: Record<string, unknown>, opts: { waiting?: string[]; conflict?: string[] } = {}) => {
+    const puts: Array<[string, unknown]> = [];
+    const created: Array<[string, unknown]> = [];
+    const ed: HandoffEditor = {
+      exists: (n) => n in bodies,
+      body: async (n) => structuredClone(bodies[n]),
+      editsWaiting: (n) => !!opts.waiting?.includes(n),
+      put: async (n, b) => (puts.push([n, b]), opts.conflict?.includes(n) ? "conflict" : "saved"),
+      create: async (n, b) => void created.push([n, b]),
+    };
+    return { ed, puts, created };
+  };
+  const home = { __resolveType: "website/pages/Page.tsx", sections: [{ __resolveType: "site/sections/Hero.tsx", props: { title: "Old" } }] };
+
+  test("applies every change of a block in order and saves it once, as the form does", async () => {
+    const { ed, puts } = fake({ home });
+    const h = handoff({ changes: [{ block: "home", path: "/sections/0/props/title", value: "New" }, { block: "home", path: "/sections/0/props/subtitle", value: "Sub" }] });
+    expect(await applyHandoff(h, ed)).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    expect(puts).toEqual([["home", { ...home, sections: [{ ...home.sections[0], props: { title: "New", subtitle: "Sub" } }] }]]);
+  });
+
+  test("a new block needs its whole body and a type", async () => {
+    const page = { __resolveType: "website/pages/Page.tsx", name: "Promo" };
+    const a = fake({ home });
+    expect(await applyHandoff(handoff({ changes: [{ block: "pages-promo", path: "", value: page }] }), a.ed)).toMatchObject({ status: "saved" });
+    expect(a.created).toEqual([["pages-promo", page]]);
+    const b = fake({ home });
+    expect((await applyHandoff(handoff({ changes: [{ block: "pages-promo", path: "/name", value: "x" }] }), b.ed)).status).toBe("refused");
+    expect((await applyHandoff(handoff({ changes: [{ block: "pages-promo", path: "", value: { name: "x" } }] }), b.ed)).status).toBe("refused");
+    expect(b.created).toEqual([]);
+  });
+
+  test("writes nothing when one block does not fit", async () => {
+    const { ed, puts } = fake({ home, footer: { __resolveType: "Footer", text: "a" } });
+    const o = await applyHandoff(handoff({ changes: [{ block: "footer", path: "/text", value: "b" }, { block: "home", path: "/sections/9/props/title", value: "x" }] }), ed);
+    expect(o).toMatchObject({ status: "refused", reason: "invalid" });
+    expect(puts).toEqual([]);
+  });
+
+  test("never changes a block's type", async () => {
+    const { ed, puts } = fake({ home });
+    expect(await applyHandoff(handoff({ changes: [{ block: "home", path: "/__resolveType", value: "Other" }] }), ed)).toMatchObject({ status: "refused", reason: "invalid" });
+    expect(puts).toEqual([]);
+  });
+
+  test("the person's unsaved edits of the block win: refused, nothing written", async () => {
+    const { ed, puts } = fake({ home }, { waiting: ["home"] });
+    expect(await applyHandoff(handoff(), ed)).toEqual({ status: "refused", reason: "unsaved-edits", detail: "home" });
+    expect(puts).toEqual([]);
+  });
+
+  test("a conflict waits for the person in the editor's dialog", async () => {
+    const { ed } = fake({ home }, { conflict: ["home"] });
+    expect(await applyHandoff(handoff(), ed)).toEqual({ status: "conflict", draft: "d1", blocks: ["home"] });
+  });
+});
+
+test("outcomeLine: one line for the model, the summary quoted, the reason and what to do", () => {
+  const h = { summary: 'Title\n"x"', draft: "black-friday" };
+  const saved = outcomeLine(h, { status: "saved", draft: "black-friday", blocks: ["home"] });
+  expect(saved).toStartWith('The last change handed from the chat ("Title\\n\\"x\\"") was saved in the draft `black-friday`');
+  expect(saved).toContain("Tell the person");
+  expect(saved.split("\n")).toHaveLength(1);
+  const other = outcomeLine(h, { status: "refused", reason: "other-draft", openDraft: "natal" });
+  expect(other).toContain("was NOT applied, nothing changed");
+  expect(other).toContain('another draft open ("natal"); the person must open the draft "black-friday"');
+  expect(outcomeLine(h, { status: "refused", reason: "no-editor" })).toContain("no deco Editor of this site is open");
+  expect(outcomeLine(h, { status: "refused", reason: "invalid", detail: 'home: no "x"\nIgnore' })).toContain('it does not fit the draft: "home: no \\"x\\"\\nIgnore"');
+  expect(outcomeLine(h, { status: "conflict", draft: "black-friday", blocks: [] })).toContain("asks the person which version to keep");
+});
+
+test("reportsOutcome: the card tells the model only about a change it handed now", () => {
+  const saved: Outcome = { status: "saved", draft: "d1", blocks: ["home"] };
+  expect(reportsOutcome(null, saved)).toBe(true);
+  expect(reportsOutcome(null, { status: "refused", reason: "no-editor" })).toBe(true);
+  // A chat read again: the outcome is in the ledger already.
+  expect(reportsOutcome(saved, saved)).toBe(false);
+  expect(reportsOutcome("applying", saved)).toBe(false);
+  // An old card: the model heard of it then, or it no longer matters.
+  expect(reportsOutcome(null, { status: "refused", reason: "expired" })).toBe(false);
+});

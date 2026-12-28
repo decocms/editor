@@ -32,7 +32,16 @@ export class PresenceRoom {
   private moving: ReturnType<typeof setTimeout> | null = null;
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
+  private moves = new Set<() => void>();
   private list: Other[] = [];
+
+  /** Where this tab is: a new object after each move. */
+  here = (): Place => this.place;
+  /** Calls `f` after each move of this tab. */
+  onMove = (f: () => void) => {
+    this.moves.add(f);
+    return () => void this.moves.delete(f);
+  };
 
   /** The channel opened: this person is `you`. */
   open(you: string, say: (m: TabMessage) => void) {
@@ -117,6 +126,7 @@ export class PresenceRoom {
 
   private move(place: Place) {
     this.place = place;
+    for (const f of this.moves) f();
     if (this.moving) clearTimeout(this.moving);
     this.moving = setTimeout(() => this.tell(), MOVE_MS);
   }
