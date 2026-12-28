@@ -234,6 +234,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "content.editSeo": "Editar SEO",
   "content.setOneInSettingsToSee": "Defina um em Configurações para ver os rascunhos enquanto edita.",
   "content.showMore": "Mostrar mais ({count})",
+  "content.siteDidNotRespond": "O site não respondeu",
+  "content.siteDidNotRespondBody": "A página ainda pode aparecer se chegar com atraso.",
   "content.theStoreAnswersByItselfCreate": "A loja responde {path} por conta própria. Crie uma página neste caminho para editar aqui.",
   "content.thisChangeCantBeSaved": "Esta alteração não pode ser salva.",
   "content.thisLinkGoesToAnotherSite": "Este link vai para outro site",

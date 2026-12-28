@@ -67,7 +67,7 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
@@ -1331,6 +1331,57 @@ export function previewBusy(s: { saving: boolean; swapping: boolean; frames: Pre
   return s.saving || s.swapping || !!s.frames.incoming || (!!s.frames.shown && s.frames.shown.key !== s.loadedKey);
 }
 
+/** The frames that answered: they loaded, or their page said deco:ready (its HTML arrived; images may still load).
+ * Only the last few keys: older frames are gone. */
+export function withAnswer(answered: readonly string[], key: string | null | undefined): readonly string[] {
+  return !key || answered.includes(key) ? answered : [...answered, key].slice(-4);
+}
+
+/**
+ * Whether the site did not respond: the shown frame did not answer in `timeoutMs` (when the bar gives up too) since it
+ * was asked for, on screen or behind another frame. The frame keeps loading, so a late answer ends this. A frame
+ * loading behind the shown one (an edit, a reload) hides it until that one is late too.
+ */
+export function usePreviewNoResponse(frames: PreviewFrames, windows: () => { shown?: Window | null; incoming?: Window | null }, timeoutMs = PREVIEW_BUSY_TIMEOUT_MS) {
+  const [answered, setAnswered] = useState<readonly string[]>([]);
+  const [late, setLate] = useState<string | null>(null);
+  const askedAt = useRef(new Map<string, number>());
+  const now = useRef({ frames, windows });
+  now.current = { frames, windows };
+  const answer = (key: string | null | undefined) => setAnswered((a) => withAnswer(a, key));
+  useEffect(() => {
+    const listen = (e: MessageEvent) => {
+      if ((e.data as { type?: unknown } | null)?.type !== CHANNEL_MESSAGE.ready || !e.source) return;
+      const { frames: f, windows: w } = now.current;
+      if (e.source === w().shown) answer(f.shown?.key);
+      else if (e.source === w().incoming) answer(f.incoming?.key);
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, []);
+  const shown = frames.shown?.key ?? null;
+  const incoming = frames.incoming?.key ?? null;
+  // The newest frame: the one that can still bring the page asked for.
+  const newest = incoming ?? shown;
+  useEffect(() => {
+    const at = performance.now();
+    askedAt.current = new Map([shown, incoming].flatMap((k) => (k ? [[k, askedAt.current.get(k) ?? at] as const] : [])));
+    if (!newest) return;
+    const t = setTimeout(() => setLate(newest), Math.max(0, askedAt.current.get(newest)! + timeoutMs - at));
+    return () => clearTimeout(t);
+  }, [shown, incoming, timeoutMs]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { answer, noResponse: !!shown && late === newest && !answered.includes(shown) };
+}
+
+/** Over the blank frame, at the panel's own scale (the frame inside is scaled down). */
+function PreviewNoResponse({ onRetry, className, style }: { onRetry(): void; className?: string; style?: CSSProperties }) {
+  return (
+    <div role="status" data-testid="preview-no-response" className={cn("absolute z-10 flex overflow-auto bg-background", className)} style={style}>
+      <Empty kind="error" title={tr("content.siteDidNotRespond")} body={tr("content.siteDidNotRespondBody")} actions={[{ label: tr("form.tryAgain"), onClick: onRetry }]} />
+    </div>
+  );
+}
+
 /** How long the bar stays after the preview stops being pending: one edit's steps (save, then swap or reload) leave
  * short gaps between them, and the bar must run through them as one, never restarting its ramp. */
 export const PREVIEW_BAR_GRACE_MS = 600;
@@ -1544,6 +1595,14 @@ export function DraftPreview({
   useEffect(() => setFrames((f) => requestFrame(f, want)), [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps);
   loadFlow.current = loadFlowNow;
+  const { answer, noResponse } = usePreviewNoResponse(frames, () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }));
+  // The blank frame goes first: the browser holds a second request for the same address until the first one answers, so a
+  // frame loading behind it would wait with it.
+  const retry = () => {
+    setFrames({ shown: null, incoming: null });
+    setFrameSrc(live.current.src);
+    setReloads((n) => n + 1);
+  };
   const firstLoaded = loadFlowNow.loaded;
   useEffect(() => {
     if (!frames.incoming) return;
@@ -1636,6 +1695,7 @@ export function DraftPreview({
           onLoad={() => {
             showing(frames.shown?.url);
             firstLoaded(true);
+            answer(frames.shown?.key);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onError={() => {
@@ -1656,6 +1716,7 @@ export function DraftPreview({
             onLoad={() => {
               showing(frames.incoming?.url);
               firstLoaded(true);
+              answer(frames.incoming?.key);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
@@ -1677,16 +1738,20 @@ export function DraftPreview({
       {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
       {!size ? (
-        <DesktopFrame fit={fit}>{frame}</DesktopFrame>
+        <>
+          <DesktopFrame fit={fit}>{frame}</DesktopFrame>
+          {noResponse && <PreviewNoResponse onRetry={retry} className="inset-2 rounded-lg border border-border" />}
+        </>
       ) : (
         <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>
-          <div style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>
+          <div className="relative" style={{ width: (size.w + bezel * 2) * scale, height: (size.h + bezel * 2) * scale }}>
             <div
               className="origin-top-left rounded-[56px] bg-neutral-900 shadow-lg dark:bg-neutral-700"
               style={{ width: size.w + bezel * 2, height: size.h + bezel * 2, padding: bezel, transform: `scale(${scale})` }}
             >
               <div className="size-full overflow-hidden rounded-[44px] bg-white">{frame}</div>
             </div>
+            {noResponse && <PreviewNoResponse onRetry={retry} style={{ inset: bezel * scale, borderRadius: 44 * scale }} />}
           </div>
           <span className="mt-1.5 text-xs text-muted-foreground tabular-nums">
             {VIEWPORTS[viewport].label}
