@@ -33,7 +33,7 @@ afterEach(() => {
 const change = { site: "docs", draft: "ana-bta0bjsm", summary: "Home title: Summer sale", changes: [{ block: "home", path: "/sections/0/props/title", value: "Summer sale" }] };
 
 describe(HANDOFF_TOOL, () => {
-  test("is listed with the editor's UI, so Studio shows the app as the call's card", async () => {
+  test("is listed with the editor's UI, so Studio mounts the app (an empty card) for the call", async () => {
     const out = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), env, null)).json()) as any;
     const t = out.result.tools.find((x: any) => x.name === HANDOFF_TOOL);
     expect(t._meta.ui.resourceUri).toBe("ui://sites/editor");
@@ -48,7 +48,8 @@ describe(HANDOFF_TOOL, () => {
     expect(h).toMatchObject({ kind: HANDOFF_KIND, org: "acme", site: "docs", draft: "ana-bta0bjsm", summary: "Home title: Summer sale", changes: change.changes });
     expect(h.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(typeof h.issuedAt).toBe("number");
-    expect(out.result.content[0].text).toContain("Not saved yet");
+    expect(out.result.content[0].text).toContain("no card in the chat shows the result");
+    expect(out.result.content[0].text).toContain("Tell the person in your own words what you changed");
     expect(out.result.content[0].text).toContain("do not publish");
     expect(objectCalls).toEqual([]);
     expect(fetched).toEqual([]);

@@ -3,6 +3,7 @@
 // result. The card hands the change to the open editor over a BroadcastChannel: both frames are this app's page (/app)
 // in the same Studio page, so they share an origin. The open editor applies it with its own session (the person's app
 // token, as for a form edit), saves it with the usual guard and answers. Nothing here holds or adds a credential.
+// The card shows nothing in the chat: the outcome goes to the host's model (outcomeLine), which tells the person.
 //
 // The protocol: the card offers the change (`offer`); each open editor answers whether it can take it (`answer`); the
 // card picks one (a visible one first) and sends it the change (`apply`); that editor answers with the outcome
@@ -251,10 +252,49 @@ export async function applyHandoff(h: Handoff, ed: HandoffEditor): Promise<Outco
   return conflict ? { status: "conflict", draft: h.draft, blocks: [...next.keys()] } : { status: "saved", draft: h.draft, blocks: saved };
 }
 
-/** One line for the host's model about the last change a chat handed to this editor (web/model-context.ts). */
-export function outcomeLine(h: Pick<Handoff, "summary">, o: Outcome): string {
+/** Why a change was not applied, for the model: what happened and what the person can do. */
+function refusedWhy(h: Pick<Handoff, "draft">, o: Extract<Outcome, { status: "refused" }>): string {
+  const q = (v: string) => JSON.stringify(v.slice(0, 120));
+  const detail = o.detail ? q(o.detail) : "";
+  switch (o.reason) {
+    case "no-editor":
+      return "no deco Editor of this site is open next to the chat; the person must open the site's editor and ask again";
+    case "other-site":
+      return "the open editor is on another site";
+    case "no-draft":
+      return `the open editor has no draft open; the person must open the draft ${q(h.draft)} and ask again`;
+    case "other-draft":
+      return `the editor has another draft open (${q(o.openDraft ?? "")}); the person must open the draft ${q(h.draft)} and ask again`;
+    case "read-only":
+      return "the person may only view this site";
+    case "expired":
+      return "it came from an earlier message and was too old to apply; the person must ask again";
+    case "unsaved-edits":
+      return `the person has edits of ${detail} that are not saved yet; ask again when the editor has saved them`;
+    case "invalid":
+      return `it does not fit the draft: ${detail}`;
+    default:
+      return `an error: ${detail}`;
+  }
+}
+
+/**
+ * One line for the host's model about the last change a chat handed to the open editor (web/model-context.ts, and the
+ * card's own context). No card shows it in the chat: the model tells the person, in its own words.
+ */
+export function outcomeLine(h: Pick<Handoff, "summary" | "draft">, o: Outcome): string {
   const what = JSON.stringify(h.summary.slice(0, 80));
-  if (o.status === "saved") return `The last change handed from the chat (${what}) was saved in the draft.`;
-  if (o.status === "conflict") return `The last change handed from the chat (${what}) waits for the person: someone else changed the same block, and the editor asks which version to keep.`;
-  return `The last change handed from the chat (${what}) was not applied: ${o.reason}${o.detail ? ` (${o.detail.slice(0, 120)})` : ""}.`;
+  const tell = "Tell the person this in plain words in your next reply, if you have not told them yet.";
+  if (o.status === "saved") return `The last change handed from the chat (${what}) was saved in the draft \`${o.draft}\`; the editor's form and preview show it. ${tell}`;
+  if (o.status === "conflict")
+    return `The last change handed from the chat (${what}) is not saved yet: someone else changed the same block, and the editor asks the person which version to keep. ${tell}`;
+  return `The last change handed from the chat (${what}) was NOT applied, nothing changed: ${refusedWhy(h, o)}. ${tell} Do not retry another way.`;
+}
+
+/**
+ * Whether the card tells the model this outcome: only a change it handed now. A chat read again shows the outcome kept
+ * in the ledger (`known`), or an old card's "expired": the model heard about those already, or they no longer matter.
+ */
+export function reportsOutcome(known: Outcome | "applying" | null, o: Outcome): boolean {
+  return known === null && !(o.status === "refused" && o.reason === "expired");
 }

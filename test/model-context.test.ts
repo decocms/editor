@@ -14,6 +14,11 @@ describe("draftModelContext", () => {
     expect(text).toContain("do not edit `.deco/blocks`");
     expect(text).toContain("Do not call `publish` or `rollback`");
     expect(text).toContain("https://acme.example.com/?__draft=x");
+    // No card in the chat: the model tells the person the outcome, and does not hand a change for another draft.
+    expect(text).toContain("Nothing in the chat shows the result: you tell the person.");
+    expect(text).toContain("say in your own words what you changed and in which draft");
+    expect(text).toContain("If the person means another draft than `ana-bta0bjsm`, do not call it");
+    expect(text).not.toContain("card");
     expect(structured).toEqual({ org: "acme", site: "storefront", draft: "ana-bta0bjsm", label: "Black Friday", previewUrl: open.previewUrl, canWrite: true, page: null });
   });
 
@@ -45,7 +50,7 @@ describe("draftModelContext", () => {
   });
 
   test("the last change's outcome, when there is one", () => {
-    expect(draftModelContext({ ...open, lastChange: "The last change handed from the chat (\"x\") was saved in the draft." }).text).toContain("was saved in the draft");
+    expect(draftModelContext({ ...open, lastChange: "The last change handed from the chat (\"x\") was saved in the draft `ana-bta0bjsm`." }).text).toContain("was saved in the draft `ana-bta0bjsm`");
   });
 
   test("a label is one quoted, short line", () => {

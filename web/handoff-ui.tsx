@@ -1,62 +1,28 @@
-// The two ends of a chat's content change in the MCP app (web/handoff.ts): the card that Studio shows for an
-// `edit_open_draft` call, and the open editor that applies it.
-import { tr } from "@/i18n/use-t.ts";
-import { Spinner } from "@decocms/ui/components/spinner.tsx";
-import { AlertTriangle, Check } from "@untitledui/icons";
-import { useEffect, useRef, useState } from "react";
+// The two ends of a chat's content change in the MCP app (web/handoff.ts): the card frame that Studio mounts for an
+// `edit_open_draft` call (it shows nothing), and the open editor that applies it.
+import { useEffect, useRef } from "react";
 import type { Handoff } from "../src/handoff";
-import { applyHandoff, deliver, listenForHandoffs, localLedger, openBus, type HandoffEditor, type Outcome } from "./handoff";
+import { applyHandoff, deliver, listenForHandoffs, localLedger, openBus, reportsOutcome, type HandoffEditor, type Outcome } from "./handoff";
 import { versionNow } from "./editor/stale";
 import { useEditor, type EditorState } from "./editor/store";
 
-/** The card's text for an outcome. */
-export function outcomeText(h: Pick<Handoff, "draft">, o: Outcome): string {
-  if (o.status === "saved") return tr("handoff.saved", { draft: h.draft });
-  if (o.status === "conflict") return tr("handoff.conflict");
-  const detail = o.detail ?? "";
-  switch (o.reason) {
-    case "no-editor":
-      return tr("handoff.noEditor");
-    case "other-site":
-      return tr("handoff.otherSite");
-    case "no-draft":
-      return tr("handoff.noDraft");
-    case "other-draft":
-      return tr("handoff.otherDraft", { open: o.openDraft ?? "", draft: h.draft });
-    case "read-only":
-      return tr("handoff.readOnly");
-    case "expired":
-      return tr("handoff.expired");
-    case "unsaved-edits":
-      return tr("handoff.unsavedEdits", { block: detail });
-    case "invalid":
-      return tr("handoff.invalid", { detail });
-    default:
-      return tr("handoff.error", { detail });
-  }
-}
-
-/** The card of an `edit_open_draft` call in the chat: hands the change to the open editor once and shows the outcome. */
-export function HandoffCard({ handoff }: { handoff: Handoff }) {
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+/**
+ * The card of an `edit_open_draft` call in the chat. It shows nothing (no text, no border, no focusable element; with
+ * no content the App SDK reports a height of 0 to the host): it hands the change to the open editor once and gives the
+ * outcome to `report`, which tells the host's model (outcomeLine), so the chat says it in its own words.
+ */
+export function HandoffCard({ handoff, report }: { handoff: Handoff; report?: (h: Handoff, o: Outcome) => void }) {
   useEffect(() => {
     let live = true;
-    void deliver(handoff, { bus: openBus(), ledger: localLedger }).then((o) => live && setOutcome(o));
+    const known = localLedger.get(handoff.id);
+    void deliver(handoff, { bus: openBus(), ledger: localLedger }).then((o) => {
+      if (live && reportsOutcome(known, o)) report?.(handoff, o);
+    });
     return () => {
       live = false;
     };
   }, [handoff.id]); // oxlint-disable-line react-hooks/exhaustive-deps -- one delivery per change
-  const ok = outcome?.status === "saved";
-  return (
-    <div className="flex flex-col gap-1.5 bg-background p-3 text-sm text-foreground">
-      <p className="text-xs text-muted-foreground">{tr("handoff.title")}</p>
-      <p className="font-medium">{handoff.summary}</p>
-      <p className="flex items-start gap-1.5 text-muted-foreground" role="status">
-        {!outcome ? <Spinner className="mt-0.5 size-3.5 shrink-0" /> : ok ? <Check size={14} className="mt-0.5 shrink-0 text-success" /> : <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning" />}
-        <span>{outcome ? outcomeText(handoff, outcome) : tr("handoff.sending")}</span>
-      </p>
-    </div>
-  );
+  return null;
 }
 
 /** Waits until `get` gives a value (the store put a read in state), at most `ms`. */

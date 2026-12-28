@@ -1,11 +1,11 @@
 // A content change that a chat hands to the deco Editor open on the person's screen (tool `edit_open_draft`,
 // src/mcp.ts). The tool writes nothing: it checks the change and gives it back. The chat's card of that call (this
-// app, web/handoff.ts) passes it to the open editor, which applies it with its own session, as the form does. No
-// imports, so the browser bundle can use it.
+// app, web/handoff.ts) shows nothing and passes it to the open editor, which applies it with its own session, as the
+// form does. No imports, so the browser bundle can use it.
 import { DRAFT_NAME } from "./cms/names";
 
 export const HANDOFF_TOOL = "edit_open_draft";
-/** `structuredContent.kind` of the tool's answer: the app shows the card, not the editor. */
+/** `structuredContent.kind` of the tool's answer: the app is the (empty) card, not the editor. */
 export const HANDOFF_KIND = "deco-editor/draft-change";
 export const HANDOFF_MAX_CHANGES = 20;
 /** The changes as JSON, at most: they travel in the chat's messages. */
@@ -31,7 +31,7 @@ export interface Handoff {
   org: string;
   site: string;
   draft: string;
-  /** What the change does, in the person's words: the card shows it. */
+  /** What the change does, in the person's words: the model's outcome line quotes it. */
   summary: string;
   changes: HandoffChange[];
 }

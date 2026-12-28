@@ -145,7 +145,7 @@ const TOOLS = [
   {
     name: HANDOFF_TOOL,
     description:
-      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it and shows it in its preview; the card of this call in the chat says whether it was saved, refused or is waiting for the person (a conflict). Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body (\"/sections/0/props/title\"), \"\" for a whole body (a new block). Never publishes.",
+      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body (\"/sections/0/props/title\"), \"\" for a whole body (a new block). Never publishes.",
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -174,9 +174,9 @@ const TOOLS = [
   ...cmsToolList(siteArgs),
 ];
 
-/** What the model reads back from edit_open_draft: the change is not saved yet, and where the result shows. */
+/** What the model reads back from edit_open_draft: the change is not saved yet, and where its outcome comes. */
 export const handoffText = (h: Handoff) =>
-  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). Not saved yet: the open editor saves it as the person, and the card of this call says whether it was saved, refused or waits for the person. Its result is also in the editor's App Context on the next turn. Do not repeat the call, do not write the draft another way, and do not publish.`;
+  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). The open editor saves it as the person in a moment; no card in the chat shows the result. Tell the person in your own words what you changed and in which draft. How it ended (saved, refused and why, or waiting for the person's choice) comes in the App Context ("The last change handed from the chat …") on the next turn: if it was not applied, tell the person why. Do not repeat the call, do not write the draft another way, and do not publish.`;
 
 /** The largest body of a call: the largest file as base64, and its other arguments. */
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;

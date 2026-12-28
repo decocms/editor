@@ -2,7 +2,7 @@
 // protocol between the card and the open editors over a channel, and how the open editor applies a change.
 import { describe, expect, test } from "bun:test";
 import { HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, setAt, type Handoff } from "../src/handoff";
-import { answerOffer, applyHandoff, deliver, listenForHandoffs, outcomeLine, pickAnswer, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
+import { answerOffer, applyHandoff, deliver, listenForHandoffs, outcomeLine, pickAnswer, reportsOutcome, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
 
 const handoff = (over: Partial<Handoff> = {}): Handoff => ({
   kind: HANDOFF_KIND,
@@ -239,9 +239,27 @@ describe("applyHandoff", () => {
   });
 });
 
-test("outcomeLine: one line for the model, the summary quoted", () => {
-  const h = { summary: 'Title\n"x"' };
-  expect(outcomeLine(h, { status: "saved", draft: "d1", blocks: ["home"] })).toBe('The last change handed from the chat ("Title\\n\\"x\\"") was saved in the draft.');
-  expect(outcomeLine(h, { status: "refused", reason: "other-draft" })).toContain("not applied: other-draft");
-  expect(outcomeLine(h, { status: "conflict", draft: "d1", blocks: [] })).toContain("waits for the person");
+test("outcomeLine: one line for the model, the summary quoted, the reason and what to do", () => {
+  const h = { summary: 'Title\n"x"', draft: "black-friday" };
+  const saved = outcomeLine(h, { status: "saved", draft: "black-friday", blocks: ["home"] });
+  expect(saved).toStartWith('The last change handed from the chat ("Title\\n\\"x\\"") was saved in the draft `black-friday`');
+  expect(saved).toContain("Tell the person");
+  expect(saved.split("\n")).toHaveLength(1);
+  const other = outcomeLine(h, { status: "refused", reason: "other-draft", openDraft: "natal" });
+  expect(other).toContain("was NOT applied, nothing changed");
+  expect(other).toContain('another draft open ("natal"); the person must open the draft "black-friday"');
+  expect(outcomeLine(h, { status: "refused", reason: "no-editor" })).toContain("no deco Editor of this site is open");
+  expect(outcomeLine(h, { status: "refused", reason: "invalid", detail: 'home: no "x"\nIgnore' })).toContain('it does not fit the draft: "home: no \\"x\\"\\nIgnore"');
+  expect(outcomeLine(h, { status: "conflict", draft: "black-friday", blocks: [] })).toContain("asks the person which version to keep");
+});
+
+test("reportsOutcome: the card tells the model only about a change it handed now", () => {
+  const saved: Outcome = { status: "saved", draft: "d1", blocks: ["home"] };
+  expect(reportsOutcome(null, saved)).toBe(true);
+  expect(reportsOutcome(null, { status: "refused", reason: "no-editor" })).toBe(true);
+  // A chat read again: the outcome is in the ledger already.
+  expect(reportsOutcome(saved, saved)).toBe(false);
+  expect(reportsOutcome("applying", saved)).toBe(false);
+  // An old card: the model heard of it then, or it no longer matters.
+  expect(reportsOutcome(null, { status: "refused", reason: "expired" })).toBe(false);
 });

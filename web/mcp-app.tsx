@@ -3,6 +3,7 @@
 import { tr } from "@/i18n/use-t.ts";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport } from "./host-transport";
@@ -25,7 +26,7 @@ import { studioModulesOrigin } from "./studio-modules-origin";
 import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
-import { isHandoff, type Handoff } from "../src/handoff";
+import { HANDOFF_TOOL, isHandoff, type Handoff } from "../src/handoff";
 import { outcomeLine, type Outcome } from "./handoff";
 import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
 
@@ -41,8 +42,8 @@ type Picking = { org: string; site: null; sites: SiteRow[] };
 type Org = { slug: string; name: string; logo?: string | null };
 /** open_site_editor without an org outside Studio: the person's orgs to pick from (one org opens directly). */
 type PickingOrg = { org: null; site: null; organizations: Org[] };
-/** The card of an `edit_open_draft` call (web/handoff-ui.tsx), not the editor. */
-type Card = { handoff: Handoff } | { cardFor: string };
+/** The card of an `edit_open_draft` call (web/handoff-ui.tsx), not the editor: it shows nothing, in every outcome. */
+type Card = { handoff: Handoff } | { card: true };
 type State = Opened | Picking | PickingOrg | Card | { error: string };
 
 async function call<T>(name: string, args: Record<string, unknown>, options?: { timeout?: number; signal?: AbortSignal }): Promise<T> {
@@ -120,11 +121,22 @@ let setStudio: (v: boolean) => void = () => {};
 /** Studio already lists the sections in its sidebar, so the tab bar is hidden there. */
 const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() as { project?: unknown } | undefined);
 
-// The arguments come first: a card shows a short line instead of the editor's skeleton until its result lands.
+/** This frame is the card of an `edit_open_draft` call: the host names the tool, or the arguments are a change. */
+const isCardFrame = () => (app.getHostContext()?.toolInfo?.tool as { name?: unknown } | undefined)?.name === HANDOFF_TOOL;
+const toCard = () => {
+  if (pending) return;
+  pending = { card: true };
+  // Before the App SDK measures the page: the editor's skeleton would ask the chat for a tall card.
+  flushSync(() => setOpened(pending!));
+};
+
+// The arguments come first: a card shows nothing (not the editor's skeleton) until its result lands.
 app.ontoolinput = ({ arguments: args }) => {
-  if (pending || !args || !Array.isArray(args.changes) || typeof args.summary !== "string") return;
-  pending = { cardFor: args.summary };
-  setOpened(pending);
+  if (args && Array.isArray(args.changes) && typeof args.summary === "string") toCard();
+};
+/** Tells the host's model how a change handed from this card ended (the card itself shows nothing). */
+const reportOutcome = (h: Handoff, o: Outcome) => {
+  if (app.getHostCapabilities()?.updateModelContext) app.updateModelContext({ content: [{ type: "text", text: outcomeLine(h, o) }] }).catch(() => {});
 };
 app.ontoolresult = (result) => {
   // An `edit_open_draft` call: this frame is its card in the chat, and hands the change to the open editor.
@@ -133,6 +145,8 @@ app.ontoolresult = (result) => {
     setOpened(pending);
     return;
   }
+  // A refused `edit_open_draft` call: the model reads the error in the tool result; the card stays empty.
+  if (pending && "card" in pending) return;
   const value = result.isError
     ? { error: (result.content?.find((c) => c.type === "text") as { text?: string } | undefined)?.text ?? tr("mcpApp.couldNotOpenTheSite") }
     : (result.structuredContent as Opened | Picking | PickingOrg);
@@ -171,8 +185,8 @@ function Root() {
       <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>
     );
   if ("error" in opened) return <p className="p-6 text-sm text-muted-foreground">{opened.error}</p>;
-  if ("handoff" in opened) return <HandoffCard handoff={opened.handoff} />;
-  if ("cardFor" in opened) return <p className="p-3 text-sm text-muted-foreground">{opened.cardFor}</p>;
+  if ("handoff" in opened) return <HandoffCard handoff={opened.handoff} report={reportOutcome} />;
+  if ("card" in opened) return null;
   if (opened.site === null) {
     // The list open_site_editor just gave is the freshest one.
     if (opened.org !== null) sitesCache.set(opened.org, Promise.resolve(opened.sites));
@@ -312,6 +326,7 @@ startEditorRum(studioModulesOrigin());
 
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
+  if (isCardFrame()) toCard();
   followHost(app.getHostContext());
   setStudio(inStudio());
 });

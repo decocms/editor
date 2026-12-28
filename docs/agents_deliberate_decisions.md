@@ -1098,3 +1098,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. It needs Studio to load both frames by URL (the `editor_v8` project switch and the origin allowlist); a srcdoc card says that no editor is reachable. The model chooses the paths; a wrong path is refused whole, and a right path with a wrong value is a draft edit that the person can see and undo before a publish.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-28 · feat/mcp-app-model-context · No visible card for a chat's change
+
+- Agent: claude-opus-5-5
+- Context: Thais asked for no notes ("recadinhos") in the chat: the chat model tells the person what changed or why not. The choices below were the agent's.
+- Decision: The card of `edit_open_draft` stays as the relay but renders nothing in every outcome (also before its result and when the call fails); the App SDK then reports a height of 0. The card sends the outcome to the model with `ui/update-model-context` (only for a change it handed now, not for a chat read again or an old card), and the open editor keeps its own line. The line says what happened, why and what the person can do, and asks the model to tell the person. The model context and the tool's answer say that no card shows the result. The card's texts left the i18n files.
+- Other options: `ui/message` (a visible message in the chat, and a new turn); a tool that waits for the outcome (the card gets the change only from the tool's answer, so the tool cannot wait for it without a server mailbox); a one-line status in the card (it is a note).
+- Risk: medium. Studio keeps a frame of at least 150 px with a border for each app card, so an empty box shows until Studio lets a card be 0 px high (a Studio change). The model hears the outcome only on the next message: in the same turn it says what it handed, not that it was saved.
+- Undo: Revert this change.
+- Status: open
