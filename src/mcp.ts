@@ -57,6 +57,7 @@ const siteArgs = {
 const TOOLS = [
   {
     name: "open_site_editor",
+    title: "deco Editor",
     description:
       "Open the deco Editor editor for a v8 site: preview, content, drafts and publish. Inside deco Studio, site and org may be left out: the org comes from Studio and the site is the org's only site, else the app shows a site picker. Elsewhere, with no org, the app opens the person's only org or shows an org picker.",
     inputSchema: {

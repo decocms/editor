@@ -48,6 +48,10 @@ export class FakeCms {
   saves: Record<string, unknown>[] = [];
   reads: string[][] = [];
   private n = 0;
+  /** Versions this browser already read with page variants (CmsClient.hasPageVariants). */
+  pageVariantHints = new Set<string>();
+  /** The draft's preview address (`<origin>/?__draft=<pointer>`); null: none. */
+  previewUrl: string | null = null;
   /** Set to hold the reads of bodies until it settles; they fail if it rejects. */
   gate: Promise<void> | null = null;
   constructor(
@@ -70,11 +74,12 @@ export class FakeCms {
   }
   client(): CmsClient {
     const later = () => new Promise<void>((r) => setTimeout(r, 1));
-    const draft = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: null };
+    const draft = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: this.previewUrl };
     const api = {
       listDrafts: async () => [draft],
       getDraft: async () => draft,
       prefetchBoot: () => {},
+      hasPageVariants: (v: string | null | undefined) => !!v && this.pageVariantHints.has(v),
       boot: async () => (await later(), { schema: this.meta, index: this.index(), changes: { changes: {} } }),
       indexAndChanges: async () => (await later(), [this.index(), { changes: {} }]),
       changes: async () => ({ changes: {} }),
