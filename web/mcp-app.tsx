@@ -24,6 +24,7 @@ import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector
 import { readRecent, rememberRecent } from "./landing/logic";
 import { SignInScreen, signInGate } from "./sign-in";
 import { startEditorRum } from "./editor/rum";
+import { setEditorFlowHost } from "./editor/perf";
 import { studioModulesOrigin } from "./studio-modules-origin";
 import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
@@ -386,5 +387,8 @@ createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
   if (isCardFrame()) toCard();
   followHost(app.getHostContext());
-  setStudio(inStudio());
+  const studio = inStudio();
+  setStudio(studio);
+  // The flow timings say where the editor runs (editor/perf.ts): known from here on.
+  setEditorFlowHost(studio ? "studio" : "mcp_app");
 });

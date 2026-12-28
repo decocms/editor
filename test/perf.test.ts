@@ -17,6 +17,7 @@ import {
   reportSectionOpen,
   sectionOpenLoads,
   saveTiming,
+  setEditorFlowHost,
   setEditorFlowSink,
   type EditorFlowProps,
 } from "../web/editor/perf";
@@ -27,7 +28,10 @@ const capture = () => {
   sent = [];
   setEditorFlowSink((d) => sent.push(d));
 };
-afterEach(() => setEditorFlowSink(null));
+afterEach(() => {
+  setEditorFlowSink(null);
+  setEditorFlowHost(null);
+});
 
 describe("reportEditorFlow", () => {
   test("no sink: nothing is sent and nothing throws", () => {
@@ -63,6 +67,65 @@ describe("reportEditorFlow", () => {
       throw new Error("host gone");
     });
     expect(() => reportEditorFlow("save", "ok", performance.now())).not.toThrow();
+  });
+});
+
+describe("where the editor runs", () => {
+  test("no host known yet: no host or transport", () => {
+    capture();
+    reportEditorFlow("save", "ok", performance.now());
+    expect(sent[0]).not.toHaveProperty("host");
+    expect(sent[0]).not.toHaveProperty("transport");
+  });
+
+  test("every flow says the host; save and publish also say the transport", () => {
+    capture();
+    setEditorFlowHost("studio");
+    reportEditorFlow("save", "ok", performance.now());
+    reportEditorFlow("publish", "ok", performance.now());
+    reportEditorFlow("preview_load", "ok", performance.now());
+    reportEditorFlow("section_open", "ok", performance.now());
+    expect(sent.map((e) => [e.flow, e.host, e.transport])).toEqual([
+      ["save", "studio", "studio_proxy"],
+      ["publish", "studio", "studio_proxy"],
+      ["preview_load", "studio", undefined],
+      ["section_open", "studio", undefined],
+    ]);
+  });
+
+  test("each host's transport", () => {
+    capture();
+    for (const h of ["studio", "mcp_app", "standalone"] as const) {
+      setEditorFlowHost(h);
+      reportEditorFlow("save", "ok", performance.now());
+    }
+    expect(sent.map((e) => [e.host, e.transport])).toEqual([
+      ["studio", "studio_proxy"],
+      ["mcp_app", "host_proxy"],
+      ["standalone", "direct"],
+    ]);
+  });
+
+  test("the props cannot replace the host or transport", () => {
+    capture();
+    setEditorFlowHost("standalone");
+    reportEditorFlow("save", "ok", performance.now(), { host: "x", transport: "x" });
+    expect(sent[0]).toMatchObject({ host: "standalone", transport: "direct" });
+  });
+
+  test("the schema keeps the known values and drops anything else", () => {
+    capture();
+    for (const h of ["studio", "mcp_app", "standalone"] as const) {
+      setEditorFlowHost(h);
+      reportEditorFlow("publish", "ok", performance.now());
+    }
+    for (const e of sent) {
+      const { flow, outcome, duration_ms, editor: _editor, ...props } = e;
+      expect(rumEvent({ flow, outcome, duration_ms, props })!.props).toEqual({ host: e.host!, transport: e.transport! });
+    }
+    const bad = rumEvent({ flow: "save", outcome: "ok", duration_ms: 1, props: { host: "editor.decocms.com", transport: "https://studio" } });
+    expect(bad!.props).toEqual({});
+    expect(rumEvent({ flow: "save", outcome: "ok", duration_ms: 1, props: { host: "Studio", transport: 1 } })!.props).toEqual({});
   });
 });
 
