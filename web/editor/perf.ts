@@ -251,6 +251,36 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
   };
 }
 
+/**
+ * The `preview_render` flow of the draft preview: one HTML swap, from the ask to its end. Each ask is closed exactly
+ * once: `ok` or `error` from the page, `timeout` when the preview's bar gave up waiting (content.tsx
+ * PREVIEW_BUSY_TIMEOUT_MS), and `abandoned` when a newer swap replaced it (the page stops the older one and never
+ * reports it) or the preview went away. Before, a replaced ask was dropped without a row.
+ */
+export function previewRenderTracker(props: () => EditorFlowProps) {
+  let askedAt: number | null = null;
+  const end = (outcome: EditorFlowOutcome) => {
+    const at = askedAt;
+    askedAt = null;
+    if (at === null) return false;
+    reportEditorFlow("preview_render", outcome, at, props());
+    return true;
+  };
+  return {
+    /** A swap was asked for: one still running is replaced (`abandoned`). */
+    asked() {
+      end("abandoned");
+      askedAt = performance.now();
+    },
+    /** The swap asked last ended; false when none was running (already closed). */
+    ended: end,
+    /** A swap is running. */
+    get pending() {
+      return askedAt !== null;
+    },
+  };
+}
+
 /** A preview that has not loaded by then is a `timeout`. */
 export const PREVIEW_LOAD_TIMEOUT_MS = 30_000;
 /** After its load, how long the page may take to say `deco:ready` on the Studio channel. */
