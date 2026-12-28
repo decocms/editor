@@ -63,6 +63,13 @@ export const RUM_PROPS = {
   blocks_failed: count,
   blocks_outcome: z.enum(["ok", "error", "timeout", "abandoned"]),
   published: z.boolean(),
+  // preview_render: what asked for the swap (a save's new pointer, a variant picked, a pointer moved without a save:
+  // a publish, another person's change), how long after the frame's document said deco:ready, whether a frame was
+  // loading behind it when it failed, and when a `start` that came too late arrived (from the ask).
+  trigger: z.enum(["save", "variant", "pointer", "other"]),
+  since_ready_ms: z.nullable(ms),
+  frame_loading: z.boolean(),
+  late_start_ms: z.nullable(ms),
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
 

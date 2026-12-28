@@ -41,6 +41,12 @@ import {
 /** How long a refresh may wait for HTML swap's `start` before the preview reloads instead. */
 export const SWAP_START_TIMEOUT_MS = 2_000;
 
+/**
+ * Why a swap failed: no `start` in {@link SWAP_START_TIMEOUT_MS} (`no_start`),
+ * the page reported an error (`page`), or HTML swap failed to load (`module`).
+ */
+export type SwapFailure = "no_start" | "page" | "module";
+
 export interface StudioChannelHostOptions {
   /** Studio's origin: where the modules are served from (`location.origin`). */
   studioOrigin: string;
@@ -56,7 +62,13 @@ export interface StudioChannelHostOptions {
   /** The swap asked for last is in the page. */
   onSwapEnd?: () => void;
   /** The swap asked for last failed or never started: reload instead. */
-  onSwapFailed?: () => void;
+  onSwapFailed?: (reason: SwapFailure) => void;
+  /**
+   * The `start` of a swap that had failed as `no_start` came after all, from
+   * the document it was asked of, `ms` after the ask: the page was busy (its
+   * main thread), not gone. Only measured; nothing changes.
+   */
+  onLateStart?: (ms: number) => void;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -68,8 +80,12 @@ export class StudioChannelHost {
   private readonly urls: Record<StudioModuleName, string>;
   private loaded = new Set<StudioModuleName>();
   private swapId = 0;
-  private pendingSwap: { id: number; started: boolean } | null = null;
+  private pendingSwap: { id: number; started: boolean; at: number } | null = null;
   private startTimer: Timer | null = null;
+  /** The last swap that failed as `no_start`: its late `start` is measured. */
+  private timedOut: { id: number; at: number; window: Window | null } | null = null;
+  /** When the frame's document said `deco:ready` last (`performance.now()`). */
+  private readyAtMs: number | null = null;
 
   constructor(private readonly options: StudioChannelHostOptions) {
     this.urls = Object.fromEntries(
@@ -89,8 +105,14 @@ export class StudioChannelHost {
     return this.loaded.has(name) && this.isReadyFrame();
   }
 
+  /** When the frame's current document said `deco:ready` (`performance.now()`), or null. */
+  get readyAt(): number | null {
+    return this.readyAtMs;
+  }
+
   /** Handles one `message` event of Studio's window; true when it was the channel's. */
   handle(event: Pick<MessageEvent, "data" | "origin" | "source">): boolean {
+    if (this.lateStart(event)) return true;
     const frame = this.options.frame();
     if (!frame || event.source !== frame) return false;
     const data = event.data as { type?: unknown } | null;
@@ -118,7 +140,7 @@ export class StudioChannelHost {
         if (name && this.loaded.delete(name)) {
           this.options.onModulesChange?.();
         }
-        if (name === "html-swap") this.failSwap();
+        if (name === "html-swap") this.failSwap("module");
         return true;
       }
       case "wireframe:hover":
@@ -139,7 +161,7 @@ export class StudioChannelHost {
         this.options.onSwapEnd?.();
         return true;
       case "html-swap:error":
-        if (this.pendingSwap?.id === message.id) this.failSwap();
+        if (this.pendingSwap?.id === message.id) this.failSwap("page");
         return true;
       default:
         return false;
@@ -165,12 +187,14 @@ export class StudioChannelHost {
       ? { type: "html-swap:refresh", id, url }
       : { type: "html-swap:refresh", id };
     if (!this.post("html-swap", message)) return false;
-    this.pendingSwap = { id, started: false };
+    this.pendingSwap = { id, started: false, at: performance.now() };
     this.clearStartTimer();
     this.startTimer = setTimeout(() => {
       this.startTimer = null;
-      if (this.pendingSwap?.id === id && !this.pendingSwap.started) {
-        this.failSwap();
+      const pending = this.pendingSwap;
+      if (pending?.id === id && !pending.started) {
+        this.timedOut = { id, at: pending.at, window: this.readyWindow };
+        this.failSwap("no_start");
       }
     }, SWAP_START_TIMEOUT_MS);
     return true;
@@ -193,6 +217,8 @@ export class StudioChannelHost {
     this.loaded.clear();
     this.origin = null;
     this.readyWindow = null;
+    this.readyAtMs = null;
+    this.timedOut = null;
   }
 
   private ready(origin: string) {
@@ -200,6 +226,7 @@ export class StudioChannelHost {
     // while a swap was pending was fetched since, so it shows the save.
     this.origin = origin;
     this.readyWindow = this.options.frame();
+    this.readyAtMs = performance.now();
     if (this.loaded.size) {
       this.loaded.clear();
       this.options.onModulesChange?.();
@@ -244,11 +271,25 @@ export class StudioChannelHost {
     return STUDIO_MODULE_NAMES.find((name) => this.urls[name] === url) ?? null;
   }
 
-  private failSwap() {
+  private failSwap(reason: SwapFailure) {
     this.clearStartTimer();
     if (!this.pendingSwap) return;
     this.pendingSwap = null;
-    this.options.onSwapFailed?.();
+    this.options.onSwapFailed?.(reason);
+  }
+
+  /**
+   * The late `start` of the swap that failed as `no_start`, from the window it
+   * was asked of (a frame may be loading behind it by now): measured once.
+   */
+  private lateStart(event: Pick<MessageEvent, "data" | "origin" | "source">): boolean {
+    const late = this.timedOut;
+    const data = event.data as { type?: unknown; id?: unknown } | null;
+    if (!late || data?.type !== "html-swap:start" || data.id !== late.id) return false;
+    if (event.source !== late.window || event.origin !== this.origin) return false;
+    this.timedOut = null;
+    this.options.onLateStart?.(performance.now() - late.at);
+    return true;
   }
 
   private clearStartTimer() {
