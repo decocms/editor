@@ -14,7 +14,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1389,9 +1389,23 @@ export function withAnswer(answered: readonly string[], key: string | null | und
  * Whether the site did not respond: the shown frame did not answer in `timeoutMs` (when the bar gives up too) since it
  * was asked for, on screen or behind another frame. The frame keeps loading, so a late answer ends this. A frame
  * loading behind the shown one (an edit, a reload) hides it until that one is late too.
+ *
+ * `noChannel`: the shown frame loaded (its `load` fired: the page is there) but its page did not say deco:ready in
+ * `graceMs` (the `no_channel` of `preview_load`, perf.ts): it does not talk to the editor (not a v8 page with the
+ * editor's integration, or it does not trust this editor's address). A late deco:ready ends it. `dismiss` hides it for
+ * the shown frame only: a reload, a new frame or Try again shows it again if that page does not connect either.
  */
-export function usePreviewNoResponse(frames: PreviewFrames, windows: () => { shown?: Window | null; incoming?: Window | null }, timeoutMs = PREVIEW_BUSY_TIMEOUT_MS) {
+export function usePreviewNoResponse(
+  frames: PreviewFrames,
+  windows: () => { shown?: Window | null; incoming?: Window | null },
+  timeoutMs = PREVIEW_BUSY_TIMEOUT_MS,
+  graceMs = PREVIEW_READY_GRACE_MS,
+) {
   const [answered, setAnswered] = useState<readonly string[]>([]);
+  // The frames whose page said deco:ready (an `answer` may be only a load).
+  const [ready, setReady] = useState<readonly string[]>([]);
+  const [silent, setSilent] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const [late, setLate] = useState<string | null>(null);
   const askedAt = useRef(new Map<string, number>());
   const now = useRef({ frames, windows });
@@ -1401,8 +1415,9 @@ export function usePreviewNoResponse(frames: PreviewFrames, windows: () => { sho
     const listen = (e: MessageEvent) => {
       if ((e.data as { type?: unknown } | null)?.type !== CHANNEL_MESSAGE.ready || !e.source) return;
       const { frames: f, windows: w } = now.current;
-      if (e.source === w().shown) answer(f.shown?.key);
-      else if (e.source === w().incoming) answer(f.incoming?.key);
+      const key = e.source === w().shown ? f.shown?.key : e.source === w().incoming ? f.incoming?.key : null;
+      answer(key);
+      setReady((r) => withAnswer(r, key));
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
@@ -1418,7 +1433,16 @@ export function usePreviewNoResponse(frames: PreviewFrames, windows: () => { sho
     const t = setTimeout(() => setLate(newest), Math.max(0, askedAt.current.get(newest)! + timeoutMs - at));
     return () => clearTimeout(t);
   }, [shown, incoming, timeoutMs]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { answer, noResponse: !!shown && late === newest && !answered.includes(shown) };
+  const shownLoaded = !!shown && answered.includes(shown);
+  const shownReady = !!shown && ready.includes(shown);
+  useEffect(() => {
+    if (!shown || !shownLoaded || shownReady) return;
+    const t = setTimeout(() => setSilent(shown), graceMs);
+    return () => clearTimeout(t);
+  }, [shown, shownLoaded, shownReady, graceMs]);
+  const noResponse = !!shown && late === newest && !answered.includes(shown);
+  const dismiss = () => setDismissed(now.current.frames.shown?.key ?? null);
+  return { answer, dismiss, noResponse, noChannel: !noResponse && !!shown && silent === shown && !shownReady && dismissed !== shown };
 }
 
 /** Over the blank frame, at the panel's own scale (the frame inside is scaled down). */
@@ -1426,6 +1450,18 @@ function PreviewNoResponse({ onRetry, className, style }: { onRetry(): void; cla
   return (
     <div role="status" data-testid="preview-no-response" className={cn("absolute z-10 flex overflow-auto bg-background", className)} style={style}>
       <Empty kind="error" title={tr("content.siteDidNotRespond")} body={tr("content.siteDidNotRespondBody")} actions={[{ label: tr("form.tryAgain"), onClick: onRetry }]} />
+    </div>
+  );
+}
+
+/** Over the top of a page that loaded but does not talk to the editor: the page stays readable under it. */
+export function PreviewNoChannel({ onRetry, onDismiss }: { onRetry(): void; onDismiss(): void }) {
+  return (
+    <div role="status" data-testid="preview-no-channel" className="absolute inset-x-2 top-2 z-10 flex items-start rounded-lg border border-border bg-background shadow-sm">
+      <Empty kind="error" size="inline" className="min-w-0 flex-1" title={tr("content.pageDidNotConnect")} body={tr("content.pageDidNotConnectBody")} actions={[{ label: tr("form.tryAgain"), onClick: onRetry }]} />
+      <Button variant="ghost" size="icon-sm" className="m-2 shrink-0" aria-label={tr("content.hidePageDidNotConnect")} onClick={onDismiss}>
+        <XClose className="size-4" />
+      </Button>
     </div>
   );
 }
@@ -1667,7 +1703,7 @@ export function DraftPreview({
     page: () => previewPageProps(live.current.page, live.current.path),
   });
   loadFlow.current = loadFlowNow;
-  const { answer, noResponse } = usePreviewNoResponse(frames, () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }));
+  const { answer, dismiss: dismissNoChannel, noResponse, noChannel } = usePreviewNoResponse(frames, () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }));
   // The blank frame goes first: the browser holds a second request for the same address until the first one answers, so a
   // frame loading behind it would wait with it.
   const retry = () => {
@@ -1809,6 +1845,7 @@ export function DraftPreview({
     <div ref={setBox} className={PREVIEW_AREA}>
       {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
+      {noChannel && <PreviewNoChannel onRetry={retry} onDismiss={dismissNoChannel} />}
       {!size ? (
         <>
           <DesktopFrame fit={fit}>{frame}</DesktopFrame>
