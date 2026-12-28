@@ -44,6 +44,7 @@ import { OneToaster } from "./editor/toaster";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
+import { setEditorFlowHost } from "./editor/perf";
 import { pageTitle } from "./title";
 import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
@@ -1075,4 +1076,5 @@ if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${p
 startBrowserLocale();
 // The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts).
 startEditorRum(location.origin);
+setEditorFlowHost("standalone");
 createRoot(document.getElementById("root")!).render(<App />);

@@ -14,6 +14,9 @@
 // - `save`: one autosave's write, conflict reads and saves again included.
 // - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
+// Every flow says where the editor runs (`host`, setEditorFlowHost); `save` and `publish` also say how their tool call
+// went (`transport`).
+//
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
 
@@ -38,6 +41,27 @@ export function setEditorFlowSink(next: Sink | null) {
   sink = next;
 }
 
+/**
+ * Where the editor runs: `studio` the MCP app inside deco Studio (web/studio-host.ts isStudioHost), `mcp_app` the MCP
+ * app in another host, `standalone` the editor's own page (web/standalone.tsx). Null until it is known (the MCP app
+ * learns its host when it connects): then no `host` is sent.
+ */
+export type EditorHost = "studio" | "mcp_app" | "standalone";
+
+/** How a CMS tool call goes from each host: the MCP app's through the host's proxy (app.callServerTool), the
+ *  standalone page's straight to the Worker (fetch). */
+export const EDITOR_TRANSPORT = { studio: "studio_proxy", mcp_app: "host_proxy", standalone: "direct" } as const satisfies Record<EditorHost, string>;
+
+/** The flows that are one CMS tool call (or a few), so their `transport` says what they went through. */
+const TOOL_FLOWS: ReadonlySet<EditorFlow> = new Set(["save", "publish"]);
+
+let host: EditorHost | null = null;
+
+/** Where the editor runs, for every flow from now on (web/mcp-app.tsx, web/standalone.tsx). */
+export function setEditorFlowHost(next: EditorHost | null) {
+  host = next;
+}
+
 /** What groups a failure without its message. */
 export function editorFlowError(error: unknown): EditorFlowProps {
   if (!(error instanceof Error)) return { error_kind: typeof error };
@@ -53,7 +77,8 @@ export function editorFlowError(error: unknown): EditorFlowProps {
 export function reportEditorFlow(flow: EditorFlow, outcome: EditorFlowOutcome, startedAt: number, props: EditorFlowProps = {}, endedAt = performance.now()) {
   if (!sink) return;
   try {
-    sink({ ...props, flow, outcome, duration_ms: Math.max(0, Math.round(endedAt - startedAt)), editor: "v8" });
+    const where: EditorFlowProps = host ? { host, ...(TOOL_FLOWS.has(flow) ? { transport: EDITOR_TRANSPORT[host] } : {}) } : {};
+    sink({ ...props, ...where, flow, outcome, duration_ms: Math.max(0, Math.round(endedAt - startedAt)), editor: "v8" });
   } catch {
     // Telemetry never breaks the editor.
   }

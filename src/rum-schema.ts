@@ -37,6 +37,9 @@ const pagePath = z.string().check(z.maxLength(96), z.regex(PAGE_PATH));
  *  is not here, or not of its shape, is dropped (the event stays). */
 export const RUM_PROPS = {
   backend: z.enum(["v8_hosted"]),
+  // Every flow: where the editor runs (perf.ts EditorHost); save and publish: how the tool call went (EDITOR_TRANSPORT).
+  host: z.enum(["studio", "mcp_app", "standalone"]),
+  transport: z.enum(["studio_proxy", "host_proxy", "direct"]),
   surface: z.enum(["draft"]),
   source: z.enum(["list", "preview"]),
   kind: z.enum(["edit"]),
