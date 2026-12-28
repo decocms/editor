@@ -168,6 +168,16 @@ export class StudioChannelHost {
     return true;
   }
 
+  /**
+   * Stop waiting for the swap asked last, without a callback: the preview
+   * gave up on it (it reloads instead). Its late `html-swap:end` or `error`,
+   * and the next document's `deco:ready`, no longer end it.
+   */
+  abandonSwap(): void {
+    this.clearStartTimer();
+    this.pendingSwap = null;
+  }
+
   /** The frame is going away (unmount, a new base): forget it and stop waiting. */
   dispose(): void {
     this.clearStartTimer();

@@ -71,7 +71,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, reportEditorFlow, reportSectionOpen, type EditorFlowProps } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewRenderTracker, reportSectionOpen, type EditorFlowProps } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1306,6 +1306,16 @@ export function usePreviewLoadFlow(
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
 export const PREVIEW_BUSY_TIMEOUT_MS = 15_000;
 
+/**
+ * The bar gave up (PREVIEW_BUSY_TIMEOUT_MS) on an HTML swap that started in the page and never ended (the page's fetch
+ * of the new draft, its stylesheets or its own router hung): the frame then still shows the content from before the
+ * save, and nothing else brings it. Reload it, as for a failed swap, unless a frame with the address asked for is
+ * already loading behind it (restarting it would only lose its progress).
+ */
+export function reloadAfterStuckSwap(s: { swapPending: boolean; src: string | null; incomingUrl: string | null }): boolean {
+  return s.swapPending && !!s.src && s.incomingUrl !== s.src;
+}
+
 /** Whether the preview is pending (Studio's progress bar): a save in flight, an HTML swap asked for and not yet ended,
  * a frame loading behind the shown one, or the shown frame's first load. A failed save is not pending. */
 export function previewBusy(s: { saving: boolean; swapping: boolean; frames: PreviewFrames; loadedKey: string | null }): boolean {
@@ -1426,8 +1436,6 @@ export function DraftPreview({
   const [swapping, setSwapping] = useState(false);
   // The shown frame's key once its document loaded.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  // Flow timings (perf.ts): the preview's first load, and the HTML swap asked last (null: none running).
-  const swapAskedAt = useRef<number | null>(null);
   // The address on screen and since when: a frame's load (the one shown, or the one behind it once it comes on screen)
   // or an HTML swap's end. `preview_load`'s `final_ms` is when it is the address asked for, its variants known.
   const onScreen = useRef<{ url: string; at: number } | null>(null);
@@ -1443,11 +1451,8 @@ export function DraftPreview({
     settled();
   };
   const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
-  const renderEnded = (outcome: "ok" | "error" | "timeout") => {
-    const at = swapAskedAt.current;
-    swapAskedAt.current = null;
-    if (at !== null) reportEditorFlow("preview_render", outcome, at, flowProps());
-  };
+  // The `preview_render` flow (perf.ts): the HTML swap asked last.
+  const [render] = useState(() => previewRenderTracker(flowProps));
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1476,12 +1481,12 @@ export function DraftPreview({
         else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
       },
       onSwapEnd: () => {
-        renderEnded("ok");
+        render.ended("ok");
         setSwapping(false);
         showing(swapTo.current);
       },
       onSwapFailed: () => {
-        renderEnded("error");
+        render.ended("error");
         setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);
@@ -1494,6 +1499,7 @@ export function DraftPreview({
       window.removeEventListener("message", listen);
       host.dispose();
       hostRef.current = null;
+      render.ended("abandoned");
     };
   }, []);
   useEffect(sync, [sections, editing]);
@@ -1505,7 +1511,7 @@ export function DraftPreview({
     if (!src || src === frameSrc) return;
     const samePage = !!frameSrc && new URL(src).pathname === new URL(frameSrc).pathname;
     if (samePage && hostRef.current?.refresh(src)) {
-      swapAskedAt.current = performance.now();
+      render.asked();
       swapTo.current = src;
       return setSwapping(true);
     }
@@ -1561,8 +1567,16 @@ export function DraftPreview({
     if (!busy) return;
     const t = setTimeout(() => {
       setStuck(true);
-      renderEnded("timeout");
+      const { src: want } = live.current;
+      const reload = reloadAfterStuckSwap({ swapPending: render.pending, src: want, incomingUrl: framesNow.current.incoming?.url ?? null });
+      render.ended("timeout");
       setSwapping(false);
+      if (reload) {
+        // Its late end (or the reload's deco:ready) must not end anything now.
+        hostRef.current?.abandonSwap();
+        setFrameSrc(want);
+        setReloads((n) => n + 1);
+      }
     }, PREVIEW_BUSY_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [busy, frames.shown?.key, frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
