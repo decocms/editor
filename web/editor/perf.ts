@@ -4,7 +4,8 @@
 //
 // Flows:
 // - `preview_load`: the draft preview mounted -> its frame's first load (`ok` only when the page also says deco:ready);
-//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap).
+//   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap); `page_block` and
+//   `page_path`: which page it loaded (previewPageProps).
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
 //   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
@@ -321,6 +322,56 @@ export const PREVIEW_READY_GRACE_MS = 3_000;
 /** After an `ok` first load, how long `preview_load` waits for the page asked for (`final_ms`) before it is sent. */
 export const PREVIEW_FINAL_WAIT_MS = 15_000;
 
+/** The longest `page_path` sent; a longer one is cut. */
+export const RUM_PAGE_PATH_MAX = 96;
+/** The most path segments `page_path` keeps. */
+const PAGE_PATH_SEGMENTS = 6;
+
+/** The open page's block name as a RUM label (rum-schema LABEL): a character it does not allow becomes `_`. A page
+ *  block's name is the site's own (`pages-Home-123`), not a person's; null when no page is open. */
+export function rumPageBlock(name: string | null | undefined): string | null {
+  if (!name) return null;
+  const s = name.replace(/[^A-Za-z0-9_.:-]+/g, "_").slice(0, 64);
+  return s || null;
+}
+
+/**
+ * The path the preview asked for, redacted to group by page and never carry an id or text typed by someone: no query
+ * string or hash, at most PAGE_PATH_SEGMENTS segments, a segment with 4 digits in a row, a long hex run or more than
+ * 48 characters becomes `:id`, and one with any other character than `A-Za-z0-9_.-` (a space, an `@`, an accent)
+ * becomes `:x`. `/dipirona-500mg-1234567/p?skuId=9` -> `/:id/p`. Null when it is not a path or URL.
+ */
+export function rumPagePath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  let p = path.split(/[?#]/)[0]!;
+  if (!p.startsWith("/")) {
+    try {
+      p = new URL(path).pathname;
+    } catch {
+      return null;
+    }
+  }
+  const segments = p.split("/").filter(Boolean);
+  const out = segments.slice(0, PAGE_PATH_SEGMENTS).map((seg) => {
+    let s = seg;
+    try {
+      s = decodeURIComponent(seg);
+    } catch {
+      // A malformed escape: judged as it is.
+    }
+    if (/\d{4}/.test(s) || /[0-9a-f]{12}/i.test(s) || s.length > 48) return ":id";
+    return /^[A-Za-z0-9_.-]+$/.test(s) ? s : ":x";
+  });
+  if (segments.length > PAGE_PATH_SEGMENTS) out.push(":more");
+  return `/${out.join("/")}`.slice(0, RUM_PAGE_PATH_MAX);
+}
+
+/** `preview_load`'s page: the open page's block (`page_block`) and the path the preview asked for (`page_path`; a
+ *  template page such as `/:slug/p` previews another address, `/` until a link is followed). */
+export function previewPageProps(block: string | null | undefined, path: string | null | undefined): EditorFlowProps {
+  return { page_block: rumPageBlock(block), page_path: rumPagePath(path) };
+}
+
 /**
  * The `preview_load` flow: from the preview's mount to its frame's first load. The frame's HTTP status cannot be read
  * (another origin), so `ok` needs the page itself: a v8 page that trusts this editor says `deco:ready` on the Studio
@@ -337,9 +388,15 @@ export const PREVIEW_FINAL_WAIT_MS = 15_000;
  * it (the variant is known only once the page's block arrives), then the variant reloads the frame or is swapped in.
  * `final_ms` is when the preview shows the page asked for (`final`): the same load when nothing followed it. An `ok`
  * flow waits up to `finalWaitMs` for it, then is sent with `final_ms: null`; its outcome and duration never change.
+ *
+ * `page`: which page the frame was asked for (previewPageProps), read when it is asked for, so a later page opened in
+ * the editor does not take its name.
  */
-export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeoutMs?: number; graceMs?: number; finalWaitMs?: number } = {}) {
+export type PreviewLoadOpts = { timeoutMs?: number; graceMs?: number; finalWaitMs?: number; page?: () => EditorFlowProps };
+
+export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLoadOpts = {}) {
   const startedAt = performance.now();
+  let page: EditorFlowProps = {};
   let done = false;
   let ready = false;
   let requested = false;
@@ -362,6 +419,7 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
     const mark = (t: number | null) => (t === null ? null : Math.round(t - startedAt));
     reportEditorFlow("preview_load", outcome, startedAt, {
       ...props(),
+      ...page,
       page_age_ms: Math.round(startedAt),
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
@@ -383,6 +441,11 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: { timeout
       if (requested || done || decided) return;
       requested = true;
       requestedAt = performance.now();
+      try {
+        page = opts.page?.() ?? {};
+      } catch {
+        // Telemetry never breaks the editor.
+      }
       timer = setTimeout(() => end("timeout", performance.now()), opts.timeoutMs ?? PREVIEW_LOAD_TIMEOUT_MS);
     },
     /** The page said `deco:ready`. */
