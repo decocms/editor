@@ -129,3 +129,64 @@ describe("StudioChannelHost: a swap the preview gave up on", () => {
     expect(h.seen).toEqual(["end"]);
   });
 });
+
+describe("StudioChannelHost: a frame loading behind the shown one gets no swap", () => {
+  const STUDIO = "https://editor.test";
+  const SITE = "https://site.test";
+  const setup = () => {
+    const posted: { to: string; message: unknown }[] = [];
+    const frameA = { postMessage: (m: unknown) => void posted.push({ to: "A", message: m }) };
+    const frameB = { postMessage: (m: unknown) => void posted.push({ to: "B", message: m }) };
+    let frame: unknown = frameA;
+    const seen: string[] = [];
+    const host = new StudioChannelHost({
+      studioOrigin: STUDIO,
+      build: "",
+      frame: () => frame as never,
+      onSwapEnd: () => void seen.push("end"),
+      onSwapFailed: () => void seen.push("failed"),
+    });
+    const from = (source: unknown, data: unknown) => host.handle({ origin: SITE, source: source as never, data });
+    const swaps = () => posted.filter((p) => (p.message as { type?: string }).type === "html-swap:refresh");
+    from(frameA, { type: "deco:ready" });
+    from(frameA, { type: "deco:loaded", url: studioModuleUrl(STUDIO, "html-swap", "") });
+    return { host, from, seen, swaps, frameA, frameB, setFrame: (f: unknown) => (frame = f) };
+  };
+
+  // A failed swap reloads the frame behind the page on screen (content.tsx onSwapFailed): until that document says
+  // deco:ready, nothing in it hears the swap, so the next save's swap waited 2 s, failed and reloaded again.
+  test("before the new frame's deco:ready: refused, so the preview loads the new address instead", () => {
+    const h = setup();
+    h.setFrame(h.frameB);
+    expect(h.host.refresh(`${SITE}/?__draft=c`)).toBe(false);
+    expect(h.swaps()).toEqual([]);
+    expect(h.host.has("html-swap")).toBe(false);
+  });
+
+  test("once the new frame loaded its HTML swap: the swap goes to it", () => {
+    const h = setup();
+    h.setFrame(h.frameB);
+    h.from(h.frameB, { type: "deco:ready" });
+    expect(h.host.refresh(`${SITE}/?__draft=c`)).toBe(false);
+    h.from(h.frameB, { type: "deco:loaded", url: studioModuleUrl(STUDIO, "html-swap", "") });
+    expect(h.host.refresh(`${SITE}/?__draft=c`)).toBe(true);
+    expect(h.swaps().map((s) => s.to)).toEqual(["B"]);
+  });
+
+  test("the incoming frame's load gave up (back to the shown one): its modules answer again", () => {
+    const h = setup();
+    h.setFrame(h.frameB);
+    expect(h.host.refresh(`${SITE}/?__draft=c`)).toBe(false);
+    h.setFrame(h.frameA);
+    expect(h.host.refresh(`${SITE}/?__draft=c`)).toBe(true);
+    expect(h.swaps().map((s) => s.to)).toEqual(["A"]);
+  });
+
+  test("the wireframe waits for the new frame too", () => {
+    const h = setup();
+    h.from(h.frameA, { type: "deco:loaded", url: studioModuleUrl(STUDIO, "wireframe", "") });
+    h.setFrame(h.frameB);
+    expect(h.host.wireframe({ type: "wireframe:deactivate" })).toBe(false);
+    expect(h.host.has("wireframe")).toBe(false);
+  });
+});
