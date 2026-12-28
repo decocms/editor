@@ -219,6 +219,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "content.nothingHereYet": "Nada aqui ainda.",
   "content.openInANewTab": "Abrir em nova aba",
   "content.pageCreated": "Página \"{name}\" criada",
+  "content.pageDidNotConnect": "A página não se conectou ao editor",
+  "content.pageDidNotConnectBody": "A página abriu, mas não conversa com o editor: selecionar seções e ver as mudanças na hora não funcionam. Em geral, o site não tem a integração do editor deco (v8) ou não confia no endereço deste editor.",
   "content.pageSettings": "Configurações da página",
   "content.pageVariants": "Variantes da página",
   "content.pageVariantsRemoved": "Variantes da página removidas",

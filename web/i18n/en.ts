@@ -218,6 +218,8 @@ export const editorEn = {
   "content.nothingHereYet": "Nothing here yet.",
   "content.openInANewTab": "Open in a new tab",
   "content.pageCreated": "Page \"{name}\" created",
+  "content.pageDidNotConnect": "The page did not connect to the editor",
+  "content.pageDidNotConnectBody": "The page opened but does not talk to the editor, so selecting sections and seeing changes live don't work. Usually the site doesn't have the deco editor integration (v8) or doesn't trust this editor's address.",
   "content.pageSettings": "Page settings",
   "content.pageVariants": "Page variants",
   "content.pageVariantsRemoved": "Page variants removed",
