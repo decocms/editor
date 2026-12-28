@@ -226,8 +226,8 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     lock.current = true;
     setError(null);
     try {
-      const { revision, purgeFailed } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
-      reportEditorFlow("publish", "ok", startedAt, { ...flowProps, published: !!revision });
+      const { revision, purgeFailed, timing } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
+      reportEditorFlow("publish", "ok", startedAt, { ...flowProps, ...timing, published: !!revision });
       setDone(`${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`);
     } catch (e) {
       // A publish refused over blocks live changed asks the person about each one (the conflict dialog).
