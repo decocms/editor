@@ -321,6 +321,7 @@ export function EditorProvider({
    * name → the body this tab last read or saved, and the guard of the next save: the draft's version of that body. An
    * edit is a change from this body; only a save of this tab or a choice of the person moves it, never a read of the
    * index (that was the bug that lost someone else's change: the guard moved to their version under a waiting edit).
+   * This tab's publish is the one more: a copy it emptied keeps its body, guarded as live's (`afterPublish`).
    */
   // `live`: the live version `body` was read at, for a block the draft did not hold (a save sends it as `ifLive`, so a
   // publish of another draft since is a conflict, not a silent overwrite).
@@ -860,6 +861,26 @@ export function EditorProvider({
     client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
   }
 
+  type Held = { body: unknown; guard: Guard; live?: string | null };
+  /** The draft's copies (a version, not a delete) among `before`'s guards that nothing of this tab moved since. */
+  const copiesOf = (before: Map<string, Held>) =>
+    [...before].filter(([k, h]) => typeof h.guard === "string" && h.guard !== "tombstone" && held.current.get(k) === h && !sending.current.has(k)) as Array<[string, Held & { guard: string }]>;
+
+  /**
+   * After this tab's publish: a copy of the draft that the publish emptied (`emptied(name, version)`) is no longer in
+   * the draft, and live holds that very version. Its guard says so — not in the draft (null), built on live's version
+   * (`ifLive`) — and the next save goes in one round instead of being refused and saved again. Both halves are checked
+   * by the server, so any change since (a save of someone into the draft, another publish of the block) is still
+   * refused and asked about. A guard that moved during the publish (a save of this tab that answered meanwhile, or one
+   * still out) is not touched: that save's answer is the newer word on it.
+   */
+  function afterPublish(before: Map<string, Held>, emptied: (name: string, version: string) => boolean) {
+    for (const [k, h] of copiesOf(before)) {
+      if (!emptied(k, h.guard)) continue;
+      held.current.set(k, { body: h.body, guard: null, live: h.guard });
+    }
+  }
+
   /** The version of what this tab shows of a block; undefined when it does not know. */
   const heldVersion = (k: string): string | null | undefined => {
     const h = held.current.get(k);
@@ -1332,6 +1353,8 @@ export function EditorProvider({
         // Never a publish without the edits on screen: they are saved first, or it stops.
         await settle();
         const t1 = performance.now();
+        // The guards this tab holds as the publish leaves, every save of its own answered (settle).
+        const before = new Map(held.current);
         const seen: { timing?: string | null } = {};
         let r: Awaited<ReturnType<CmsClient["publish"]>>;
         try {
@@ -1356,6 +1379,18 @@ export function EditorProvider({
         }
         const timing: EditorFlowProps = { settle_ms: Math.round(t1 - t0), publish_ms: Math.round(performance.now() - t1), ...saveTiming(seen.timing) };
         if (r.result === "published") releasesChanged();
+        // The publish took this tab's copies out of the draft: their guards follow, so the next save is not refused.
+        // Every draft file emptied (`draftEmptied`): at once. Else (a save landed during the publish, or a server that
+        // does not say), the draft's index after it says block by block.
+        if (r.draftEmptied === true) afterPublish(before, () => true);
+        else if (copiesOf(before).length)
+          // Never fails the publish that went live: a read that fails leaves the guards as they were.
+          void Promise.resolve()
+            .then(() => client.index(d))
+            .then(
+              (idx) => draftRef.current === d && afterPublish(before, (k, v) => !idx.draft[k] && idx.entries[k]?.version === v),
+              () => {},
+            );
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
         void refresh().catch(() => {});

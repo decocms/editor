@@ -103,15 +103,37 @@ describe("the save flow", () => {
     expect(saves().at(-1)).toMatchObject({ flow: "save", outcome: "needs_input" });
   });
 
-  test("a save after this tab's publish is refused (the draft no longer holds the block), rebased and saved again", async () => {
+  test("a save after this tab's publish goes in one round: the publish moved the guard, nothing is refused", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
-    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms wait 3ms";dur=420, cms;dur=455, total;dur=470';
+    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms";dur=420, cms;dur=455, total;dur=470';
     const ed = await open(cms);
     await edit(ed, "Published");
     await settled(ed);
     await tick(50);
     await act(async () => void (await ed().publish("")));
     await tick(50);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "After");
+    await settled(ed);
+    await tick(50);
+    expect(ed().conflicts).toEqual([]);
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "After" }] });
+    const e = saves().at(-1)!;
+    expect(e).toMatchObject({ flow: "save", outcome: "ok", rounds: 1, server_ms: 470 });
+    expect(e.rebase_reason).toBeUndefined();
+    expect(e.reconcile_read_ms).toBeUndefined();
+  });
+
+  test("a save after another tab published the draft is refused (the draft no longer holds the block), rebased and saved again", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms wait 3ms";dur=420, cms;dur=455, total;dur=470';
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    // Not this tab's publish: it does not know the draft was emptied.
+    await cms.client("usr_ana").publish("ana-1", "");
     sent = [];
     setEditorFlowSink((d) => sent.push(d));
     await edit(ed, "After");
@@ -137,8 +159,7 @@ describe("the save flow", () => {
     await edit(ed, "Published");
     await settled(ed);
     await tick(50);
-    await act(async () => void (await ed().publish("")));
-    await tick(50);
+    await cms.client("usr_ana").publish("ana-1", "");
     sent = [];
     setEditorFlowSink((d) => sent.push(d));
     await edit(ed, "After");
@@ -261,5 +282,173 @@ describe("the publish call (the `publish` flow's timing)", () => {
     expect(ed().blocks.home).toBeDefined();
     expect(((ed().blocks.home!.body as { sections: Obj[] }).sections).map((s) => s.title)).toEqual(["After"]);
     expect(ed().index!.entries.home!.version).toBe(ed().blocks.home!.version);
+  });
+});
+
+describe("the first save after this tab's publish", () => {
+  const footer = (text: string) => ({ __resolveType: "site/sections/Footer.tsx", text });
+  /** Publishes, and runs `during` while the publish is between its read of the draft and going live. */
+  async function publishWith(cms: Awaited<ReturnType<typeof realCms>>, ed: () => EditorState, during: () => Promise<void>) {
+    let reached = () => {};
+    const atStep = new Promise<void>((r) => (reached = r));
+    let go = () => {};
+    const gate = new Promise<void>((r) => (go = r));
+    cms.hooks.beforeLatestWrite = async (attempt) => {
+      if (attempt !== 1) return;
+      reached();
+      await gate;
+    };
+    let done: Promise<unknown> = Promise.resolve();
+    await act(async () => void (done = ed().publish("")));
+    await atStep;
+    await during();
+    go();
+    await act(async () => void (await done));
+    cms.hooks.beforeLatestWrite = undefined;
+    await tick(50);
+  }
+  async function editAndSave(ed: () => EditorState, title: string) {
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, title);
+    await settled(ed);
+    await tick(50);
+    return saves().at(-1)!;
+  }
+
+  test("a save of this tab that landed after the publish read the draft keeps its own guard", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await publishWith(cms, ed, async () => {
+      await edit(ed, "During");
+      await settled(ed);
+      await tick(50);
+    });
+    // The publish took the value it read; the save during it stays in the draft.
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Published"]);
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "During" }] });
+    const e = await editAndSave(ed, "After");
+    expect(e).toMatchObject({ outcome: "ok", rounds: 1 });
+    expect(e.rebase_reason).toBeUndefined();
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "After" }] });
+  });
+
+  test("someone saves the block into the draft after the publish: still a conflict, asked", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await act(async () => void (await ed().publish("")));
+    await tick(50);
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    const e = await editAndSave(ed, "Mine");
+    expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
+    expect(e).toMatchObject({ outcome: "needs_input", rebase_reason: "other_writer" });
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Theirs" }] });
+  });
+
+  test("another draft publishes the block after this publish: still a conflict, asked", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await act(async () => void (await ed().publish("")));
+    await tick(50);
+    await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    const e = await editAndSave(ed, "Mine");
+    expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
+    expect(e).toMatchObject({ outcome: "needs_input", rebase_reason: "live_moved" });
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Theirs"]);
+  });
+
+  test("a publish that could not empty the whole draft: the blocks it emptied save in one round, the other keeps their change", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]), footer: footer("Old") });
+    const ed = await open(cms);
+    await act(() => ed().load(["footer"]));
+    await tick();
+    await act(async () => ed().edit("footer", footer("Mine")));
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    // Someone saves the footer while the publish runs: its copy stays in the draft (draftEmptied: false).
+    await publishWith(cms, ed, () => cms.saveAsOther("footer", () => footer("Theirs")));
+    expect(await cms.body("footer")).toEqual(footer("Theirs"));
+    const e = await editAndSave(ed, "After");
+    expect(e).toMatchObject({ outcome: "ok", rounds: 1 });
+    expect(e.rebase_reason).toBeUndefined();
+    // The footer's guard was not moved: the read after the publish found their change, and the tab shows it now.
+    await act(() => ed().load(["footer"]));
+    await tick(50);
+    expect(ed().blocks.footer?.body).toEqual(footer("Theirs"));
+    expect(ed().conflicts).toEqual([]);
+  });
+
+  test("someone saves a block into the draft while the publish runs, and this tab edits it after: asked, not overwritten", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    // Held while this tab edits: the guard is still the published version when the save goes.
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let holding = true;
+    await publishWith(cms, ed, async () => {
+      await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+      // This tab's reads after the publish (no write in them) are held: its view is still the one before.
+      cms.hooks.beforeAnswer = (calls) => (holding && calls.some((c) => c.method === "cms.index") && !calls.some((c) => c.method === "blocks.apply") ? held : undefined);
+    });
+    const e = await editAndSave(ed, "Mine");
+    holding = false;
+    release();
+    cms.hooks.beforeAnswer = undefined;
+    await tick(50);
+    expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
+    expect(e).toMatchObject({ outcome: "needs_input" });
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Theirs" }] });
+  });
+
+  test("a failed publish leaves the guards as they were", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Saved");
+    await settled(ed);
+    await tick(50);
+    cms.hooks.publishFails = 500;
+    let failed: unknown = null;
+    await act(async () => void (await ed().publish("").catch((err) => (failed = err))));
+    expect(failed).not.toBeNull();
+    await tick(50);
+    // The draft still holds the block at the version this tab saved: the guard is that version.
+    const e = await editAndSave(ed, "After");
+    expect(e).toMatchObject({ outcome: "ok", rounds: 1 });
+    expect(e.rebase_reason).toBeUndefined();
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Hello"]);
+  });
+
+  test("discarding a change saved after the publish goes back to what was published", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await act(async () => void (await ed().publish("")));
+    await tick(50);
+    expect((await editAndSave(ed, "After")).rounds).toBe(1);
+    for (let i = 0; i < 50 && !ed().changes?.home; i++) await tick();
+    await act(() => ed().discardChanges(["home"]));
+    await tick(50);
+    expect(ed().changes).toEqual({});
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Published" }] });
+    await act(() => ed().load(["home"]));
+    await tick(50);
+    const e = await editAndSave(ed, "Again");
+    expect(e).toMatchObject({ outcome: "ok", rounds: 1 });
+    expect(e.rebase_reason).toBeUndefined();
   });
 });
