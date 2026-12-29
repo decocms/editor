@@ -277,12 +277,29 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
  * The `deco` CLI's API, version 1 (Gimenes, 2026-12-07: the CLI no longer calls deco Studio). Bearer only (a Studio API
  * key `DECO_TOKEN`, the `decocms auth login` OAuth token, or an app token), no cookie, no CORS:
  * - `POST /api/cli/v1/:org/:site/tools/:name`: the CMS tools, as the tools route above (push_schema included);
+ * - `GET /api/cli/v1/:org/:site/data/<one of SITE_DATA_PATHS>`: the site's data (`deco telemetry`), through the same
+ *   `readSiteData` as the screens and `monitor_call`: the same access check, limits, cache and answers. Read only;
  * - `GET /api/cli/v1/sites/:site`: the organization of a site, among the caller's organizations (Studio's list, as the
  *   site picker reads it). The CMS calls are still decided by the app token alone.
  */
 api.post("/cli/v1/:org/:site/tools/:name", async (c) => {
   if (!c.req.header("authorization")) return c.json(toolError(401, "unauthenticated", "Send `Authorization: Bearer <DECO_TOKEN or decocms auth token>`."), 401);
   return toolsRoute(c, c.req.param("org"), c.req.param("site"), c.req.param("name"));
+});
+
+api.get("/cli/v1/:org/:site/data/*", async (c) => {
+  const { org, site } = c.req.param();
+  const header = c.req.header("authorization");
+  if (!header) return c.json({ error: "Send `Authorization: Bearer <DECO_TOKEN or decocms auth token>`.", code: "unauthenticated" }, 401);
+  if (!validSlugs(org, site)) return c.json({ error: "site and org must be lowercase slugs.", code: "bad_request" }, 400);
+  const b = bearerOf(header);
+  if ("refuse" in b) return c.json({ error: b.refuse, code: "unauthenticated" }, 401);
+  const url = new URL(c.req.url);
+  try {
+    return await readSiteData(c.env, b, org, site, url.pathname.slice(`/api/cli/v1/${org}/${site}/data/`.length), url.search);
+  } catch (e) {
+    return studioFail(c, e);
+  }
 });
 
 api.get("/cli/v1/sites/:site", async (c) => {

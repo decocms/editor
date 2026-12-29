@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { Hono } from "hono";
 import { AppTokenError, verifyAppToken } from "../src/app-token";
 import type { Env } from "../src/env";
 import { analyticsQuery } from "../src/site-analytics";
@@ -7,6 +8,8 @@ import { ALL_PERMS, claims, fakeStudio, memoryKv, mint, resetTokenCaches, STUDIO
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html></html>" }));
 const { handleMcp } = await import("../src/mcp");
+const { api } = await import("../src/api");
+const app = new Hono().route("/api", api);
 
 const DB = "https://analytics-db.test";
 const WAREHOUSE = "https://warehouse.test";
@@ -307,5 +310,57 @@ describe("the MCP tool", () => {
     expect(w.db()[0]!.url.searchParams.get("SQL_tenant")).toBe("s1");
     expect(await call("other")).not.toContain("deco-analytics");
     expect(w.db()).toHaveLength(1);
+  });
+});
+
+describe("the CLI's route", () => {
+  const PATH = "https://editor.test/api/cli/v1/acme-org";
+  const get = (env: Env, path: string, headers: Record<string, string> = { authorization: "Bearer oauth-1" }, method = "GET") => app.request(`${PATH}/${path}`, { method, headers }, env);
+
+  it("reads the same layer as the person: visitors with the proven id, and the server telemetry", async () => {
+    const w = world({ ids: { acme: "s1" } });
+    const visitors = await get(w.env, "acme/data/visitors?view=pages&range=7d&site_id=s2");
+    expect(visitors.status).toBe(200);
+    expect(visitors.headers.get("cache-control")).toBe("no-store");
+    expect(visitors.headers.get("access-control-allow-origin")).toBeNull();
+    expect(await visitors.json()).toMatchObject({ available: true, range: "7d", data: { view: "pages" } });
+    expect(w.db().map((c) => [c.url.searchParams.get("SQL_tenant"), c.url.searchParams.get("param_site")])).toEqual([["s1", "s1"]]);
+    expect(await (await get(w.env, "acme/data/site/data?view=routes&range=1h")).json()).toMatchObject({ available: true, view: "routes", range: "1h", data: null, reason: "no_telemetry" });
+    expect(w.warehouse().every((c) => c.url.searchParams.get("param_slug") === "acme")).toBe(true);
+  });
+
+  it("takes only a Bearer: no cookie, no MCP token of this Worker, no write", async () => {
+    const w = world({ ids: { acme: "s1" } });
+    const cookie = { cookie: "sites_session=x.y", origin: "https://editor.test" };
+    for (const headers of [{}, cookie, { authorization: "Basic x" }, { authorization: "Bearer user:grant:secret" }] as Record<string, string>[]) {
+      const res = await get(w.env, "acme/data/visitors", headers);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ code: "unauthenticated" });
+    }
+    expect((await get(w.env, "acme/data/visitors", undefined, "POST")).status).toBe(404);
+    expect(w.calls).toHaveLength(0);
+    expect(w.studioCalls).toHaveLength(0);
+  });
+
+  it("refuses another site, a bad slug, an unknown path and a bad query, before any database", async () => {
+    const w = world({ ids: { acme: "s1", other: "s9" } });
+    const answer = async (path: string) => {
+      const res = await get(w.env, path);
+      return [res.status, ((await res.json()) as { code: string }).code];
+    };
+    expect(await answer("other/data/visitors")).toEqual([404, "site_not_found"]);
+    expect(await answer("Acme/data/visitors")).toEqual([400, "bad_request"]);
+    expect(await answer("acme/data/site%2Fdata")).toEqual([404, "route_not_allowed"]);
+    expect(await answer("acme/data/people")).toEqual([404, "route_not_allowed"]);
+    expect(await answer("acme/data/visitors?view=nope")).toEqual([400, "bad_query"]);
+    expect(w.calls).toHaveLength(0);
+  });
+
+  it("an app token opens its own site only, and has no proof of an analytics id", async () => {
+    const w = world({ ids: { acme: "s1" } });
+    const authorization = `Bearer ${await mint(claims({ sites: { acme: { projectId: "vir_acme", perms: ALL_PERMS } } }))}`;
+    expect(await (await get(w.env, "acme/data/visitors", { authorization })).json()).toEqual({ available: false, reason: "not_connected", source: "analytics" });
+    expect((await get(w.env, "beta/data/visitors", { authorization })).status).toBe(404);
+    expect(w.db()).toHaveLength(0);
   });
 });
