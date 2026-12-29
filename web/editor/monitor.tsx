@@ -39,7 +39,7 @@ const SOURCES: Record<string, string> = { clickhouse: "ClickHouse", get editor()
       return tr("monitor.theCustomerLake");
     }, get "control-plane"() {
       return tr("monitor.theControlPlane");
-    }, onedollar: "OneDollarStats" };
+    }, onedollar: "OneDollarStats", analytics: "Deco Analytics" };
 export const answeredBy = (source: string | undefined) => (source && Object.hasOwn(SOURCES, source) ? SOURCES[source]! : "Studio");
 
 /** Why monitoring is off; `setup` when it means monitoring isn't set up (the plan, a traffic source, the data). */

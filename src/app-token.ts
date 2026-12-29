@@ -21,6 +21,9 @@ import { studioOrigin, type Env } from "./env";
 
 export const APP_TOKEN_HEADER = "x-deco-app-token";
 export const APP_AUDIENCE = "deco:editor";
+/** The apps whose tokens this Worker asks Studio for. An `analytics` token proves which analytics id is the site's. */
+const AUDIENCES = { editor: APP_AUDIENCE, analytics: "deco:analytics" } as const;
+type App = keyof typeof AUDIENCES;
 const APP_TOKEN_TYPE = "at+jwt";
 
 /** The editor's permissions (Studio's static catalog for the app `editor`). */
@@ -44,6 +47,8 @@ export interface SiteGrant {
   projectId: string | null;
   perms: ReadonlySet<string>;
   settings: SeedSettings | null;
+  /** The site's id in Deco Analytics (`s123`), when Studio proved that it is the project's and signed it. */
+  analyticsSiteId: string | null;
 }
 
 export interface AppClaims {
@@ -179,6 +184,8 @@ async function keyFor(env: Pick<Env, "STUDIO_ORIGIN">, kid: string, f: typeof fe
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+/** The collector's alphabet of site ids. */
+export const ANALYTICS_SITE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
 function originOrNull(v: unknown): string | null {
@@ -196,7 +203,7 @@ function parseSites(raw: unknown): Map<string, SiteGrant> {
   const out = new Map<string, SiteGrant>();
   for (const [slug, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!SITE_SLUG.test(slug)) continue;
-    const site = v as { projectId?: unknown; perms?: unknown; settings?: unknown } | null;
+    const site = v as { projectId?: unknown; perms?: unknown; settings?: unknown; analyticsSiteId?: unknown } | null;
     if (!site || typeof site !== "object" || !Array.isArray(site.perms)) continue;
     const s = site.settings as Record<string, unknown> | null | undefined;
     out.set(slug, {
@@ -206,13 +213,14 @@ function parseSites(raw: unknown): Map<string, SiteGrant> {
         s && typeof s === "object"
           ? { previewServerUrl: originOrNull(s.previewServerUrl), productionUrl: originOrNull(s.productionUrl), fastPreviewInPlace: s.fastPreviewInPlace === true }
           : null,
+      analyticsSiteId: isStr(site.analyticsSiteId) && ANALYTICS_SITE_ID.test(site.analyticsSiteId) ? site.analyticsSiteId : null,
     });
   }
   return out;
 }
 
 /** Verify an app token locally. Throws AppTokenError(401) for any token that is not a valid, live token for us. */
-export async function verifyAppToken(env: Pick<Env, "STUDIO_ORIGIN">, token: string, opts: { now?: number; fetch?: typeof fetch } = {}): Promise<AppClaims> {
+export async function verifyAppToken(env: Pick<Env, "STUDIO_ORIGIN">, token: string, opts: { now?: number; fetch?: typeof fetch; app?: App } = {}): Promise<AppClaims> {
   const parts = token.split(".");
   if (parts.length !== 3) throw unauthenticated("not a JWT");
   const header = peekHeader(token);
@@ -241,7 +249,8 @@ export async function verifyAppToken(env: Pick<Env, "STUDIO_ORIGIN">, token: str
   const now = Math.floor((opts.now ?? Date.now()) / 1000);
   if (p.iss !== studioOrigin(env)) throw unauthenticated("wrong issuer");
   const aud = p.aud;
-  if (!(aud === APP_AUDIENCE || (Array.isArray(aud) && aud.length === 1 && aud[0] === APP_AUDIENCE))) throw unauthenticated("wrong audience");
+  const expected = AUDIENCES[opts.app ?? "editor"];
+  if (!(aud === expected || (Array.isArray(aud) && aud.length === 1 && aud[0] === expected))) throw unauthenticated("wrong audience");
   if (!isInt(p.exp) || !isInt(p.iat)) throw unauthenticated("no lifetime");
   if (p.exp <= now - SKEW) throw unauthenticated("expired");
   if (p.iat > now + SKEW) throw unauthenticated("issued in the future");
@@ -299,10 +308,11 @@ export async function exchangeAppToken(
   studioBearer: string,
   org: string,
   site: string,
-  opts: { now?: number; fetch?: typeof fetch } = {},
+  opts: { now?: number; fetch?: typeof fetch; app?: App } = {},
 ): Promise<string> {
+  const app = opts.app ?? "editor";
   const now = Math.floor((opts.now ?? Date.now()) / 1000);
-  const key = `app-token:${await sha256hex(studioBearer)}:${org}:${site}`;
+  const key = `app-token:${app === "editor" ? "" : `${app}:`}${await sha256hex(studioBearer)}:${org}:${site}`;
   const hit = exchanged.get(key);
   if (hit && hit.exp - now > REFRESH_BEFORE_S) return hit.token;
   const stored = await env.OAUTH_KV.get<{ token: string; exp: number }>(key, "json").catch(() => null);
@@ -310,7 +320,7 @@ export async function exchangeAppToken(
     exchanged.set(key, stored);
     return stored.token;
   }
-  const res = await (opts.fetch ?? fetch)(`${studioOrigin(env)}/api/_apps/editor/token`, {
+  const res = await (opts.fetch ?? fetch)(`${studioOrigin(env)}/api/_apps/${app}/token`, {
     method: "POST",
     headers: { authorization: `Bearer ${studioBearer}`, "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({ org, site }),
@@ -318,7 +328,7 @@ export async function exchangeAppToken(
   if (!res) throw new AppTokenError(502, "studio_unreachable", "deco Studio did not answer.");
   const body = (await res.json().catch(() => null)) as { token?: unknown; expiresAt?: unknown; error?: unknown; code?: unknown } | null;
   if (!res.ok || typeof body?.token !== "string") {
-    const status = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 422 || res.status === 503 ? res.status : 502;
+    const status = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409 || res.status === 422 || res.status === 503 ? res.status : 502;
     const code = status === 404 ? "site_not_found" : typeof body?.code === "string" ? body.code : "studio_token";
     throw new AppTokenError(status, code, status === 404 ? "Site not found in this organization." : typeof body?.error === "string" ? body.error : `deco Studio answered HTTP ${res.status}.`);
   }
@@ -357,4 +367,34 @@ export async function appAccess(
   const token = "appToken" in cred ? cred.appToken : await exchangeAppToken(env, cred.studioBearer, org, site, opts);
   const claims = await verifyAppToken(env, token, opts);
   return { claims, grant: siteGrant(claims, org, site) };
+}
+
+/**
+ * The site's id in Deco Analytics, or null when nobody proved it. Never from the request or from the project's editable
+ * fields: a wrong id shows another customer's data. The proof is Studio's signature on `analyticsSiteId`, in the
+ * editor's token when it has the claim, else in a token of Studio's `analytics` app for this person, org and site.
+ * That exchange needs the person's OAuth token, so a call that carries only the editor's token (inside deco Studio)
+ * depends on the claim. Throws AppTokenError 502/503 when Studio could not say.
+ */
+export async function provenAnalyticsSiteId(
+  env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
+  cred: AppCredential,
+  access: AppAccess,
+  org: string,
+  site: string,
+  opts: { now?: number; fetch?: typeof fetch } = {},
+): Promise<string | null> {
+  if (access.grant.analyticsSiteId) return access.grant.analyticsSiteId;
+  if ("appToken" in cred) return null;
+  let claims: AppClaims;
+  try {
+    claims = await verifyAppToken(env, await exchangeAppToken(env, cred.studioBearer, org, site, { ...opts, app: "analytics" }), { ...opts, app: "analytics" });
+  } catch (e) {
+    if (e instanceof AppTokenError && e.status < 500) return null;
+    throw e;
+  }
+  const grant = claims.sites.get(site);
+  // The same person, organization and project as the token that opened the site.
+  if (!grant || claims.sub !== access.claims.sub || claims.org.id !== access.claims.org.id || claims.org.slug !== org || grant.projectId !== access.grant.projectId) return null;
+  return grant.analyticsSiteId;
 }

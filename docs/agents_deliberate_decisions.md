@@ -1206,3 +1206,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-29 · feat/site-data-api · One read layer for a site's data
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved one API for the data of a site, from the telemetry warehouse and from Deco Analytics. The brief fixed the user, the secret, `SQL_tenant` and "not available" when the secret or the user is missing. The details below were the agent's.
+- Decision:
+  - The new path `visitors` has no second source. The Traffic tab (`audience`, `analytics/status`, vitals) changes to Deco Analytics only when it is ready for the site. Before that, the tab keeps the source that it has today, so no site loses numbers.
+  - When Deco Analytics is ready and a read fails, the tab shows an error. It does not read the old source.
+  - The proof of the analytics id is Studio's signature. The Worker does not use the project's `decoAnalytics.id` or the control plane's id for this, although `src/monitor-audience.ts` does.
+  - The cache is in the isolate's memory for 55 seconds. The tabs refresh each 60 seconds, so each refresh is new. The answers of Studio are not in the cache, because Studio decides for each person.
+  - `visitors` does not check the `monitoring` plan, as the other direct reads.
+  - The MCP tool `monitor_call` got the new path. There is no new tool.
+- Other options: The Cache API or KV (shared by isolates, more code); no change to the Traffic tab; "not available" in the Traffic tab until the user exists.
+- Risk: medium. The numbers of a site's Traffic tab can change a little when its source changes.
+- Undo: Revert this change, or delete the secret `SITE_ANALYTICS_DB_PASSWORD`.
+- Status: open
