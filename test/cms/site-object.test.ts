@@ -375,21 +375,27 @@ describe("a publish's bucket calls", () => {
     await seedRelease(createR2DeliveryStore(t.r2.bucket, { publicOrigin: null }), "acme", "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55", { a: { __resolveType: "x", v: 0 }, b: { __resolveType: "x", v: 0 } });
     await t.call("POST", "drafts", { name: "d" });
     await t.rpc("d", "blocks.apply", { set: { a: { __resolveType: "x", v: 1 } }, ifMatch: { a: null } });
-    // Every bucket call and the purge take 50 ms from here on.
-    const wait = () => new Promise((r) => setTimeout(r, 50));
+    // Every bucket call and the purge take 50 ms from here on; each call's start and end are kept.
+    const calls: Array<{ start: number; end: number }> = [];
+    const timed =
+      <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
+      async (...a: A): Promise<R> => {
+        const call = { start: performance.now(), end: Infinity };
+        calls.push(call);
+        await new Promise((r) => setTimeout(r, 50));
+        try {
+          return await fn(...a);
+        } finally {
+          call.end = performance.now();
+        }
+      };
     const b = t.r2.bucket as unknown as Record<"get" | "put", (...a: unknown[]) => Promise<unknown>>;
-    for (const m of ["get", "put"] as const) {
-      const real = b[m]!.bind(b);
-      b[m] = async (...a) => (await wait(), real(...a));
-    }
-    const fetchNow = globalThis.fetch;
-    globalThis.fetch = (async (...a: Parameters<typeof fetch>) => (await wait(), fetchNow(...a))) as typeof fetch;
+    for (const m of ["get", "put"] as const) b[m] = timed(b[m]!.bind(b));
+    globalThis.fetch = timed(globalThis.fetch) as typeof fetch;
     t.r2.log.length = 0;
-    const start = performance.now();
     const res = await t.object.fetch(
       new Request("https://cms-site/acme/drafts/d/publish", { method: "POST", headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), "content-type": "application/json" }, body: "{}" }),
     );
-    const wall = performance.now() - start;
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toMatchObject({ result: "published", draftEmptied: true });
     expect(Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1])).toBe(12);
@@ -398,8 +404,15 @@ describe("a publish's bucket calls", () => {
     const puts = t.r2.log.filter((l) => l.startsWith("put")).map((l) => l.replace(/^put sites\/acme\//, "").replace(/drafts\/[^/]+\//, "drafts/<slug>/").replace(/revisions\/[^/]+\//, "revisions/<id>/"));
     expect(puts.slice(2)).toEqual(["revisions/<id>/meta.json", "latest.json", "drafts/<slug>/a.json", "drafts/<slug>/index.json"]);
     expect(puts.slice(0, 2).sort()).toEqual([expect.stringMatching(/^blocks\//), "revisions/<id>/index.json"]);
-    expect(wall).toBeGreaterThanOrEqual(7 * 50 - 5);
-    expect(wall).toBeLessThan(10 * 50); // 600 ms before
+    // 10 bucket calls and the purge; the longest chain of calls each started after the one before it ended: 7 (12
+    // before, every call in turn).
+    const sorted = [...calls].sort((x, y) => x.start - y.start);
+    const depth: number[] = [];
+    sorted.forEach((c, i) => {
+      depth[i] = 1 + Math.max(0, ...sorted.slice(0, i).map((d, j) => (d.end <= c.start ? depth[j]! : 0)));
+    });
+    expect(calls).toHaveLength(11);
+    expect(Math.max(...depth)).toBe(7);
   });
 });
 

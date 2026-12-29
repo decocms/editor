@@ -243,6 +243,16 @@ describe("publishCmsDraft", () => {
     expect(order.findLastIndex(isMarker)).toBeLessThan(order.lastIndexOf(deliveryKeys.draftIndex(SITE, draft.slug)));
   });
 
+  /** The longest chain of calls each started after the one before it ended (its own length counted in calls). */
+  function criticalPath(calls: ReadonlyArray<{ start: number; end: number }>): number {
+    const sorted = [...calls].sort((a, b) => a.start - b.start);
+    const depth: number[] = [];
+    sorted.forEach((c, i) => {
+      depth[i] = 1 + Math.max(0, ...sorted.slice(0, i).map((d, j) => (d.end <= c.start ? depth[j]! : 0)));
+    });
+    return Math.max(0, ...depth);
+  }
+
   /** `store` and `purge` whose every call takes `ms`, each call's start and end (ms since `t0`) in `calls`. */
   function timed(delivery: ReturnType<typeof memoryDeliveryStore>, ms: number) {
     const calls: Array<{ op: string; key: string; start: number; end: number }> = [];
@@ -285,9 +295,7 @@ describe("publishCmsDraft", () => {
     await save("a", { v: 1 });
     const slow = timed(delivery, 50);
     slow.start();
-    const t = performance.now();
     const result = await publishCmsDraft({ ...deps, store: slow.store, purge: slow.purge }, draft, "");
-    const wall = performance.now() - t;
     expect(result).toMatchObject({ result: "published", draftEmptied: true });
     const id = ids.at(-1)!;
     const call = (key: string, op?: string) => slow.calls.find((c) => c.key === key && (!op || c.op === op))!;
@@ -316,14 +324,13 @@ describe("publishCmsDraft", () => {
     expect(marker.start).toBeLessThan(purge.end);
     expect(indexWrite.start).toBeGreaterThanOrEqual(marker.end);
     expect(slow.calls.filter((c) => c.key === deliveryKeys.draftIndex(SITE, draft.slug) && c.op === "get")).toHaveLength(1);
-    // 10 calls (11 before: the draft index read again), on a path 7 calls long (11 before, one at a time): 350 ms,
-    // 550 ms before.
-    expect(slow.calls.map((c) => `${c.op} ${c.key}`)).toHaveLength(10);
-    expect(wall).toBeGreaterThanOrEqual(7 * 50 - 5);
-    expect(wall).toBeLessThan(10 * 50);
+    // 10 calls with the purge (11 before: the draft index read again), on a path 7 calls long (11 before, one at a
+    // time). From the recorded start and end times, not the wall clock.
+    expect(slow.calls).toHaveLength(10);
+    expect(criticalPath(slow.calls)).toBe(7);
   });
 
-  it("deco Editor: writes what a store that runs one call at a time gets, byte for byte", async () => {
+  it("deco Editor: the parallel run writes what a queued run (one store call at a time) of the same code writes", async () => {
     const run = async (serial: boolean) => {
       clearRevisionCache();
       const { delivery, deps, draft, save, remove } = setup();
