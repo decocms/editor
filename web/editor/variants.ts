@@ -170,7 +170,7 @@ export function forcedVariantsOf(
 /**
  * The variants the preview of `page` forces while its body is still being read: its page variant (the picked one, else
  * the first) when `hinted`, that is when this browser already read this very version of the page and it had page
- * variants (CmsClient.hasPageVariants). That is what forcedVariantsOf gives once the body arrives, so the preview's
+ * variants, or else the last body of this page read here had them (CmsClient.hasPageVariants, H-PV1). That is what forcedVariantsOf gives once the body arrives, so the preview's
  * first address is already the right one and it does not load the page a second time (H-PL4). Not hinted: none, as
  * before.
  */

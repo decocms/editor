@@ -269,12 +269,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         : null;
   // The variants the preview shows: the page's, the open section's and every section's picked in the panel.
   // Before the page's body arrives: the page variant, when this browser read this version of the page before and it
-  // had one (the first address is then already the right one, and the preview loads once).
+  // had one, or else the last body of this page read here had one (the first address is then already the right one,
+  // and the preview loads once; a wrong guess loads the body's address after, as with no guess).
   const forced =
     selected && isObj(pageBody) && active
       ? forcedVariantsOf(selected, pageBody.sections, pageVariant, active.raw, active.parsed, variantSel, screen.kind === "section" ? screen.index : null)
       : selected && pageBody === undefined
-        ? forcedVariantsBeforeBody(selected, ed.client.hasPageVariants(versionNow(ed.index, selected)), variantSel)
+        ? forcedVariantsBeforeBody(selected, ed.client.hasPageVariants(versionNow(ed.index, selected), selected), variantSel)
         : [];
   const paneHeader = (
     <header className={TOPBAR}>
