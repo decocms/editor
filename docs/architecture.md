@@ -165,12 +165,22 @@ Production and previews use different KV namespaces (`wrangler.jsonc`, `previews
 
 ## Monitoring
 
-Read only, from Studio's monitoring REST routes as the person (no MCP tool wraps them): `GET /api/:org/:site/monitor/<path>` (standalone) or the MCP tool `monitor_call`, allowlisted in `monitorCall` (`src/studio.ts`):
+Read only. One function, `readSiteData` (`src/site-data.ts`), gives all the data of a site: `GET /api/:org/:site/monitor/<path>` (standalone) and the MCP tool `monitor_call` both call it. It checks the person's access first, accepts only known paths and parameters, and keeps a good answer of a database for 55 seconds per site. It reads two databases and, for some paths, Studio's monitoring routes as the person (`monitorCall`, `src/studio.ts`).
+
+| Database | Data | Credential | Scope of each query |
+|---|---|---|---|
+| Telemetry warehouse | Server data: requests, errors, response time, logs (`site/*`) | `CLICKHOUSE_ANALYTICS_*` | The site's slug |
+| Deco Analytics | Browser data: visits, Web Vitals, events, errors, heatmap (`visitors`) | `SITE_ANALYTICS_DB_*`, user `editor_reader` | The site's analytics id, also sent as the setting `SQL_tenant` |
+
+The analytics id is not the slug, and a wrong id shows the data of another customer. The Worker accepts only an id that Studio signed (`analyticsSiteId`, `provenAnalyticsSiteId` in `src/app-token.ts`). The claim comes from the editor's app token, or from a token of Studio's `analytics` app (`POST /api/_apps/analytics/token`). That exchange needs the person's Studio OAuth token. A call from inside Studio has only the app token, so it needs the claim there.
+
+Paths:
 
 - `site/data` (`view` summary, timeline, routes, errors, upstreams, releases; `range` 1h, 24h, 7d): the site's own OpenTelemetry (requests, status codes, p50/p95, cache hit rate, deploy markers). Health tab.
 - `site/events` (logs and spans, levels, search, cursor). Logs tab.
 - `site/runtime` (`range` 1h, 24h, 7d): the runtime health of a Node.js site (blocks 8.28 or later on Next.js): event-loop delay p99 and max, event-loop utilization, and V8 heap used against its limit. The editor reads it from the telemetry warehouse itself (`src/monitor-runtime.ts`, table `otel_metrics_gauge`, the same connection and scope as `site/paths`). Workers sites and older blocks send no data, so the Overview hides the card.
-- `audience` (visitors, pages, sources) and `analytics/status` / `analytics/data` (Core Web Vitals) when the site has Deco Analytics. Traffic & vitals tab.
+- `visitors` (`src/site-analytics.ts`): `view` summary, timeline, pages, sources, countries, devices, events, heatmap-pages, heatmap (`range` 24h, 7d, 30d, in whole UTC days), or vitals, vitals-pages, errors (`range` 1h, 24h, 7d, 30d). If the data cannot be read, it answers `available: false` with the reason `not_configured`, `not_connected` or `not_available`. It never asks another source.
+- `audience` (visitors, pages, sources) and `analytics/status` / `analytics/data` (Core Web Vitals). Traffic & vitals tab. They read Deco Analytics when it is ready: the credential works, the id is proven and the site has data there. If not, they keep the source that they had before. A read of Deco Analytics that fails is an error, with no second source.
 
 Studio checks that the org owns the site and that monitoring is in the plan (403 `feature_not_in_plan`); `available:false` and `reason` (`no_telemetry`, `server_metric_missing`) are empty states. Alerts, experiment results and v7 CDN data are not here.
 

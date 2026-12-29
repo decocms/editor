@@ -54,6 +54,13 @@ export interface Env {
   ANALYTICS_ADMIN_ORIGIN?: string;
   /** OneDollarStats' backend key, the audience fallback for sites without Deco Analytics. Secret. */
   ONEDOLLAR_BACKEND_API_KEY?: string;
+  /**
+   * Deco Analytics' ClickHouse (HTTPS URL, database `analytics`), read as `editor_reader` (src/site-analytics.ts). It is
+   * not the warehouse of CLICKHOUSE_ANALYTICS_*, which is the server telemetry.
+   */
+  SITE_ANALYTICS_DB_ADDRESS?: string;
+  /** The password of `editor_reader`. Secret. Without it, or the address, visitor data is not available. */
+  SITE_ANALYTICS_DB_PASSWORD?: string;
 }
 
 /** deco Studio's origin (the identity provider): `STUDIO_ORIGIN`, without a trailing slash. */

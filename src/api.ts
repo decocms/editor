@@ -8,9 +8,10 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
+import { readSiteData } from "./site-data";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { createKeyPair, readDataHosts, saveDataHosts, type DataAnswer } from "./site-keys-hosts";
-import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
+import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
 
@@ -201,8 +202,7 @@ api.get("/:org/sites/status", async (c) => {
         return { status: out.isError ? Number(out.structuredContent.status) || 500 : 200, body: out.structuredContent };
       },
       monitor: async (path, query) => {
-        await appAccess(c.env, s.cred, org, site);
-        const r = await monitorCall(c.env, org, site, s.studio, path, `?${new URLSearchParams(query)}`, s.cred);
+        const r = await readSiteData(c.env, s, org, site, path, query);
         return { status: r.status, body: await r.json().catch(() => null) };
       },
     }, Date.now(), people),
@@ -445,7 +445,7 @@ api.get("/:org/:site/monitor/people", async (c) => {
   }
 });
 
-/** Monitoring reads (see monitorCall): GET /api/:org/:site/monitor/<site/data|site/events|site/paths|site/runtime|audience|analytics/...>. */
+/** The site's data (src/site-data.ts): GET /api/:org/:site/monitor/<one of SITE_DATA_PATHS>. */
 api.get("/:org/:site/monitor/*", async (c) => {
   const { org, site } = c.req.param();
   if (!validSlugs(org, site)) return c.json({ error: "bad_request" }, 400);
@@ -454,8 +454,7 @@ api.get("/:org/:site/monitor/*", async (c) => {
   const url = new URL(c.req.url);
   const path = url.pathname.slice(`/api/${org}/${site}/monitor/`.length);
   try {
-    await appAccess(c.env, s.cred, org, site);
-    return await monitorCall(c.env, org, site, s.studio, path, url.search, s.cred);
+    return await readSiteData(c.env, s, org, site, path, url.search);
   } catch (e) {
     return studioFail(c, e);
   }
