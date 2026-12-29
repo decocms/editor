@@ -1212,3 +1212,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The numbers of a site's Traffic tab can change a little when its source changes.
 - Undo: Revert this change, or delete the secret `SITE_ANALYTICS_DB_PASSWORD`.
 - Status: open
+
+### 2026-12-29 · feat/cli-site-data · The CLI reads a site's data
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved `deco telemetry`, which reads the same API as the screens and the MCP tool. The details below were the agent's.
+- Decision:
+  - The route is `GET /api/cli/v1/:org/:site/data/<path>`. It is not a CMS tool, because it reads no CMS content. AGENTS.md rule 4 already permits a Bearer on `/api/cli/v1/*`, so the rule does not change.
+  - It accepts each path of `readSiteData`, with the same answers. It has no list of its own.
+  - The member list (`people`) is not in the route.
+- Other options: a CMS tool `read_site_data`; only the paths that `deco telemetry` uses.
+- Risk: low. The route only reads, as the person who has the token.
+- Undo: Remove the route from `src/api.ts`.
+- Status: open
