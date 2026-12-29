@@ -1,6 +1,7 @@
 /**
- * The one read layer of a site's data: the Monitoring screens (`GET /api/:org/:site/monitor/*`), the org home's cards and
- * the MCP tool `monitor_call` read through `readSiteData`, and nothing else reads the databases.
+ * The one read layer of a site's data: the Monitoring screens (`GET /api/:org/:site/monitor/*`), the org home's cards, the
+ * `deco` CLI (`GET /api/cli/v1/:org/:site/data/*`) and the MCP tool `monitor_call` read through `readSiteData`, and
+ * nothing else reads the databases.
  *
  * Every read, whatever its source:
  *   - access: the person's app token must open this org and site (`appAccess`), before anything else;
