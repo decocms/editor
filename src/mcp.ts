@@ -15,7 +15,8 @@
 import bundledHtml from "../dist-mcp/index.html";
 import { APP_TOKEN_HEADER, AppTokenError, appAccess, ORG_SLUG, PERMS, requirePerm, SITE_SLUG, verifyAppToken, type AppCredential } from "./app-token";
 import type { Env } from "./env";
-import { hostingCall, monitorCall, selfTool } from "./studio";
+import { readSiteData, SITE_DATA_PATHS } from "./site-data";
+import { hostingCall, selfTool } from "./studio";
 import { peopleOf } from "./site-status";
 import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
@@ -86,10 +87,10 @@ const TOOLS = [
   {
     name: "monitor_call",
     description:
-      "Read a v8 site's monitoring: path site/data (view summary|timeline|routes|upstreams|errors|releases, range 1h|24h|7d), site/events (logs and spans: range, kinds, levels, q, cursor), audience (view summary|timeline|pages|sources|countries|devices, range 24h|7d|30d), analytics/status, analytics/data (view vitals|overview|errors…), people (the org's members by user id).",
+      "Read a v8 site's data. Server telemetry (range 1h|24h|7d): path site/data (view summary|timeline|routes|upstreams|errors|releases), site/events (logs and spans: kinds, levels, q, cursor), site/pages, site/paths, site/error-kinds, site/route-events (the logs of one route), site/runtime (Node.js sites). Browser data: path visitors, view summary|timeline|pages|sources|countries|devices|events (the site's own events have custom: true)|heatmap-pages|heatmap (page, device mobile|tablet|desktop), range 24h|7d|30d in whole UTC days; or view vitals|vitals-pages|errors, range 1h|24h|7d|30d. It answers available: false and a reason (not_configured, not_connected, not_available) when there is no browser data to read. audience (the same first six views), analytics/status and analytics/data are what the editor's screens read. people: the org's members by user id. Numbers can be one minute old.",
     inputSchema: {
       ...siteArgs,
-      properties: { ...siteArgs.properties, path: { type: "string", enum: ["site/data", "site/events", "audience", "analytics/status", "analytics/data", "people"] }, query: { type: "object", additionalProperties: { type: "string" } } },
+      properties: { ...siteArgs.properties, path: { type: "string", enum: [...SITE_DATA_PATHS, "people"] }, query: { type: "object", additionalProperties: { type: "string" } } },
       required: ["site", "path"],
     },
   },
@@ -339,8 +340,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     return { status: 200, body: { people: Object.fromEntries(people.map(([id, p]) => [id, p.name ? { ...p, email: null } : p])) } };
   }
   if (name === "monitor_call") {
-    const query = new URLSearchParams(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
-    const res = await monitorCall(env, org, site, auth, String(args.path ?? ""), `?${query}`, needCred());
+    const query = Object.fromEntries(Object.entries((args.query ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
+    const res = await readSiteData(env, { cred: needCred(), studio: auth }, org, site, String(args.path ?? ""), query);
     return { status: res.status, body: await res.json().catch(() => null) };
   }
   if (name === "hosting_call") {
