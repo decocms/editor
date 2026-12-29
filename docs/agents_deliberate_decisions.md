@@ -1267,6 +1267,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-29 · perf/app-cached-assets · Fixed asset names and open CORS for /app
+
+- Agent: claude-opus-5-5
+- Context: The pull request 284 moves the code and CSS of the `/app` page to files under `/app-assets/`, so the browser and V8 cache them. The review asked to record these choices. The names and headers below were the agent's.
+- Decision:
+  - The files have fixed names (`/app-assets/mcp-app.js` and `.css`) with the default caching of the assets (`max-age=0, must-revalidate`, ETag), so each open revalidates them and gets a 304 when they did not change. They do not have content hashes with `immutable`. A hashed name that is missing from a deploy gets the SPA fallback (`index.html`) instead of a 404, and during a rollout a shell of one version can ask for the files of the other version. With fixed names, the shell always gets working code. Hashed names with `immutable` need `run_worker_first` for `/app-assets/*` in `wrangler.jsonc`, so that a missing name is a 404. That change was not done, because a change to `wrangler.jsonc` needs a human.
+  - `/app-assets/*` sends `Access-Control-Allow-Origin: *`, like `/studio-modules/*`. A host's iframe without `allow-same-origin` has an opaque origin, and a module script from another origin needs CORS. The files are the public code of the app, with no data and no credentials.
+  - The page imports `dist-mcp/app.html` on the first request, not at the start of the module. If the import fails, the page is the self-contained `dist-mcp/index.html` (wrangler does not fail a deploy when the file is missing; the deploy runs the build first, which writes it). This keeps the CI workflow unchanged: the tests mock the file before the import, so CI does not need a stub of it.
+- Other options: hashed names with `immutable` and `run_worker_first`; CORS only for the Studio origins; a CI stub for `dist-mcp/app.html`.
+- Risk: low. Each open sends one revalidation for each file. The files are public.
+- Undo: Revert this change.
+- Status: open
+
 ### 2026-12-29 · feat/site-data-screen · Site data: keys and allowed hosts
 
 - Agent: claude-opus-5-6

@@ -10,7 +10,8 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/connect.ts` | The OAuth provider in front of `/mcp`, and the consent page (`/authorize`). |
 | `src/renew.ts`, `src/signed-out.ts` | The page where a person signs in again for an MCP grant, and the `signed_out` answer that leads to it. |
 | `src/page.ts` | The look of the Worker's own pages (consent, sign-in for a grant). |
-| `src/app-page.ts` | `GET /app`: the MCP app page on this origin, with its CSP and `frame-ancestors`. |
+| `src/app-page.ts` | `GET /app`: the MCP app page on this origin (a shell over `/app-assets/`, with an ETag), with its CSP and `frame-ancestors`. |
+| `src/app-assets.ts` | The `/app-assets/` paths and the template fill that makes both MCP app pages (the self-contained resource and the `/app` shell), for `scripts/build.ts` and `src/app-page.ts`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/app-token.ts` | Studio's app token: local verification (Studio's key set, claims, org, site, permission per route) and the exchange of a Studio OAuth token for one (cached per token, org and site). |
 | `src/site-data.ts`, `src/site-analytics.ts` | The one read layer of a site's data (`readSiteData`: access, limits, cache, sources), and the visitor data in Deco Analytics' ClickHouse. The server telemetry is in `src/monitor-*.ts`. |
@@ -36,7 +37,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/ui/` | deco Studio's UI kit, vendored (components, tokens, fonts). Do not edit; copy again from Studio to update. |
 | `web/app.css` | The Tailwind entry: imports `web/ui/styles/global.css`. |
 | `web/theme.ts` | Follows the system dark mode. |
-| `scripts/build.ts` | Builds `dist/` and `dist-mcp/index.html`. |
+| `scripts/build.ts` | Builds `dist/` (with `dist/app-assets/`), `dist-mcp/index.html` and `dist-mcp/app.html`. |
 | `scripts/rum-report.ts` | The loop's read of the RUM: p50 / p95 per flow and editor build over a window. |
 | `scripts/rum-loop.ts` | One round's read for the performance loop (`docs/perf-loop.md`): windows, builds and the verdict of the newest build. |
 | `test/` | Unit tests. `test/cms/` has Studio's tests of the vendored code and the editor's own CMS tests. |
