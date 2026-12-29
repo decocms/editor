@@ -5,7 +5,7 @@
 import "../dom";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
-import { CmsClient, PAGE_VARIANT_HINTS } from "../../web/editor/cms";
+import { CmsClient, PAGE_VARIANT_HINTS, PAGE_VARIANT_NAME_HINTS } from "../../web/editor/cms";
 import { ContentView } from "../../web/editor/content";
 import { setEditorFlowSink, type EditorFlowProps } from "../../web/editor/perf";
 import { EditorProvider } from "../../web/editor/store";
@@ -48,6 +48,14 @@ afterEach(async () => {
   cleanup = null;
   setEditorFlowSink(null);
 });
+
+/** Until `seen` has `n` addresses (a loaded machine runs the reads' tasks later), at most 50 ticks. */
+async function untilSeen(seen: string[] & { take(): void }, n: number) {
+  for (let i = 0; i < 50 && seen.length < n; i++) {
+    await tick();
+    seen.take();
+  }
+}
 
 /** The Editor (pages + preview) over `cms`, with the page's body read held until `release` is called. */
 async function open(cms: FakeCms) {
@@ -102,6 +110,7 @@ describe("the preview of a page with page variants (H-PL4)", () => {
     expect(p.seen).toHaveLength(1);
     expect(variantsIn(p.seen[0]!)).toBe(0);
     await p.release();
+    await untilSeen(p.seen as never, 2);
     expect(p.seen).toHaveLength(2);
     expect(variantsIn(p.seen[1]!)).toBe(1);
   });
@@ -113,6 +122,34 @@ describe("the preview of a page with page variants (H-PL4)", () => {
     expect(variantsIn(p.seen[0]!)).toBe(0);
     await p.release();
     expect(p.seen).toHaveLength(1);
+  });
+
+  test("a version never read here of a page whose last body read here had page variants: forced from the first address, loads once (H-PV1)", async () => {
+    const cms = new FakeCms({ "pages-home": withVariants }, longMeta(1));
+    cms.pageVariantNameHints.add("pages-home");
+    const p = await open(cms);
+    expect(p.seen).toHaveLength(1);
+    expect(variantsIn(p.seen[0]!)).toBe(1);
+    await p.release();
+    expect(p.seen).toHaveLength(1);
+  });
+
+  test("the guess is wrong (the page no longer has page variants): the body's address loads after, as with no guess", async () => {
+    const cms = new FakeCms({ "pages-home": plain }, longMeta(1));
+    cms.pageVariantNameHints.add("pages-home");
+    const p = await open(cms);
+    expect(variantsIn(p.seen[0]!)).toBe(1);
+    await p.release();
+    await untilSeen(p.seen as never, 2);
+    expect(p.seen).toHaveLength(2);
+    expect(variantsIn(p.seen[1]!)).toBe(0);
+  });
+
+  test("a name hint for another page forces nothing", async () => {
+    const cms = new FakeCms({ "pages-home": withVariants }, longMeta(1));
+    cms.pageVariantNameHints.add("pages-other");
+    const p = await open(cms);
+    expect(variantsIn(p.seen[0]!)).toBe(0);
   });
 
   test("a hint for another version of the page (it changed since) forces nothing", async () => {
@@ -142,6 +179,36 @@ describe("CmsClient.hasPageVariants", () => {
     expect(answer({}, {}).hasPageVariants("vh")).toBe(true);
     // Another site does not.
     expect(new CmsClient(async () => ({ status: 200, body: {} }), "acme/other").hasPageVariants("vh")).toBe(false);
+  });
+
+  test("by name: a version never read here of a page whose last body read here had page variants (H-PV1)", async () => {
+    localStorage.clear();
+    const c = answer({ "pages-home": withVariants, "pages-plain": plain }, { "pages-home": "vh", "pages-plain": "vp" });
+    await c.blocks("ana-1", ["pages-home", "pages-plain"]);
+    // A later version of the page (a save, a publish): guessed from its name, also in the next visit.
+    expect(c.hasPageVariants("vh2", "pages-home")).toBe(true);
+    expect(answer({}, {}).hasPageVariants("vh2", "pages-home")).toBe(true);
+    expect(c.hasPageVariants("vp2", "pages-plain")).toBe(false);
+    // No version (a page not in the index, deleted): nothing to guess.
+    expect(c.hasPageVariants(null, "pages-home")).toBe(false);
+    // Without a name: only the versions read, as before.
+    expect(c.hasPageVariants("vh2")).toBe(false);
+    // The page's body is read again without page variants: its name is dropped.
+    await answer({ "pages-home": plain }, { "pages-home": "vh3" }).blocks("ana-1", ["pages-home"]);
+    expect(answer({}, {}).hasPageVariants("vh4", "pages-home")).toBe(false);
+    // The version read with them still counts.
+    expect(answer({}, {}).hasPageVariants("vh", "pages-home")).toBe(true);
+  });
+
+  test("keeps the newest PAGE_VARIANT_NAME_HINTS names", async () => {
+    localStorage.clear();
+    const blocks = Object.fromEntries(Array.from({ length: PAGE_VARIANT_NAME_HINTS + 1 }, (_, i) => [`pages-${i}`, withVariants]));
+    const versions = Object.fromEntries(Object.keys(blocks).map((k) => [k, `v-${k}`]));
+    await answer(blocks, versions).blocks("ana-1", Object.keys(blocks));
+    const c = answer({}, {});
+    expect(c.hasPageVariants("new", "pages-0")).toBe(false);
+    expect(c.hasPageVariants("new", "pages-1")).toBe(true);
+    expect(c.hasPageVariants("new", `pages-${PAGE_VARIANT_NAME_HINTS}`)).toBe(true);
   });
 
   test("keeps the newest PAGE_VARIANT_HINTS versions", async () => {
@@ -188,6 +255,7 @@ describe("preview_load's final_step", () => {
     await loadFrame(p.seen[0]!);
     expect(loads()).toHaveLength(0);
     await p.release();
+    await untilSeen(p.seen as never, 2);
     expect(p.seen).toHaveLength(2);
     await new Promise((r) => setTimeout(r, 5));
     await loadFrame(p.seen[1]!);

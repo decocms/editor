@@ -50,6 +50,8 @@ export class FakeCms {
   private n = 0;
   /** Versions this browser already read with page variants (CmsClient.hasPageVariants). */
   pageVariantHints = new Set<string>();
+  /** Pages whose last body read in this browser had page variants (CmsClient.hasPageVariants, by name). */
+  pageVariantNameHints = new Set<string>();
   /** The draft's preview address (`<origin>/?__draft=<pointer>`); null: none. */
   previewUrl: string | null = null;
   /** Set to hold the reads of bodies until it settles; they fail if it rejects. */
@@ -79,7 +81,7 @@ export class FakeCms {
       listDrafts: async () => [draft],
       getDraft: async () => draft,
       prefetchBoot: () => {},
-      hasPageVariants: (v: string | null | undefined) => !!v && this.pageVariantHints.has(v),
+      hasPageVariants: (v: string | null | undefined, name?: string | null) => !!v && (this.pageVariantHints.has(v) || (!!name && this.pageVariantNameHints.has(name))),
       boot: async () => (await later(), { schema: this.meta, index: this.index(), changes: { changes: {} } }),
       indexAndChanges: async () => (await later(), [this.index(), { changes: {} }]),
       changes: async () => ({ changes: {} }),

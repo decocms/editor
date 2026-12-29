@@ -152,6 +152,9 @@ class ConditionalCache {
 /** How many page versions with page variants a browser remembers per site (CmsClient.hasPageVariants). */
 export const PAGE_VARIANT_HINTS = 200;
 const PAGE_VARIANTS_KEY = "pageVariants";
+/** How many page names a browser remembers per site whose last body read had page variants (CmsClient.hasPageVariants). */
+export const PAGE_VARIANT_NAME_HINTS = 500;
+const PAGE_VARIANT_NAMES_KEY = "pageVariantNames";
 
 /**
  * The page's client of a site (`scope` = `<org>/<site>`), shared: the standalone page starts the last draft's boot
@@ -333,23 +336,35 @@ export class CmsClient {
   }
 
   /**
-   * Whether this browser read this version of a page and its `sections` were page variants. A version names one body
-   * (its content hash), so the answer holds while the page is unchanged. The preview uses it before the page's body
-   * arrives: its first address already forces the page variant, and the preview does not load again when the body does.
+   * Whether the page's `sections` are page variants, as far as this browser knows before reading its body: this very
+   * version was read here with them (a version names one body, its content hash, so that holds while the page is
+   * unchanged), or else the last body of the page `name` read here had them. The second is a guess for a version never
+   * read here (a save, a publish or another person's change since): page variants are rarely added or removed, so the
+   * page most likely still has them. The preview uses it before the page's body arrives: its first address already
+   * forces the page variant, and the preview does not load again when the body does. A wrong guess costs what no
+   * guess cost before: the body's address loads once more.
    */
-  hasPageVariants(version: string | null | undefined): boolean {
-    return !!version && (this.cache.get<string[]>(PAGE_VARIANTS_KEY) ?? []).includes(version);
+  hasPageVariants(version: string | null | undefined, name?: string | null): boolean {
+    if (!version) return false;
+    if ((this.cache.get<string[]>(PAGE_VARIANTS_KEY) ?? []).includes(version)) return true;
+    return !!name && (this.cache.get<string[]>(PAGE_VARIANT_NAMES_KEY) ?? []).includes(name);
   }
 
-  /** Keeps the versions of the page bodies read that have page variants (the newest PAGE_VARIANT_HINTS). */
+  /** Keeps the versions of the page bodies read that have page variants (the newest PAGE_VARIANT_HINTS), and the names
+   *  of the pages whose last body read had them (the newest PAGE_VARIANT_NAME_HINTS; a body read without them drops
+   *  its name). */
   private notePageVariants(r: { blocks: Record<string, unknown>; versions: Record<string, string> }) {
-    const found = Object.entries(r.blocks)
-      .filter(([k, body]) => !!r.versions[k] && !!body && typeof body === "object" && pageMultivariate((body as Record<string, unknown>).sections))
-      .map(([k]) => r.versions[k]!);
-    if (!found.length) return;
+    const read = Object.entries(r.blocks).filter(([, body]) => !!body && typeof body === "object");
+    const withVariants = read.filter(([, body]) => pageMultivariate((body as Record<string, unknown>).sections)).map(([k]) => k);
+    const without = new Set(read.map(([k]) => k).filter((k) => !withVariants.includes(k)));
+    const found = withVariants.filter((k) => !!r.versions[k]).map((k) => r.versions[k]!);
     const held = this.cache.get<string[]>(PAGE_VARIANTS_KEY) ?? [];
-    if (found.every((v) => held.includes(v))) return;
-    this.cache.set(PAGE_VARIANTS_KEY, [...held.filter((v) => !found.includes(v)), ...found].slice(-PAGE_VARIANT_HINTS));
+    if (found.length && !found.every((v) => held.includes(v)))
+      this.cache.set(PAGE_VARIANTS_KEY, [...held.filter((v) => !found.includes(v)), ...found].slice(-PAGE_VARIANT_HINTS));
+    const names = this.cache.get<string[]>(PAGE_VARIANT_NAMES_KEY) ?? [];
+    const kept = names.filter((n) => !without.has(n) && !withVariants.includes(n));
+    const next = [...kept, ...withVariants].slice(-PAGE_VARIANT_NAME_HINTS);
+    if (next.length !== names.length || next.some((n, i) => n !== names[i])) this.cache.set(PAGE_VARIANT_NAMES_KEY, next);
   }
 
   /**
