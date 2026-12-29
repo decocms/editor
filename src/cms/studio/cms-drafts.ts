@@ -197,10 +197,40 @@ export async function readDraftIndex(
   ) {
     throw new MalformedObjectError(key);
   }
-  return {
-    names: normalizeNames(value.names as string[]),
-    etag: object.etag,
-  };
+  const names = normalizeNames(value.names as string[]);
+  noteDraftNames(site, slug, names);
+  return { names, etag: object.etag };
+}
+
+/**
+ * deco Editor addition: the names each draft index listed when this isolate
+ * last read or wrote it, for a publish's `likely` (`knownDraftNames`). Only
+ * a guess: `readDraftState` answers the index as it reads it, whatever this
+ * says. Bounded (least recently noted first out).
+ */
+const knownNames = new Map<string, readonly string[]>();
+const KNOWN_NAMES_MAX = 256;
+
+function noteDraftNames(site: string, slug: string, names: readonly string[]) {
+  const key = `${site}\0${slug}`;
+  knownNames.delete(key);
+  knownNames.set(key, names);
+  if (knownNames.size > KNOWN_NAMES_MAX) {
+    knownNames.delete(knownNames.keys().next().value!);
+  }
+}
+
+/** deco Editor addition: the names the draft index listed when this isolate last read or wrote it, or null. */
+export function knownDraftNames(
+  site: string,
+  slug: string,
+): readonly string[] | null {
+  return knownNames.get(`${site}\0${slug}`) ?? null;
+}
+
+/** Test-only: forget every draft's known names (an isolate that just started). */
+export function forgetDraftNames() {
+  knownNames.clear();
 }
 
 /**
@@ -235,6 +265,7 @@ export async function updateDraftIndex(
         CACHE_DRAFT,
         read.etag ? { ifMatch: read.etag } : { ifNoneMatch: "*" },
       );
+      noteDraftNames(site, slug, names);
       return { names, etag };
     } catch (error) {
       if (!(error instanceof ObjectChangedError)) throw error;

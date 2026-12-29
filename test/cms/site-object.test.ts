@@ -370,7 +370,7 @@ describe("publish and rollback", () => {
 });
 
 describe("a publish's bucket calls", () => {
-  test("a one-block publish: 12 operations (14 before) on a path 7 calls long (11 and the purge before)", async () => {
+  test("a one-block publish: 11 operations (12 with latest.json read again for the hosts, 14 before) on a path 6 calls long (7 with the draft's files read after its index; 11 and the purge before)", async () => {
     const t = site();
     await seedRelease(createR2DeliveryStore(t.r2.bucket, { publicOrigin: null }), "acme", "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55", { a: { __resolveType: "x", v: 0 }, b: { __resolveType: "x", v: 0 } });
     await t.call("POST", "drafts", { name: "d" });
@@ -398,21 +398,21 @@ describe("a publish's bucket calls", () => {
     );
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toMatchObject({ result: "published", draftEmptied: true });
-    expect(Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1])).toBe(12);
+    expect(Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1])).toBe(11);
     expect(purges).toEqual(["https://delivery.decocms.com/sites/acme/latest.json"]);
     // latest.json is the last write before the draft's marker and index.
     const puts = t.r2.log.filter((l) => l.startsWith("put")).map((l) => l.replace(/^put sites\/acme\//, "").replace(/drafts\/[^/]+\//, "drafts/<slug>/").replace(/revisions\/[^/]+\//, "revisions/<id>/"));
     expect(puts.slice(2)).toEqual(["revisions/<id>/meta.json", "latest.json", "drafts/<slug>/a.json", "drafts/<slug>/index.json"]);
     expect(puts.slice(0, 2).sort()).toEqual([expect.stringMatching(/^blocks\//), "revisions/<id>/index.json"]);
-    // 10 bucket calls and the purge; the longest chain of calls each started after the one before it ended: 7 (12
+    // 9 bucket calls and the purge; the longest chain of calls each started after the one before it ended: 6 (12
     // before, every call in turn).
     const sorted = [...calls].sort((x, y) => x.start - y.start);
     const depth: number[] = [];
     sorted.forEach((c, i) => {
       depth[i] = 1 + Math.max(0, ...sorted.slice(0, i).map((d, j) => (d.end <= c.start ? depth[j]! : 0)));
     });
-    expect(calls).toHaveLength(11);
-    expect(Math.max(...depth)).toBe(7);
+    expect(calls).toHaveLength(10);
+    expect(Math.max(...depth)).toBe(6);
   });
 });
 

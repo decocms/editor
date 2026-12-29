@@ -59,7 +59,7 @@ import {
   RevisionTooLargeError,
   rollbackToRevision,
 } from "./cms-publish";
-import { MalformedObjectError, readLatest } from "./cms-release";
+import { type LatestObject, MalformedObjectError, readLatest } from "./cms-release";
 import { InvalidCursorError, listCmsReleases } from "./cms-releases";
 import { applyNamesOf, dispatchCmsRpc } from "./cms-rpc";
 import { createCmsStorage } from "./cms-storage";
@@ -241,12 +241,14 @@ function publishDeps(c: Context<CmsEnv>, options: CmsRoutesOptions) {
     store,
     purge,
     site: site.site,
-    // deco Editor: read in each attempt, not once before the publish.
-    previewHosts: () =>
+    // deco Editor: read in each attempt, not once before the publish, over
+    // the attempt's read of latest.json.
+    previewHosts: (live: LatestObject) =>
       sitePreviewHosts({
         site: site.site,
         metadata: site.settings ?? site.project?.metadata,
         domains: options.siteDomains,
+        live,
       }),
     author: site.userId,
     via: site.via,

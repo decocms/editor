@@ -1,0 +1,1289 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a one-block draft 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a three-block draft 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "JW9bZeVNp-lxPdyI77QKUA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a six-block draft 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "JW9bZeVNp-lxPdyI77QKUA",
+      },
+      "b3": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "060rBzGd1fJkoeA0JmJKxw",
+      },
+      "b4": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GB9NnsmznKV8rVT4mw99yg",
+      },
+      "b5": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "HaPDHoZ2puJQ3XhnkY9stA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a set, a delete (tombstone) and a name new to live 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "fresh": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "un7r-S57xj_FQkwKkOhRUA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds cold: the object never saw the draft's index (restarted): the files are read after it, as before 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "JW9bZeVNp-lxPdyI77QKUA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds another writer added a name to the draft since this object read its index: read after it 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+      "theirs": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "un7r-S57xj_FQkwKkOhRUA",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds another writer dropped a name from the draft since this object read its index: its file is not published 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds live changed a block the draft also changed: publish_conflict, nothing written 1`] = `
+{
+  "answer": {
+    "code": "publish_conflict",
+    "data": {
+      "conflicts": [
+        {
+          "base": "GlCNm9zsnCk5mtRDQMXkCA",
+          "baseBlock": {
+            "__resolveType": "x",
+            "v": 0,
+          },
+          "draftVersion": "IirOpuqkcQlqG4SZPVWG0w",
+          "live": "Z-taEkzybxosRNdqec8WrA",
+          "mine": {
+            "__resolveType": "x",
+            "v": 1,
+          },
+          "name": "b0",
+          "published": {
+            "at": 1793707200,
+            "userId": "usr_seed",
+          },
+          "theirs": {
+            "__resolveType": "x",
+            "v": "published",
+          },
+        },
+      ],
+    },
+    "error": "live changed since this draft started from: b0",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "Z-taEkzybxosRNdqec8WrA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "Z-taEkzybxosRNdqec8WrA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 2>",
+    "sequence": 2,
+  },
+  "status": 409,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds live changed three blocks the draft also changed: each conflict with its bodies 1`] = `
+{
+  "answer": {
+    "code": "publish_conflict",
+    "data": {
+      "conflicts": [
+        {
+          "base": "GlCNm9zsnCk5mtRDQMXkCA",
+          "baseBlock": {
+            "__resolveType": "x",
+            "v": 0,
+          },
+          "draftVersion": "IirOpuqkcQlqG4SZPVWG0w",
+          "live": "UxlqttjOL9R2gxzBcbi5pQ",
+          "mine": {
+            "__resolveType": "x",
+            "v": 1,
+          },
+          "name": "b0",
+          "published": {
+            "at": 1793707200,
+            "userId": "usr_seed",
+          },
+          "theirs": {
+            "__resolveType": "x",
+            "v": "t0",
+          },
+        },
+        {
+          "base": "GlCNm9zsnCk5mtRDQMXkCA",
+          "baseBlock": {
+            "__resolveType": "x",
+            "v": 0,
+          },
+          "draftVersion": "8eGOMzpZIL1esAWDHuLzcw",
+          "live": "sexECYrkqp8gRNv_tCZCzg",
+          "mine": {
+            "__resolveType": "x",
+            "v": 2,
+          },
+          "name": "b1",
+          "published": {
+            "at": 1793707200,
+            "userId": "usr_seed",
+          },
+          "theirs": {
+            "__resolveType": "x",
+            "v": "t1",
+          },
+        },
+        {
+          "base": "GlCNm9zsnCk5mtRDQMXkCA",
+          "baseBlock": {
+            "__resolveType": "x",
+            "v": 0,
+          },
+          "draftVersion": "JW9bZeVNp-lxPdyI77QKUA",
+          "live": "bvrjB2xD9C3Yk4xqkKf8Uw",
+          "mine": {
+            "__resolveType": "x",
+            "v": 3,
+          },
+          "name": "b2",
+          "published": {
+            "at": 1793707200,
+            "userId": "usr_seed",
+          },
+          "theirs": {
+            "__resolveType": "x",
+            "v": "t2",
+          },
+        },
+      ],
+    },
+    "error": "live changed since this draft started from: b0, b1, b2",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "UxlqttjOL9R2gxzBcbi5pQ",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "sexECYrkqp8gRNv_tCZCzg",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "bvrjB2xD9C3Yk4xqkKf8Uw",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "UxlqttjOL9R2gxzBcbi5pQ",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "sexECYrkqp8gRNv_tCZCzg",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "bvrjB2xD9C3Yk4xqkKf8Uw",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 2>",
+    "sequence": 2,
+  },
+  "status": 409,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds live changed two blocks whose bodies are missing: the first one's error, as read in order 1`] = `
+{
+  "answer": {
+    "code": "malformed",
+    "error": "sites/acme/blocks/UxlqttjOL9R2gxzBcbi5pQ.json is malformed",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "UxlqttjOL9R2gxzBcbi5pQ",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "sexECYrkqp8gRNv_tCZCzg",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "UxlqttjOL9R2gxzBcbi5pQ",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "sexECYrkqp8gRNv_tCZCzg",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 2>",
+    "sequence": 2,
+  },
+  "status": 500,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds the draft equals live: up-to-date 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "result": "up-to-date",
+    "revision": "<release 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a save lands on a draft file right after the commit: its marker is refused, it stays in the draft 1`] = `
+{
+  "answer": {
+    "draftEmptied": false,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {
+    "b1": {
+      "baseVersion": "8eGOMzpZIL1esAWDHuLzcw",
+      "kind": "set",
+      "version": "XwVuv9Gmo7Je5Nk8HNXklQ",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds a race lost to another publish: retried over the new live 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 2>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "Z-taEkzybxosRNdqec8WrA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 3,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a publish's answer, what it leaves, its bucket operations and rounds two drafts published at once: both land, one after the other 1`] = `
+{
+  "b0": {
+    "meta": {
+      "type": "x",
+    },
+    "version": "rOwhNsJoFgBHFLQUKGKjfg",
+  },
+  "b1": {
+    "meta": {
+      "type": "x",
+    },
+    "version": "cQEpdbVeOxSXQS7wv5190A",
+  },
+  "d": {},
+  "e": {},
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it read latest.json 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it read the draft index 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it read a draft file 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write a block object 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write the revision's index.json 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write the revision's meta.json 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write latest.json 1`] = `
+{
+  "answer": {
+    "code": "unavailable",
+    "error": "The CMS storage is unavailable; try again",
+  },
+  "draft": {
+    "b0": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "IirOpuqkcQlqG4SZPVWG0w",
+    },
+    "b1": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+    "b2": {
+      "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+      "kind": "set",
+      "version": "JW9bZeVNp-lxPdyI77QKUA",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "GlCNm9zsnCk5mtRDQMXkCA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [],
+    "revision": "<release 1>",
+    "sequence": 1,
+  },
+  "status": 503,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write a draft marker 1`] = `
+{
+  "answer": {
+    "draftEmptied": false,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {
+    "b1": {
+      "baseVersion": "8eGOMzpZIL1esAWDHuLzcw",
+      "kind": "set",
+      "version": "8eGOMzpZIL1esAWDHuLzcw",
+    },
+  },
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "JW9bZeVNp-lxPdyI77QKUA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;
+
+exports[`a failure at each step: live unchanged before the commit, whole after it write the draft index 1`] = `
+{
+  "answer": {
+    "draftEmptied": true,
+    "previous": "<release 1>",
+    "result": "published",
+    "revision": "<new 1>",
+  },
+  "draft": {},
+  "latest": {
+    "blocks": {
+      "b0": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+      "b1": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+      "b2": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "JW9bZeVNp-lxPdyI77QKUA",
+      },
+      "lv": {
+        "meta": {
+          "type": "x",
+        },
+        "version": "xTLuNtvCThSrgWYktHYvJw",
+      },
+    },
+    "metaVersion": 2,
+    "previewHosts": [
+      "127.0.0.1",
+      "[::1]",
+      "localhost",
+      "preview.acme.com",
+      "www.acme.com",
+    ],
+    "revision": "<new 1>",
+    "sequence": 2,
+  },
+  "status": 200,
+}
+`;

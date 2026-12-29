@@ -356,8 +356,9 @@ export class CmsSite {
         // The hosts of the current settings (the route adds loopback and the preview server), plus the hosts the live
         // release trusts that no past setting of this editor put there (Studio's, e.g. its deco.cx domains). A host of
         // a preview server or production address that was changed is not carried over.
-        siteDomains: async (site) => {
-          const live = await readLatest(store, site);
+        // A publish attempt gives its own read of latest.json (`known`, which its If-Match checks): not read again.
+        siteDomains: async (site, known) => {
+          const live = known ? known.release : await readLatest(store, site);
           const retired = table.retiredHosts();
           // The editor's addresses win; Studio's (the seed) fill what they lack, except a host this editor retired
           // (changed or removed here), which a fallback must not bring back.
