@@ -7,11 +7,12 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { hostTransport } from "./host-transport";
+import { hostTransport, studioHostOrigin } from "./host-transport";
+import { FOCUS_QUERY } from "./editor/focus-slots";
 import { followHostLocale, useLocale } from "./i18n/locale-store";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
-import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
 import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
@@ -20,7 +21,7 @@ import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
 import { toast } from "sonner";
 import { CreateDialog } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
-import { OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector";
+import { LOADING_SELECTOR, OrgSites, OrgSiteBar, SelectorHome, type SelectorApi } from "./selector";
 import { readRecent, rememberRecent } from "./landing/logic";
 import { SignInScreen, signInGate } from "./sign-in";
 import { startEditorRum } from "./editor/rum";
@@ -145,12 +146,15 @@ const toCard = () => {
 };
 
 /** What the host opened the app with, to open it again after a sign-in or a failure. */
-let openArgs: Record<string, unknown> = {};
-const openAgain = () => gate.call({ name: "open_site_editor", arguments: openArgs }).then(showOpened, (e: unknown) => showOpened({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] }));
+let openArgs: Record<string, unknown> | null = null;
+let setArgs: (a: Record<string, unknown> | null) => void = () => {};
+const openAgain = () => gate.call({ name: "open_site_editor", arguments: openArgs ?? {} }).then(showOpened, (e: unknown) => showOpened({ isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] }));
 
 // The arguments come first: a card shows nothing (not the editor's skeleton) until its result lands.
 app.ontoolinput = ({ arguments: args }) => {
   openArgs = args ?? {};
+  setArgs(openArgs);
+  setPhoneView(openArgs.view);
   if (args && ((Array.isArray(args.changes) && typeof args.summary === "string") || (Array.isArray(args.blocks) && typeof args.draft === "string"))) toCard();
 };
 /** Tells the host's model how a change handed from this card ended (the card itself shows nothing). */
@@ -213,24 +217,24 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   useLocale();
   const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>(pendingView ?? "editor");
-  const [studio, setStudioState] = useState(inStudio);
+  // Before the host says its name: Studio is the parent of this page (web/host-transport.ts).
+  const [studio, setStudioState] = useState(() => inStudio() || studioHostOrigin() !== null);
+  const [args, setArgsState] = useState(openArgs);
   // 640px or less: focus mode (a tab bar at the bottom; sections, device and draft at the top), in Studio too.
   const narrow = useNarrow();
   useEffect(() => {
     setOpened = set;
     setView = setSection;
     setStudio = setStudioState;
+    setArgs = setArgsState;
   }, []);
   const siteOpen = !!opened && "access" in opened;
   useEffect(() => onSite(siteOpen), [siteOpen, onSite]);
+  if (!opened && narrow) return <PhoneSkeleton args={args} section={section} studio={studio} />;
   if (!opened)
     return section === "editor" ? (
       <div className="flex h-dvh min-h-[520px] flex-col bg-background">
-        <FocusProvider on={narrow}>
-          <FocusFrameSkeleton sections={SECTIONS} section={section}>
-            <ContentSkeleton mode="editor" />
-          </FocusFrameSkeleton>
-        </FocusProvider>
+        <ContentSkeleton mode="editor" />
       </div>
     ) : (
       <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>
@@ -289,6 +293,36 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
         </SiteEditor>
       </div>
     </Selector>
+  );
+}
+
+/** On a phone the skeleton is the section's own as soon as the section is known; wider, the page waits for the result. */
+function setPhoneView(asked: unknown) {
+  const view = initialView(SECTION_IDS, asked);
+  if (!view || pending || !globalThis.matchMedia?.(FOCUS_QUERY).matches) return;
+  pendingView = view;
+  setView(view);
+}
+
+/** The app on a phone until its first result: the layout that the tool's arguments ask for (a site, or a list to pick
+ * from), inert. It takes over from the static frame of web/mcp.html. */
+function PhoneSkeleton({ args, section, studio }: { args: Record<string, unknown> | null; section: Section; studio: boolean }) {
+  const text = (v: unknown) => (typeof v === "string" && v ? v : null);
+  const org = text(args?.org);
+  const picking = !studio && args !== null && !text(args.site) && !text(args.project);
+  return (
+    <div inert aria-busy className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
+      {showsSelector(studio) && <OrgSiteBar api={LOADING_SELECTOR} org={picking ? org : (org ?? "…")} site={picking ? null : "…"} compact />}
+      {picking ? (
+        <div className="min-h-0 flex-1 overflow-hidden">{org ? <OrgSites api={LOADING_SELECTOR} org={org} compact /> : <SelectorHome api={{ ...LOADING_SELECTOR, recent: () => readRecent() }} compact />}</div>
+      ) : (
+        <FocusProvider on>
+          <FocusFrameSkeleton sections={SECTIONS} section={section}>
+            <SectionSkeleton section={section} />
+          </FocusFrameSkeleton>
+        </FocusProvider>
+      )}
+    </div>
   );
 }
 
@@ -396,6 +430,7 @@ app.connect(hostTransport()).then(() => {
   followHost(app.getHostContext());
   const studio = inStudio();
   setStudio(studio);
+  setPhoneView((app.getHostContext() as { view?: unknown } | undefined)?.view);
   // The flow timings say where the editor runs (editor/perf.ts): known from here on.
   setEditorFlowHost(studio ? "studio" : "mcp_app");
 });

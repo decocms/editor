@@ -22,13 +22,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { Calendar, ChevronDown, ChevronRight, DotsHorizontal, List as ListIcon, Plus, SearchMd, Trash01 } from "@untitledui/icons";
-import { useFocusAction } from "./focus";
+import { useFocus, useFocusAction } from "./focus";
 import { useCallback, useEffect, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
-import { List, Row } from "./ui/list";
+import { List, ListSkeleton, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { Segmented, useKey, useStoredChoice, type SegmentedOption } from "./ui/segmented";
 
@@ -191,6 +192,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
       <SectionBody
         error={ed.error ?? failed}
         loading={loading || queued !== null}
+        skeleton={<BodySkeleton kind={kind} view={view} />}
         empty={
           status === "none" && !ed.canWrite ? (
             <ViewOnlyNoDraft />
@@ -373,12 +375,7 @@ function CampaignList({ label, values, onChange, onDelete }: { label: string; va
   const searching = query.trim() !== "";
   return (
     <>
-      <div className="border-b border-border px-4 py-2">
-        <div className="relative max-w-sm">
-          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" className="h-8 pl-8" placeholder={tr("rules.searchCampaigns")} aria-label={tr("rules.searchCampaigns")} maxLength={200} value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-      </div>
+      <CampaignSearch value={query} onChange={setQuery} />
       {groups.length === 0 && <Empty kind="none" title={tr("rules.noCampaignMatches")} body={tr("rules.noCampaignNameContains", { query: query.trim() })} />}
       {groups.map(({ id, names }) => {
         const shown = searching || open[id];
@@ -407,6 +404,17 @@ function CampaignList({ label, values, onChange, onDelete }: { label: string; va
         );
       })}
     </>
+  );
+}
+
+function CampaignSearch({ value, onChange }: { value: string; onChange(q: string): void }) {
+  return (
+    <div className="border-b border-border px-4 py-2">
+      <div className="relative max-w-sm">
+        <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+        <Input type="search" className="h-8 pl-8" placeholder={tr("rules.searchCampaigns")} aria-label={tr("rules.searchCampaigns")} maxLength={200} value={value} onChange={(e) => onChange(e.target.value)} />
+      </div>
+    </div>
   );
 }
 
@@ -457,7 +465,30 @@ export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
           </>
         }
       />
-      <SectionBody loading />
+      <SectionBody loading skeleton={<BodySkeleton kind={kind} view={view} />} />
     </>
+  );
+}
+
+/** The body while it loads: a list; on a phone, the campaigns in the view the person picked, with the search and the
+ * first group's title of the list, or the empty month. */
+function BodySkeleton({ kind, view }: { kind: NamedRuleKind; view: CampaignView }) {
+  const phone = useFocus().on;
+  if (!phone || kind !== "campaigns") return <ListSkeleton />;
+  return (
+    <div inert aria-busy="true">
+      {view === "calendar" ? (
+        <CampaignMonth campaigns={[]} editor={() => null} />
+      ) : (
+        <>
+          <CampaignSearch value="" onChange={() => {}} />
+          <div className="flex items-center border-b border-border bg-muted/40 px-4 py-1.5 text-xs">
+            &nbsp;
+            <Skeleton className="h-3 w-16" />
+          </div>
+          <ListSkeleton />
+        </>
+      )}
+    </div>
   );
 }

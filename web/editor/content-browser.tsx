@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
-import { useFocusAction } from "./focus";
+import { useFocus, useFocusAction } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -378,6 +378,7 @@ export function ContentBrowser() {
 /** Follows the layout, box for box: the header with the draft pill, the types column (search, Changes, groups of
  * types), the entries column (search bar, two-line rows) and the empty editor. */
 export function ContentSkeleton() {
+  const phone = useFocus().on;
   const type = (w: number) => (
     <div className="flex h-[30px] items-center gap-2.5 rounded-lg px-2.5">
       <Skeleton className="size-2 shrink-0 rounded-full" />
@@ -413,6 +414,11 @@ export function ContentSkeleton() {
           </div>
         </nav>
         <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
+          {phone && (
+            <div className="flex h-10 shrink-0 items-center border-b border-border pl-3.5">
+              <Skeleton className="h-3.5 w-16" />
+            </div>
+          )}
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
             <Skeleton className="h-3 w-24" />

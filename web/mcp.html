@@ -4,7 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>deco Editor</title>
 <script>try{var d=matchMedia("(prefers-color-scheme: dark)").matches,e=document.documentElement;e.classList.toggle("dark",d);e.dataset.theme=d?"dark":"light";e.style.colorScheme=e.dataset.theme}catch(_){}</script>
+<!-- Outside deco Studio the app starts with the org and site bar (`data-selector`), as studioHostOrigin tells it. -->
+<script>try{var o=((document.querySelector('meta[name="deco-studio-origins"]')||{}).content||"").split(" "),a=location.ancestorOrigins,h=a&&a.length?a[0]:document.referrer?new URL(document.referrer).origin:"";if(!h||o.indexOf(h)<0)document.documentElement.dataset.selector=""}catch(_){}</script>
 <style><!-- CSS --></style>
 </head>
-<body><div id="root"></div><!-- APP --></body>
+<body><div id="root"><!-- The app's first frame on a phone, until its script runs: PhoneSkeleton of mcp-app.tsx. Wider, the page starts empty. -->
+<div class="flex h-dvh min-h-[520px] flex-col bg-background min-[641px]:hidden" aria-busy="true" aria-label="Loading">
+  <div class="hidden h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-2.5 in-data-[selector]:flex"><div class="size-6 animate-pulse rounded-md bg-secondary-hover"></div><div class="flex flex-col gap-1"><div class="h-3 w-20 animate-pulse rounded bg-secondary-hover"></div><div class="h-3 w-14 animate-pulse rounded bg-secondary-hover"></div></div></div>
+  <div class="flex h-12 shrink-0 items-center border-b border-border pr-1 pl-2"><div class="flex-1 px-2"><div class="h-4 w-20 animate-pulse rounded bg-secondary-hover"></div></div><div class="flex size-10 items-center justify-center"><div class="size-5 animate-pulse rounded bg-secondary-hover"></div></div><div class="mx-1 h-8 w-24 animate-pulse rounded-full bg-secondary-hover"></div></div>
+  <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 overflow-hidden bg-muted/40 p-2"><div class="aspect-[426/898] min-h-0 max-w-full flex-1 animate-pulse rounded-[44px] bg-secondary-hover"></div><div class="h-3 w-32 animate-pulse rounded bg-secondary-hover"></div></div>
+  <div class="flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]"><div class="flex h-[49px] flex-1 flex-col items-center justify-center gap-1.5"><div class="size-5 animate-pulse rounded bg-secondary-hover"></div><div class="h-1.5 w-7 animate-pulse rounded bg-secondary-hover"></div></div><div class="flex h-[49px] flex-1 flex-col items-center justify-center gap-1.5"><div class="size-5 animate-pulse rounded bg-secondary-hover"></div><div class="h-1.5 w-7 animate-pulse rounded bg-secondary-hover"></div></div><div class="flex h-[49px] flex-1 flex-col items-center justify-center gap-1.5"><div class="size-5 animate-pulse rounded bg-secondary-hover"></div><div class="h-1.5 w-7 animate-pulse rounded bg-secondary-hover"></div></div></div>
+</div></div><!-- APP --></body>
 </html>
