@@ -15,13 +15,16 @@ const SMALL = "h-11 shrink-0 rounded-xl px-2.5 text-[15px] active:bg-foreground/
 const DOT = { new: "bg-success", edited: "bg-warning", removed: "bg-destructive" } as const;
 
 /** Mounted from the first look at the changes until the result is closed: a publish goes on under the bar. */
-export function PhoneReview() {
+export function PhoneReview({ onReleases }: { onReleases(): void }) {
   const f = useFocus();
   const { nav, send } = f;
   const lock = useRef(false);
   const p = usePublish(lock);
   const { ed, changes, count, failure } = p;
   const draft = useCurrentDraft();
+  // Cut off: it may be live. The message says to look at Releases before another try, so that is the button.
+  const unsure = failure?.code === "publish_unknown";
+  const ended = p.done ? tr("common.published") : unsure ? tr("pill.publishUnsure") : tr("pill.couldNotPublish");
   /** The change that is open, and the one (or "all") whose discard waits for a yes. */
   const [seen, setSeen] = useState<PublishChange | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
@@ -143,15 +146,14 @@ export function PhoneReview() {
       >
         {seen && <PublishCompare key={`${seen.name} ${seen.pagePath}`} change={seen} sides={p.sides[seen.name]} sidesPending={p.sidesPending} phone />}
       </PillOver>
-      <PillPanel id="result" nav={nav} send={send} title={p.done ? tr("common.published") : tr("pill.couldNotPublish")} end={null} footer={p.done ? <Published url={ed.productionUrl} /> : <Failed onRetry={run} />}>
+      <PillPanel id="result" nav={nav} send={send} title={ended} end={null} footer={p.done ? <Published url={ed.productionUrl} /> : <Failed onRetry={run} onReleases={unsure ? onReleases : undefined} />}>
         <div role={p.done ? "status" : "alert"} className="flex flex-col items-center gap-1 px-3 pt-4 pb-2 text-center">
           {p.done ? <CheckCircle size={32} className="mb-1.5 text-success" /> : <AlertCircle size={32} className="mb-1.5 text-destructive" />}
-          <p className="text-xl leading-[26px] font-bold tracking-[-0.01em]">{p.done ? tr("common.published") : tr("pill.couldNotPublish")}</p>
+          <p className="text-xl leading-[26px] font-bold tracking-[-0.01em]">{ended}</p>
           <p className="max-w-full text-[15px] leading-[21px] break-words text-muted-foreground">
             {p.done ?? failure?.message}
           </p>
-          {/* A publish that was cut off may be live: then its own message says what to do. */}
-          {!p.done && failure?.code !== "publish_unknown" && <p className="text-[15px] leading-[21px] text-muted-foreground">{tr("pill.changesStayInTheDraft")}</p>}
+          {!p.done && !unsure && <p className="text-[15px] leading-[21px] text-muted-foreground">{tr("pill.changesStayInTheDraft")}</p>}
         </div>
       </PillPanel>
     </>
@@ -172,14 +174,25 @@ function Published({ url }: { url: string | null }) {
   );
 }
 
-function Failed({ onRetry }: { onRetry(): void }) {
+function Failed({ onRetry, onReleases }: { onRetry(): void; onReleases?(): void }) {
   const { send } = useFocus();
   return (
     <div className="flex gap-2">
       <BigButton quiet onClick={() => send({ type: "close" })}>
         {tr("pill.notNow")}
       </BigButton>
-      <BigButton onClick={onRetry}>{tr("pill.tryAgain")}</BigButton>
+      {onReleases ? (
+        <BigButton
+          onClick={() => {
+            send({ type: "close" });
+            onReleases();
+          }}
+        >
+          {tr("editor.releases")}
+        </BigButton>
+      ) : (
+        <BigButton onClick={onRetry}>{tr("pill.tryAgain")}</BigButton>
+      )}
     </div>
   );
 }

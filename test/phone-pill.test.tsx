@@ -280,8 +280,10 @@ describe("publish", () => {
     expect(asked).toBe(2);
     expect(front()!.textContent).toContain("Published");
   });
-  test("a publish that may be live does not say that the draft still has everything", async () => {
+  test("a publish that may be live says so, and sends to Releases instead of another try", async () => {
+    const went: string[] = [];
     const p = await phone({
+      onSection: (id) => went.push(id),
       publish: async () => {
         throw new CmsError("It may be live. Check Releases.", 504, "publish_unknown");
       },
@@ -290,7 +292,12 @@ describe("publish", () => {
     await review();
     await tick(50);
     expect(front()!.textContent).toContain("It may be live. Check Releases.");
+    expect(front()!.textContent).toContain("It may be published");
+    expect(front()!.textContent).not.toContain("Couldn't publish");
     expect(front()!.textContent).not.toContain("still in the draft");
+    expect(buttonNamed("Try again")).toBeFalsy();
+    await click([...front()!.querySelectorAll("button")].find((b) => b.textContent === "Releases")!);
+    expect(went).toEqual(["releases"]);
   });
 });
 

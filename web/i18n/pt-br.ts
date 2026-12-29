@@ -619,6 +619,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "pill.changes.other": "{count} alterações",
   "pill.changesStayInTheDraft": "Suas alterações continuam no rascunho.",
   "pill.couldNotPublish": "Não foi possível publicar",
+  "pill.publishUnsure": "Talvez tenha sido publicado",
   "pill.discardChange": "Descartar a alteração em {name}",
   "pill.down": "Descer",
   "pill.hid": "{name}: ocultada",

@@ -618,6 +618,7 @@ export const editorEn = {
   "pill.changes.other": "{count} changes",
   "pill.changesStayInTheDraft": "Your changes are still in the draft.",
   "pill.couldNotPublish": "Couldn't publish",
+  "pill.publishUnsure": "It may be published",
   "pill.discardChange": "Discard the change in {name}",
   "pill.down": "Down",
   "pill.hid": "{name} hidden",

@@ -432,7 +432,7 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
           {account}
         </PillPanel>
       )}
-      {reviewing && <PhoneReview />}
+      {reviewing && <PhoneReview onReleases={() => go("releases")} />}
     </>
   );
 }
