@@ -587,6 +587,45 @@ describe("publishCmsDraft", () => {
     ).toEqual(["a"]);
   });
 
+  // deco Editor: the block objects, the revision's index.json and the preview hosts run at once (writeAndPoint);
+  // any of them failing fails the publish before meta.json and latest.json.
+  for (const failing of ["a block object's write", "the revision index.json's write", "the preview hosts' read"] as const) {
+    it(`deco Editor: ${failing} fails: the publish fails, no meta.json, latest.json unchanged; the next one publishes`, async () => {
+      const { deps, draft, save, seed, delivery, ids } = setup();
+      const live = await seed({ a: { v: 0 } });
+      await save("a", { v: 1 });
+      const before = delivery.objects.get(deliveryKeys.latest(SITE))!.text;
+      let failed = 0;
+      const error = new DeliveryUnavailableError("x", new Error("503"));
+      const hosts = deps.previewHosts as readonly string[];
+      if (failing !== "the preview hosts' read") {
+        const part = failing === "a block object's write" ? "/blocks/" : "/index.json";
+        delivery.hooks.beforePut = (key) => {
+          if (!key.includes(part) || key.includes("/drafts/")) return;
+          failed++;
+          throw error;
+        };
+      } else {
+        deps.previewHosts = async () => {
+          failed++;
+          throw error;
+        };
+      }
+      await expect(publishCmsDraft(deps, draft, "")).rejects.toBe(error);
+      expect(failed).toBe(1);
+      const id = ids.at(-1)!;
+      expect(delivery.objects.has(deliveryKeys.revisionMeta(SITE, id))).toBe(false);
+      expect(delivery.objects.get(deliveryKeys.latest(SITE))!.text).toBe(before);
+      expect((await readDraftIndex(delivery.store, SITE, draft.slug)).names).toEqual(["a"]);
+      // The failure gone, the next publish goes through.
+      delivery.hooks.beforePut = undefined;
+      deps.previewHosts = hosts;
+      const next = await publishCmsDraft(deps, draft, "");
+      expect(next).toMatchObject({ result: "published", previous: live, draftEmptied: true });
+      expect((await readLatest(delivery.store, SITE))!.latest.blocks.a!.version).toBe(blockVersion({ v: 1 }));
+    });
+  }
+
   it("refuses a block over 16 MiB with nothing written", async () => {
     const { deps, draft, save, writes } = setup();
     await save("huge", { s: "x".repeat(16 * 1024 * 1024) });
