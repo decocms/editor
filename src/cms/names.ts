@@ -14,3 +14,25 @@ export const REVISION_ID = /^[0-9a-f]{12}-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[
  * tools route sends it in its header (src/api.ts): the site's object (`do`, with its own run), the CMS call, the total.
  */
 export const SERVER_TIMING_META = "deco/server-timing";
+/** The content protocol's calls that only read a draft: a batch of these alone needs only editor:site.read. */
+export const READ_RPC: ReadonlySet<string> = new Set(["schema.get", "cms.index", "cms.blocks", "cms.draft", "blocks.list", "changes.list", "changes.get", "describe"]);
+/** The tools that only read, whatever their arguments. */
+const READ_TOOLS: ReadonlySet<string> = new Set([
+  "list_drafts",
+  "get_draft",
+  "list_releases",
+  "get_site_settings",
+  "list_site_tokens",
+  "watch_site",
+  "site_access",
+  "list_organizations",
+  "list_sites",
+  "list_assets",
+]);
+
+/** Does this tool call only read, so the UI may make it again? A tool or a content call that is not in the lists does not. */
+export function onlyReads(tool: string, args: Record<string, unknown> = {}): boolean {
+  if (tool !== "content_rpc") return READ_TOOLS.has(tool);
+  const calls = args.calls as Array<{ method: string }> | undefined;
+  return !!calls?.length && calls.every((c) => READ_RPC.has(c.method));
+}

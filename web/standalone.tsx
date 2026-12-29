@@ -3,7 +3,9 @@
 // panel. URL: /:org/:site/:section.
 import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
+import { fetchAgain } from "./editor/ask-again";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { onlyReads } from "../src/cms/names";
 import { opensSiteData, siteDataSearch } from "./editor/settings-link";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
@@ -133,11 +135,11 @@ const ahead = new Map<string, Promise<Response>>();
 const getOnce = (url: string) => {
   const p = ahead.get(url);
   ahead.delete(url);
-  return p ?? fetch(url);
+  return p ?? fetchAgain(url);
 };
 /** A CMS tool (src/cms/tools.ts), the same as inside an MCP host: `POST /api/:org/:site/tools/:name`. */
 const postTool = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) =>
-  fetch(`${base(org, site)}/tools/${tool}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+  (onlyReads(tool, args) ? fetchAgain : fetch)(`${base(org, site)}/tools/${tool}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
 const toolKey = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => `tool:${org}/${site}:${tool}:${JSON.stringify(args)}`;
 /** Read tools started ahead are taken once; writes always go out. */
 const toolOnce = (org: string, site: string, tool: CmsToolName, args: Record<string, unknown>) => {
@@ -157,7 +159,7 @@ const pageSite = (() => {
 const pageDraft = pageSite ? storedDraft(pageSite.org, pageSite.site) : null;
 if (pageSite) {
   const { org, site } = pageSite;
-  const access = fetch(`${base(org, site)}/access`);
+  const access = fetchAgain(`${base(org, site)}/access`);
   ahead.set(`${base(org, site)}/access`, access);
   const reads: Array<[CmsToolName, Record<string, unknown>]> = [["list_drafts", {}]];
   if (pageDraft) reads.push(["get_draft", { draft: pageDraft }]);
@@ -222,7 +224,7 @@ const host: Host = {
     };
     return {
       maxBytes: ASSET_MAX_BYTES,
-      list: async ({ cursor, search }) => json(await fetch(url({ cursor, search }))),
+      list: async ({ cursor, search }) => json(await fetchAgain(url({ cursor, search }))),
       upload: async (file, replace, signal) => {
         checkSize(file, ASSET_MAX_BYTES);
         return json(
@@ -279,7 +281,7 @@ function App() {
   const [route, go] = useRoute();
   const noRail = useNarrow(NO_RAIL_QUERY);
   useEffect(() => {
-    fetch("/api/me").then(
+    fetchAgain("/api/me").then(
       // Only a 401 is a signed-out person: when Studio (or the network) does not answer, the session is still there.
       async (r) => setMe(r.ok ? await r.json() : r.status === 401 ? null : "unavailable"),
       () => setMe("unavailable"),
@@ -1044,7 +1046,7 @@ function addSite(org: string, site: SiteItem) {
 async function loadSites(org: string): Promise<SiteItem[]> {
   const cached = sitesCache.get(org)?.items;
   if (cached) return cached;
-  const r = await fetch(`/api/${encodeURIComponent(org)}/sites`);
+  const r = await fetchAgain(`/api/${encodeURIComponent(org)}/sites`);
   if (r.status === 401) {
     login();
     throw new Error(tr("standalone.yourSessionExpired"));
@@ -1072,7 +1074,7 @@ function useSites(org: string | null): Sites {
       if (s.items) sitesCache.set(org, s);
       if (live) setState(s);
     };
-    fetch(`/api/${encodeURIComponent(org)}/sites`).then(
+    fetchAgain(`/api/${encodeURIComponent(org)}/sites`).then(
       async (r) => {
         if (r.status === 401) return login();
         if (!r.ok)

@@ -9,7 +9,7 @@ import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
-import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
+import { blockLabel, CmsClient, CmsError, UNAVAILABLE, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
 import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type Author, type StaleBlock } from "./stale";
@@ -22,9 +22,8 @@ import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
 export const AUTOSAVE_MS = 300;
-/** The JSON-RPC codes of a refused save (someone changed the block) and of a save that wrote only some blocks. */
+/** The JSON-RPC code of a refused save (someone changed the block). */
 const CONFLICT = -32002;
-const UNAVAILABLE = -32008;
 /** Conflicts solved in a row without the person (their version moved again each time) before the save stops. */
 const MAX_REBASES = 5;
 
@@ -278,6 +277,8 @@ export function EditorProvider({
   /** A draft is being created (ensureDraft, newDraft, discardDraft). */
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef<Promise<void> | null>(null);
+  /** Counts the person's picks of another draft (selectDraft). */
+  const picks = useRef(0);
   const draftStatus = draftStatusOf({ picked, creating, draft });
 
   const draftName = draft?.name ?? null;
@@ -949,10 +950,19 @@ export function EditorProvider({
       setPreviewCycle,
       error,
       selectDraft(name) {
-        // Another draft only once this one's edits are saved: they would be lost, or saved into the other draft.
+        // The answer can come late: it opens the draft only while this is the last pick and the same draft is open.
+        const [pick, from] = [++picks.current, draftRef.current];
+        const wanted = () => pick === picks.current && draftRef.current === from;
+        const notSaved = (e: unknown) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+        // Another draft only once this one's edits are saved, also those made while the other one was read: they would be
+        // lost, or saved into the other draft.
         void settle().then(
-          () => client.getDraft(name).then(setDraft, (e) => setError(String(e))),
-          (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+          () =>
+            client.getDraft(name).then(
+              (d) => wanted() && settle().then(() => wanted() && setDraft(d), notSaved),
+              (e) => wanted() && setError(String(e)),
+            ),
+          notSaved,
         );
       },
       async ensureDraft() {
@@ -1010,7 +1020,8 @@ export function EditorProvider({
         if (!open) return;
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (mine[0]) {
-          setDraft(await client.getDraft(mine[0].name));
+          const next = await client.getDraft(mine[0].name);
+          if (draftRef.current === name) setDraft(next);
           return;
         }
         await creatingDraft(async () => {
@@ -1079,7 +1090,7 @@ export function EditorProvider({
         held.current.set(name, { body, guard: r.versions[name] ?? null });
         setBlocks((b) => ({ ...b, [name]: { body, version: r.versions[name] ?? "" } }));
         await refresh();
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       async publish(message) {
         const d = draftRef.current;
@@ -1115,7 +1126,7 @@ export function EditorProvider({
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
         void refresh().catch(() => {});
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
         return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false, timing };
       },
       async discardChanges(names) {
@@ -1145,7 +1156,7 @@ export function EditorProvider({
           return next;
         });
         await refresh();
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       refresh,
       async retrySave() {

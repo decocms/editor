@@ -64,14 +64,17 @@ const sizeOf = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1
 
 export function useAssetList(api: AssetsApi, search: string) {
   const [state, setState] = useState<{ page: AssetPage | null; loading: boolean; error: string | null }>({ page: null, loading: true, error: null });
+  /** Counts the lists begun: an answer for an older search comes too late. */
+  const lists = useRef(0);
   const load = useCallback(
     async (cursor: string | null) => {
+      const mine = cursor ? lists.current : ++lists.current;
       setState((s) => ({ ...s, loading: true, error: null }));
       try {
         const p = await api.list({ cursor, search: search.trim() || null });
-        setState((s) => ({ loading: false, error: null, page: cursor && s.page ? { ...p, items: [...s.page.items, ...p.items] } : p }));
+        if (mine === lists.current) setState((s) => ({ loading: false, error: null, page: cursor && s.page ? { ...p, items: [...s.page.items, ...p.items] } : p }));
       } catch (e) {
-        setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }));
+        if (mine === lists.current) setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }));
       }
     },
     [api, search],
