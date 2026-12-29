@@ -39,6 +39,9 @@ describe(HANDOFF_TOOL, () => {
     expect(t._meta.ui.resourceUri).toBe("ui://sites/editor");
     expect(t.annotations.destructiveHint).toBe(false);
     expect(t.inputSchema.required).toEqual(["site", "draft", "summary", "changes"]);
+    // A section's fields sit on it: the example path has no `props` (models copied it, and the first change was refused).
+    expect(t.description).toContain('"/sections/0/title", no `props`');
+    expect(t.description).not.toContain("/props/");
   });
 
   test("with only Studio's generic token (a hosted chat run: no app token), gives the change back and writes nothing", async () => {
@@ -49,7 +52,7 @@ describe(HANDOFF_TOOL, () => {
     expect(h.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(typeof h.issuedAt).toBe("number");
     expect(out.result.content[0].text).toContain("no card in the chat shows the result");
-    expect(out.result.content[0].text).toContain("Tell the person in your own words what you changed");
+    expect(out.result.content[0].text).toContain("Tell the person in your own words what you sent and to which draft, and do not say it is saved yet");
     expect(out.result.content[0].text).toContain("do not publish");
     expect(objectCalls).toEqual([]);
     expect(fetched).toEqual([]);

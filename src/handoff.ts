@@ -49,7 +49,7 @@ export function parseHandoffArgs(args: Record<string, unknown>): Pick<Handoff, "
     if (!isRecord(c)) throw new Error(`changes[${i}] must be { block, path, value }.`);
     const { block, path, value } = c;
     if (typeof block !== "string" || !block || block.length > BLOCK_MAX) throw new Error(`changes[${i}].block must be a block name.`);
-    if (typeof path !== "string" || (path !== "" && !path.startsWith("/"))) throw new Error(`changes[${i}].path must be a JSON Pointer ("" or "/sections/0/props/title").`);
+    if (typeof path !== "string" || (path !== "" && !path.startsWith("/"))) throw new Error(`changes[${i}].path must be a JSON Pointer ("" or "/sections/0/title").`);
     if (value === undefined) throw new Error(`changes[${i}].value is required (null is a value).`);
     if (path === "" && !isRecord(value)) throw new Error(`changes[${i}]: a whole body (path "") must be an object.`);
     return { block, path, value };
@@ -77,9 +77,21 @@ export class HandoffPathError extends Error {}
 
 const unescape = (s: string) => s.replace(/~1/g, "/").replace(/~0/g, "~");
 
+/** The fields a refusal names, at most: enough for the model to fix the path. */
+const FIELDS_SHOWN = 12;
+const pointer = (keys: string[]) => keys.map((k) => "/" + k.replace(/~/g, "~0").replace(/\//g, "~1")).join("");
+const fieldsOf = (node: Record<string, unknown>) => {
+  const ks = Object.keys(node);
+  return ks.length ? `${ks.slice(0, FIELDS_SHOWN).map((k) => JSON.stringify(k)).join(", ")}${ks.length > FIELDS_SHOWN ? ", …" : ""}` : "none";
+};
+
 /**
  * `body` with `value` at `path` (a JSON Pointer), as a new value: the parents must exist. An array takes an index of an
- * item, or its length (`-` too) to add one at the end. Throws HandoffPathError when the path does not fit the body.
+ * item, or its length (`-` too) to add one at the end. Throws HandoffPathError when the path does not fit the body; it
+ * names where the path stopped and the fields there, so the model can fix the path in one go.
+ *
+ * A section's fields sit on the section itself (`{ __resolveType, title }`). Models used to other deco versions write
+ * `/sections/0/props/title`: on a block (it has a `__resolveType`) that has no `props` field, that `props` is skipped.
  */
 export function setAt(body: unknown, path: string, value: unknown): unknown {
   if (path === "") return value;
@@ -87,18 +99,22 @@ export function setAt(body: unknown, path: string, value: unknown): unknown {
   const walk = (node: unknown, i: number): unknown => {
     const key = keys[i]!;
     const last = i === keys.length - 1;
+    const here = pointer(keys.slice(0, i)) || "the body";
     if (Array.isArray(node)) {
       const at = key === "-" ? node.length : /^(0|[1-9]\d*)$/.test(key) ? Number(key) : -1;
-      if (at < 0 || at > node.length || (!last && at === node.length)) throw new HandoffPathError(`No item ${key} at ${path}.`);
+      if (at < 0 || at > node.length || (!last && at === node.length)) throw new HandoffPathError(`No item ${key} at ${path}: ${here} is a list of ${node.length}.`);
       const next = node.slice();
       next[at] = last ? value : walk(node[at], i + 1);
       return next;
     }
     if (isRecord(node)) {
-      if (!last && !(key in node)) throw new HandoffPathError(`No field "${key}" at ${path}.`);
+      if (!last && !(key in node)) {
+        if (key === "props" && typeof node.__resolveType === "string") return walk(node, i + 1);
+        throw new HandoffPathError(`No field "${key}" at ${path}: the fields at ${here} are ${fieldsOf(node)}.`);
+      }
       return { ...node, [key]: last ? value : walk(node[key], i + 1) };
     }
-    throw new HandoffPathError(`${path} goes past a value that is not an object or a list.`);
+    throw new HandoffPathError(`${path} goes past a value that is not an object or a list (at ${here}).`);
   };
   return walk(body, 0);
 }
