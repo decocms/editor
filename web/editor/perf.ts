@@ -452,10 +452,16 @@ export function previewRenderPageProps(block: string | null | undefined, path: s
  * it (the variant is known only once the page's block arrives), then the variant reloads the frame or is swapped in.
  * `final_ms` is when the preview shows the page asked for (`final`): the same load when nothing followed it. An `ok`
  * flow waits up to `finalWaitMs` for it, then is sent with `final_ms: null`; its outcome and duration never change.
+ * `final_step` says how it came on screen (PreviewFinalStep): only `reload` and `swap` are a second step, and their
+ * cost is `final_ms - duration_ms`. `final_ms - ready_ms` is not: on a first load it is the frame's own wait after
+ * deco:ready (images, third-party tags), since `final_ms` is then the load.
  *
  * `page`: which page the frame was asked for (previewPageProps), read when it is asked for, so a later page opened in
  * the editor does not take its name.
  */
+/** How the page asked for came on screen: the preview's first frame load, a later frame load, or an HTML swap's end. */
+export type PreviewFinalStep = "first_load" | "reload" | "swap";
+
 export type PreviewLoadOpts = { timeoutMs?: number; graceMs?: number; finalWaitMs?: number; page?: () => EditorFlowProps };
 
 export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLoadOpts = {}) {
@@ -468,6 +474,7 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
   let readyAt: number | null = null;
   let loadedAt: number | null = null;
   let finalAt: number | null = null;
+  let finalStep: PreviewFinalStep | null = null;
   // The outcome, once known; an `ok` one waits for `finalAt` before it is sent.
   let decided: { outcome: EditorFlowOutcome; at: number; extra: EditorFlowProps } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -488,6 +495,7 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
       final_ms: mark(finalAt),
+      final_step: finalAt === null ? null : finalStep,
       ...extra,
     }, at);
   };
@@ -528,10 +536,11 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
       const at = loadedAt;
       timer = setTimeout(() => end("error", at, { error_kind: "no_channel" }), opts.graceMs ?? PREVIEW_READY_GRACE_MS);
     },
-    /** The preview shows the page asked for (`at`: since when). Only the first counts. */
-    final(at = performance.now()) {
+    /** The preview shows the page asked for (`at`: since when; `step`: how it came on screen). Only the first counts. */
+    final(at = performance.now(), step: PreviewFinalStep | null = null) {
       if (done || finalAt !== null) return;
       finalAt = at;
+      finalStep = step;
       if (decided) send();
     },
     /** The preview went away first: `abandoned` (nothing when no frame was ever asked for). An outcome already known

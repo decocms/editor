@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1293,7 +1293,7 @@ export function usePreviewLoadFlow(
   frames: () => readonly (Window | null | undefined)[],
   props: () => EditorFlowProps,
   opts?: PreviewLoadOpts,
-): { loaded: (ok: boolean) => void; final: (at?: number) => void } {
+): { loaded: (ok: boolean) => void; final: (at?: number, step?: PreviewFinalStep | null) => void } {
   const [t] = useState(() => previewLoadTracker(props, opts));
   const framesNow = useRef(frames);
   framesNow.current = frames;
@@ -1586,18 +1586,23 @@ export function DraftPreview({
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // The address on screen and since when: a frame's load (the one shown, or the one behind it once it comes on screen)
   // or an HTML swap's end. `preview_load`'s `final_ms` is when it is the address asked for, its variants known.
-  const onScreen = useRef<{ url: string; at: number } | null>(null);
-  const loadFlow = useRef<{ final: (at?: number) => void } | null>(null);
+  // `step`: how it came on screen (`final_step`): the preview's first frame load, a later one, or a swap.
+  const onScreen = useRef<{ url: string; at: number; step: PreviewFinalStep } | null>(null);
+  const loadFlow = useRef<{ final: (at?: number, step?: PreviewFinalStep | null) => void } | null>(null);
   const swapTo = useRef<string | null>(null);
+  // Frame loads (and load errors) so far: the first one is the preview's first load.
+  const frameLoads = useRef(0);
   const settled = () => {
     const now = onScreen.current;
-    if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at);
+    if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at, now.step);
   };
-  const showing = (url: string | null | undefined) => {
+  const showing = (url: string | null | undefined, step: PreviewFinalStep) => {
     if (!url) return;
-    onScreen.current = { url, at: performance.now() };
+    onScreen.current = { url, at: performance.now(), step };
     settled();
   };
+  /** A frame loaded (or failed to): the first one is the preview's first load. */
+  const loadStep = (): PreviewFinalStep => (frameLoads.current++ === 0 ? "first_load" : "reload");
   const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
   // The `preview_render` flow (perf.ts): the HTML swap asked last.
   const [render] = useState(() => previewRenderTracker(flowProps));
@@ -1631,7 +1636,7 @@ export function DraftPreview({
       onSwapEnd: () => {
         render.ended("ok");
         setSwapping(false);
-        showing(swapTo.current);
+        showing(swapTo.current, "swap");
       },
       onSwapFailed: (reason) => {
         render.ended("error", { error_kind: reason, frame_loading: !!framesNow.current.incoming });
@@ -1801,12 +1806,13 @@ export function DraftPreview({
           src={frames.shown.url}
           title={tr("content.draftPreview")}
           onLoad={() => {
-            showing(frames.shown?.url);
+            showing(frames.shown?.url, loadStep());
             firstLoaded(true);
             answer(frames.shown?.key);
             setLoadedKey(frames.shown?.key ?? null);
           }}
           onError={() => {
+            loadStep();
             firstLoaded(false);
             setLoadedKey(frames.shown?.key ?? null);
           }}
@@ -1822,13 +1828,14 @@ export function DraftPreview({
             aria-hidden
             tabIndex={-1}
             onLoad={() => {
-              showing(frames.incoming?.url);
+              showing(frames.incoming?.url, loadStep());
               firstLoaded(true);
               answer(frames.incoming?.key);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
             onError={() => {
+              loadStep();
               firstLoaded(false);
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);

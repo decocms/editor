@@ -65,6 +65,9 @@ export const RUM_PROPS = {
   request_ms: z.nullable(ms),
   ready_ms: z.nullable(ms),
   final_ms: z.nullable(ms),
+  // preview_load: how the page asked for came on screen (perf.ts PreviewFinalStep): the first load itself, a later frame
+  // load (a reload), or an HTML swap. Null when it never did. Only `reload` and `swap` are a second step.
+  final_step: z.nullable(z.enum(["first_load", "reload", "swap"])),
   // preview_load and preview_render: which page it loaded or rendered: the open page's block name and the path asked
   // for, redacted (perf.ts previewPageProps). Null: no page open, or no path. preview_render also says how many
   // sections the page has (`sections`, capped at 500; null: not known).
