@@ -14,6 +14,9 @@ const app = new Hono().route("/api", api);
 const DB = "https://analytics-db.test";
 const WAREHOUSE = "https://warehouse.test";
 const LAKE = "https://lake.test";
+const ADMIN = "https://analytics-admin.test";
+/** What Studio or the customer lake answered. */
+const OLDER = { from: "studio", source: "customer-lake" };
 const NOW = Date.now();
 
 type Call = { url: URL; user: string | null; key: string | null; sql: string };
@@ -23,10 +26,11 @@ type Id = string | null | undefined;
  * Studio (with its `analytics` app), the analytics database, the telemetry warehouse and the customer lake.
  * `ids`: the analytics id Studio proves per site; null refuses it (409), undefined is a Studio without the app (404).
  */
-function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; override?: Record<string, string>; analyticsToken?: (site: string) => Claims; env?: Partial<Env>; analyticsApp?: () => Response | Promise<Response> | null } = {}) {
+function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; override?: Record<string, string>; analyticsToken?: (site: string) => Claims; env?: Partial<Env>; analyticsApp?: () => Response | Promise<Response> | null; resolve?: (slug: string) => Response | Promise<Response>; older?: object } = {}) {
   const sites = Object.fromEntries(["acme", "beta"].map((s) => [s, { projectId: `vir_${s}`, perms: ALL_PERMS }]));
   const calls: Call[] = [];
   const studioCalls: string[] = [];
+  const resolves: Array<{ slug: string; token: string; init?: RequestInit }> = [];
   const studio = fakeStudio((raw, init) => {
     const url = new URL(raw);
     const h = new Headers(init?.headers);
@@ -46,7 +50,12 @@ function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; overri
         const items = ["acme", "beta"].map((s) => ({ id: `vir_${s}`, organization_id: "org_1", metadata: { siteSlug: s, ...(o.override?.[s] ? { analyticsSiteSlug: o.override[s] } : {}) } }));
         return Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { items } } });
       }
-      return Response.json({ from: "studio" });
+      return Response.json(o.older ?? { from: "studio" });
+    }
+    if (url.origin === ADMIN) {
+      const slug = url.pathname.replace(/^\/resolve\//, "");
+      resolves.push({ slug, token: h.get("authorization")!.replace("Bearer ", ""), init });
+      return o.resolve?.(slug) ?? Response.json({ error: "unauthorized" }, { status: 401 });
     }
     const c = { url, user: h.get("x-clickhouse-user"), key: h.get("x-clickhouse-key"), sql: String(init?.body ?? "") };
     calls.push(c);
@@ -59,6 +68,7 @@ function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; overri
   const env = {
     STUDIO_ORIGIN: STUDIO,
     OAUTH_KV: memoryKv(),
+    ANALYTICS_ADMIN_ORIGIN: ADMIN,
     SITE_ANALYTICS_DB_ADDRESS: DB,
     SITE_ANALYTICS_DB_PASSWORD: "reader-secret",
     CLICKHOUSE_ANALYTICS_ADDRESS: WAREHOUSE,
@@ -71,7 +81,7 @@ function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; overri
   const read = (site: string, path: string, query: Record<string, string> = {}, now = NOW, bearer = "oauth-1") =>
     readSiteData(env, { cred: { studioBearer: bearer } }, "acme-org", site, path, query, { fetch: studio.fetch, now });
   const at = (origin: string) => calls.filter((c) => c.url.origin === origin);
-  return { env, read, calls, studioCalls, db: () => at(DB), warehouse: () => at(WAREHOUSE), fetch: studio.fetch };
+  return { env, read, calls, studioCalls, resolves, db: () => at(DB), warehouse: () => at(WAREHOUSE), fetch: studio.fetch };
 }
 const realFetch = globalThis.fetch;
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e as AppTokenError);
@@ -177,6 +187,117 @@ describe("whose data", () => {
   });
 });
 
+describe("a site that Studio names by its slug", () => {
+  const answer = (id: unknown) => (slug: string) => Response.json({ slug, site_id: id });
+  const slugs = { acme: "acme", beta: "beta" };
+  const tenants = (w: ReturnType<typeof world>) => new Set(w.db().map((c) => c.url.searchParams.get("SQL_tenant")));
+  const TRAFFIC = [["audience", { view: "summary" }], ["analytics/status", {}], ["analytics/data", { view: "vitals" }]] as Array<[string, Record<string, string>]>;
+
+  it("reads as the id that Deco Analytics gives for it, on every path, and never shows the id", async () => {
+    const w = world({ ids: slugs, resolve: answer("s77") });
+    for (const [path, query] of [...TRAFFIC, ...["summary", "events", "vitals", "errors"].map((view) => ["visitors", { view }] as [string, Record<string, string>])]) {
+      const res = await w.read("acme", path, query);
+      const text = await res.text();
+      expect([path, res.status, JSON.parse(text).source]).toEqual([path, 200, "deco-analytics"]);
+      expect(text).not.toContain("s77");
+    }
+    expect(tenants(w)).toEqual(new Set(["s77"]));
+    expect(w.db().every((c) => c.url.searchParams.get("param_site") === "s77")).toBe(true);
+    expect(w.resolves).toHaveLength(1);
+    // Workers refuse "error". The token is the `analytics` app's, for this slug.
+    expect(w.resolves[0]!.init!.redirect).toBe("manual");
+    expect(w.resolves[0]!.init!.signal).toBeInstanceOf(AbortSignal);
+    expect((await verifyAppToken(w.env, w.resolves[0]!.token, { fetch: w.fetch, app: "analytics" })).sites.has("acme")).toBe(true);
+  });
+  it("a slug that has no older id is its own id, when Deco Analytics says so", async () => {
+    const w = world({ ids: slugs, resolve: answer("acme") });
+    expect((await w.read("acme", "visitors")).status).toBe(200);
+    expect(tenants(w)).toEqual(new Set(["acme"]));
+  });
+  it("keeps a good answer for 5 minutes, per slug", async () => {
+    let id = "s77";
+    const w = world({ ids: slugs, resolve: (slug) => Response.json({ slug, site_id: slug === "acme" ? id : "s88" }) });
+    const tenant = async (site: string, now: number, bearer?: string) => {
+      const from = w.db().length;
+      await w.read(site, "visitors", { view: "pages" }, now, bearer);
+      return w.db().slice(from).map((c) => c.url.searchParams.get("SQL_tenant"));
+    };
+    expect(await tenant("acme", NOW)).toEqual(["s77"]);
+    expect(await tenant("beta", NOW)).toEqual(["s88"]);
+    id = "s78";
+    expect(await tenant("acme", NOW + 290_000)).toEqual(["s77"]);
+    expect(w.resolves).toHaveLength(2);
+    expect(await tenant("acme", NOW + 301_000)).toEqual(["s78"]);
+  });
+  it("with any other answer it queries nothing, says why, and asks again the next time", async () => {
+    const cases: Array<[string, () => Response | Promise<Response>, object]> = [
+      ["map not loaded", () => Response.json({ error: "x", code: "slug_map_not_loaded" }, { status: 503 }), { reason: "not_configured", detail: "not_enabled" }],
+      ["in doubt", () => Response.json({ error: "x", code: "slug_in_doubt" }, { status: 409 }), { reason: "not_connected", detail: "in_doubt" }],
+      ["no permission", () => Response.json({ error: "x" }, { status: 403 }), { reason: "not_connected", detail: "no_permission" }],
+      ["KV failed", () => Response.json({ error: "x" }, { status: 503 }), { reason: "not_available" }],
+      // Deco Analytics without the route (before decocms/analytics#101), or without Studio's keys.
+      ["401", () => Response.json({ error: "unauthorized" }, { status: 401 }), { reason: "not_available" }],
+      ["404", () => Response.json({ error: "not found" }, { status: 404 }), { reason: "not_available" }],
+      ["405", () => Response.json({ error: "x" }, { status: 405 }), { reason: "not_available" }],
+      ["a redirect", () => new Response(null, { status: 302, headers: { location: "https://elsewhere.test" } }), { reason: "not_available" }],
+      ["a redirect with a body", () => Response.json({ slug: "acme", site_id: "s9" }, { status: 307 }), { reason: "not_available" }],
+      ["a 201", () => Response.json({ slug: "acme", site_id: "s9" }, { status: 201 }), { reason: "not_available" }],
+      ["another slug", () => Response.json({ slug: "beta", site_id: "s9" }), { reason: "not_available" }],
+      ["no slug", () => Response.json({ site_id: "s9" }), { reason: "not_available" }],
+      ["no id", () => Response.json({ slug: "acme" }), { reason: "not_available" }],
+      ["a bad id", () => Response.json({ slug: "acme", site_id: "S9' OR 1" }), { reason: "not_available" }],
+      ["not JSON", () => new Response("<html>"), { reason: "not_available" }],
+      ["null", () => new Response("null"), { reason: "not_available" }],
+      ["no answer", () => Promise.reject(new DOMException("x", "TimeoutError")), { reason: "not_available" }],
+    ];
+    for (const [name, resolve, off] of cases) {
+      resetSiteDataCache();
+      let broken = true;
+      const w = world({ ids: slugs, resolve: (slug) => (broken ? resolve() : Response.json({ slug, site_id: "s77" })) });
+      expect([name, await (await w.read("acme", "visitors")).json()]).toEqual([name, { available: false, source: "analytics", ...off }]);
+      // The Traffic tab keeps its older source, under its own name.
+      for (const [path, query] of TRAFFIC) expect([name, await (await w.read("acme", path, query)).json()]).toEqual([name, OLDER]);
+      expect([name, w.db().length, w.resolves.length]).toEqual([name, 0, 4]);
+      broken = false;
+      expect([name, (await (await w.read("acme", "visitors")).json()).available, [...tenants(w)]]).toEqual([name, true, ["s77"]]);
+    }
+  });
+  it("while Studio has key pairs off, it is not enabled yet and nobody else is asked", async () => {
+    const w = world({ ids: slugs, analyticsApp: () => Response.json({ error: "x", code: "key_pairs_disabled" }, { status: 503 }) });
+    expect(await (await w.read("acme", "visitors")).json()).toEqual({ available: false, reason: "not_configured", detail: "not_enabled", source: "analytics" });
+    for (const [path, query] of TRAFFIC) expect(await (await w.read("acme", path, query)).json()).toEqual(OLDER);
+    expect([w.db().length, w.resolves.length]).toEqual([0, 0]);
+  });
+  it("an older token, whose id is not the slug, is read as it is", async () => {
+    const w = world({ ids: { acme: "s1" } });
+    expect((await w.read("acme", "visitors")).status).toBe(200);
+    expect(tenants(w)).toEqual(new Set(["s1"]));
+    expect(w.resolves).toHaveLength(0);
+  });
+  it("the slug in the editor's own token is never queried: it needs a token of the analytics app", async () => {
+    const w = world({ ids: slugs, resolve: answer("s77") });
+    const appToken = await mint(claims({ sites: { acme: { projectId: "vir_acme", perms: ALL_PERMS, analyticsSiteId: "acme" } } }));
+    const res = await readSiteData(w.env, { cred: { appToken } }, "acme-org", "acme", "visitors", {}, { fetch: w.fetch, now: NOW });
+    expect(await res.json()).toEqual({ available: false, reason: "not_connected", detail: "app_token", source: "analytics" });
+    expect([w.db().length, w.resolves.length]).toEqual([0, 0]);
+  });
+  it("a project that reads another site resolves that site's slug, with a token that names it", async () => {
+    const w = world({ ids: slugs, override: { acme: "beta" }, resolve: (slug) => Response.json({ slug, site_id: slug === "beta" ? "s88" : "s77" }) });
+    expect((await w.read("acme", "visitors")).status).toBe(200);
+    expect(tenants(w)).toEqual(new Set(["s88"]));
+    expect(w.resolves.map((r) => r.slug)).toEqual(["beta"]);
+    const { sites } = await verifyAppToken(w.env, w.resolves[0]!.token, { fetch: w.fetch, app: "analytics" });
+    expect([...sites.keys()]).toEqual(["beta"]);
+  });
+  it("a kept answer is not served to a person whom Studio does not give the slug", async () => {
+    const w = world({ ids: slugs, resolve: answer("s77") });
+    await w.read("acme", "visitors");
+    const appToken = await mint(claims({ sites: { acme: { projectId: "vir_acme", perms: ALL_PERMS } } }));
+    const res = await readSiteData(w.env, { cred: { appToken } }, "acme-org", "acme", "visitors", {}, { fetch: w.fetch, now: NOW });
+    expect(await res.json()).toMatchObject({ available: false, reason: "not_connected" });
+  });
+});
+
 describe("a database that cannot be read", () => {
   const down = (status: number, code: string) => () => new Response(`Code: ${code}. DB::Exception: secret detail`, { status, headers: { "x-clickhouse-exception-code": code } });
 
@@ -205,7 +326,7 @@ describe("a database that cannot be read", () => {
     for (const w of cases) {
       resetSiteDataCache();
       for (const [path, query] of [["audience", { view: "summary" }], ["analytics/status", {}], ["analytics/data", { view: "vitals" }]] as const)
-        expect(await (await w.read("acme", path, query as Record<string, string>)).json()).toEqual({ from: "studio" });
+        expect(await (await w.read("acme", path, query as Record<string, string>)).json()).toEqual(OLDER);
     }
   });
   it("a failed read is a 502 without the database's text, for the screens too, and is not cached", async () => {
@@ -230,7 +351,7 @@ describe("a database that cannot be read", () => {
       resetSiteDataCache();
       const w = world({ ids: { acme: "p-1" }, db });
       for (const [path, query] of [["audience", { view: "summary" }], ["analytics/status", {}], ["analytics/data", { view: "vitals" }]] as const)
-        expect(await (await w.read("acme", path, query as Record<string, string>)).json()).toEqual({ from: "studio" });
+        expect(await (await w.read("acme", path, query as Record<string, string>)).json()).toEqual(OLDER);
       expect(w.db()).toHaveLength(1);
       expect(w.db()[0]!.url.searchParams.get("max_execution_time")).toBe("3");
       await w.read("acme", "analytics/status", {}, NOW + 60_000);
@@ -336,15 +457,27 @@ describe("the Traffic tab on Deco Analytics", () => {
     const body = async (path: string, query: Record<string, string>) => (await w.read("acme", path, query)).json();
     const period = { visitors: 7, pageviews: 20, sessions: 4, bounceRate: 25, visitDurationS: 61.5 };
     expect(await body("audience", { view: "summary", range: "7d" })).toMatchObject({ available: true, source: "deco-analytics", data: { summary: period, previous: period } });
-    expect(await body("analytics/status", {})).toEqual({ registered: true });
+    expect(await body("analytics/status", {})).toEqual({ registered: true, source: "deco-analytics" });
     expect(await body("analytics/data", { view: "vitals", range: "1h" })).toMatchObject({ data: { vitals: [{ lcp_p75: 2000, cls_p75: 0.05, inp_p75: null, samples: 9 }] } });
-    expect(await body("analytics/data", { view: "overview" })).toEqual({ from: "studio" });
+    expect(await body("analytics/data", { view: "overview" })).toEqual(OLDER);
   });
   it("marks the site's own events", async () => {
     const w = world({ ids: { acme: "s1" }, db: () => new Response('{"k":"banner_click","n":"3","people":2}\n{"k":"$scroll","n":9,"people":4}') });
     expect(await (await w.read("acme", "visitors", { view: "events" })).json()).toMatchObject({
       data: { rows: [{ name: "banner_click", count: 3, visitors: 2, custom: true }, { name: "$scroll", count: 9, visitors: 4, custom: false }] },
     });
+  });
+});
+
+describe("the name of the source", () => {
+  it("tells the older sources from Deco Analytics", async () => {
+    for (const [said, source] of [["deco-analytics", "customer-lake"], [undefined, "customer-lake"], ["onedollar", "onedollar"]]) {
+      const w = world({ older: { available: true, source: said, data: {} }, env: { CUSTOMER_LAKE_URL: undefined } });
+      expect(await (await w.read("acme", "audience")).json()).toEqual({ available: true, source, data: {} });
+    }
+    for (const older of [{ available: false, reason: "no-source" }, { registered: false }]) {
+      expect(await (await world({ older }).read("acme", "analytics/status")).json()).toEqual(older);
+    }
   });
 });
 
@@ -357,7 +490,7 @@ describe("Studio's limit of token requests", () => {
     const e = (await refusal(w.read("acme", "visitors")))!;
     expect([e.status, e.code, e.response().headers.get("retry-after")]).toEqual([429, "rate_limited", "42"]);
     // The Traffic tab has another source meanwhile.
-    expect(await (await w.read("acme", "audience")).json()).toEqual({ from: "studio" });
+    expect(await (await w.read("acme", "audience")).json()).toEqual(OLDER);
     limited = false;
     expect(await (await w.read("acme", "visitors")).json()).toMatchObject({ available: true });
   });

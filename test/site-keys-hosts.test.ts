@@ -251,6 +251,20 @@ describe("the allowed hosts", () => {
     expect([r.status, r.body.code]).toEqual([outStatus, code]);
   });
 
+  test.each([
+    [503, "slug_map_not_loaded", 503, "key_pairs_disabled"],
+    [409, "slug_in_doubt", 409, "analytics_site_unproven"],
+    [503, undefined, 503, "analytics_unreachable"],
+  ])("Deco Analytics' %p %p on a read is %p %p, and nothing is saved", async (status, said, outStatus, code) => {
+    failing(`GET ${ADMIN}/origins/s123`, status, { error: "an operator must look at s123", code: said });
+    const r = await ui("GET", "hosts");
+    expect([r.status, r.body.code]).toEqual([outStatus, code]);
+    expect(r.text).not.toContain("s123");
+    const saved = await ui("PUT", "hosts", change);
+    expect([saved.status, saved.body.code]).toEqual([outStatus, said ? code : "not_saved"]);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
   test("a wrong body reaches nobody", async () => {
     for (const b of [{}, { ...change, enforce: "true" }, { ...change, hosts: [1] }, { ...change, seen: undefined }, []]) expect((await ui("PUT", "hosts", b)).status).toBe(400);
     expect(calls).toEqual([]);

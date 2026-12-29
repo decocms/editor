@@ -394,11 +394,15 @@ export async function appAccess(
 export type NotProven = "unproven" | "no_permission" | "app_token" | "unknown_app";
 
 /**
- * The site's id in Deco Analytics, or why nobody proved it. Never from the request or from the project's editable
+ * What Studio signed as the site's id in Deco Analytics, or why nobody proved it: `id` can be queried; `slug` cannot, until
+ * Deco Analytics says which id it stands for (src/analytics-slug.ts), to who holds this `token`. Never from the request or from the project's editable
  * fields: a wrong id shows another customer's data. The proof is Studio's signature on `analyticsSiteId`, in the
  * editor's token when it has the claim, else in a token of Studio's `analytics` app for this person, org and site.
  * That exchange needs the person's OAuth token, so a call that carries only the editor's token (inside deco Studio)
- * depends on the claim. Throws AppTokenError 429, 502 or 503 when Studio could not say.
+ * depends on the claim.
+ *
+ * Studio signs the slug itself. A claim that differs from the slug is from before, when Studio looked the id up, and is
+ * the id (the rule of decocms/analytics shared/slugs.ts). Throws AppTokenError 429, 502 or 503 when Studio could not say.
  */
 export async function provenAnalyticsSiteId(
   env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
@@ -407,12 +411,16 @@ export async function provenAnalyticsSiteId(
   org: string,
   site: string,
   opts: { now?: number; fetch?: typeof fetch } = {},
-): Promise<{ id: string } | { why: NotProven }> {
-  if (access.grant.analyticsSiteId) return { id: access.grant.analyticsSiteId };
+): Promise<{ id: string } | { slug: string; token: string } | { why: NotProven }> {
+  const own = access.grant.analyticsSiteId;
+  if (own && own !== site) return { id: own };
+  // The slug in the editor's own token is not enough: Deco Analytics takes only a token of the `analytics` app.
   if ("appToken" in cred) return { why: "app_token" };
   let claims: AppClaims;
+  let token: string;
   try {
-    claims = await verifyAppToken(env, await exchangeAppToken(env, cred.studioBearer, org, site, { ...opts, app: "analytics" }), { ...opts, app: "analytics" });
+    token = await exchangeAppToken(env, cred.studioBearer, org, site, { ...opts, app: "analytics" });
+    claims = await verifyAppToken(env, token, { ...opts, app: "analytics" });
   } catch (e) {
     if (!(e instanceof AppTokenError) || e.status >= 500 || e.status === 429) throw e;
     if (e.status === 404) return { why: e.code === "site_not_found" || e.code === "org_not_found" ? "no_permission" : "unknown_app" };
@@ -421,5 +429,5 @@ export async function provenAnalyticsSiteId(
   const grant = claims.sites.get(site);
   // The same person, organization and project as the token that opened the site.
   if (!grant?.analyticsSiteId || claims.sub !== access.claims.sub || claims.org.id !== access.claims.org.id || claims.org.slug !== org || grant.projectId !== access.grant.projectId) return { why: "unproven" };
-  return { id: grant.analyticsSiteId };
+  return grant.analyticsSiteId === site ? { slug: site, token } : { id: grant.analyticsSiteId };
 }

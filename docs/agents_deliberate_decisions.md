@@ -1311,3 +1311,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. On a phone the text of the page is small: at 390px the scale is about 29%.
 - Undo: Set the first value of `viewport` in `FocusProvider` (`web/editor/focus.tsx`) to `mobile`, and restore the skeletons.
 - Status: open
+
+### 2026-12-29 · feat/analytics-slug-resolve · The analytics id of a site named by its slug
+
+- Agent: claude-opus-5-6
+- Context: Gimenes decided that the identity of a site is its slug. Studio will sign the slug, and only Deco Analytics knows the older id of a slug. The coordinator gave the contract of `GET /resolve/<slug>` and the rule: on any answer but a 200, make no query. The details below were the agent's.
+- Decision:
+  - If the signed value is different from the slug, it is the id, and the Worker does not ask Deco Analytics. Deco Analytics has the same rule. Thus older tokens work before the route exists.
+  - The slug in the editor's own token is not sufficient. The route accepts only a token of the `analytics` app, so a call from inside Studio has no visitor data (`app_token`), as before.
+  - The request to `/resolve` stops after 3 seconds. Only a good answer is kept, so each read asks again after a failure.
+  - `slug_map_not_loaded` and `key_pairs_disabled` answer `not_configured`, and `slug_in_doubt` answers `not_connected`. The published CLI (8.39.0) has the correct text for these reasons. The new `detail` values are `not_enabled` and `in_doubt`.
+  - The older source changes its name in `source`, from `deco-analytics` to `customer-lake`. The new source keeps `deco-analytics`, because the published CLI shows that value in `--json`, and the CLI never reads the older source.
+  - The Site data screen shows its text "Not enabled yet" for `slug_map_not_loaded`, and "Ownership of this site is not proven" (ask deco support) for `slug_in_doubt`. There are no new texts.
+- Other options: ask `/resolve` for older tokens too (they would stop until the route exists); a new name for the new source; a service binding to Deco Analytics (needs a change in `wrangler.jsonc`).
+- Risk: low. A correction in the map takes up to 5 minutes to show.
+- Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
+- Status: open
