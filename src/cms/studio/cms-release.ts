@@ -437,6 +437,9 @@ export async function writeBlockObject(
   }
 }
 
+/** deco Editor addition: the characters of the bodies cached now in this isolate (the site object's Server-Timing). */
+export const bodyCacheBytes = () => bodyBytes;
+
 /** Test-only: forget cached indexes, metas, bodies and latest.json copies. */
 export function clearRevisionCache() {
   indexes.clear();

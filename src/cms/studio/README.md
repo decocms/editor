@@ -14,7 +14,7 @@ Changes, and only these:
 - `preview-hosts.ts`: no `decoSiteDomains` (Supabase); `sitePreviewHosts` always gets `domains` (the editor's union of the site's deco.cx domains and the live `previewHosts`).
 - `preview-hosts.ts` also has `isHostPattern`, and a failed read of `domains` fails the publish (Studio goes on without them, which would remove the drafts' hosts).
 - `cms-publish.ts`: `previewHosts` can be a function, called in each attempt after the read of `latest.json`; `routes-cms.ts` `publishDeps` gives one.
-- `cms-release.ts`: `LiveRelease.hostsListed` (does `latest.json` hold a `previewHosts` list?).
+- `cms-release.ts`: `LiveRelease.hostsListed` (does `latest.json` hold a `previewHosts` list?), and `bodyCacheBytes()` (the size of the body cache, for the site object's Server-Timing).
 - `via.ts`: `StudioContext` is the one field it reads (`shared.ts`).
 - `routes-cms.ts`: `gates()` takes its verdict from an injected `options.gate` (the editor's Worker asks Studio for each check over HTTP, `../direct.ts`), then does what Studio's gates do after the checks (503 when `buckets()` is null, the context, `createCmsDrafts`). `draftTable`, `siteDomains` and `gate` are required options. The routes `PUT schema` (the editor's own `push_schema` tool replaces it, `../direct.ts`), `GET/POST site-tokens` and their helpers (`admitToOrganization`, `cmsPermission`, `siteTokens`) are removed: they stay Studio's. Every route handler is Studio's, unchanged. `cmsError` answers an unknown error with `{ error, code: "internal" }` and keeps the details in the log (Studio sends the error's message).
 

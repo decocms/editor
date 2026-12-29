@@ -191,9 +191,21 @@ export function sectionOpenLoads(names: readonly string[], load: Promise<unknown
 /**
  * The server's share of a save or a publish, from the tools route's Server-Timing (src/api.ts): `server_ms` the Worker's
  * whole call, `do_ms` the call to the site's object (the hop included), `do_run_ms` the object's own run, `do_ops` and
- * `do_r2_ms` its bucket operations and their summed time (src/cms/direct.ts, `x-do-timing`). The rest of the flow is the
- * network between the page and the Worker. Empty without a header.
+ * `do_r2_ms` its bucket operations and their summed time (src/cms/direct.ts, `x-do-timing`). Then what tells a slow run's
+ * causes apart (src/cms/site-object.ts `timing`): `do_r2_max_ms` the slowest operation, `do_read_kb` the bodies read,
+ * `do_age_s` and `do_reqs` the object instance's age and requests, `do_cache_kb` the bodies its isolate holds, `do_ws`
+ * its open sockets. The rest of the flow is the network between the page and the Worker. Empty without a header.
  */
+/** The object's extra fields in `x-do-timing` (absent from an older object's answer: then the prop is absent). */
+const DO_EXTRAS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["do_r2_max_ms", /\bmax (\d+)ms\b/],
+  ["do_read_kb", /\bread (\d+)kb\b/],
+  ["do_age_s", /\bage (\d+)s\b/],
+  ["do_reqs", /\breqs (\d+)\b/],
+  ["do_cache_kb", /\bcache (\d+)kb\b/],
+  ["do_ws", /\bws (\d+)\b/],
+];
+
 export function saveTiming(header: string | null | undefined): EditorFlowProps {
   const out: EditorFlowProps = {};
   for (const part of (header ?? "").split(",")) {
@@ -207,6 +219,11 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
     if (ops) {
       out.do_ops = Number(ops[1]);
       out.do_r2_ms = Number(ops[2]);
+    }
+    if (name !== "do") continue;
+    for (const [prop, re] of DO_EXTRAS) {
+      const v = re.exec(part)?.[1];
+      if (v !== undefined) out[prop] = Number(v);
     }
   }
   return out;

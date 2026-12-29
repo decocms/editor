@@ -24,6 +24,8 @@ export const RUM_KEEP_DAYS = 30;
 export const EDITOR_FLOWS = ["preview_load", "section_open", "content_change", "preview_render", "save", "publish"] as const;
 export const FLOW_OUTCOMES = ["ok", "error", "timeout", "needs_input", "abandoned"] as const;
 
+/** The oldest object instance a save's `do_age_s` may name: 30 days. */
+const RUM_MAX_AGE_S = 30 * 86_400;
 /** A short identifier: no space, `@` or `/`, so no message, email, URL or path fits. */
 export const LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
 const label = z.string().check(z.regex(LABEL));
@@ -59,6 +61,15 @@ export const RUM_PROPS = {
   do_run_ms: ms,
   do_ops: count,
   do_r2_ms: ms,
+  // save and publish: what tells a slow object run's causes apart (src/cms/site-object.ts `timing`): the slowest bucket
+  // operation, the KB of bodies read, the object instance's age (seconds) and requests since it started, the KB of bodies
+  // its isolate caches, its open sockets.
+  do_r2_max_ms: ms,
+  do_read_kb: count,
+  do_age_s: z.int().check(z.minimum(0), z.maximum(RUM_MAX_AGE_S)),
+  do_reqs: z.int().check(z.minimum(0)),
+  do_cache_kb: count,
+  do_ws: count,
   settle_ms: ms,
   publish_ms: ms,
   page_age_ms: z.number().check(z.minimum(0), z.maximum(7 * 86_400_000)),

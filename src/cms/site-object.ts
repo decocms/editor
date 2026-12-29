@@ -29,7 +29,7 @@ import { runRpcJob, type RpcJob } from "./legacy";
 import { type HostsSync, syncPreviewHosts, withDraftHosts } from "./preview-trust";
 import { createR2DeliveryStore } from "./r2-store";
 import { effectivePreviewAddresses, parseSettingsPatch, settingsHosts } from "./settings";
-import { readLatest } from "./studio/cms-release";
+import { bodyCacheBytes, readLatest } from "./studio/cms-release";
 import { createDeliveryPurge, type DeliveryPurge } from "./studio/delivery-purge";
 import { bareEtag, CACHE_SCHEMA, deliveryKeys, type DeliveryStore } from "./studio/delivery-store";
 import { createCmsRoutes, type CmsEnv, type CmsSite as CmsSiteContext } from "./studio/routes-cms";
@@ -108,6 +108,9 @@ export class CmsSite {
   private readonly table: DraftsTable;
   /** Per draft name: the tail of its queue of writes. */
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** When this instance started (ms) and the requests it took since: its age in each answer's `x-do-timing`. */
+  private readonly started = Date.now();
+  private requests = 0;
 
   constructor(
     private readonly state: DurableObjectState,
@@ -120,6 +123,7 @@ export class CmsSite {
   }
 
   async fetch(request: Request): Promise<Response> {
+    this.requests++;
     if (!this.env.DELIVERY) return Response.json({ error: "no CMS storage binding", code: "storage_unconfigured" }, { status: 503 });
     const url = new URL(request.url);
     const method = request.method;
@@ -239,14 +243,8 @@ export class CmsSite {
   }
 
   private async route(request: Request, ctx: EditorContext, settings: SiteSettingsRecord, path: string): Promise<Response> {
-    const t = performance.now();
-    const ops = { n: 0, ms: 0 };
-    const store = createR2DeliveryStore(this.env.DELIVERY!, {
-      trace: (_op, d) => {
-        ops.n++;
-        ops.ms += d;
-      },
-    });
+    const timing = this.timing();
+    const store = createR2DeliveryStore(this.env.DELIVERY!, timing.store);
     const release = isRelease(request.method, path);
     const purge = recordingPurge(createDeliveryPurge({ zoneId: this.env.CF_DELIVERY_ZONE_ID, apiToken: this.env.CF_PURGE_API_TOKEN }));
     const table = this.table;
@@ -371,8 +369,48 @@ export class CmsSite {
       console.log(JSON.stringify({ event: "cms.draft.preview", site, name: deleted, to: null, hosts: await previewHosts(site), user: ctx.userId, org: ctx.owner.id }));
     }
     const out = new Response(res.body, res);
-    out.headers.set("x-do-timing", `${ops.n} ops ${Math.round(ops.ms)}ms run ${Math.round(performance.now() - t)}ms`);
+    out.headers.set("x-do-timing", timing.header());
     return out;
+  }
+
+  /**
+   * This request's `x-do-timing` (src/cms/direct.ts puts it in Server-Timing, web/editor/perf.ts `saveTiming` reads it):
+   * `<n> ops <ms>ms run <ms>ms` (the bucket operations, their summed time, the object's own run), then what tells a
+   * slow run's causes apart: `max` the slowest operation (one slow R2 call, or all of them), `read` the KB of bodies
+   * read (the draft's size), `age` and `reqs` this instance's seconds and requests since it started (an object that
+   * slows as it ages, and is fast again after a restart), `cache` the KB of bodies this isolate holds (memory), `ws` the
+   * open tabs' sockets.
+   */
+  private timing() {
+    const t = performance.now();
+    let n = 0;
+    let ms = 0;
+    let max = 0;
+    let read = 0;
+    return {
+      store: {
+        trace: (_op: string, d: number) => {
+          n++;
+          ms += d;
+          max = Math.max(max, d);
+        },
+        onRead: (chars: number) => {
+          read += chars;
+        },
+      },
+      header: () => {
+        const sockets = this.state.getWebSockets?.().length ?? 0; // (the tests of the CMS routes give a state without sockets)
+        return [
+          `${n} ops ${Math.round(ms)}ms run ${Math.round(performance.now() - t)}ms`,
+          `max ${Math.round(max)}ms`,
+          `read ${Math.round(read / 1024)}kb`,
+          `age ${Math.round((Date.now() - this.started) / 1000)}s`,
+          `reqs ${this.requests}`,
+          `cache ${Math.round(bodyCacheBytes() / 1024)}kb`,
+          `ws ${sockets}`,
+        ].join(" ");
+      },
+    };
   }
 
   /** latest.json's `previewHosts` with the hosts of this site's drafts of now (./preview-trust.ts). */
@@ -418,20 +456,11 @@ export class CmsSite {
     if (!job || typeof job.site !== "string" || !this.table.checkSite(job.site) || job.userId !== ctx.userId) {
       return Response.json({ error: "bad job", code: "bad_request" }, { status: 400 });
     }
-    const ops: string[] = [];
-    let n = 0;
-    let ms = 0;
-    const store = createR2DeliveryStore(this.env.DELIVERY!, {
-      trace: (op, d) => {
-        n++;
-        ms += d;
-        if (ops.length < 40) ops.push(`${op}:${Math.round(d)}`);
-      },
-    });
-    const t = performance.now();
+    const timing = this.timing();
+    const store = createR2DeliveryStore(this.env.DELIVERY!, timing.store);
     const res = await runRpcJob(store, job);
     const out = new Response(res.body, res);
-    out.headers.set("x-do-timing", `${n} ops ${Math.round(ms)}ms run ${Math.round(performance.now() - t)}ms`);
+    out.headers.set("x-do-timing", timing.header());
     return out;
   }
 }

@@ -150,6 +150,20 @@ describe("saveTiming", () => {
   test("the tools route's header: the Worker's total, the object's call and its own run", () => {
     expect(saveTiming('do;desc="7 ops 140ms run 180ms";dur=420.4, cms;dur=455, total;dur=470')).toEqual({ do_ms: 420, do_run_ms: 180, do_ops: 7, do_r2_ms: 140, server_ms: 470 });
   });
+  test("the object's extra fields: slowest operation, KB read, the instance's age and requests, cached KB, sockets", () => {
+    expect(saveTiming('do;desc="15 ops 645ms run 564ms max 90ms read 412kb age 3600s reqs 812 cache 2048kb ws 3";dur=700')).toEqual({
+      do_ms: 700,
+      do_run_ms: 564,
+      do_ops: 15,
+      do_r2_ms: 645,
+      do_r2_max_ms: 90,
+      do_read_kb: 412,
+      do_age_s: 3600,
+      do_reqs: 812,
+      do_cache_kb: 2048,
+      do_ws: 3,
+    });
+  });
   test("no header, or one without these entries: nothing", () => {
     expect(saveTiming(null)).toEqual({});
     expect(saveTiming("app;dur=3, total")).toEqual({});

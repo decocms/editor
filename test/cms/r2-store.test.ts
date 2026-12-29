@@ -77,6 +77,22 @@ describe("immutable reads", () => {
     await store.get(deliveryKeys.draftIndex(SITE, SLUG));
     expect(urls).toEqual(["https://cdn.test/sites/acme/blocks/AAAAAAAAAAAAAAAAAAAAAA.json", "https://cdn.test/sites/acme/blocks/BBBBBBBBBBBBBBBBBBBBBB.json"]);
   });
+
+  it("reports the characters of each body read, from the CDN or R2; an unchanged (304) or missing object reads none", async () => {
+    const r2 = fakeR2();
+    const reads: number[] = [];
+    const store = createR2DeliveryStore(r2.bucket, {
+      publicOrigin: "https://cdn.test",
+      fetch: (async (url: string) => (url.endsWith("AAAAAAAAAAAAAAAAAAAAAA.json") ? new Response('{"cdn":1}') : new Response("no", { status: 404 }))) as unknown as typeof fetch,
+      onRead: (chars) => reads.push(chars),
+    });
+    const { etag } = await store.putText("sites/acme/latest.json", "x".repeat(100), CACHE_DRAFT);
+    await store.get("sites/acme/blocks/AAAAAAAAAAAAAAAAAAAAAA.json");
+    await store.get("sites/acme/latest.json");
+    await store.get("sites/acme/latest.json", { ifNoneMatch: etag });
+    await store.get("sites/acme/missing.json");
+    expect(reads).toEqual([9, 100]);
+  });
 });
 
 async function rpc(store: ReturnType<typeof createR2DeliveryStore>, body: unknown) {
