@@ -150,3 +150,12 @@ export function draftAuthor(name: string, mine: boolean): string {
   const m = /^(.+)-([a-z0-9]{8})$/.exec(name);
   return m ? m[1]! : name;
 }
+
+/**
+ * What the draft menu says when it lists no other draft: the list is still loading, it failed (with a retry), nothing
+ * matches the search, or there is none yet. "None yet" only once the list is read.
+ */
+export function emptyDraftsNote(needle: string, drafts: readonly DraftRow[] | null, failed: boolean): "loading" | "failed" | "noneMatch" | "noneYet" {
+  if (drafts === null) return failed ? "failed" : "loading";
+  return needle ? "noneMatch" : "noneYet";
+}

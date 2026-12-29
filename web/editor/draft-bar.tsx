@@ -31,8 +31,8 @@ import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { dotClass, draftMatches, shownDrafts } from "./draft-names";
-import { editCycleRunning, useEditor } from "./store";
+import { dotClass, draftMatches, emptyDraftsNote, shownDrafts } from "./draft-names";
+import { editCycleRunning, useEditor, type EditorState } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
@@ -337,10 +337,23 @@ function WritableDraftBar() {
             </>
           )}
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{currentRow ? tr("draftBar.otherDrafts") : tr("common.drafts")}</DropdownMenuLabel>
-          {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
+          {others.length === 0 &&
+            (emptyDraftsNote(needle, ed.drafts, ed.draftsFailed) === "failed" ? (
+              <DropdownMenuItem
+                className="text-xs text-muted-foreground"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  ed.loadDrafts();
+                }}
+              >
+                {tr("draftBar.couldNotLoadDrafts")}
+              </DropdownMenuItem>
+            ) : (
+              <p className="px-2 py-1 text-xs text-muted-foreground">{emptyDraftsText(emptyDraftsNote(needle, ed.drafts, ed.draftsFailed))}</p>
+            ))}
           {others.map((d) => row(d, draftLine(d, people)))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void ed.newDraft()}>
+          <DropdownMenuItem onSelect={() => newDraftOrToast(ed)}>
             <Plus size={14} /> {tr("common.newDraft")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -366,6 +379,16 @@ function WritableDraftBar() {
 
 const SAVE_TOAST = "draft-save-error";
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** New draft from a menu: a failure (the drafts list could not be read, the create failed) is a toast, as Delete's is. */
+export function newDraftOrToast(ed: Pick<EditorState, "newDraft">): Promise<void> {
+  return ed.newDraft().catch((err: unknown) => void toast.error(tr("draftBar.couldNotCreateTheDraft"), { description: errText(err) }));
+}
+
+/** The text of the drafts menu's empty row (emptyDraftsNote); "failed" is a row that reads the list again. */
+export function emptyDraftsText(note: ReturnType<typeof emptyDraftsNote>): string {
+  return note === "loading" ? tr("draftBar.loadingDrafts") : note === "failed" ? tr("draftBar.couldNotLoadDrafts") : note === "noneMatch" ? tr("common.noneMatch") : tr("draftBar.noneYet");
+}
 
 const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 

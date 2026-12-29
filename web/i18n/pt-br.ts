@@ -278,7 +278,9 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // draftBar
   "draftBar.conflict": "Conflito",
+  "draftBar.couldNotCreateTheDraft": "Não foi possível criar o rascunho",
   "draftBar.couldNotDeleteTheDraft": "Não foi possível excluir o rascunho",
+  "draftBar.couldNotLoadDrafts": "Não foi possível carregar os rascunhos. Tentar novamente",
   "draftBar.couldNotReloadTheDraft": "Não foi possível recarregar o rascunho",
   "draftBar.couldNotRenameTheDraft": "Não foi possível renomear o rascunho",
   "draftBar.couldNotSave": "Não foi possível salvar",
@@ -289,6 +291,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "draftBar.draft": "rascunho",
   "draftBar.draftsCurrent": "Rascunhos (atual: {label})",
   "draftBar.itsUnpublishedChangesAreLostThe": "As alterações não publicadas são perdidas. O site no ar não muda.",
+  "draftBar.loadingDrafts": "Carregando rascunhos…",
   "draftBar.live": "no ar",
   "draftBar.moreActions": "Mais ações",
   "draftBar.noneYet": "Nenhum ainda",

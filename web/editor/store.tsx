@@ -96,6 +96,8 @@ export interface EditorState {
   /** The person may change the site's drafts (the server checks it too). */
   canWrite: boolean;
   drafts: DraftRow[] | null;
+  /** The last read of the drafts list failed (while `drafts` is null): the draft menu offers to read it again. */
+  draftsFailed: boolean;
   /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
   prefix: string;
   draft: DraftResource | null;
@@ -275,6 +277,7 @@ export function EditorProvider({
     setLabels((ls) => [...ls.filter((l) => l.branch !== row.name), ...labelsOfRows([row])]);
   }, []);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
+  const [draftsFailed, setDraftsFailed] = useState(false);
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
   const labelsRef = useRef(labels);
@@ -285,6 +288,7 @@ export function EditorProvider({
   /** Put a drafts list read in state, merged with what this tab changed meanwhile; resolves to the merged rows and labels. */
   const takeList = useCallback((read: Promise<DraftRow[]>) => {
     const gen = listGen.current;
+    setDraftsFailed(false);
     const run = read
       .then((list) => {
         if (gen !== listGen.current) throw new Error("drafts list of another site");
@@ -294,6 +298,10 @@ export function EditorProvider({
         setDrafts(merged.rows);
         setLabels(merged.labels);
         return merged;
+      })
+      .catch((e: unknown) => {
+        if (gen === listGen.current) setDraftsFailed(true);
+        throw e;
       })
       .finally(() => {
         if (listing.current === run) listing.current = null;
@@ -379,6 +387,7 @@ export function EditorProvider({
     (async () => {
       try {
         setPicked(false);
+        setDraftsFailed(false);
         listGen.current++;
         listing.current = null;
         touched.current = { rows: new Set(), labels: new Set(), gone: new Set() };
@@ -1006,6 +1015,7 @@ export function EditorProvider({
       client,
       canWrite,
       drafts,
+      draftsFailed,
       prefix,
       draft,
       draftStatus,
@@ -1057,6 +1067,7 @@ export function EditorProvider({
         const next = label.trim();
         if (!next) return;
         const before = labels;
+        const wasTouched = touched.current.labels.has(name);
         touched.current.labels.add(name);
         setLabels((ls) => (ls.some((l) => l.branch === name) ? ls.map((l) => (l.branch === name ? { ...l, name: next } : l)) : [...ls, { branch: name, name: next, color: "" }]));
         try {
@@ -1065,7 +1076,10 @@ export function EditorProvider({
           const color = before.some((l) => l.branch === name) ? undefined : DRAFT_COLORS.find((c) => shown && dotClass(c, name) === shown.dot);
           takeLabel(await client.labelDraft(name, { label: next, ...(color ? { color } : {}) }));
         } catch (e) {
-          setLabels(before);
+          // Only this draft's label goes back: other labels may have changed meanwhile (the drafts list landed, another rename).
+          const own = before.find((l) => l.branch === name);
+          setLabels((ls) => [...ls.filter((l) => l.branch !== name), ...(own ? [own] : [])]);
+          if (!wasTouched) touched.current.labels.delete(name);
           throw e;
         }
       },
@@ -1341,7 +1355,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, loadList, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draftsFailed, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, loadList, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

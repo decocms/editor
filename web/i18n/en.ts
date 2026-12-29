@@ -277,7 +277,9 @@ export const editorEn = {
 
   // draftBar
   "draftBar.conflict": "Conflict",
+  "draftBar.couldNotCreateTheDraft": "Could not create the draft",
   "draftBar.couldNotDeleteTheDraft": "Could not delete the draft",
+  "draftBar.couldNotLoadDrafts": "Could not load the drafts. Try again",
   "draftBar.couldNotReloadTheDraft": "Could not reload the draft",
   "draftBar.couldNotRenameTheDraft": "Could not rename the draft",
   "draftBar.couldNotSave": "Could not save",
@@ -288,6 +290,7 @@ export const editorEn = {
   "draftBar.draft": "draft",
   "draftBar.draftsCurrent": "Drafts (current: {label})",
   "draftBar.itsUnpublishedChangesAreLostThe": "Its unpublished changes are lost. The live site does not change.",
+  "draftBar.loadingDrafts": "Loading drafts…",
   "draftBar.live": "live",
   "draftBar.moreActions": "More actions",
   "draftBar.noneYet": "None yet",

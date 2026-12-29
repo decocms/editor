@@ -12,9 +12,9 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, Save01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { draftMatches, shownDrafts } from "./draft-names";
+import { draftMatches, emptyDraftsNote, shownDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
-import { draftLine } from "./draft-bar";
+import { draftLine, emptyDraftsText, newDraftOrToast } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
 import { FOCUS_QUERY, focusSlots } from "./focus-slots";
@@ -383,14 +383,21 @@ function DraftSheet() {
       {current && <Group>{row(current, count)}</Group>}
       <SheetLabel>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</SheetLabel>
       <Group>
-        {others.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
+        {others.length === 0 &&
+          (emptyDraftsNote(needle, ed.drafts, ed.draftsFailed) === "failed" ? (
+            <Row onClick={() => ed.loadDrafts()}>
+              <span className="flex-1 text-sm text-muted-foreground">{tr("draftBar.couldNotLoadDrafts")}</span>
+            </Row>
+          ) : (
+            <p className="px-4 py-3 text-sm text-muted-foreground">{emptyDraftsText(emptyDraftsNote(needle, ed.drafts, ed.draftsFailed))}</p>
+          ))}
         {others.map((d) => row(d))}
       </Group>
       <Group>
         <Row
           onClick={() => {
             close();
-            void ed.newDraft();
+            void newDraftOrToast(ed);
           }}
         >
           <Plus size={18} className="shrink-0 text-primary" />

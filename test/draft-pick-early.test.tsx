@@ -1,11 +1,13 @@
 // The draft used last opens as soon as get_draft answers: the preview does not wait for the drafts list as well (each is
 // a ~1 s round trip through Studio's proxy). With no draft used last, or one that is gone, the list still picks.
 import { createRoot, useDom } from "./dom";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { CmsClient, DraftRow } from "../web/editor/cms";
-import { mergeDraftList, shownDrafts } from "../web/editor/draft-names";
+import { toast } from "sonner";
+import { emptyDraftsText, newDraftOrToast } from "../web/editor/draft-bar";
+import { emptyDraftsNote, mergeDraftList, shownDrafts } from "../web/editor/draft-names";
 import { EditorProvider, LIST_RETRY_MS, useEditor, type EditorState } from "../web/editor/store";
 
 useDom();
@@ -31,7 +33,7 @@ function fakeClient(rows: ReturnType<typeof row>[]) {
   const log: string[] = [];
   const labelled: { name: string; label?: string; color?: string }[] = [];
   let made = 0;
-  const state = { labelGate: null as Deferred | null };
+  const state = { labelGate: null as Deferred | null, labelFail: null as Error | null };
   const client = {
     listDrafts: async () => {
       log.push("list");
@@ -54,6 +56,7 @@ function fakeClient(rows: ReturnType<typeof row>[]) {
     labelDraft: async (name: string, patch: { label?: string; color?: string }) => {
       labelled.push({ name, ...patch });
       if (state.labelGate) await state.labelGate.promise;
+      if (state.labelFail) throw state.labelFail;
       const r = rows.find((x) => x.name === name) ?? row(name, "2026-06-01T00:00:00Z");
       return { ...r, label: patch.label ?? r.label, color: patch.color };
     },
@@ -361,5 +364,73 @@ describe("mergeDraftList and shownDrafts", () => {
     expect(shownDrafts(null, open, []).get("o")?.stored).toBe(false);
     expect(shownDrafts(null, open, [{ branch: "o", name: "Promo", color: "" }]).get("o")?.label).toBe("Promo");
     expect(shownDrafts([row("x", "1")], open, []).get("o")?.label).toBe("Draft 2");
+  });
+});
+
+describe("review follow-ups: the draft menu while the list loads, New draft's failure, a failed rename", () => {
+  test("the menu's empty row: loading while the list is on its way, a retry once it failed, None yet only once read", () => {
+    expect(emptyDraftsNote("", null, false)).toBe("loading");
+    expect(emptyDraftsNote("sum", null, false)).toBe("loading");
+    expect(emptyDraftsNote("", null, true)).toBe("failed");
+    expect(emptyDraftsNote("", [], false)).toBe("noneYet");
+    expect(emptyDraftsNote("sum", [], true)).toBe("noneMatch");
+    expect(emptyDraftsText("loading")).toBe("Loading drafts…");
+    expect(emptyDraftsText("failed")).toBe("Could not load the drafts. Try again");
+    expect(emptyDraftsText("noneYet")).toBe("None yet");
+  });
+
+  test("draftsFailed: false while the list loads, true once it and its retry failed, false again when loadDrafts reads it", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-new", "2026-03-01T00:00:00Z"), row("ana-old", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    expect(ed().drafts).toBeNull();
+    expect(ed().draftsFailed).toBe(false);
+    await quiet(async () => {
+      f.fail(new Error("proxy down"));
+      f.list(1).fail(new Error("proxy down"));
+      await tick(LIST_RETRY_MS + 100);
+    });
+    expect(ed().drafts).toBeNull();
+    expect(ed().draftsFailed).toBe(true);
+    await act(async () => ed().loadDrafts());
+    expect(ed().draftsFailed).toBe(false); // reading again: the row says loading
+    f.list(2).ok();
+    await tick();
+    expect(ed().drafts?.map((d) => d.name)).toEqual(["ana-new", "ana-old"]);
+    expect(ed().draftsFailed).toBe(false);
+  });
+
+  test("New draft from the menu: a list that cannot be read is a toast, not a silent failure", async () => {
+    const error = spyOn(toast, "error").mockImplementation(() => "t");
+    try {
+      await newDraftOrToast({ newDraft: () => Promise.reject(new Error("proxy down")) });
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]![0]).toBe("Could not create the draft");
+      expect(error.mock.calls[0]![1]).toEqual({ description: "proxy down" });
+      await newDraftOrToast({ newDraft: () => Promise.resolve() });
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  test("a failed rename puts back only that draft's label: labels the list brought meanwhile stay", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-new", "2026-03-01T00:00:00Z", "Promo"), row("ana-old", "2026-01-01T00:00:00Z", "Summer")]);
+    f.state.labelGate = deferred();
+    f.state.labelFail = new Error("no");
+    const ed = await mount(f.client);
+    let renamed!: Promise<void>;
+    await act(async () => void (renamed = ed().renameDraft("ana-old", "Winter")));
+    f.release();
+    await tick();
+    expect(pill(ed())).toBe("Winter");
+    f.state.labelGate.ok();
+    let err: unknown = null;
+    await act(async () => renamed.catch((e) => void (err = e)));
+    expect(String(err)).toContain("no");
+    const shown = shownDrafts(ed().drafts, ed().draft, ed().labels);
+    expect(shown.get("ana-old")?.label).toBe("Summer");
+    expect(shown.get("ana-new")?.label).toBe("Promo");
   });
 });
