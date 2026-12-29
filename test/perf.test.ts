@@ -164,6 +164,18 @@ describe("saveTiming", () => {
       do_ws: 3,
     });
   });
+  test("what came before and after the run: the object's whole time, the lock's wait, the request body", () => {
+    expect(saveTiming('do;desc="9 ops 500ms run 480ms max 175ms read 159kb age 52s reqs 20 cache 193kb ws 4 in 495ms wait 0ms body 2ms sent 150kb";dur=738')).toMatchObject({
+      do_ms: 738,
+      do_run_ms: 480,
+      do_in_ms: 495,
+      do_wait_ms: 0,
+      do_body_ms: 2,
+      do_sent_kb: 150,
+      do_read_kb: 159,
+      do_ws: 4,
+    });
+  });
   test("no header, or one without these entries: nothing", () => {
     expect(saveTiming(null)).toEqual({});
     expect(saveTiming("app;dur=3, total")).toEqual({});

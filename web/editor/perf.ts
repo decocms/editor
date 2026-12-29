@@ -195,7 +195,10 @@ export function sectionOpenLoads(names: readonly string[], load: Promise<unknown
  * `do_r2_ms` its bucket operations and their summed time (src/cms/direct.ts, `x-do-timing`). Then what tells a slow run's
  * causes apart (src/cms/site-object.ts `timing`): `do_r2_max_ms` the slowest operation, `do_read_kb` the bodies read,
  * `do_age_s` and `do_reqs` the object instance's age and requests, `do_cache_kb` the bodies its isolate holds, `do_ws`
- * its open sockets. The rest of the flow is the network between the page and the Worker. Empty without a header.
+ * its open sockets. Then what came before and after the run (site-object.ts `withEntry`): `do_in_ms` the object's whole
+ * time from the request's arrival to its answer (`do_ms` minus it is the hop between the Worker and the object),
+ * `do_wait_ms` the wait for the draft's lock, `do_body_ms` and `do_sent_kb` the request body's arrival and size. The
+ * rest of the flow is the network between the page and the Worker. Empty without a header.
  */
 /** The object's extra fields in `x-do-timing` (absent from an older object's answer: then the prop is absent). */
 const DO_EXTRAS: ReadonlyArray<readonly [string, RegExp]> = [
@@ -205,6 +208,10 @@ const DO_EXTRAS: ReadonlyArray<readonly [string, RegExp]> = [
   ["do_reqs", /\breqs (\d+)\b/],
   ["do_cache_kb", /\bcache (\d+)kb\b/],
   ["do_ws", /\bws (\d+)\b/],
+  ["do_in_ms", /\bin (\d+)ms\b/],
+  ["do_wait_ms", /\bwait (\d+)ms\b/],
+  ["do_body_ms", /\bbody (\d+)ms\b/],
+  ["do_sent_kb", /\bsent (\d+)kb\b/],
 ];
 
 export function saveTiming(header: string | null | undefined): EditorFlowProps {

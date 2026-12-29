@@ -128,6 +128,13 @@ export class CmsSite {
 
   async fetch(request: Request): Promise<Response> {
     this.requests++;
+    const entered = performance.now();
+    const entry: Entry = { body: 0, sent: 0, wait: 0 };
+    return withEntry(await this.serve(request, entry), entered, entry);
+  }
+
+  /** One request; `entry` gets the time its body took to arrive, its size, and the time it waited for its draft's lock. */
+  private async serve(request: Request, entry: Entry): Promise<Response> {
     if (!this.env.DELIVERY) return Response.json({ error: "no CMS storage binding", code: "storage_unconfigured" }, { status: 503 });
     const url = new URL(request.url);
     const method = request.method;
@@ -135,7 +142,7 @@ export class CmsSite {
     if (!ctx) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });
     if (url.pathname === "/rpc") {
       if (method !== "POST" || request.headers.get(RPC_JOB_HEADER) !== "1") return Response.json({ error: "not found", code: "not_found" }, { status: 404 });
-      return this.legacyRpc(request, ctx);
+      return this.legacyRpc(request, ctx, entry);
     }
     // The object serves one site: the first request records its name, and a path that names another site (whatever
     // the Worker let through) is refused.
@@ -147,7 +154,10 @@ export class CmsSite {
     }
     if (!site || !this.table.checkSite(site)) return Response.json({ error: "This object serves another site.", code: "site_mismatch" }, { status: 404 });
     // Bodies are read once here (the lock needs the name of `POST drafts`), then given to the routes as text.
+    const arriving = performance.now();
     const text = method === "GET" || method === "HEAD" ? null : await request.text();
+    entry.body = performance.now() - arriving;
+    entry.sent = text?.length ?? 0;
     const owner = this.table.checkOwner({ ...ctx.owner, projectId: ctx.projectId }, WRITE_METHODS.has(method));
     if (!owner.ok) {
       console.warn(JSON.stringify({ event: "cms.owner_refused", site, org: ctx.owner.id, user: ctx.userId }));
@@ -157,7 +167,11 @@ export class CmsSite {
     if (request.headers.has(WATCH_HEADER)) return this.watch(request.headers.get(WATCH_HEADER)!, ctx);
     const settings = this.siteSettings(ctx);
     const name = lockName(method, url.pathname, text);
-    const run = () => this.route(new Request(url, { method, headers: request.headers, body: text }), ctx, settings, url.pathname);
+    const asked = performance.now();
+    const run = () => {
+      entry.wait = performance.now() - asked;
+      return this.route(new Request(url, { method, headers: request.headers, body: text }), ctx, settings, url.pathname);
+    };
     return this.announce(await (name ? this.locked(name, run) : run()), method, url.pathname, text, ctx);
   }
 
@@ -385,7 +399,7 @@ export class CmsSite {
    * slow run's causes apart: `max` the slowest operation (one slow R2 call, or all of them), `read` the KB of bodies
    * read (the draft's size), `age` and `reqs` this instance's seconds and requests since it started (an object that
    * slows as it ages, and is fast again after a restart), `cache` the KB of bodies this isolate holds (memory), `ws` the
-   * open tabs' sockets.
+   * open tabs' sockets. `fetch` adds what came before and after the run (`withEntry`).
    */
   private timing() {
     const t = performance.now();
@@ -457,8 +471,17 @@ export class CmsSite {
   }
 
   /** The save job of a site on hold (./legacy.ts), after the Worker's checks: only for this object's site and user. */
-  private async legacyRpc(request: Request, ctx: EditorContext): Promise<Response> {
-    const job = (await request.json().catch(() => null)) as RpcJob | null;
+  private async legacyRpc(request: Request, ctx: EditorContext, entry: Entry): Promise<Response> {
+    const arriving = performance.now();
+    const text = await request.text().catch(() => "");
+    entry.body = performance.now() - arriving;
+    entry.sent = text.length;
+    let job: RpcJob | null;
+    try {
+      job = JSON.parse(text) as RpcJob | null;
+    } catch {
+      job = null;
+    }
     if (!job || typeof job.site !== "string" || !this.table.checkSite(job.site) || job.userId !== ctx.userId) {
       return Response.json({ error: "bad job", code: "bad_request" }, { status: 400 });
     }
@@ -469,6 +492,28 @@ export class CmsSite {
     out.headers.set("x-do-timing", timing.header());
     return out;
   }
+}
+
+/** What a request did before its run (`fetch`): its body's arrival (ms) and size (characters), its wait for the lock (ms). */
+interface Entry {
+  body: number;
+  sent: number;
+  wait: number;
+}
+
+/**
+ * An answer with a run (`x-do-timing`), with what came before and after that run added: `in` the object's whole time
+ * from the request's arrival to its answer, `wait` the wait for the draft's lock, `body` the time the request's body
+ * took to arrive and `sent` its KB. The call's time in the Worker (`do` in Server-Timing) minus `in` is the hop between
+ * the Worker and the object. Any other answer (an early refusal, a socket) goes on as it is.
+ */
+function withEntry(res: Response, entered: number, entry: Entry): Response {
+  const timing = res.headers.get("x-do-timing");
+  if (timing === null || res.webSocket) return res;
+  const out = new Response(res.body, res);
+  const ms = (n: number) => `${Math.round(n)}ms`;
+  out.headers.set("x-do-timing", `${timing} in ${ms(performance.now() - entered)} wait ${ms(entry.wait)} body ${ms(entry.body)} sent ${Math.round(entry.sent / 1024)}kb`);
+  return out;
 }
 
 const watcherOf = (ws: WebSocket) => ws.deserializeAttachment() as Watcher | null;
