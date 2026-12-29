@@ -698,10 +698,12 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       case "wireframe:inset":
         {
           const was = inset ?? 0;
-          inset = Number.isFinite(message.bottom) ? Math.max(0, message.bottom) : 0;
+          const room = Number.isFinite(message.bottom) ? Math.max(0, message.bottom) : 0;
+          if (!room && inset !== null) doc.documentElement.style.removeProperty("padding-bottom");
+          inset = room || null;
           applyInset();
           // The page was too short to bring the section asked for to the top; now it is not.
-          if (inset > was && scrollTarget !== null) editableSections()[scrollTarget]?.scrollIntoView({ behavior: "smooth", block: "start" });
+          if (room > was && scrollTarget !== null) editableSections()[scrollTarget]?.scrollIntoView({ behavior: "smooth", block: "start" });
         }
         return;
       case "wireframe:sections": {

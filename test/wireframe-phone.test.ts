@@ -62,6 +62,10 @@ test("the page gets the room asked for at its foot, and gives it back", () => {
   hear({ type: "wireframe:inset", bottom: 480 });
   expect(document.documentElement.style.paddingBottom).toBe("480px");
   hear({ type: "wireframe:inset", bottom: Number.NaN });
-  expect(document.documentElement.style.paddingBottom).toBe("0px");
+  // The site's own style applies again, not a zero of ours.
+  expect(document.documentElement.style.paddingBottom).toBe("");
+  hear({ type: "wireframe:inset", bottom: 90 });
+  hear({ type: "wireframe:inset", bottom: 0 });
+  expect(document.documentElement.getAttribute("style") ?? "").not.toContain("padding");
   hear({ type: "wireframe:deactivate" });
 });

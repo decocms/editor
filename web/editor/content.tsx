@@ -1783,10 +1783,13 @@ export function DraftPreview({
   const names = editing && sections && phone?.names ? phone.names : null;
   const outlined = names ? names.join("\n") : null;
   const foot = phone ? Math.round(phone.foot / (fit?.scale ?? 1)) : null;
+  const hadPhone = useRef(false);
   const syncPhone = useRef(() => {});
   syncPhone.current = () => {
-    if (foot === null) return;
-    hostRef.current?.wireframe({ type: "wireframe:inset", bottom: foot });
+    // Back on a wide screen: the outlines and the room go once; a page that never had them gets nothing.
+    if (foot === null && !hadPhone.current) return;
+    hadPhone.current = foot !== null;
+    hostRef.current?.wireframe({ type: "wireframe:inset", bottom: foot ?? 0 });
     hostRef.current?.wireframe({ type: "wireframe:outlines", names, selected: focus, scale: fit?.scale ?? 1 });
   };
   useEffect(() => syncPhone.current(), [foot, outlined, focus, fit?.scale]);

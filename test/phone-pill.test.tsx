@@ -457,6 +457,35 @@ describe("turned", () => {
       expect(front()!.textContent).toContain("Published");
       expect(front()!.textContent).not.toContain("Couldn't publish");
     });
+    const note = () => [...document.querySelectorAll("textarea")].find((t) => t.maxLength > 0)!;
+    const write = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note(), text);
+        note().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const again = async (p: Awaited<ReturnType<typeof publishing>>) => {
+      await act(async () => p.focus().send({ type: "close" }));
+      await tick(250);
+      await act(async () => p.focus().open("review"));
+      await tick(30);
+    };
+    test("the note of a failed publish is there for the same changes, not for others", async () => {
+      const p = await publishing();
+      await p.end((e) => e.fail(new CmsError("Not written.", 503)));
+      await again(p);
+      await write("My note");
+      await click(buttonNamed("Publish 1 change"));
+      await p.end((e) => e.fail(new CmsError("Not written.", 503)));
+      await again(p);
+      expect(note().value).toBe("My note");
+      await act(async () => p.focus().open("edit"));
+      await tick(30);
+      await click(document.querySelector("[data-section-row] button[aria-expanded]"));
+      await click(document.querySelector("[data-move=down]"));
+      await settle();
+      await again(p);
+      expect(note().value).not.toBe("My note");
+    });
     test("a failure is still one after a turn, and tries again", async () => {
       const p = await publishing();
       await p.end((e) => e.fail(new CmsError("The release could not be written.", 503)));
@@ -566,5 +595,32 @@ test("a keyboard that the frame cannot see: the field goes to the top of its pan
     expect(scroller.style.paddingBottom).toBe("");
   } finally {
     globalThis.matchMedia = real;
+  }
+});
+
+test("the next field, with the keyboard already open, does not count as a keyboard the frame cannot see", async () => {
+  const real = { matchMedia: globalThis.matchMedia, vv: Object.getOwnPropertyDescriptor(globalThis, "visualViewport") };
+  const vv = Object.assign(new EventTarget(), { height: 800, width: 390, offsetTop: 0, scale: 1 });
+  Object.defineProperty(globalThis, "visualViewport", { value: vv, configurable: true });
+  globalThis.matchMedia = ((q: string) => ({ matches: q.includes("coarse"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+  try {
+    await phone();
+    await click(buttonNamed("Edit"));
+    await click(buttonNamed("Sections"));
+    await click(document.querySelector("[data-section-row] button"));
+    const [first, second] = [...front()!.querySelectorAll<HTMLElement>("input,[contenteditable=true]")];
+    const scroller = first!.closest<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+    const to = second ?? first!;
+    await act(async () => first!.focus());
+    vv.height = 460;
+    await act(async () => void vv.dispatchEvent(new Event("resize")));
+    await act(async () => first!.blur());
+    await act(async () => to.focus());
+    await tick(KEYBOARD_WAIT_MS + 60);
+    expect(scroller.style.paddingBottom).toBe("");
+  } finally {
+    globalThis.matchMedia = real.matchMedia;
+    if (real.vv) Object.defineProperty(globalThis, "visualViewport", real.vv);
+    else delete (globalThis as { visualViewport?: unknown }).visualViewport;
   }
 });

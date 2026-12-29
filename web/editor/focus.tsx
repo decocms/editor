@@ -66,8 +66,9 @@ interface FocusState {
 export interface PublishOutcome {
   kind: "done" | "failed" | "unsure";
   message: string;
-  /** The release note, for another try. */
+  /** The release note, for another try of the same changes (`of`: the draft and its changes). */
   note: string;
+  of: string;
 }
 /** `conflict`: the conflict dialog asks about each block. */
 export type PublishEnd = PublishOutcome | { kind: "conflict" };
