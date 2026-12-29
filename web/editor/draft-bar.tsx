@@ -420,6 +420,7 @@ const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:h
 /** The split "Review changes | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known; DraftBar
  * also shows "Review changes" while its draft loads, then the count or the draft's name). */
 export function DraftBarSkeleton() {
+  if (useFocus().on) return null; // As DraftBar: the top bar has the draft.
   return (
     <div className={BAR} aria-hidden>
       <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>

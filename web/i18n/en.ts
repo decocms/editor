@@ -348,7 +348,6 @@ export const editorEn = {
 
   // focus
   "focus.device": "Device: {device} (tap to switch)",
-  "focus.draft": "Draft",
   "focus.draft2": "Draft: {label}",
   "focus.reviewAndPublish": "Review and publish",
   "focus.reviewAndPublishChanges.one": "Review and publish {count} change",

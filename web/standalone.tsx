@@ -46,13 +46,14 @@ import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
 import { setEditorFlowHost } from "./editor/perf";
 import { pageTitle } from "./title";
-import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
+import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
+import { NO_RAIL_QUERY } from "./editor/focus-slots";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
 import { checkSize } from "./editor/asset-utils";
 import { Home } from "./landing/home";
 import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
-import { SiteGrid, SwitcherPopover, type SelectorApi } from "./selector";
+import { SiteGrid, SiteSwitcher, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
@@ -316,7 +317,8 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
-  const [draftSlot, setDraftSlot] = useState<HTMLElement | null>(null); // the top bar's draft picker on phones
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null); // the top bar's right end on phones: device, draft
+  const noRail = useNarrow(NO_RAIL_QUERY); // the switcher is a drawer from the top bar, not the rail's popover
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
   const onCreate: OnCreate = (kind, org = route.org) => {
@@ -348,7 +350,9 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   };
   const sites = useSites(route.org);
   const orgName = me.organizations.find((o) => o.slug === route.org)?.name;
-  const siteName = sites.items?.find((s) => s.site === route.site)?.title;
+  // Not `s.site === route.site` alone: on an org page both can be null (a project with no site slug yet).
+  const current = route.site ? sites.items?.find((s) => s.site === route.site) : undefined;
+  const siteName = current?.title;
   const locale = useLocale();
   useEffect(() => {
     document.title = pageTitle(route, { org: orgName, site: siteName });
@@ -399,7 +403,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className="hidden md:flex">
-        <Rail me={me} route={route} sites={sites} go={nav} selector={selector} switcherOpen={switcherOpen} onSwitcherOpen={setSwitcherOpen} />
+        <Rail me={me} route={route} sites={sites} go={nav} selector={selector} switcherOpen={switcherOpen && !noRail} onSwitcherOpen={setSwitcherOpen} />
       </div>
       <MobileNav
         open={menuOpen}
@@ -414,15 +418,12 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
         }}
       />
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
-          <Button variant="ghost" size="icon-sm" aria-label={tr("standalone.openTheMenu")} onClick={() => setMenuOpen(true)}>
+        <div className="flex h-12 shrink-0 items-center border-b border-border px-1 md:hidden">
+          <Button variant="ghost" size="icon" className="size-10" aria-label={tr("standalone.openTheMenu")} onClick={() => setMenuOpen(true)}>
             <Menu01 size={18} />
           </Button>
-          <span className="flex min-w-0 items-baseline gap-1.5 truncate text-sm">
-            <span className="truncate font-medium">{siteName ?? "deco Editor"}</span>
-            {route.site && <span className="shrink-0 text-muted-foreground">{SECTIONS.find((s) => s.id === route.section)?.label}</span>}
-          </span>
-          <div ref={setDraftSlot} className="ml-auto flex min-w-0 shrink-0" />
+          <SiteSwitcher api={selector} org={route.org} site={route.site} siteTitle={siteName} siteIcon={current?.icon} open={switcherOpen && noRail} onOpenChange={setSwitcherOpen} />
+          <div ref={setTopbar} className="flex shrink-0 items-center" />
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {!route.org ? (
@@ -433,7 +434,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
               api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
             />
           ) : route.org && route.site ? (
-            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} draftSlot={draftSlot} />
+            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} topbar={topbar} />
           ) : me.organizations.length === 0 ? (
             <Empty
               kind="none"
@@ -1041,7 +1042,7 @@ function useSites(org: string | null): Sites {
   return state.org === org ? state : (org && sitesCache.get(org)) || { org };
 }
 
-function SitePage({ org, site, section, go, person, draftSlot }: { org: string; site: string; section: Section; go(path: string): void; person: string; draftSlot: HTMLElement | null }) {
+function SitePage({ org, site, section, go, person, topbar }: { org: string; site: string; section: Section; go(path: string): void; person: string; topbar: HTMLElement | null }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
   const narrow = useNarrow();
   useEffect(() => {
@@ -1052,12 +1053,18 @@ function SitePage({ org, site, section, go, person, draftSlot }: { org: string; 
   }, [org, site]);
   if (state.error) return <Empty kind="error" title={tr("standalone.couldntOpenThisSite")} body={state.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
-    return <SectionSkeleton section={section} />;
+    return (
+      <FocusProvider on={narrow}>
+        <FocusFrameSkeleton sections={SECTIONS} section={section} topbar={topbar}>
+          <SectionSkeleton section={section} />
+        </FocusFrameSkeleton>
+      </FocusProvider>
+    );
   return (
     <SiteEditor access={state.access} host={host} person={person}>
-      {/* 640px or less: focus mode, as in the MCP app (the tab bar and its drawers at the bottom). */}
+      {/* 640px or less: focus mode, as in the MCP app; its top controls go into the shell's bar. */}
       <FocusProvider on={narrow}>
-        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} title={false} draftSlot={draftSlot}>
+        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} topbar={topbar}>
           <SectionView
             access={state.access}
             host={host}

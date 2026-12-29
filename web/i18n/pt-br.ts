@@ -349,7 +349,6 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // focus
   "focus.device": "Dispositivo: {device} (toque para trocar)",
-  "focus.draft": "Rascunho",
   "focus.draft2": "Rascunho: {label}",
   "focus.reviewAndPublish": "Revisar e publicar",
   "focus.reviewAndPublishChanges.one": "Revisar e publicar {count} alteração",
