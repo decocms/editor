@@ -533,9 +533,19 @@ describe("x-do-timing", () => {
     const answer = (await res.json()) as Array<{ result?: { versions?: Record<string, string> }; error?: unknown }>;
     expect(answer.map((a) => a.error ?? null)).toEqual([null, null, null]);
     const header = res.headers.get("x-do-timing") ?? "";
-    const m = /^(\d+) ops \d+ms run \d+ms max \d+ms read (\d+)kb age \d+s reqs (\d+) cache \d+kb ws (\d+)$/.exec(header);
+    const m = /^(\d+) ops \d+ms run (\d+)ms max \d+ms read (\d+)kb age \d+s reqs (\d+) cache \d+kb ws (\d+) in (\d+)ms wait (\d+)ms body \d+ms sent (\d+)kb$/.exec(header);
     if (!m) throw new Error(`unexpected x-do-timing: ${header}`);
-    return { ops: Number(m[1]), readKb: Number(m[2]), reqs: Number(m[3]), ws: Number(m[4]), version: answer[0]!.result!.versions!.page! };
+    return {
+      ops: Number(m[1]),
+      run: Number(m[2]),
+      readKb: Number(m[3]),
+      reqs: Number(m[4]),
+      ws: Number(m[5]),
+      in: Number(m[6]),
+      wait: Number(m[7]),
+      sentKb: Number(m[8]),
+      version: answer[0]!.result!.versions!.page!,
+    };
   };
   // The editor's autosave batch (web/editor/cms.ts `save`).
   const save = (body: unknown, ifMatch: string | null) => [
@@ -569,6 +579,50 @@ describe("x-do-timing", () => {
     expect(after.ops).toBe(ops[0]!);
     expect(after.readKb).toBeGreaterThanOrEqual(40);
     expect(after.readKb).toBeLessThan(2 * 40);
+    // The request's own body: the page sent.
+    expect(after.sentKb).toBe(40);
+    expect(after.in).toBeGreaterThanOrEqual(after.run);
+  });
+
+  test("what came before the run: a write of a draft waits for the one before it; a read and another draft's write do not", async () => {
+    const t = site();
+    await t.call("POST", "drafts", { name: "d" });
+    await t.call("POST", "drafts", { name: "e" });
+    // Each bucket write takes 30 ms, so the first save holds the draft's lock for at least that.
+    const put = t.r2.bucket.put.bind(t.r2.bucket);
+    t.r2.bucket.put = (async (...args: Parameters<typeof put>) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return put(...args);
+    }) as typeof put;
+    const send = (draft: string, body: unknown) =>
+      t.object.fetch(
+        new Request(`https://cms-site/acme/drafts/${draft}/rpc`, { method: "POST", headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), "content-type": "application/json" }, body: JSON.stringify(body) }),
+      );
+    const waitOf = (res: Response) => Number(/\bwait (\d+)ms\b/.exec(res.headers.get("x-do-timing") ?? "")?.[1]);
+    const [first, second, other, read] = await Promise.all([
+      send("d", save({ __resolveType: "page", i: 1 }, null)),
+      send("d", [{ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { header: { t: 1 } }, ifMatch: { header: null } } }]),
+      send("e", save({ __resolveType: "page", i: 1 }, null)),
+      send("d", [{ jsonrpc: "2.0", id: 1, method: "cms.index", params: {} }]),
+    ]);
+    expect(waitOf(first)).toBeLessThan(10);
+    expect(waitOf(second)).toBeGreaterThanOrEqual(25);
+    expect(waitOf(other)).toBeLessThan(10);
+    expect(waitOf(read)).toBeLessThan(10);
+  });
+
+  test("an answer with no run (an early refusal, a bad job of a site on hold) has no timing", async () => {
+    const t = site();
+    // No context: refused before any run, with no timing.
+    const refused = await t.object.fetch(new Request("https://cms-site/acme/drafts", { method: "GET" }));
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("x-do-timing")).toBeNull();
+    // A job that isn't JSON: refused as before (its body is now read as text, then parsed).
+    const job = await t.object.fetch(
+      new Request("https://cms-site/rpc", { method: "POST", headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), [RPC_JOB_HEADER]: "1" }, body: "not json" }),
+    );
+    expect(job.status).toBe(400);
+    expect(job.headers.get("x-do-timing")).toBeNull();
   });
 });
 
