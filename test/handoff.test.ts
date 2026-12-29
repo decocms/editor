@@ -52,6 +52,31 @@ describe("setAt", () => {
     expect(() => setAt(body, "/sections/x", 1)).toThrow("No item");
     expect(() => setAt(body, "/sections/0/props/title/x", 1)).toThrow("not an object");
   });
+
+  // A section's fields sit on it ({ __resolveType, title }); models used to other deco versions write `props/`, and the
+  // first change of a chat was refused while the person saw nothing change.
+  const page = {
+    __resolveType: "website/pages/Page.tsx",
+    sections: { __resolveType: "website/flags/multivariate.ts", variants: [0, 1].map(() => ({ rule: null, value: { __resolveType: "x", value: [{ __resolveType: "site/sections/Nav.tsx" }, { __resolveType: "hero-scene", title: "Old" }] } })) },
+  };
+  test("skips a `props` that a section does not have", () => {
+    const next = setAt(page, "/sections/variants/0/value/value/1/props/title", "New") as any;
+    expect(next.sections.variants[0].value.value[1]).toEqual({ __resolveType: "hero-scene", title: "New" });
+    expect(setAt(page, "/sections/variants/0/value/value/1/title", "New")).toEqual(next);
+    expect((setAt(page, "/sections/variants/1/value/value/1/props/kicker", "K") as any).sections.variants[1].value.value[1]).toEqual({ __resolveType: "hero-scene", title: "Old", kicker: "K" });
+    expect(page.sections.variants[0]!.value.value[1]).toEqual({ __resolveType: "hero-scene", title: "Old" });
+  });
+  test("keeps `props` where it is a field, and does not skip it in a value that is not a block", () => {
+    expect((setAt({ __resolveType: "s", props: { title: "a" } }, "/props/title", "b") as any).props).toEqual({ title: "b" });
+    expect(() => setAt({ items: [{ title: "a" }] }, "/items/0/props/title", "b")).toThrow('No field "props"');
+    expect(() => setAt(page, "/sections/variants/0/value/value/1/props", "b")).not.toThrow();
+  });
+  test("a refusal names where the path stopped and the fields there", () => {
+    expect(() => setAt(page, "/sections/variants/0/value/5/title/text", "x")).toThrow('No field "5" at /sections/variants/0/value/5/title/text: the fields at /sections/variants/0/value are "__resolveType", "value".');
+    expect(() => setAt(page, "/sections/variants/0/value/value/9/title", "x")).toThrow("/sections/variants/0/value/value is a list of 2");
+    expect(() => setAt(page, "/sections/variants/0/value/value/1/title/text", "x")).toThrow("(at /sections/variants/0/value/value/1/title)");
+    expect(() => setAt({ a: 1 }, "/b/c", 1)).toThrow('the fields at the body are "a"');
+  });
 });
 
 const open: OpenEditor = { org: "acme", site: "docs", draft: "d1", canWrite: true };
@@ -249,6 +274,13 @@ describe("applyHandoff", () => {
     const o = await applyHandoff(handoff({ changes: [{ block: "footer", path: "/text", value: "b" }, { block: "home", path: "/sections/9/props/title", value: "x" }] }), ed);
     expect(o).toMatchObject({ status: "refused", reason: "invalid" });
     expect(puts).toEqual([]);
+  });
+
+  test("tonight's first change of a chat, with `props/`, is saved on the section's own field", async () => {
+    const flat = { __resolveType: "website/pages/Page.tsx", sections: [{ __resolveType: "hero-scene", title: "Dressed" }] };
+    const { ed, puts } = fake({ home: flat });
+    expect(await applyHandoff(handoff({ changes: [{ block: "home", path: "/sections/0/props/title", value: "Vestindo" }] }), ed)).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    expect(puts).toEqual([["home", { ...flat, sections: [{ __resolveType: "hero-scene", title: "Vestindo" }] }]]);
   });
 
   test("never changes a block's type", async () => {

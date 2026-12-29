@@ -18,6 +18,8 @@ describe("draftModelContext", () => {
     expect(text).toContain("Nothing in the chat shows the result: you tell the person.");
     expect(text).toContain("say in your own words what you changed and in which draft");
     expect(text).toContain("If the person means another draft than `ana-bta0bjsm`, do not call it");
+    expect(text).toContain('a section\'s fields sit on the section itself ("/sections/0/title", no `props`');
+    expect(text).not.toContain("/props/");
     expect(text).not.toContain("card");
     expect(structured).toEqual({ org: "acme", site: "storefront", draft: "ana-bta0bjsm", label: "Black Friday", previewUrl: open.previewUrl, canWrite: true, page: null });
   });
