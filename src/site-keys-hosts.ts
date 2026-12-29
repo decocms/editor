@@ -105,10 +105,15 @@ const admin = (env: SiteDataEnv, p: Permission, path = "", body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-function adminRefusal(r: { status: number } | null): DataAnswer {
+function adminRefusal(r: { status: number; body: unknown } | null, saving = true): DataAnswer {
   if (!r) return refuse(502, "analytics_unreachable", "Deco Analytics did not answer.");
+  const code = isRecord(r.body) ? r.body.code : null;
+  // Deco Analytics' map from slugs to its older ids: not ready for any site, or in doubt about this one.
+  if (r.status === 503 && code === "slug_map_not_loaded") return refuse(503, "key_pairs_disabled", "Deco Analytics does not have this yet.");
+  if (r.status === 409 && code === "slug_in_doubt") return refuse(409, "analytics_site_unproven", "Deco Analytics cannot say which data is this site's. Ask deco support.");
   if (r.status === 401 || r.status === 403) return refuse(502, "analytics_refused", "Deco Analytics did not accept deco Studio's permission.");
   if (r.status === 400) return refuse(400, "bad_hosts", "Deco Analytics did not accept a host of the list.");
+  if (r.status === 503 && !saving) return refuse(503, "analytics_unreachable", "Deco Analytics could not read the list. Try again.");
   if (r.status === 503) return refuse(503, "not_saved", "Deco Analytics did not save the list.");
   return refuse(502, "analytics_failed", `Deco Analytics answered HTTP ${r.status}.`);
 }
@@ -138,7 +143,7 @@ export async function readDataHosts(env: SiteDataEnv, org: string, site: string,
   if ("status" in p) return p;
   const [list, refused] = await Promise.all([admin(env, p), admin(env, p, "/refused")]);
   const policy = list?.status === 200 ? policyOf(list.body) : null;
-  if (!policy) return adminRefusal(list);
+  if (!policy) return adminRefusal(list, false);
   return { status: 200, body: { canWrite: p.canWrite, ...policy, refused: refusedOf(refused) } };
 }
 

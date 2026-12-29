@@ -197,10 +197,40 @@ export async function readDraftIndex(
   ) {
     throw new MalformedObjectError(key);
   }
-  return {
-    names: normalizeNames(value.names as string[]),
-    etag: object.etag,
-  };
+  const names = normalizeNames(value.names as string[]);
+  noteDraftNames(site, slug, names);
+  return { names, etag: object.etag };
+}
+
+/**
+ * deco Editor addition: the names each draft index listed when this isolate
+ * last read or wrote it, for a publish's `likely` (`knownDraftNames`). Only
+ * a guess: `readDraftState` answers the index as it reads it, whatever this
+ * says. Bounded (least recently noted first out).
+ */
+const knownNames = new Map<string, readonly string[]>();
+const KNOWN_NAMES_MAX = 256;
+
+function noteDraftNames(site: string, slug: string, names: readonly string[]) {
+  const key = `${site}\0${slug}`;
+  knownNames.delete(key);
+  knownNames.set(key, names);
+  if (knownNames.size > KNOWN_NAMES_MAX) {
+    knownNames.delete(knownNames.keys().next().value!);
+  }
+}
+
+/** deco Editor addition: the names the draft index listed when this isolate last read or wrote it, or null. */
+export function knownDraftNames(
+  site: string,
+  slug: string,
+): readonly string[] | null {
+  return knownNames.get(`${site}\0${slug}`) ?? null;
+}
+
+/** Test-only: forget every draft's known names (an isolate that just started). */
+export function forgetDraftNames() {
+  knownNames.clear();
 }
 
 /**
@@ -235,6 +265,7 @@ export async function updateDraftIndex(
         CACHE_DRAFT,
         read.etag ? { ifMatch: read.etag } : { ifNoneMatch: "*" },
       );
+      noteDraftNames(site, slug, names);
       return { names, etag };
     } catch (error) {
       if (!(error instanceof ObjectChangedError)) throw error;
@@ -322,17 +353,56 @@ export async function readDraftFiles(
   return new Map(names.map((name, i) => [name, reads[i]!]));
 }
 
-/** The draft index and every file it lists (strong reads). */
+/**
+ * The draft index and every file it lists (strong reads).
+ *
+ * deco Editor addition: `likely`, the names the caller expects the index to
+ * list (its last read or write of it). Their files are read together with
+ * the index (one bucket round trip, not two in a row); then only a name the
+ * index lists that `likely` missed is read. A read of a name the index does
+ * not list is dropped, its error too. The answer is the one the plain path
+ * gives: the index, and each listed name's file read after the call began,
+ * in the index's order; a failed read of a listed name throws as before.
+ */
 export async function readDraftState(
   store: DeliveryStore,
   site: string,
   slug: string,
+  likely?: readonly string[] | null,
 ): Promise<DraftState> {
+  if (!likely || likely.length === 0) {
+    const index = await readDraftIndex(store, site, slug);
+    return {
+      index,
+      files: await readDraftFiles(store, site, slug, index.names),
+    };
+  }
+  const guessed = [...new Set(likely)];
+  type Settled =
+    | { ok: true; read: DraftFileRead }
+    | { ok: false; error: unknown };
+  const ahead = mapBounded(guessed, READ_CONCURRENCY, (name) =>
+    readDraftFile(store, site, slug, name).then(
+      (read): Settled => ({ ok: true, read }),
+      (error): Settled => ({ ok: false, error }),
+    ),
+  );
   const index = await readDraftIndex(store, site, slug);
-  return {
-    index,
-    files: await readDraftFiles(store, site, slug, index.names),
-  };
+  const settled = await ahead;
+  const got = new Map(guessed.map((name, i) => [name, settled[i]!]));
+  const missed = index.names.filter((name) => !got.has(name));
+  const late =
+    missed.length > 0
+      ? await readDraftFiles(store, site, slug, missed)
+      : new Map<string, DraftFileRead>();
+  const files = new Map<string, DraftFileRead>();
+  for (const name of index.names) {
+    const early = got.get(name);
+    if (!early) files.set(name, late.get(name)!);
+    else if (early.ok) files.set(name, early.read);
+    else throw early.error;
+  }
+  return { index, files };
 }
 
 /**

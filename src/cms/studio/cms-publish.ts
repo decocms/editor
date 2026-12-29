@@ -12,7 +12,9 @@
  *   2. read the draft index, then every listed file with its ETag; a
  *      missing file or a `published` marker is skipped (deco Editor: 1 and
  *      2 run at once: neither read depends on the other, and what keeps the
- *      publish consistent is the `If-Match` of 6 and 8, not their order);
+ *      publish consistent is the `If-Match` of 6 and 8, not their order;
+ *      the files of the names this isolate last saw the index list are read
+ *      with it, then only a listed name it missed, see `readDraftState`);
  *   3. for each set block, PUT `blocks/<hash>.json` create-only (a 412 is
  *      "already there"), unless the base already names that hash;
  *   4. copy the index, replacing the changed entries and dropping the
@@ -22,8 +24,8 @@
  *      (`up-to-date`);
  *   5. PUT `revisions/<id>/index.json`, then `meta.json`, create-only (deco
  *      Editor: index.json, invisible without its meta.json, is written
- *      along with 3 and the preview hosts' read; meta.json after all of
- *      them);
+ *      along with 3 and the preview hosts, computed over 1's read of
+ *      latest.json; meta.json after all of them);
  *   6. PUT latest.json with `If-Match: L` (create-only on a first publish):
  *      live once it lands. A lost race starts again from 1, rereading the
  *      draft too; 3 attempts in total, then `ProductionMovedError` (409);
@@ -70,6 +72,7 @@ import {
   type DraftFileRead,
   type DraftState,
   holdsName,
+  knownDraftNames,
   mapBounded,
   readDraftState,
   updateDraftIndex,
@@ -80,6 +83,7 @@ import {
   MAX_INDEX_BYTES,
   metaVersionOf,
   readBlockBody,
+  type LatestObject,
   readLatestObject,
   readRevisionIndex,
   readRevisionMeta,
@@ -93,6 +97,7 @@ import {
 import type { DeliveryPurge } from "./delivery-purge";
 import {
   type DeliveryStore,
+  DeliveryUnavailableError,
   deliveryKeys,
   ObjectChangedError,
 } from "./delivery-store";
@@ -181,9 +186,13 @@ export interface CmsPublishDeps {
   /**
    * The site's preview hosts (preview-hosts.ts), written into latest.json only.
    * deco Editor: a function is called in every attempt, after its read of
-   * latest.json, so a draft address set during the publish is never lost.
+   * latest.json, so a draft address set during the publish is never lost. It
+   * gets that read: latest.json as the attempt's `If-Match` will find it, or
+   * the attempt is lost and runs again.
    */
-  previewHosts: readonly string[] | (() => Promise<readonly string[]>);
+  previewHosts:
+    | readonly string[]
+    | ((live: LatestObject) => Promise<readonly string[]>);
   /** The caller (Studio user id) and how it called (server-derived). */
   author: string;
   via: CmsVia;
@@ -192,6 +201,17 @@ export interface CmsPublishDeps {
   newId?: () => string;
   /** Runs before each latest.json write (tests make races here). */
   beforeLatestWrite?: (attempt: number) => Promise<void>;
+}
+
+/**
+ * deco Editor addition: the bucket failed on the last write, of latest.json: it may have landed, so the release may be
+ * live. Not "nothing was published, try again".
+ */
+export class ReleaseUnknownError extends DeliveryUnavailableError {
+  constructor(key: string, cause: unknown) {
+    super(key, cause);
+    this.name = "ReleaseUnknownError";
+  }
 }
 
 /** Step 7's purge: best effort, only logged. */
@@ -223,12 +243,14 @@ const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
  * objects) runs with the preview hosts' read and the revision's index.json,
  * none of which the others need; meta.json, which makes the revision
  * visible, waits for all three, and latest.json for meta.json. The caller
- * purges (step 7).
+ * purges (step 7). `read` is the attempt's read of latest.json: the write is
+ * `If-Match` its ETag, and the preview hosts are computed over it (not read
+ * again: when the write lands, latest.json still is these bytes).
  */
 async function writeAndPoint(
   deps: CmsPublishDeps,
   after: { sequence: number; previous: string | null },
-  etag: string | null,
+  read: LatestObject,
   blocks: BlockIndex,
   meta: Omit<RevisionMeta, "previous" | "publishedAt" | "author" | "via">,
   attempt: number,
@@ -250,7 +272,7 @@ async function writeAndPoint(
     alongside?.(),
     writeRevisionIndex(deps.store, deps.site, text, id),
     typeof deps.previewHosts === "function"
-      ? deps.previewHosts()
+      ? deps.previewHosts(read)
       : deps.previewHosts,
   ]);
   await writeRevisionMeta(deps.store, deps.site, id, {
@@ -266,10 +288,15 @@ async function writeAndPoint(
       deps.store,
       deps.site,
       { ...index, previewHosts: [...previewHosts] },
-      etag,
+      read.etag,
     );
   } catch (error) {
     if (error instanceof ObjectChangedError) return null;
+    if (error instanceof DeliveryUnavailableError) {
+      // If it landed, the CDN must not keep the old one.
+      await purgeLatest(deps);
+      throw new ReleaseUnknownError(deliveryKeys.latest(deps.site), error);
+    }
     throw error;
   }
   return id;
@@ -556,10 +583,12 @@ export async function publishCmsDraft(
   const { store, site } = deps;
   for (let attempt = 1; attempt <= PUBLISH_ATTEMPTS; attempt++) {
     // A malformed latest.json is no release yet, overwritten `If-Match`.
-    // deco Editor: both reads at once (step 2 does not need step 1).
+    // deco Editor: both reads at once (step 2 does not need step 1), and the
+    // files of the names this isolate last saw the draft index list are read
+    // with them (`readDraftState`'s `likely`; the answer is the plain read's).
     const [read, state] = await Promise.all([
       readLatestObject(store, site),
-      readDraftState(store, site, draft.slug),
+      readDraftState(store, site, draft.slug, knownDraftNames(site, draft.slug)),
     ]);
     const base = read.release;
     const baseBlocks = base?.latest.blocks ?? {};
@@ -572,6 +601,17 @@ export async function publishCmsDraft(
     // deco Editor addition: a held block whose start is not live's version now was changed on live by someone else.
     // Checked against this attempt's latest.json read, whose ETag the write below needs: atomic with the publish.
     const moved: PublishConflict[] = [];
+    // deco Editor: the bodies a conflict carries and its meta are read at once
+    // (none needs another), then taken in order: the first body read that
+    // fails is the error, as when each was read after the one before.
+    const bodies: Array<Promise<() => Partial<PublishConflict>>> = [];
+    // One read per hash (the blocks a draft started from often share one).
+    const bodyReads = new Map<string, Promise<unknown>>();
+    const body = (hash: string) => {
+      let read = bodyReads.get(hash);
+      if (!read) bodyReads.set(hash, (read = readBlockBody(store, site, hash)));
+      return read;
+    };
     for (const [name, held] of heldFiles(state)) {
       const file = held.file;
       if (!file || file.operation === "published" || file.base === undefined)
@@ -583,29 +623,37 @@ export async function publishCmsDraft(
       const mine = file.operation === "set" ? blockVersion(file.data) : null;
       // Live already is the draft's copy: nothing would be lost.
       if (live === mine) continue;
+      if (moved.length < CONFLICT_BODIES) {
+        const data = file.operation === "set" ? file.data : undefined;
+        bodies.push(
+          Promise.all([
+            file.base ? body(file.base).catch(() => undefined) : undefined,
+            live ? body(live) : undefined,
+          ]).then(
+            ([baseBlock, theirs]) =>
+              () => ({ baseBlock, mine: data, theirs }),
+            (error: unknown) => () => {
+              throw error;
+            },
+          ),
+        );
+      }
       moved.push({
         name,
         base: file.base,
         live,
         draftVersion: mine ?? TOMBSTONE_VERSION,
-        ...(moved.length < CONFLICT_BODIES
-          ? {
-              baseBlock: file.base
-                ? await readBlockBody(store, site, file.base).catch(
-                    () => undefined,
-                  )
-                : undefined,
-              mine: file.operation === "set" ? file.data : undefined,
-              theirs: live ? await readBlockBody(store, site, live) : undefined,
-            }
-          : {}),
       });
     }
     if (moved.length > 0) {
       // Who made live move: named in the question (not "another draft"). Read only when there is a conflict.
-      const meta = base
-        ? await readRevisionMeta(store, site, base.latest.revision).catch(() => null)
-        : null;
+      const readMeta = base
+        ? readRevisionMeta(store, site, base.latest.revision).catch(() => null)
+        : Promise.resolve(null);
+      for (const [i, got] of bodies.entries()) {
+        Object.assign(moved[i]!, (await got)());
+      }
+      const meta = await readMeta;
       if (meta) {
         const at = Math.floor(Date.parse(meta.publishedAt) / 1000);
         const published = {
@@ -665,7 +713,7 @@ export async function publishCmsDraft(
       base
         ? { sequence: base.latest.sequence, previous: base.latest.revision }
         : { sequence: read.malformedSequence ?? 0, previous: null },
-      read.etag,
+      read,
       blocks,
       { draft: draft.name, message: message.trim() },
       attempt,
@@ -768,7 +816,7 @@ export async function rollbackToRevision(
             ),
             previous: null,
           },
-      read.etag,
+      read,
       wanted,
       {
         reapplyOf: target,

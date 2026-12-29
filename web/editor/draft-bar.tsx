@@ -29,7 +29,7 @@ import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass, draftMatches } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
@@ -47,10 +47,11 @@ import { authorLabel, usePeople, type Person } from "./people";
  * Retry / Reload (one per error, dismissed once it is resolved). */
 export function DraftBar() {
   const canWrite = useEditor().canWrite;
-  const focusOn = useFocus().on;
+  // On a phone the draft, Publish and the save errors are the pill's (web/editor/focus.tsx).
+  if (useFocus().on) return null;
   return (
     <>
-      {!focusOn && <DraftPeople />}
+      <DraftPeople />
       {canWrite ? <WritableDraftBar /> : <ViewOnlyPill />}
     </>
   );
@@ -92,10 +93,47 @@ export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
+/** A failed save or a conflict: one toast, updated in place while it lasts, dismissed once the save state moves on (never by
+ * the click on its button). The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`:
+ * not on a phone, where the pill says it (`SaveProblem`). */
+export function useSaveErrorToast(on: boolean) {
+  const ed = useEditor();
+  const { save } = ed;
+  const saveError = on && save.kind === "error" ? save : null;
+  const retrySave = ed.retrySave;
+  const reloadDraft = ed.reloadDraft;
+  // The toast on the screen. The next error has another id: Sonner needs about 0.2 s to remove a toast, and it removes with
+  // it a new toast that has the same id.
+  const shown = useRef<string | number | undefined>(undefined);
+  const hide = () => {
+    if (shown.current !== undefined) toast.dismiss(shown.current);
+    shown.current = undefined;
+  };
+  // The site closed.
+  useEffect(() => hide, []);
+  useEffect(() => {
+    if (!saveError) return hide();
+    const conflict = !!saveError.conflict;
+    const run = conflict ? reloadDraft : retrySave;
+    shown.current = (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
+      id: shown.current,
+      description: saveError.message,
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: conflict ? tr("draftBar.reload") : tr("common.retry"),
+        onClick: (e) => {
+          e.preventDefault(); // Else Sonner removes the toast, whatever the save does.
+          void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) }));
+        },
+      },
+    });
+  }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
+}
+
 function WritableDraftBar() {
   const ed = useEditor();
-  const focusOn = useFocus().on;
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
+  const publishing = useFocus().publishing !== null;
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Who made each draft: the org's members, read only while the menu is open (shared and kept for 5 minutes).
@@ -128,25 +166,6 @@ function WritableDraftBar() {
     count,
     saving: editCycleRunning(save, ed.previewCycle),
   });
-  // A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
-  const saveError = save.kind === "error" ? save : null;
-  const retrySave = ed.retrySave;
-  const reloadDraft = ed.reloadDraft;
-  useEffect(() => {
-    if (!saveError) {
-      // Only a toast on the screen: a dismissal ends two frames later, and would take the toast of a save that fails meanwhile.
-      if (toast.getToasts().some((t) => t.id === SAVE_TOAST)) toast.dismiss(SAVE_TOAST);
-      return;
-    }
-    const conflict = !!saveError.conflict;
-    const run = conflict ? reloadDraft : retrySave;
-    (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
-      id: SAVE_TOAST,
-      description: saveError.message,
-      duration: Number.POSITIVE_INFINITY,
-      action: { label: conflict ? tr("draftBar.reload") : tr("common.retry"), onClick: () => void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) })) },
-    });
-  }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
   const saveRename = () => {
     const e = editing;
     setEditing(null);
@@ -247,8 +266,6 @@ function WritableDraftBar() {
       </div>
     );
   };
-  // Focus mode has the draft and Publish in its tab bar (web/editor/focus.tsx); the save-error toast above stays.
-  if (focusOn) return null;
   return (
     <div className={BAR}>
       <DropdownMenu
@@ -347,7 +364,8 @@ function WritableDraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <PublishDialog open={open} onOpenChange={setOpen} />
+      {/* Also over a publish that the pill started before the panel got wider: it is this dialog's wait. */}
+      <PublishDialog open={open || publishing} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -366,8 +384,7 @@ function WritableDraftBar() {
   );
 }
 
-const SAVE_TOAST = "draft-save-error";
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 
@@ -424,7 +441,7 @@ const NEUTRAL_HOVER = "hover:bg-accent disabled:text-muted-foreground disabled:h
 /** The split "Review changes | ▾" while the editor loads, in the same box as DraftBar's (neutral, as before the count is known; DraftBar
  * also shows "Review changes" while its draft loads, then the count or the draft's name). */
 export function DraftBarSkeleton() {
-  if (useFocus().on) return null; // As DraftBar: the top bar has the draft.
+  if (useFocus().on) return null; // As DraftBar.
   return (
     <div className={BAR} aria-hidden>
       <span className={cn(SPLIT, NEUTRAL, "pointer-events-none")}>

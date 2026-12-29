@@ -24,6 +24,7 @@
  * duplicates, so the same addresses always write the same bytes.
  */
 
+import type { LatestObject } from "./cms-release";
 import {
   productionUrlFromDomain,
   resolvePreviewServerUrl,
@@ -83,8 +84,15 @@ export function previewHostsOf(
   return [...hosts].sort();
 }
 
-/** The site's deco.cx domains, as deco.cx lists them. */
-export type SiteDomainsReader = (site: string) => Promise<string[]>;
+/**
+ * The site's deco.cx domains, as deco.cx lists them. deco Editor: `live`, a
+ * read of latest.json the caller already made (a publish attempt's, which its
+ * `If-Match` checks), taken instead of reading it again.
+ */
+export type SiteDomainsReader = (
+  site: string,
+  live?: LatestObject,
+) => Promise<string[]>;
 
 /**
  * The preview hosts of a project's site. deco Editor: a failed read of the
@@ -96,8 +104,9 @@ export async function sitePreviewHosts(input: {
   site: string;
   metadata: Record<string, unknown> | null | undefined;
   domains: SiteDomainsReader;
+  live?: LatestObject;
 }): Promise<string[]> {
-  const domains = await input.domains(input.site);
+  const domains = await input.domains(input.site, input.live);
   return previewHostsOf([
     ...LOOPBACK_PREVIEW_HOSTS,
     resolvePreviewServerUrl(

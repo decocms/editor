@@ -54,12 +54,13 @@ import {
   NotPublishedError,
   ProductionMovedError,
   PublishConflictError,
+  ReleaseUnknownError,
   publishCmsDraft,
   RevisionNotFoundError,
   RevisionTooLargeError,
   rollbackToRevision,
 } from "./cms-publish";
-import { MalformedObjectError, readLatest } from "./cms-release";
+import { type LatestObject, MalformedObjectError, readLatest } from "./cms-release";
 import { InvalidCursorError, listCmsReleases } from "./cms-releases";
 import { applyNamesOf, dispatchCmsRpc } from "./cms-rpc";
 import { createCmsStorage } from "./cms-storage";
@@ -150,6 +151,11 @@ function previewOrigin(site: CmsSite): string | null {
 }
 
 function cmsError(c: Context<CmsEnv>, err: unknown) {
+  // deco Editor addition: the write of latest.json has no sure end (as `publishUnknown` in ../direct.ts).
+  if (err instanceof ReleaseUnknownError) {
+    console.error("cms: a release may or may not be live", { error: err.message });
+    return c.json({ error: "The publish was interrupted. Check Releases to see what is live.", code: "publish_unknown" }, 502);
+  }
   // deco Editor addition: the draft would overwrite a change on live (see PublishConflictError).
   if (err instanceof PublishConflictError) {
     return c.json(
@@ -241,12 +247,14 @@ function publishDeps(c: Context<CmsEnv>, options: CmsRoutesOptions) {
     store,
     purge,
     site: site.site,
-    // deco Editor: read in each attempt, not once before the publish.
-    previewHosts: () =>
+    // deco Editor: read in each attempt, not once before the publish, over
+    // the attempt's read of latest.json.
+    previewHosts: (live: LatestObject) =>
       sitePreviewHosts({
         site: site.site,
         metadata: site.settings ?? site.project?.metadata,
         domains: options.siteDomains,
+        live,
       }),
     author: site.userId,
     via: site.via,

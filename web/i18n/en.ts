@@ -181,7 +181,17 @@ export const editorEn = {
   "calendar.previousMonth": "Previous month",
 
   // cms
+  "cms.error.changed": "Someone changed this while you edited it.",
+  "cms.error.draftGone": "This draft does not exist any more.",
+  "cms.error.forbidden": "You do not have permission to do this.",
+  "cms.error.notPublished": "The site has no release yet. Publish a draft first.",
+  "cms.error.productionMoved": "Someone published at the same time. Try again.",
+  "cms.error.releaseGone": "This release was not found.",
+  "cms.error.server": "The server could not do this. Try again in a moment.",
+  "cms.error.tooLarge": "There is too much content for one release.",
+  "cms.error.unavailable": "The storage is unavailable. Try again in a moment.",
   "cms.noAnswer": "No answer",
+  "cms.releaseUnknown": "The answer did not arrive. Check Releases to see what is live before you try again.",
   "cms.theCallFailed": "The call failed.",
 
   // cmsSettings
@@ -347,12 +357,8 @@ export const editorEn = {
   "empty.thisSiteHasNoSchemaYet": "This site has no schema yet",
 
   // focus
-  "focus.device": "Device: {device} (tap to switch)",
   "focus.draft2": "Draft: {label}",
   "focus.reviewAndPublish": "Review and publish",
-  "focus.reviewAndPublishChanges.one": "Review and publish {count} change",
-  "focus.reviewAndPublishChanges.other": "Review and publish {count} changes",
-  "focus.sectionChangeSection": "Section: {label}. Change section",
 
   // form
   "form.blockNotLoaded": "This block could not be loaded.",
@@ -615,6 +621,48 @@ export const editorEn = {
   // pathParams
   "pathParams.pagesFor": "Pages for {address}",
 
+  // pill
+  "pill.backTo": "Back to {name}",
+  "pill.bar": "Editor",
+  "pill.changes.one": "{count} change",
+  "pill.changes.other": "{count} changes",
+  "pill.changesStayInTheDraft": "Your changes are still in the draft.",
+  "pill.couldNotPublish": "Couldn't publish",
+  "pill.publishUnsure": "It may be published",
+  "pill.discardChange": "Discard the change in {name}",
+  "pill.down": "Down",
+  "pill.hid": "{name} hidden",
+  "pill.hidden": "Hidden",
+  "pill.hide": "Hide",
+  "pill.keep": "Keep",
+  "pill.less": "Less",
+  "pill.menu": "Menu",
+  "pill.monitor": "Monitor",
+  "pill.more": "More",
+  "pill.moved": "{name} moved",
+  "pill.notNow": "Not now",
+  "pill.options": "Options",
+  "pill.optionsOf": "Options of {name}",
+  "pill.pageChangePage": "Page: {name}. Change page",
+  "pill.remove": "Remove",
+  "pill.removed": "{name} removed",
+  "pill.retry": "Retry",
+  "pill.savedAsYouGo": "Saves as you go",
+  "pill.savedInTheDraft": "Saved in the draft",
+  "pill.screens": "Screens",
+  "pill.seeDesktop": "See on desktop",
+  "pill.seeMobile": "See on mobile",
+  "pill.seeTheSite": "See the site",
+  "pill.show": "Show",
+  "pill.showBar": "Show the bar. {name}",
+  "pill.shown": "{name} shown",
+  "pill.switch": "Switch",
+  "pill.switchSite": "Switch site",
+  "pill.tapASection": "Tap a section",
+  "pill.tryAgain": "Try again",
+  "pill.up": "Up",
+  "pill.withVariants": "With variants",
+
   // publishDialog
   "publishDialog.1FieldChanged": "1 field changed",
   "publishDialog.1SectionChanged": "1 section changed",
@@ -669,6 +717,7 @@ export const editorEn = {
 
   // releases
   "releases.couldNotRollBack": "Could not roll back",
+  "releases.mayBeLive": "It may be live",
   "releases.couldntLoadMoreReleases": "Couldn't load more releases",
   "releases.couldntLoadReleases": "Couldn't load releases",
   "releases.description": "Published versions of the site. Roll back to any of them.",

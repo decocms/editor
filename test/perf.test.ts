@@ -1,6 +1,6 @@
 // The editor's flow timings (web/editor/perf.ts): the event's shape, no message in an error, the content_change span,
 // and nothing without a sink.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { CmsError } from "../web/editor/cms";
 import {
   contentChangeTracker,
@@ -17,6 +17,8 @@ import {
   reportSectionOpen,
   sectionOpenLoads,
   saveTiming,
+  newSaveTrace,
+  saveConflictProps,
   setEditorFlowHost,
   setEditorFlowSink,
   type EditorFlowProps,
@@ -143,6 +145,23 @@ describe("editorFlowError", () => {
   });
   test("not an Error: its type", () => {
     expect(editorFlowError("secret text")).toEqual({ error_kind: "string" });
+  });
+});
+
+describe("saveConflictProps", () => {
+  test("no conflict: nothing", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), ok: true, timed: true, timing: { server_ms: 1 }, firstRoundMs: 10 }, 1, 100)).toEqual({});
+  });
+  test("a conflict settled in a second round: why, the rounds' times and the last round's server share", () => {
+    const trace = { ...newSaveTrace(), ok: true, timed: true, timing: saveTiming('do;desc="7 ops 140ms run 180ms wait 3ms max 90ms";dur=420, total;dur=470'), firstRoundMs: 812.4, conflictAt: 1000, reason: "draft_emptied" as const, readMs: 250.6 };
+    expect(saveConflictProps(trace, 2, 3500)).toEqual({ rebase_reason: "draft_emptied", first_round_ms: 812, rebase_ms: 2500, reconcile_read_ms: 251, server_timing: "present", last_server_ms: 470, last_do_ms: 420, last_do_run_ms: 180, last_do_ops: 7, last_do_r2_ms: 140, last_do_wait_ms: 3 });
+  });
+  test("a last answer without Server-Timing: absent, no last_* keys", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), ok: true, conflictAt: 0, firstRoundMs: 5, reason: "guard_only" }, 2, 10)).toEqual({ rebase_reason: "guard_only", first_round_ms: 5, rebase_ms: 10, reconcile_read_ms: 0, server_timing: "absent" });
+  });
+  test("a flow that ended refused (one round, or a last round refused): no server_timing; no reason known: unknown", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), conflictAt: 0, firstRoundMs: 5 }, 1, 10)).toEqual({ rebase_reason: "unknown", first_round_ms: 5, rebase_ms: 10, reconcile_read_ms: 0 });
+    expect(saveConflictProps({ ...newSaveTrace(), conflictAt: 0, firstRoundMs: 5, reason: "other_writer" }, 3, 10)).not.toHaveProperty("server_timing");
   });
 });
 
@@ -434,6 +453,49 @@ describe("contentChangeTracker", () => {
     expect(sent[0]!.outcome).toBe("abandoned");
   });
 
+  test("chained saves in one task (the effect sees one `saving`) are each counted, with their own time", async () => {
+    capture();
+    const t = contentChangeTracker(props, 5);
+    t.save("saving"); // the only state the effect sees: saved and the next saving land in one render
+    const at = performance.now();
+    t.saveCall({ startedAt: at, endedAt: at + 1000, waitMs: 0 });
+    t.saveCall({ startedAt: at + 1000, endedAt: at + 2200, waitMs: 700 });
+    t.saveCall({ startedAt: at + 2200, endedAt: at + 3000, waitMs: 300 });
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ writes: 1, saves: 3, save_busy_ms: 3000, save_wait_ms: 1000 });
+  });
+
+  test("one save: one call, its time inside the flow (a call that began before the flow counts from its start)", async () => {
+    capture();
+    const before = performance.now() - 50;
+    const t = contentChangeTracker(props, 5);
+    t.save("saving");
+    await wait(10);
+    t.saveCall({ startedAt: before, endedAt: performance.now(), waitMs: 0 });
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ writes: 1, saves: 1, save_wait_ms: 0 });
+    expect(sent[0]!.save_busy_ms as number).toBeGreaterThanOrEqual(9);
+    expect(sent[0]!.save_busy_ms as number).toBeLessThanOrEqual(sent[0]!.save_ms as number);
+  });
+
+  test("a save call with no flow open is not counted (nor carried into the next one)", async () => {
+    capture();
+    const t = contentChangeTracker(props, 5);
+    const at = performance.now();
+    t.saveCall({ startedAt: at, endedAt: at + 100, waitMs: 0 });
+    t.save("saving");
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent[0]).toMatchObject({ saves: 0, save_busy_ms: 0, save_wait_ms: 0 });
+  });
+
   test("closed while its idle was being confirmed: it ends as it was, at once", () => {
     capture();
     const t = contentChangeTracker(props, 1000);
@@ -511,11 +573,35 @@ describe("previewLoadTracker", () => {
     const t = make();
     t.requested();
     t.ready();
-    t.final();
+    t.final(undefined, "first_load");
     t.loaded(true);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.final_ms).toBe(sent[0]!.duration_ms);
-    expect(sent[0]!.final_step).toBeNull();
+    expect(sent[0]!.final_step).toBe("first_load");
+  });
+
+  test("the first load has one time, however long the editor takes between final and loaded, in both orders", () => {
+    const clock = spyOn(performance, "now");
+    try {
+      for (const finalFirst of [true, false]) {
+        capture();
+        clock.mockReturnValue(1_000);
+        const t = make();
+        t.requested();
+        t.ready();
+        // What the preview does in one `load` event: 45.4 ms and 45.6 ms round to two numbers.
+        clock.mockReturnValue(1_045.4);
+        if (finalFirst) t.final(undefined, "first_load");
+        else t.loaded(true);
+        clock.mockReturnValue(1_045.6);
+        if (finalFirst) t.loaded(true);
+        else t.final(1_045.4 - 1, "first_load");
+        expect(sent).toHaveLength(1);
+        expect([finalFirst, sent[0]!.final_ms]).toEqual([finalFirst, sent[0]!.duration_ms]);
+      }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("final_step says how the page asked for came on screen; null when it never did", async () => {
@@ -553,6 +639,7 @@ describe("previewLoadTracker", () => {
     const e = sent[0]!;
     expect(e.outcome).toBe("ok");
     expect(e.final_ms as number).toBeGreaterThanOrEqual((e.duration_ms as number) + 9);
+    expect(e.final_step).toBeNull();
   });
 
   test("final with a past time (the page on screen was already the one asked for): that time", async () => {

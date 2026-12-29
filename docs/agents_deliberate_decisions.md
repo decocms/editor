@@ -1311,3 +1311,115 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. On a phone the text of the page is small: at 390px the scale is about 29%.
 - Undo: Set the first value of `viewport` in `FocusProvider` (`web/editor/focus.tsx`) to `mobile`, and restore the skeletons.
 - Status: open
+
+### 2026-12-29 · feat/analytics-slug-resolve · The analytics id of a site named by its slug
+
+- Agent: claude-opus-5-6
+- Context: Gimenes decided that the identity of a site is its slug. Studio will sign the slug, and only Deco Analytics knows the older id of a slug. The coordinator gave the contract of `GET /resolve/<slug>` and the rule: on any answer but a 200, make no query. The details below were the agent's.
+- Decision:
+  - If the signed value is different from the slug, it is the id, and the Worker does not ask Deco Analytics. Deco Analytics has the same rule. Thus older tokens work before the route exists.
+  - The slug in the editor's own token is not sufficient. The route accepts only a token of the `analytics` app, so a call from inside Studio has no visitor data (`app_token`), as before.
+  - The request to `/resolve` stops after 3 seconds. Only a good answer is kept, so each read asks again after a failure.
+  - `slug_map_not_loaded` and `key_pairs_disabled` answer `not_configured`, and `slug_in_doubt` answers `not_connected`. The published CLI (8.39.0) has the correct text for these reasons. The new `detail` values are `not_enabled` and `in_doubt`.
+  - The older source changes its name in `source`, from `deco-analytics` to `customer-lake`. The new source keeps `deco-analytics`, because the published CLI shows that value in `--json`, and the CLI never reads the older source.
+  - The Site data screen shows its text "Not enabled yet" for `slug_map_not_loaded`, and "Ownership of this site is not proven" (ask deco support) for `slug_in_doubt`. There are no new texts.
+- Other options: ask `/resolve` for older tokens too (they would stop until the route exists); a new name for the new source; a service binding to Deco Analytics (needs a change in `wrangler.jsonc`).
+- Risk: low. A correction in the map takes up to 5 minutes to show.
+- Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
+- Status: open
+
+### 2026-12-29 · thalesvf/wireframe-outline-html · A zoom probe for the wireframe outline
+
+- Agent: claude-opus-5-5
+- Context: The hover outline moved from `<body>` to `<html>`, so a body's CSS `zoom` does not scale it twice. A review asked for a placement that does not depend on the engine: measure the outline and correct it by the ratio of the section's rect to the outline's rect.
+- Decision: A hidden probe, once per activation, tells if `getBoundingClientRect()` includes zoom. Without standard zoom, the section's rect is multiplied by the zoom of the section and its ancestors. Then the measured correction compares both rects in viewport pixels, once per place.
+- Other options: The measured ratio alone. With the older WebKit zoom each rect is in its element's own unzoomed units, so the two rects agree while the outline is 1/zoom too small. Keep the outline in `<body>` on engines without standard zoom (two code paths).
+- Risk: low. A transform with scale on an ancestor of the section is not in the probe; the measured correction covers it only for the outline's own ancestors.
+- Undo: Revert the commit.
+
+### 2026-12-29 · thalesvf/host-context-draft · The editor opens the host's draft
+
+- Agent: claude-opus-5-5
+- Context: The coordinator gave the contract: Studio sends `project.draft` in the host context, after it made the draft and set its `previewServerUrl` to the coding session's sandbox. The editor must open that draft and follow a change. The team decided: the host's draft is not the draft used last; the boot's own pick skips drafts with their own preview address when the person has another; the draft applies only to the site the host names; a stopped switch runs again; the newest request wins; when the field goes away, the draft before it opens again. The details below were the agent's.
+- Decision:
+  - The host's draft wins over the draft used last, also at boot. It is not written to `sites:draft:<org>/<site>`. A pick in the selector writes it, also when it is already open.
+  - The boot's own pick (`usualDraft`, `newestDraft`) is the newest draft without a `previewServerUrl`, else the newest. This also applies to a person who may only read (the newest draft of anyone). A deleted open draft still opens the person's newest draft, with no such preference.
+  - A `project.draft` without `project.org` and `project.site` is ignored, with a `console.warn`, as an invalid name is. The open draft then stays.
+  - If `list_drafts` does not have it, the editor reads it with `get_draft`, else calls `create_draft` (it returns a draft that exists). It does not retry on a timer, and it does not try again after a read or a create fails. It gives no label to a draft that it creates this way: Studio names the draft. A person who may only read cannot create it, so the editor opens its usual pick.
+  - A switch that the waiting edits stop (`settle`: a conflict, a failed save) shows the save error, as `selectDraft` does. It runs again when the edits or the conflicts change, never on a timer.
+  - A pick of the person (the selector, a new draft, a delete of the open draft) after a host change takes that host value: a switch that waits does not run over the pick later.
+  - When the field goes away, the editor opens the draft that was open before the host's first draft, if it still exists, else `usualDraft` without the host's draft. If there is no other draft, the host's draft stays. If the person moved to another draft since, that draft stays.
+  - A boot again on the same site (a new client, a change of `canWrite`) keeps the open draft, and opens the host's draft only if its value changed.
+- Other options: Retry `list_drafts` for some seconds before `create_draft` (slower, and `create_draft` is idempotent). Apply the preference only to the person's own drafts, not to a reader's pick. Close the draft (no draft open) when the field goes away and no other draft exists.
+- Risk: low. A person whose newest draft is a deploy preview now opens an older draft at boot, until they pick that draft once.
+- Undo: Revert the commits. Without `project.draft` from the host, only the boot's preference for drafts on the site's address changes.
+- Status: open
+
+### 2026-12-29 · thalesvf/update-draft-trust-host · A draft's host can stay out of latest.json
+
+- Agent: claude-opus-5-5
+- Context: latest.json is public, and a coding session's dev server (its own preview address) shows the site's source. The coordinator gave the contract: `update_draft { draft, previewServerUrl, trustHost? }`, default true, `false` keeps the host out of `previewHosts` and removes it if it is there for this draft, stored per draft row. The details below were the agent's.
+- Decision:
+  - The same address sent again without `trustHost` keeps the flag; only a different address (or null) goes back to true. A caller that repeats the address (an agent, the CLI) must not list an untrusted host by accident (review, 2026-12-29).
+  - `trustHost` alone (without `previewServerUrl`) is accepted. On a draft with an address it changes the flag and syncs the list; on a draft without one it changes nothing (an address of null always means true).
+  - `trustHost` needs `editor:settings.write`, as `previewServerUrl` does: both decide what latest.json trusts.
+  - A host that this draft no longer adds is removed only when nothing else keeps it: another trusted draft on the same host, or the site's settings. The existing rule of `withDraftHosts` does this.
+  - The list rows (`list_drafts`, `GET drafts`) show `trustHost`. `get_draft` and the draft selector do not change.
+  - A call with `trustHost: false` and nothing to remove still runs the sync: the answer says `unchanged`, and latest.json is purged as on any address change.
+- Other options: Refuse `trustHost` without `previewServerUrl`. Refuse `trustHost: false` with `previewServerUrl: null`. Keep `trustHost` out of the rows.
+- Risk: low. Without `trustHost` every call behaves as before.
+- Undo: Revert the commit. The `trust_host` column stays (default 1), and nothing reads it then.
+- Status: open
+
+### 2026-12-29 · phone-pill · Phone: one pill replaces the bars and the sheets
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved a mock where one pill at the foot of the screen replaces the top bar, the tab bar and the sheets of a phone. Two rules are theirs: the middle of the pill has one target (the pages), and the person taps "Edit" first, then a section, so links work while they only look. The details below were the agent's.
+- Decision:
+  - The pill applies at 640 px or less in both entry points and in every host. From 641 px nothing changes. The home and the pages of an organization keep the top bar. A site that does not open also shows it, because it is the way out.
+  - The panels are not dialogs of a library. The pill is one element that changes its size, so the panels share its focus, Escape and back rules. The dialogs of the editor that ask a question (delete a page, a conflict) stay dialogs, over the pill.
+  - A section has buttons (Up, Down, Hide, Duplicate, Remove) and no drag, because a drag and a scroll are the same movement in a low panel.
+  - After a move, a hide or a remove, the pill offers "Undo" for 6 seconds. It restores the page as it was before that change. The offer goes away when the page changes again, so it cannot remove another edit. Wide screens do not have it.
+  - While a publish runs, the pill shows it and has no buttons. The result shows the error message of the product. It adds that the changes are still in the draft, except when it is not known if the publish is live (`publish_unknown`).
+  - A turned phone or a wider host panel (across 640 px) keeps the work: the page's frame stays in its place and the form is one lasting element that moves (`web/editor/pane-home.tsx`). The state of a publish is above both layouts (`FocusProvider`): there is one publish at a time, the wide screen shows its dialog while a publish of the pill runs, and a toast says how it ended when the screen that started it is gone.
+  - "Done", back and Escape leave the field first. When the field then asks or complains (the path of a page), the panel stays open.
+  - A frame cannot always see the keyboard. When a field takes the focus on a touch screen and the visual viewport does not change in 400 ms, the field goes to the top of its panel.
+  - A panel is opaque and the bar is a little transparent: the text of a panel over a page was hard to read where the browser does not blur.
+  - Messages show at the top on a phone, because the pill and the keyboard are at the foot. A failed save now shows on the page's screen too. It did not on a phone.
+  - In the MCP app, a site on a phone fills the panel that the host gives. The page keeps a height of 520 px in the document, for hosts that ask for the height of the content.
+  - The review shows one side of a change at a time (before, after, code).
+  - "New" of Content is in its header on a phone, because the list's own button is outside the screen and the tab bar that had it is gone.
+- Other options: Keep a drawer for each panel (each one has its own focus and drag, and the page is hidden). Draw the outlines in the editor, over the frame (they do not follow the scroll of a page of another origin).
+- Risk: medium. The whole phone layout changes at once. The keyboard of a real iPhone inside the frame of a chat was not tested.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-29 · phone-pill-fixes · A publish with no answer from the server is "may be published"
+
+- Agent: claude-opus-5-6
+- Context: A review of the phone's pill found that a publish whose answer is lost (the network, a host's time limit, a proxy's error page) showed as a failure. The publish could be live.
+- Decision:
+  - The CMS client gives `publish_unknown` to a publish or a rollback that has no answer from the server. An answer is the server's when it has a status in `structuredContent`, or when the tools route refused the call (`{ error, status }`, or a 4xx).
+  - Our MCP server now gives a status with its access refusals, so that they stay a clear "no".
+  - A host's own error text counts as no answer, also when the host stopped the call before it reached us. "Check Releases" is then one tap too many, but it is never false.
+- Other options: Read Releases after a lost answer and compare (the release can still be on its way).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-29 · phone-content · Content is one column on a phone, and a change that was not saved shows in the pill
+
+- Agent: claude-opus-5-6
+- Context: On a phone, Content showed its three columns, two of them outside the screen. The "Not saved" toast covered the header of a tall panel and the "New" button.
+- Decision:
+  - Content opens at the types. A type opens its entries, and an entry opens its form. Back goes one step up. The one entry of a type goes back to the types.
+  - The three columns stay drawn, so that a list keeps its place, and a turn of the phone keeps the form.
+  - "Not saved" is a strip over the bar, or under the header of the open panel, until the change is saved. It is no longer a toast on a phone. Wider, the toast stays.
+  - The conflict dialog is a sheet at the foot on a phone.
+  - "Copy link to this field" is not there on a touch screen. It shows only on hover, so a finger hit a button that nobody could see. The link of the entry or section stays in the header.
+  - In pt-BR, a server error shows the text of its code, or one general line. In English, the server's own words stay. A refusal that names a wrong value also keeps its words.
+  - A storage failure at the last write of a publish or a rollback answers `publish_unknown`, not "try again": the write may have landed. The CDN is purged first.
+- Other options: Open Content at the pages (the types would be hard to find); a toast at another place (it always covers something).
+- Risk: low. The relay from Studio's drafts still answers "try again"; that path is leaving.
+- Undo: Revert the pull request.
+- Status: open

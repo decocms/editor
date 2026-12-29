@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { setLocale } from "../web/i18n/locale-store";
 import { cmsRouteAllowed } from "../src/studio";
-import { blockLabel, pagesOf, toolAnswer, type ContentIndex } from "../web/editor/cms";
+import { blockLabel, cmsClient, CmsError, httpAnswer, pagesOf, serverText, toolAnswer, type CmsTransport, type ContentIndex } from "../web/editor/cms";
 
 describe("cms proxy allowlist", () => {
   test("editing routes pass", () => {
@@ -104,5 +105,51 @@ describe("monitor proxy allowlist", () => {
   test("only the read routes", () => {
     for (const p of ["site/data", "site/events", "audience", "analytics/status", "analytics/data"]) expect(monitorRouteAllowed(p)).toBe(true);
     for (const p of ["cdn/data", "deco", "../alerts", "analytics/install", "deployments", "toString", "__proto__"]) expect(monitorRouteAllowed(p)).toBe(false);
+  });
+});
+
+describe("a publish whose answer is lost", () => {
+  // One client is kept for each site.
+  let n = 0;
+  const publish = (call: () => Promise<Awaited<ReturnType<CmsTransport>>>) =>
+    cmsClient(call, `acme/shop-${n++}`).publish("d", "note").then(
+      () => "live",
+      (e: CmsError) => [e.code ?? null, e.message],
+    );
+  const lost = ["publish_unknown", expect.stringContaining("Check Releases")];
+
+  test("the network or the host cut the call: it may be live", async () => {
+    expect(await publish(() => Promise.reject(new TypeError("Failed to fetch")))).toEqual(lost);
+    expect(await publish(() => Promise.reject(new Error("MCP error -32001: Request timed out")))).toEqual(lost);
+    expect(await publish(async () => toolAnswer({ isError: true, content: [{ type: "text", text: "Tool timed out" }] }))).toEqual(lost);
+    expect(await publish(async () => httpAnswer(524, null))).toEqual(lost);
+    expect(await publish(async () => httpAnswer(524, { status: 524, title: "A timeout occurred" }))).toEqual(lost);
+    expect(await publish(async () => httpAnswer(200, null))).toEqual(lost);
+    expect(await publish(async () => toolAnswer({ content: [] }))).toEqual(lost);
+  });
+  test("the server says no: it failed, with the server's words", async () => {
+    expect(await publish(async () => toolAnswer({ isError: true, structuredContent: { status: 503, error: "Not written." } }))).toEqual([null, "Not written."]);
+    expect(await publish(async () => toolAnswer({ isError: true, structuredContent: { status: 409, code: "publish_conflict", error: "x" } }))).toEqual(["publish_conflict", "x"]);
+    expect(await publish(async () => httpAnswer(502, { error: "studio", status: 502 }))).toEqual([null, "HTTP 502"]);
+    expect(await publish(async () => httpAnswer(413, null))).toEqual([null, "HTTP 413"]);
+  });
+  test("the server's answer goes through, and another tool keeps its own error", async () => {
+    expect(await publish(async () => httpAnswer(200, { isError: false, structuredContent: { result: "published", revision: "r" } }))).toBe("live");
+    const drafts = cmsClient(() => Promise.reject(new TypeError("Failed to fetch")), "acme/shop-drafts").listDrafts();
+    await expect(drafts).rejects.toThrow("Failed to fetch");
+  });
+});
+
+describe("the server's errors in the reader's language", () => {
+  afterEach(() => setLocale("en"));
+  test("English keeps the server's words", () => {
+    expect(serverText("The CMS storage is unavailable; try again", 503, "unavailable")).toBe("The CMS storage is unavailable; try again");
+  });
+  test("pt-BR has a text for the code, one line for any other failure, and keeps a refusal it does not know", () => {
+    setLocale("pt-BR");
+    expect(serverText("The CMS storage is unavailable; try again", 503, "unavailable")).toBe("O armazenamento está indisponível. Tente de novo em instantes.");
+    expect(serverText("No answer", 200, -32603)).toBe("O servidor não conseguiu fazer isso. Tente de novo em instantes.");
+    expect(serverText("HTTP 502", 502)).toBe("O servidor não conseguiu fazer isso. Tente de novo em instantes.");
+    expect(serverText("A label (1-80 characters).", 400, "invalid_body")).toBe("A label (1-80 characters).");
   });
 });

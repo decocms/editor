@@ -250,6 +250,15 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   badge.style.cssText =
     "position:absolute;pointer-events:none;color:white;font:11px/1 monospace;padding:2px 6px;border-radius:2px;z-index:2147483647;display:none;white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;";
 
+  /** The outlines of a phone (`wireframe:outlines`), and the room at the page's foot (`wireframe:inset`). */
+  let names: string[] | null = null;
+  let selected: number | null = null;
+  let frameScale = 1;
+  let inset: number | null = null;
+  const layer = doc.createElement("div");
+  layer.dataset.decoWireframe = "outlines";
+  layer.style.cssText = "position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483646;";
+
   let active = false;
   /** While HTML swap replaces the document: no hover until it's done. */
   let swapping = false;
@@ -314,6 +323,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     cancelAnimationFrame(tagFrame);
     tagFrame = 0;
     tagSections(doc, active && candidates.length ? editableSections() : []);
+    drawOutlines();
   };
   const observer =
     typeof MutationObserver === "undefined"
@@ -338,23 +348,97 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     badge.style.background = color.solid;
   };
 
-  /** Document coordinates: the outline scrolls with the page, natively. */
-  const place = (section: Element) => {
-    const r = section.getBoundingClientRect();
-    const top = r.top + scrollY;
-    const left = r.left + scrollX;
+  /**
+   * Whether `getBoundingClientRect()` includes the CSS `zoom` of the element
+   * and its ancestors (standard zoom: Chrome 128+, Firefox), or gives the
+   * element's own unzoomed lengths (the older zoom of WebKit and Chrome).
+   * Measured once per activation with a hidden probe: a 10px child of a
+   * `zoom: 2` box measures 20px with standard zoom.
+   */
+  let rectsZoomed: boolean | null = null;
+  const rectIncludesZoom = (): boolean => {
+    if (rectsZoomed !== null) return rectsZoomed;
+    const probe = doc.createElement("div");
+    probe.dataset.decoWireframe = "zoom-probe";
+    probe.style.cssText =
+      "position:absolute;visibility:hidden;pointer-events:none;top:0;left:0;zoom:2;";
+    const child = doc.createElement("div");
+    child.dataset.decoWireframe = "zoom-probe-child";
+    child.style.cssText = "width:10px;height:10px;";
+    probe.append(child);
+    doc.documentElement.append(probe);
+    rectsZoomed = child.getBoundingClientRect().width > 15;
+    probe.remove();
+    return rectsZoomed;
+  };
+
+  /** The product of the CSS `zoom` of `el` and of each ancestor. */
+  const zoomOf = (el: Element): number => {
+    let z = 1;
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      z *= Number.parseFloat(getComputedStyle(node).zoom) || 1;
+    }
+    return z;
+  };
+
+  type Box = { top: number; left: number; width: number; height: number };
+  /** `el`'s rect in viewport pixels, whichever zoom the engine has. */
+  const viewportRect = (el: Element): Box => {
+    const r = el.getBoundingClientRect();
+    const z = rectIncludesZoom() ? 1 : zoomOf(el);
+    return { top: r.top * z, left: r.left * z, width: r.width * z, height: r.height * z };
+  };
+
+  const setBox = (b: Box) =>
     Object.assign(outline.style, {
       display: "block",
-      top: `${top}px`,
-      left: `${left}px`,
-      width: `${r.width}px`,
-      height: `${r.height}px`,
+      top: `${b.top}px`,
+      left: `${b.left}px`,
+      width: `${b.width}px`,
+      height: `${b.height}px`,
     });
+
+  /**
+   * Document coordinates: the outline scrolls with the page, natively. The
+   * outline is a child of `<html>`, not `<body>`: a site can zoom its body
+   * (CSS `zoom`, to scale a desktop layout to the viewport), and that zoom
+   * would scale these lengths a second time. The lengths are the section's
+   * viewport rect over `<html>`'s own zoom (1 nearly always). Then the outline
+   * is measured once, and a difference (an offset or a scale this did not
+   * know) is corrected by the measured ratio. Once per place: no loop.
+   */
+  const place = (section: Element) => {
+    const t = viewportRect(section);
+    const zoom = zoomOf(doc.documentElement);
+    let box: Box = {
+      top: (t.top + scrollY) / zoom,
+      left: (t.left + scrollX) / zoom,
+      width: t.width / zoom,
+      height: t.height / zoom,
+    };
+    setBox(box);
+    const o = viewportRect(outline);
+    if (o.width > 0 && o.height > 0 && box.width > 0 && box.height > 0) {
+      // Viewport pixels for each pixel set on the outline.
+      const kx = o.width / box.width;
+      const ky = o.height / box.height;
+      const next = {
+        top: box.top + (t.top - o.top) / ky,
+        left: box.left + (t.left - o.left) / kx,
+        width: t.width / kx,
+        height: t.height / ky,
+      };
+      const off = Math.max(...(["top", "left", "width", "height"] as const).map((k) => Math.abs(next[k] - box[k])));
+      if (off > 0.5) {
+        box = next;
+        setBox(box);
+      }
+    }
     badge.textContent = label || displayKey(section);
     Object.assign(badge.style, {
       display: "block",
-      top: `${Math.max(0, top - 20)}px`,
-      left: `${left}px`,
+      top: `${Math.max(0, box.top - 20)}px`,
+      left: `${box.left}px`,
     });
   };
 
@@ -380,7 +464,63 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     place(next.section);
   };
 
+  /**
+   * One box with a name for each section of the page. The boxes are reused: a
+   * node added or removed runs `retag` again, which must then find nothing to do.
+   */
+  let drawFrame = 0;
+  const drawOutlines = () => {
+    cancelAnimationFrame(drawFrame);
+    drawFrame = 0;
+    const shown = active && names && candidates.length ? editableSections() : null;
+    resized?.disconnect();
+    if (!shown) {
+      layer.remove();
+      return;
+    }
+    if (!layer.firstChild) {
+      // iOS sends no click for a tap on what does not look like a control.
+      const style = doc.createElement("style");
+      style.textContent = `${SECTION_SELECTOR},${SECTION_SELECTOR} *{cursor:pointer}`;
+      layer.append(style);
+    }
+    while (layer.childElementCount - 1 > shown.length) layer.lastElementChild!.remove();
+    while (layer.childElementCount - 1 < shown.length) {
+      const box = doc.createElement("div");
+      box.append(doc.createElement("span"));
+      layer.append(box);
+    }
+    if (!layer.isConnected) doc.documentElement.append(layer);
+    const zoom = zoomOf(doc.documentElement);
+    const px = (n: number) => `${n / frameScale / zoom}px`;
+    shown.forEach((section, i) => {
+      const box = layer.children[i + 1] as HTMLElement;
+      const tag = box.firstElementChild as HTMLElement;
+      const at = section && viewportRect(section);
+      if (!at || at.width < 1 || at.height < 1) {
+        box.style.display = "none";
+        return;
+      }
+      resized?.observe(section);
+      const on = i === selected;
+      box.style.cssText = `position:absolute;box-sizing:border-box;pointer-events:none;top:${(at.top + scrollY) / zoom}px;left:${(at.left + scrollX) / zoom}px;width:${at.width / zoom}px;height:${at.height / zoom}px;border:${px(on ? 2.5 : 1.5)} ${on ? "solid #0a6cff" : "dashed rgba(10,108,255,0.7)"};`;
+      tag.style.cssText = `position:absolute;top:0;left:0;box-sizing:border-box;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:${px(3)} ${px(8)};border-radius:0 0 ${px(8)} 0;background:${on ? "#0a6cff" : "rgba(20,24,28,0.82)"};color:#fff;font:600 ${px(12)}/${px(16)} system-ui,sans-serif;letter-spacing:0;text-transform:none;`;
+      const text = names?.[i] || displayKey(section);
+      if (tag.textContent !== text) tag.textContent = text;
+    });
+  };
+  const redraw = () => {
+    if (names && active && !swapping && !drawFrame) drawFrame = requestAnimationFrame(drawOutlines);
+  };
+  const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw());
+
+  const applyInset = () => {
+    if (inset !== null) doc.documentElement.style.paddingBottom = `${inset}px`;
+  };
+
   const onMove = (event: MouseEvent) => {
+    // A tap also moves the pointer: the outlines of a phone are enough.
+    if (names) return;
     if (swapping || framePending) return;
     framePending = true;
     const target = event.target as Element | null;
@@ -396,6 +536,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
 
   /** Window scrolls move the outline natively; a nested scroller or a resize doesn't. */
   const onReflow = () => {
+    // A sticky section moves over the page.
+    redraw();
     if (!hovered || outline.style.display === "none" || framePending) return;
     framePending = true;
     requestAnimationFrame(() => {
@@ -474,6 +616,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     }
     if (phase !== "end") return;
     swapping = false;
+    applyInset();
     if (scrollTarget !== null) {
       const target = scrollTarget;
       requestAnimationFrame(() => {
@@ -483,8 +626,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       });
     }
     scrollHold?.settle();
-    // The old body went with the old document.
-    if (active) doc.body.append(outline, badge);
+    // The old outline went with the old document (HTML swap replaces all of `<html>`).
+    if (active) doc.documentElement.append(outline, badge);
     hover(null);
     // A swapped document's sections are new elements; a router's re-render keeps them (and their tags) until now.
     retag();
@@ -493,7 +636,9 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   const activate = () => {
     if (active) return;
     active = true;
-    doc.body.append(outline, badge);
+    rectsZoomed = null;
+    // Not in `<body>`: a body's CSS `zoom` would scale the outline (`place`).
+    doc.documentElement.append(outline, badge);
     doc.addEventListener("mousemove", onMove, true);
     doc.addEventListener("mouseout", onOut, true);
     doc.addEventListener("click", onClick, true);
@@ -543,6 +688,24 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         section.scrollIntoView({ behavior: "smooth", block: "start" });
         return;
       }
+      case "wireframe:outlines":
+        names = Array.isArray(message.names) ? message.names : null;
+        selected = Number.isInteger(message.selected) ? message.selected : null;
+        frameScale = message.scale > 0 ? message.scale : 1;
+        if (names) hover(null);
+        drawOutlines();
+        return;
+      case "wireframe:inset":
+        {
+          const was = inset ?? 0;
+          const room = Number.isFinite(message.bottom) ? Math.max(0, message.bottom) : 0;
+          if (!room && inset !== null) doc.documentElement.style.removeProperty("padding-bottom");
+          inset = room || null;
+          applyInset();
+          // The page was too short to bring the section asked for to the top; now it is not.
+          if (room > was && scrollTarget !== null) editableSections()[scrollTarget]?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        return;
       case "wireframe:sections": {
         labels = Array.isArray(message.labels) ? message.labels : [];
         kinds = Array.isArray(message.kinds) ? message.kinds : [];

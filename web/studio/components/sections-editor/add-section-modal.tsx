@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Cube01, Globe01, LayoutAlt01, SearchMd } from "@untitledui/icons";
 import {
   Dialog,
@@ -254,6 +254,7 @@ export function AddSectionModal({
   decofile,
   previewBaseUrl,
   onSelect,
+  frame,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -262,6 +263,8 @@ export function AddSectionModal({
   /** `null` when nothing renders sections (the content protocol). */
   previewBaseUrl: string | null;
   onSelect: (entry: ReturnType<typeof extractSectionCatalog>[number]) => void;
+  /** deco Editor: another frame than the dialog (the phone's pill). */
+  frame?: (parts: { search: ReactNode; grid: ReactNode }) => ReactNode;
 }) {
   const t = useT();
   const [search, setSearch] = useState("");
@@ -297,6 +300,70 @@ export function AddSectionModal({
     matchesSectionSearch(entry, search),
   );
 
+  const searchField = (
+    <>
+      <SearchMd
+        size={14}
+        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+      />
+      <Input
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder={t(
+          "sectionsEditor.addSectionModal.searchPlaceholder",
+        )}
+        className="h-9 pl-8"
+      />
+    </>
+  );
+  const grid = (
+    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div className="p-4">
+        {filtered.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            {t("sectionsEditor.addSectionModal.noSectionsFound")}
+          </p>
+        ) : (
+          <div className={frame ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
+            {filtered.map((entry) => (
+              <SectionGalleryCard
+                key={entry.resolveType}
+                entry={entry}
+                scrollRootRef={scrollRef}
+                previewUrl={
+                  previewBaseUrl
+                    ? (previewUrls.get(entry.resolveType) ??
+                      buildSectionPreviewUrl(
+                        previewBaseUrl,
+                        livePageResolveType,
+                        entry.previewBlock,
+                        siteTheme,
+                      ))
+                    : null
+                }
+                image={
+                  previewBaseUrl || !meta
+                    ? undefined
+                    : resolveSectionGalleryImage(
+                        entry.resolveType,
+                        meta,
+                        decofile,
+                      )
+                }
+                onSelect={() => onSelect(entry)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+  if (frame)
+    return frame({
+      search: <div className="relative *:[input]:h-11 *:[input]:text-base">{searchField}</div>,
+      grid,
+    });
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -306,61 +373,11 @@ export function AddSectionModal({
         <DialogHeader className="shrink-0 border-b px-4 py-3 text-left">
           <DialogTitle>{t("sectionsEditor.addSectionModal.title")}</DialogTitle>
           <div className="relative pt-2">
-            <SearchMd
-              size={14}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t(
-                "sectionsEditor.addSectionModal.searchPlaceholder",
-              )}
-              className="h-9 pl-8"
-            />
+            {searchField}
           </div>
         </DialogHeader>
 
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="p-4">
-            {filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {t("sectionsEditor.addSectionModal.noSectionsFound")}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {filtered.map((entry) => (
-                  <SectionGalleryCard
-                    key={entry.resolveType}
-                    entry={entry}
-                    scrollRootRef={scrollRef}
-                    previewUrl={
-                      previewBaseUrl
-                        ? (previewUrls.get(entry.resolveType) ??
-                          buildSectionPreviewUrl(
-                            previewBaseUrl,
-                            livePageResolveType,
-                            entry.previewBlock,
-                            siteTheme,
-                          ))
-                        : null
-                    }
-                    image={
-                      previewBaseUrl || !meta
-                        ? undefined
-                        : resolveSectionGalleryImage(
-                            entry.resolveType,
-                            meta,
-                            decofile,
-                          )
-                    }
-                    onSelect={() => onSelect(entry)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        {grid}
       </DialogContent>
     </Dialog>
   );

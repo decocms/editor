@@ -410,7 +410,7 @@ export function PageHeaderInputs({
           className="w-full bg-transparent text-xs text-muted-foreground truncate outline-none border-none p-0 focus:ring-0 placeholder:text-muted-foreground"
           placeholder={t("sectionsEditor.sectionsEditorPanels.pathPlaceholder")}
         />
-        {pathError && <p className="text-xs text-destructive">{pathError}</p>}
+        {pathError && <p role="alert" className="text-xs text-destructive">{pathError}</p>}
         {pathDialog}
       </div>
     );
@@ -454,7 +454,7 @@ export function PageHeaderInputs({
           placeholder={t("sectionsEditor.sectionsEditorPanels.pathPlaceholder")}
         />
       </div>
-      {pathError && <p className="text-xs text-destructive">{pathError}</p>}
+      {pathError && <p role="alert" className="text-xs text-destructive">{pathError}</p>}
       {pathDialog}
     </div>
   );

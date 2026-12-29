@@ -2,6 +2,7 @@
 // (src/cms/tools.ts), the same ones agents call. Drafts, the content JSON-RPC (cms.index, cms.blocks, blocks.apply,
 // changes.*, schema.get), publish, releases, rollback. See docs/architecture.md, "Editor".
 import { tr } from "@/i18n/use-t.ts";
+import { getLocale } from "../i18n/locale-store";
 import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
@@ -16,20 +17,32 @@ export type { CmsToolName };
  * is the CMS's status and `body` has `error` and `code`. `timing`: the answer's Server-Timing (standalone: the header;
  * MCP: the result's `_meta`, SERVER_TIMING_META), null when it has none.
  */
-export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null }>;
+export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null; lost?: boolean }>;
 
 /** A tool result (MCP's `CallToolResult`) as `{ status, body }`, with its Server-Timing when its `_meta` has one. */
 export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }>; _meta?: Record<string, unknown> }): {
   status: number;
   body: unknown;
   timing: string | null;
+  /** The answer is not the server's (a host's own error, a cut-off call): what the call did is not known. */
+  lost?: boolean;
 } {
   const meta = r._meta?.[SERVER_TIMING_META];
   const timing = typeof meta === "string" ? meta : null;
   const body = (r.structuredContent ?? null) as { status?: unknown; error?: unknown } | null;
   if (!r.isError) return { status: 200, body, timing };
   const text = r.content?.find((c) => c.type === "text")?.text;
-  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) }, timing };
+  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) }, timing, ...(typeof body?.status === "number" ? {} : { lost: true }) };
+}
+
+/** An HTTP answer of the tools route. `body`: its JSON, null when it had none (a proxy's error page, a cut-off answer). */
+export function httpAnswer(status: number, body: unknown): ReturnType<typeof toolAnswer> {
+  const r = body as (Parameters<typeof toolAnswer>[0] & { error?: unknown; message?: unknown }) | null;
+  if (r && (r.structuredContent !== undefined || r.isError !== undefined)) return toolAnswer(r);
+  // Refused before the tool ran (no access, deco Studio did not answer): `{ error, status }`. Other JSON is a proxy's.
+  if (r && status >= 400 && typeof r.error === "string") return { status, body: { status, error: typeof r.message === "string" ? r.message : `HTTP ${status}` }, timing: null };
+  const failed = { status: status >= 400 ? status : 502, body: { error: `HTTP ${status}` }, timing: null };
+  return status >= 400 && status < 500 ? failed : { ...failed, lost: true };
 }
 
 export interface DraftRow {
@@ -107,6 +120,30 @@ export class CmsError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The server's refusals that a person can meet when a change is saved or published. Its own texts are in English. */
+const SERVER_TEXT = {
+  unavailable: "cms.error.unavailable",
+  internal: "cms.error.server",
+  malformed: "cms.error.server",
+  production_moved: "cms.error.productionMoved",
+  publish_unknown: "cms.releaseUnknown",
+  too_large: "cms.error.tooLarge",
+  not_published: "cms.error.notPublished",
+  revision_not_found: "cms.error.releaseGone",
+  draft_not_found: "cms.error.draftGone",
+  forbidden: "cms.error.forbidden",
+} as const;
+/** Of the content calls (JSON-RPC). -32602 says which value is wrong: it keeps its words. Any other: the server failed. */
+const RPC_TEXT: Record<number, "cms.error.changed" | "cms.error.unavailable"> = { [-32002]: "cms.error.changed", [-32008]: "cms.error.unavailable" };
+
+/** The text of a server's error. English keeps the server's own words, which say more. In another language: the text of
+ * its code, else one general line for a server's failure; a refusal with no text here keeps its words. */
+export function serverText(text: string, status: number, code?: string | number): string {
+  if (getLocale() === "en") return text;
+  const key = typeof code === "number" ? RPC_TEXT[code] : SERVER_TEXT[code as keyof typeof SERVER_TEXT];
+  return key ? tr(key) : typeof code === "number" ? (code === -32602 ? text : tr("cms.error.server")) : status >= 500 ? tr("cms.error.server") : text;
 }
 
 /** Draft names: the server's rule (src/cms/names.ts), stricter than Studio's (no empty, `.` or `..` segment). */
@@ -199,11 +236,17 @@ export class CmsClient {
       const done = () => this.writing.delete(sent);
       sent.then(done, done);
     }
-    const r = await sent;
+    // A publish or a rollback with no answer from the server may have gone live: it is not a failure (`publish_unknown`).
+    const release = tool === "publish" || tool === "rollback";
+    const unknown = () => new CmsError(tr("cms.releaseUnknown"), 502, "publish_unknown");
+    const r = await sent.catch((e: unknown) => {
+      throw release ? unknown() : e;
+    });
+    if (release && (r.lost || (r.status < 400 && typeof (r.body as { result?: unknown } | null)?.result !== "string"))) throw unknown();
     if (seen) seen.timing = r.timing ?? null;
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string; data?: unknown };
-      throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code, b.data);
+      throw new CmsError(serverText(b.error || `HTTP ${r.status}`, r.status, b.code), r.status, b.code, b.data);
     }
     return r.body as T;
   }
@@ -232,7 +275,7 @@ export class CmsClient {
     return calls.map((_, i) => {
       const a = results?.[i];
       if (!a) return new CmsError(tr("cms.noAnswer"), 502);
-      if (a.error) return new CmsError(a.error.message, 200, a.error.code, a.error.data);
+      if (a.error) return new CmsError(serverText(a.error.message, 200, a.error.code), 200, a.error.code, a.error.data);
       if (calls[i]!.method === "blocks.apply") for (const v of Object.values((a.result as { versions?: Record<string, string> } | undefined)?.versions ?? {})) this.wrote.add(v);
       return a.result;
     });

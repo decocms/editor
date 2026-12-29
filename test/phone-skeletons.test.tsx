@@ -6,9 +6,8 @@ import type { Root } from "react-dom/client";
 import { createRoot, useDom } from "./dom";
 import { SECTIONS, SectionSkeleton, sectionOf, type Section } from "../web/editor";
 import { FocusFrameSkeleton, FocusProvider } from "../web/editor/focus";
-import { FOCUS_MAX_WIDTH, focusSlots } from "../web/editor/focus-slots";
+import { FOCUS_MAX_WIDTH } from "../web/editor/focus-slots";
 import { LOADING_SELECTOR, OrgSites, SiteSwitcher } from "../web/selector";
-import { STUDIO_ORIGINS_META } from "../web/host-transport";
 
 useDom();
 let root: Root | null = null;
@@ -42,16 +41,18 @@ describe("the static frame of the standalone app", () => {
     for (const s of [undefined, "preview", "nope", ...ids]) expect(frameOf(`/acme/store/${s ?? ""}`)).toBe(sectionOf(s));
   });
 
-  test("shows the section and the draft where the top bar has them, and four items in the tab bar", () => {
-    const at = index.indexOf("max-[640px]:in-data-[frame=editor]:flex");
-    const [section, draft] = [...index.slice(at - 20).matchAll(/<div class="hidden (max-\[640px\]:in-data-\[frame=editor\]:flex max[^"]*)"/g)].map((m) => m[1]!) as [string, string];
-    const has = (cls: string, s: string) => cls.includes(`in-data-[frame=${s}]:flex`);
+  test("a site has the pill and no top bar, in every section; the home and an org have the top bar", () => {
+    const tag = (mark: string) => {
+      const at = index.indexOf(mark);
+      return index.slice(index.lastIndexOf("<div", at), index.indexOf(">", at));
+    };
+    const pill = tag("data-pill-frame");
+    const bar = tag("bg-sidebar px-1");
     for (const s of ids) {
-      const slots = focusSlots(s, { hasAction: false, canPublish: false });
-      expect([s, has(section, s)]).toEqual([s, true]);
-      expect([s, has(draft, s)]).toEqual([s, slots.draft]);
+      expect([s, pill.includes(`in-data-[frame=${s}]:grid`), bar.includes(`max-[640px]:in-data-[frame=${s}]:hidden`)]).toEqual([s, true, true]);
     }
-    for (const html of [index, mcp]) expect(html.split("h-[49px]").length - 1).toBe(4);
+    for (const s of ["home", "org"]) expect([s, pill.includes(`frame=${s}]`), bar.includes(`frame=${s}]`)]).toEqual([s, false, false]);
+    expect(mcp.split("data-pill-frame").length - 1).toBe(1);
   });
 
   test("uses the width of focus mode", () => {
@@ -68,34 +69,23 @@ test("the preview loads in the shape of the desktop preview, which fills the pan
   for (const html of [index, mcp, el.innerHTML]) expect(html).not.toContain("aspect-[");
 });
 
-test("the static frame of the MCP app has the org and site bar only outside Studio", () => {
-  const selector = (parent: string) => {
-    const doc = { referrer: "", documentElement: { dataset: {} as Record<string, string> }, querySelector: (q: string) => (q.includes(STUDIO_ORIGINS_META) ? { content: "https://studio.example https://stg.example" } : null) };
-    new Function("location", "document", "URL", script(mcp, "dataset.selector"))({ ancestorOrigins: [parent] }, doc, URL);
-    return "selector" in doc.documentElement.dataset;
-  };
-  expect(selector("https://studio.example")).toBe(false);
-  expect(selector("https://chat.example")).toBe(true);
-});
-
 describe("section skeletons", () => {
   const skeleton = (section: Section, phone: boolean) =>
     mount(
       <FocusProvider on={phone}>
-        <FocusFrameSkeleton sections={SECTIONS} section={section}>
+        <FocusFrameSkeleton section={section}>
           <SectionSkeleton section={section} />
         </FocusFrameSkeleton>
       </FocusProvider>,
     );
 
-  test("on a phone each has the tab bar, with the name of the section's action", async () => {
-    const names: Partial<Record<Section, string>> = { content: "New", calendar: "Campaign", blog: "New post", settings: "Save" };
+  test("on a phone each has the pill, with nothing to tap yet; wider there is none", async () => {
     for (const s of ids) {
       const el = await skeleton(s, true);
-      const tabs = [...el.querySelectorAll("nav[aria-hidden] button")].map((b) => b.textContent);
-      expect([s, tabs.length]).toEqual([s, 4]);
-      if (names[s]) expect(tabs[1]).toBe(names[s]!);
-      expect(tabs.slice(2)).toEqual(["Publish", "Desktop"]);
+      const buttons = [...el.querySelectorAll<HTMLButtonElement>("[data-pill] button")];
+      expect([s, buttons.map((b) => b.textContent), buttons.every((b) => b.disabled)]).toEqual([s, ["Menu", s === "editor" ? "Edit" : "Page"], true]);
+      await act(async () => root!.unmount());
+      expect((await skeleton(s, false)).querySelector("[data-pill]")).toBeNull();
       await act(async () => root!.unmount());
     }
   });
@@ -107,30 +97,6 @@ describe("section skeletons", () => {
       expect((await skeleton(s, false)).querySelectorAll("input").length).toBe(0);
       await act(async () => root!.unmount());
     }
-  });
-});
-
-describe("one top bar", () => {
-  const frame = (topbar?: HTMLElement) =>
-    mount(
-      <FocusProvider on>
-        <FocusFrameSkeleton sections={SECTIONS} section="content" topbar={topbar}>
-          <p />
-        </FocusFrameSkeleton>
-      </FocusProvider>,
-    );
-
-  test("the section goes beside the switcher when the page has one, and there is no second bar", async () => {
-    const bar = document.createElement("div");
-    const el = await frame(bar);
-    expect(bar.querySelector("button")!.getAttribute("aria-label")).toBe("Section: Content. Change section");
-    expect(el.querySelector("header")).toBeNull();
-  });
-
-  test("with no switcher (deco Studio) the section and the draft have a bar", async () => {
-    const el = await frame();
-    expect(el.querySelectorAll("header").length).toBe(1);
-    expect(el.querySelector("header button")!.textContent).toBe("Content");
   });
 });
 

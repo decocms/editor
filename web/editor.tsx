@@ -7,8 +7,8 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Save01, Settings01, Activity, Server01 } from "@untitledui/icons";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
 import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
@@ -31,7 +31,6 @@ import { LinkSiteProvider } from "./editor/content-link";
 import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
-import { useFocusAction } from "./editor/focus";
 import { SiteData, SiteDataSkeleton, type SiteDataApi } from "./editor/site-data";
 import { Segmented } from "./editor/ui/segmented";
 
@@ -57,8 +56,11 @@ export interface Host {
   openLink(url: string): void;
 }
 
-/** The editing state (draft, schema, content) shared by every section of one site. */
-export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
+/**
+ * The editing state (draft, schema, content) shared by every section of one site. `hostDraft`: the draft that an MCP
+ * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes.
+ */
+export function SiteEditor({ access, host, person, hostDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
   const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
@@ -68,7 +70,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}
@@ -233,9 +235,6 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const canEdit = access.perms?.includes("editor:settings.write") ?? true;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
-  // Focus mode's action item is Save; `save` and `dirty` are defined below, after the early return.
-  const saveNow = useRef<(() => void) | null>(null);
-  useFocusAction(initial ? { label: tr("common.save"), icon: Save01, run: () => saveNow.current?.(), disabled: !canEdit || status.kind === "saving" } : null);
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -269,7 +268,6 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
       (e: Error) => setStatus({ kind: "error", message: e.message }),
     );
   };
-  saveNow.current = dirty ? save : null;
   const saveActions = (
     <>
       {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}

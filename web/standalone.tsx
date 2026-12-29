@@ -3,7 +3,7 @@
 // panel. URL: /:org/:site/:section.
 import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
-import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { cmsClient, httpAnswer, type CmsToolName } from "./editor/cms";
 import { opensSiteData, siteDataSearch } from "./editor/settings-link";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
@@ -47,7 +47,8 @@ import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
 import { setEditorFlowHost } from "./editor/perf";
 import { pageTitle } from "./title";
-import { FocusFrame, FocusFrameSkeleton, FocusProvider, TOPBAR_SLOT, useNarrow } from "./editor/focus";
+import { Group, Label, Row } from "./editor/pill";
+import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow, type PhoneSite } from "./editor/focus";
 import { NO_RAIL_QUERY } from "./editor/focus-slots";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
 import { checkSize } from "./editor/asset-utils";
@@ -180,7 +181,7 @@ const host: Host = {
   cms: (org, site) => async (tool, args) => {
     const r = await toolOnce(org, site, tool, args);
     if (r.status === 401) login();
-    const answer = toolAnswer((await r.json().catch(() => null)) ?? { isError: true, structuredContent: { status: r.status, error: `HTTP ${r.status}` } });
+    const answer = httpAnswer(r.status, await r.json().catch(() => null));
     return { ...answer, timing: r.headers.get("server-timing") ?? answer.timing };
   },
   monitor: (org, site) => async (path, query) => {
@@ -333,7 +334,7 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
-  const [topbar, setTopbar] = useState<HTMLElement | null>(null); // the top bar's right end on phones: section, draft
+  const phone = useNarrow(); // an open site has the pill (web/editor/focus.tsx), not the top bar
   const noRail = useNarrow(NO_RAIL_QUERY); // the switcher is a drawer from the top bar, not the rail's popover
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
@@ -416,6 +417,11 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
     if (me.organizations.length === 0 || (onboarding && me.organizations.some((o) => o.slug === onboarding.org)))
       return <Wizard orgs={me.organizations} account={<AccountMenu me={me} side="bottom" />} loadSites={loadSites} createOrg={createOrg} createSite={createSite} go={go} />;
   }
+  const topBar = (
+    <PhoneBar onMenu={() => setMenuOpen(true)}>
+      <SiteSwitcher api={selector} org={route.org} site={route.site} siteTitle={siteName} siteIcon={current?.icon} open={switcherOpen && noRail} onOpenChange={setSwitcherOpen} />
+    </PhoneBar>
+  );
   return (
     <div className="flex h-dvh overflow-hidden bg-sidebar text-sidebar-foreground">
       <div className="hidden md:flex">
@@ -434,9 +440,7 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
         }}
       />
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
-        <PhoneBar onMenu={() => setMenuOpen(true)} end={setTopbar}>
-          <SiteSwitcher api={selector} org={route.org} site={route.site} siteTitle={siteName} siteIcon={current?.icon} open={switcherOpen && noRail} onOpenChange={setSwitcherOpen} />
-        </PhoneBar>
+        {!(phone && route.site) && topBar}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {!route.org ? (
             <Home
@@ -446,7 +450,12 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
               api={{ go, loadSites, openSite: (org, s) => void openSite(org, s as SiteItem, go) }}
             />
           ) : route.org && route.site ? (
-            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email} topbar={topbar} />
+            <SitePage key={`${route.org}/${route.site}`} org={route.org} site={route.site} section={route.section} go={go} person={me.email}
+              name={{ title: siteName ?? route.site, org: orgName, icon: current?.icon }}
+              topBar={topBar}
+              sites={(close) => <SwitcherPopover api={selector} org={route.org} site={route.site} scope="site" close={close} sheet />}
+              account={<AccountPanel me={me} />}
+            />
           ) : me.organizations.length === 0 ? (
             <Empty
               kind="none"
@@ -464,15 +473,14 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   );
 }
 
-/** The top bar on a phone: the menu, the switcher (`children`), and at the right end the open section's controls. */
-function PhoneBar({ onMenu, end, children }: { onMenu?(): void; end(el: HTMLElement | null): void; children: ReactNode }) {
+/** The top bar with no nav rail: the menu and the switcher (`children`). */
+function PhoneBar({ onMenu, children }: { onMenu?(): void; children: ReactNode }) {
   return (
     <div className="flex h-12 shrink-0 items-center border-b border-border px-1 md:hidden">
       <Button variant="ghost" size="icon" className="size-10" aria-label={tr("standalone.openTheMenu")} onClick={onMenu}>
         <Menu01 size={18} />
       </Button>
       {children}
-      <div ref={end} className={TOPBAR_SLOT} />
     </div>
   );
 }
@@ -480,18 +488,20 @@ function PhoneBar({ onMenu, end, children }: { onMenu?(): void; end(el: HTMLElem
 /** The shell on a phone until /api/me answers: the page's own layout with its loading states, inert. It takes over from
  * the static frame of web/index.html, and the shell takes over from it, with nothing blank in between. */
 function PhoneShellSkeleton({ route: { org, site, section } }: { route: Route }) {
-  const [topbar, setTopbar] = useState<HTMLElement | null>(null);
+  const phone = useNarrow();
   const nobody = { email: "", name: null, organizations: [] };
   return (
     <div inert aria-busy className="flex h-dvh flex-col overflow-hidden bg-sidebar text-sidebar-foreground md:hidden">
-      <PhoneBar end={setTopbar}>
-        <SiteSwitcher api={LOADING_SELECTOR} org={org} site={site} open={false} onOpenChange={() => {}} />
-      </PhoneBar>
+      {!(phone && site) && (
+        <PhoneBar>
+          <SiteSwitcher api={LOADING_SELECTOR} org={org} site={site} open={false} onOpenChange={() => {}} />
+        </PhoneBar>
+      )}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
         {!org ? (
           <Home me={nobody} selector={{ ...LOADING_SELECTOR, recent: readRecent }} onCreate={() => {}} api={{ go() {}, loadSites: LOADING_SELECTOR.loadSites, openSite() {} }} />
         ) : site ? (
-          <SiteSkeleton section={section} topbar={topbar} />
+          <SiteSkeleton section={section} />
         ) : (
           <OrgHome pending me={nobody} org={org} sites={{ org }} go={() => {}} onSwitch={() => {}} onCreate={() => {}} />
         )}
@@ -930,15 +940,56 @@ function Rail({
   );
 }
 
-/** The account menu: who is signed in, the theme, the language, sign out. */
-function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" | "top" }) {
-  const locale = useLocale();
+function useThemeFlip(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
-  const flipTheme = () => {
+  const flip = () => {
     const next = theme === "dark" ? "light" : "dark";
     setThemeChoice(next);
     setTheme(next);
   };
+  return [theme, flip];
+}
+
+/** The account menu in a phone's pill (web/editor/focus.tsx). */
+function AccountPanel({ me }: { me: Me }) {
+  const locale = useLocale();
+  const [theme, flipTheme] = useThemeFlip();
+  return (
+    <>
+      <div className="mb-3 flex items-center gap-3">
+        <PersonAvatar name={me.name || me.email} size="sm" />
+        <span className="flex min-w-0 flex-col">
+          <b className="truncate text-base font-semibold">{me.name || me.email}</b>
+          <span className="truncate text-[13px] text-muted-foreground">{me.email}</span>
+        </span>
+      </div>
+      <Group>
+        <Row onClick={flipTheme} lead={theme === "dark" ? <Sun size={20} className="shrink-0" /> : <Moon01 size={20} className="shrink-0" />}>
+          {theme === "dark" ? tr("standalone.lightTheme") : tr("standalone.darkTheme")}
+        </Row>
+      </Group>
+      <Label>{tr("standalone.language")}</Label>
+      <Group>
+        <Row onClick={() => chooseLocale("en")} selected={locale === "en"}>
+          English
+        </Row>
+        <Row onClick={() => chooseLocale("pt-BR")} selected={locale === "pt-BR"}>
+          Português (Brasil)
+        </Row>
+      </Group>
+      <Group>
+        <Row onClick={logout} lead={<LogOut01 size={20} className="shrink-0" />}>
+          {tr("standalone.signOut")}
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+/** The account menu: who is signed in, the theme, the language, sign out. */
+function AccountMenu({ me, side }: { me: Me; side: "right" | "bottom" | "top" }) {
+  const locale = useLocale();
+  const [theme, flipTheme] = useThemeFlip();
   return (
     <DropdownMenu>
       <Tooltip>
@@ -1094,17 +1145,18 @@ function useSites(org: string | null): Sites {
 }
 
 /** A section while its site opens. */
-function SiteSkeleton({ section, topbar }: { section: Section; topbar: HTMLElement | null }) {
+function SiteSkeleton({ section }: { section: Section }) {
   return (
     <FocusProvider on={useNarrow()}>
-      <FocusFrameSkeleton sections={SECTIONS} section={section} topbar={topbar}>
+      <FocusFrameSkeleton section={section}>
         <SectionSkeleton section={section} />
       </FocusFrameSkeleton>
     </FocusProvider>
   );
 }
 
-function SitePage({ org, site, section, go, person, topbar }: { org: string; site: string; section: Section; go(path: string): void; person: string; topbar: HTMLElement | null }) {
+/** `topBar`: the way out when the site does not open, on a phone; else the pill has it (`sites`, `account`). */
+function SitePage({ org, site, section, go, person, name, topBar, sites, account }: { org: string; site: string; section: Section; go(path: string): void; person: string; name: PhoneSite; topBar: ReactNode; sites(close: () => void): ReactNode; account: ReactNode }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
   const narrow = useNarrow();
   useEffect(() => {
@@ -1113,14 +1165,19 @@ function SitePage({ org, site, section, go, person, topbar }: { org: string; sit
       (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
     );
   }, [org, site]);
-  if (state.error) return <Empty kind="error" title={tr("standalone.couldntOpenThisSite")} body={state.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />;
-  if (!state.access)
-    return <SiteSkeleton section={section} topbar={topbar} />;
+  if (state.error)
+    return (
+      <>
+        {narrow && topBar}
+        <Empty kind="error" title={tr("standalone.couldntOpenThisSite")} body={state.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />
+      </>
+    );
+  if (!state.access) return <SiteSkeleton section={section} />;
   return (
     <SiteEditor access={state.access} host={host} person={person}>
-      {/* 640px or less: focus mode, as in the MCP app; its top controls go into the shell's bar. */}
+      {/* 640px or less: focus mode, as in the MCP app. */}
       <FocusProvider on={narrow}>
-        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} topbar={topbar}>
+        <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} site={name} sites={sites} account={account}>
           <SectionView
             access={state.access}
             host={host}

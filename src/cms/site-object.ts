@@ -317,12 +317,18 @@ export class CmsSite {
     }
     // A draft's display name, color and own preview address (null: back to the site's). A new address is in latest.json
     // before the answer (`previewHosts` says so when it is not); the address is saved anyway, and to set it again retries.
+    // `trustHost: false` keeps the address's host out of latest.json, and this call removes it if a trusted address of
+    // the draft put it there (latest.json is public, and a coding session's dev server shows the site's source).
     app.patch("/:site/drafts/:name", async (c) => {
       const patch = parseLabelPatch(await c.req.json().catch(() => null));
-      if (!patch) return c.json({ error: "A label (1-80 characters), a color (orange, violet, blue, pink, amber, teal) and/or a previewServerUrl (an http(s) address, or null).", code: "invalid_body" }, 400);
+      if (!patch)
+        return c.json(
+          { error: "A label (1-80 characters), a color (orange, violet, blue, pink, amber, teal), a previewServerUrl (an http(s) address, or null) and/or trustHost (a boolean).", code: "invalid_body" },
+          400,
+        );
       const row = table.setLabel(c.req.param("site"), c.req.param("name"), patch);
-      const hosts = row && patch.previewServerUrl !== undefined ? await previewHosts(row.site) : null;
-      if (row && hosts) console.log(JSON.stringify({ event: "cms.draft.preview", site: row.site, name: row.name, to: row.previewServerUrl, hosts, user: ctx.userId, org: ctx.owner.id }));
+      const hosts = row && (patch.previewServerUrl !== undefined || patch.trustHost !== undefined) ? await previewHosts(row.site) : null;
+      if (row && hosts) console.log(JSON.stringify({ event: "cms.draft.preview", site: row.site, name: row.name, to: row.previewServerUrl, trustHost: row.trustHost, hosts, user: ctx.userId, org: ctx.owner.id }));
       return row ? c.json(hosts ? { ...row, previewHosts: hosts } : row) : c.json({ error: "Draft not found", code: "draft_not_found" }, 404);
     });
     // `deco schema push --draft`: the draft's own schema, which its `schema.get` reads instead of the site's. The
@@ -356,8 +362,9 @@ export class CmsSite {
         // The hosts of the current settings (the route adds loopback and the preview server), plus the hosts the live
         // release trusts that no past setting of this editor put there (Studio's, e.g. its deco.cx domains). A host of
         // a preview server or production address that was changed is not carried over.
-        siteDomains: async (site) => {
-          const live = await readLatest(store, site);
+        // A publish attempt gives its own read of latest.json (`known`, which its If-Match checks): not read again.
+        siteDomains: async (site, known) => {
+          const live = known ? known.release : await readLatest(store, site);
           const retired = table.retiredHosts();
           // The editor's addresses win; Studio's (the seed) fill what they lack, except a host this editor retired
           // (changed or removed here), which a fallback must not bring back.
