@@ -8,10 +8,18 @@
 // - A conditional write of this request keeps what it wrote (the text sent and the ETag R2 answered), so the next read
 //   of that object is the 304 above. A write that failed (or may have landed: a timeout) forgets the copy.
 // - After this request wrote, an object read (or revalidated) since that write is not asked again: `cms.draft` takes
-//   the draft as `changes.list` just read it. Both read after the save's writes, in the same request, under the draft's
-//   lock (site-object.ts `locked`): the answer is the draft as it was after the save, as a fresh read would give it.
-//   Before any write of the request every read goes to the bucket (whole or 304), so what a save checks its guards
-//   against is never older than the save.
+//   the draft as `changes.list` just read it, in the same request, microseconds later.
+//
+// Freshness. Until the request's first write, every read goes to the bucket (whole or 304): the first `blocks.apply`
+// of a batch checks its guards against the draft as it is. A later `blocks.apply` of the same batch may take its guard
+// reads from the copies confirmed since the previous write; its writes stay conditional on those ETags, so a draft
+// that changed meanwhile answers Conflict, never an overwrite.
+//
+// The draft's lock (site-object.ts `locked`) is in memory, per object: it orders this object's saves, publishes and
+// discards of the draft, but not Studio's writes through S3 to the same bucket nor the `/rpc` job of a site on hold
+// (`legacyRpc`). A write of theirs that lands between `changes.list` and `cms.draft` is not in `cms.draft`'s answer:
+// that answer is the draft a moment before, the same as if their write had landed just after `cms.draft` read (today
+// `cms.draft` reads `latest.json` and the draft at once, with no atomicity either). The next request reads it.
 //
 // Only draft keys (`DRAFT_KEY_RE`) are kept; everything else (latest.json, bodies, schemas) passes through.
 import { DRAFT_KEY_RE, type DeliveryStore, type StoredObject } from "./studio/delivery-store";
@@ -41,6 +49,11 @@ export function draftReadsOnce(store: DeliveryStore): DeliveryStore {
       wrote(key, out.etag, text);
       return out;
     } catch (error) {
+      // Refused, or no answer in time (r2-store's timeout). A write given up on may still land in R2 later, after a
+      // read here: then this request's `changes.list` / `cms.draft` answer without it. Nothing is lost: the client's
+      // next save guards with the ETag it knows (If-Match), so R2 refuses it (Conflict, or cms-storage's "own write
+      // landed late" check), never an overwrite. The copy is forgotten and the step counts as a write, so the next read
+      // of any draft object goes to the bucket.
       wrote(key, null, null);
       throw error;
     }

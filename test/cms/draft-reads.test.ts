@@ -92,6 +92,44 @@ describe("draftReadsOnce", () => {
     expect((await t.store.get(FILE))!.text).toBe('{"v":"landed"}');
   });
 
+  test("a copy confirmed after a write is dropped when a later write of that key fails or may have landed", async () => {
+    // Refused (412).
+    const a = setup();
+    const { etag } = await a.store.putText(FILE, '{"v":1}', CACHE_DRAFT, { ifNoneMatch: "*" });
+    await a.store.get(FILE); // confirmed after the write: the next read would be served from the copy
+    a.ops();
+    await expect(a.store.putText(FILE, '{"v":2}', CACHE_DRAFT, { ifMatch: '"nope"' })).rejects.toBeInstanceOf(ObjectChangedError);
+    a.ops();
+    await a.other(FILE, '{"v":"theirs"}');
+    a.ops();
+    expect(await a.store.get(FILE)).toEqual(await a.raw.get(FILE));
+    expect(a.ops()).toEqual([`get ${FILE}`, `get ${FILE}`]);
+    expect(etag).not.toBe((await a.raw.get(FILE))!.etag);
+    // No answer, but it landed (R2 committed the write the binding reported as failed).
+    const b = setup();
+    await b.store.putText(FILE, '{"v":1}', CACHE_DRAFT, { ifNoneMatch: "*" });
+    await b.store.get(FILE);
+    b.r2.beforePut = async (key) => {
+      b.r2.beforePut = undefined;
+      await b.r2.bucket.put(key, '{"v":"landed late"}');
+      throw new Error("network");
+    };
+    await expect(b.store.putText(FILE, '{"v":2}', CACHE_DRAFT)).rejects.toBeInstanceOf(DeliveryUnavailableError);
+    b.ops();
+    expect((await b.store.get(FILE))!.text).toBe('{"v":"landed late"}');
+    expect(b.ops()).toEqual([`get ${FILE}`]);
+  });
+
+  test("a copy confirmed after a write is dropped when the key is deleted: the next read asks the bucket", async () => {
+    const t = setup();
+    await t.store.putText(FILE, '{"v":1}', CACHE_DRAFT, { ifNoneMatch: "*" });
+    await t.store.get(FILE);
+    await t.store.delete(FILE);
+    t.ops();
+    expect(await t.store.get(FILE)).toBeNull();
+    expect(t.ops()).toEqual([`get ${FILE}`]);
+  });
+
   test("a deleted object is read again; a missing one is null", async () => {
     const t = setup();
     await t.other(FILE, '{"v":1}');

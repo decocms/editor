@@ -438,6 +438,33 @@ describe("a save batch reads the draft once", () => {
     }
   });
 
+  test("another writer's change right after the save's write, in the same batch, is in its changes.list and cms.draft", async () => {
+    const t = await withDraft(2);
+    const keyOf = (name: string) => [...t.r2.objects.keys()].find((k) => k.endsWith(`/${name}.json`) && k.includes("/drafts/"))!;
+    const b0 = keyOf("b0");
+    const theirs = (key: string, v: string) => JSON.stringify({ ...JSON.parse(t.r2.objects.get(key)!.text), data: { __resolveType: "x", v } });
+    // Studio's S3 write (not under the object's lock) lands just after the save's own write of b0, before changes.list.
+    const put = t.r2.bucket.put.bind(t.r2.bucket);
+    let landed = false;
+    t.r2.bucket.put = (async (key: string, value: string, options?: R2PutOptions) => {
+      const out = await put(key, value, options);
+      if (key === b0 && out && !landed) {
+        landed = true;
+        await put(b0, theirs(b0, "theirs b0"));
+      }
+      return out;
+    }) as typeof t.r2.bucket.put;
+    const batch = await save(t, edit(t, "b0", 2));
+    expect(landed).toBe(true);
+    expect(JSON.stringify(batch.answers[1]!.result)).toBe(JSON.stringify((await t.rpc("d", "changes.list")).body.result));
+    expect(JSON.stringify(batch.answers[2]!.result)).toBe(JSON.stringify((await t.rpc("d", "cms.draft")).body.result));
+    // The save answered the version it wrote; the draft now holds theirs, and changes.list says so.
+    const blocks = await t.rpc("d", "cms.blocks", { names: ["b0"] });
+    expect(blocks.body.result.blocks.b0.v).toBe("theirs b0");
+    expect(batch.answers[1]!.result!.changes.b0.version).toBe(blocks.body.result.versions.b0);
+    expect(JSON.stringify(batch.answers[1]!.result)).not.toContain(batch.answers[0]!.result!.versions.b0);
+  });
+
   test("another writer's change to the draft between two saves is in the next save's answers", async () => {
     const t = await withDraft(2);
     await save(t, edit(t, "b0", 2));
