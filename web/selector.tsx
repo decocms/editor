@@ -10,7 +10,8 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Building02, Check, ChevronDown, ChevronSelectorVertical, Plus, SearchSm } from "@untitledui/icons";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { FocusSheetFrame, useNarrow } from "./editor/focus";
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
+import { useNarrow } from "./editor/focus";
 import { splitSites, switcherOptions, type RecentSite, type SwitcherOption } from "./landing/logic";
 
 export interface SelectorOrg {
@@ -227,16 +228,24 @@ export function SiteSwitcher({
         </span>
         <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
       </button>
-      <FocusSheetFrame open={open} title={tr("common.organizationsAndSites")} onClose={() => onOpenChange(false)} tall>
-        {open && <SwitcherPopover api={api} org={org} site={site} scope="site" close={() => onOpenChange(false)} sheet />}
-      </FocusSheetFrame>
+      <Drawer open={open} onOpenChange={(v) => !v && onOpenChange(false)} repositionInputs={false}>
+        <DrawerContent className="h-[88dvh] bg-background pb-[env(safe-area-inset-bottom)]">
+          <DrawerHeader className="relative py-3">
+            <DrawerTitle className="truncate px-14 text-center text-[17px]">{tr("common.organizationsAndSites")}</DrawerTitle>
+            <button type="button" onClick={() => onOpenChange(false)} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
+              {tr("common.done")}
+            </button>
+          </DrawerHeader>
+          {open && <SwitcherPopover api={api} org={org} site={site} scope="site" close={() => onOpenChange(false)} sheet />}
+        </DrawerContent>
+      </Drawer>
     </div>
   );
 }
 
 /**
  * The switcher: one list with a search. From the org crumb (`scope` "org") only the orgs; else the recent sites, the
- * current org's sites, then the orgs. Keys: ↑/↓ move, Enter opens, Esc closes. `sheet`: in a drawer, with rows for a
+ * current org's sites, then the orgs. Keys: ↑/↓ move, Enter opens, Esc closes. `sheet`: in a drawer or in a phone's pill, with rows for a
  * finger, no key hints, and the search focused only where that does not open an on-screen keyboard over the list.
  */
 export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: SelectorApi; org: string | null; site: string | null; scope: "org" | "site"; close(): void; sheet?: boolean }) {
@@ -278,7 +287,7 @@ export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: 
   const firstOrg = all.findIndex((x) => x.kind === "org");
   const sitesLoading = <SheetLoading title={tr("selector.sitesIn", { org: org ? orgName(org) : "" })} />;
   return (
-    <div className={cn("flex flex-col", sheet && "min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]")} onKeyDown={onKey}>
+    <div className={cn("flex flex-col", sheet && "min-h-0 flex-1")} onKeyDown={onKey}>
       <div className={cn("flex shrink-0 items-center gap-2", sheet ? "mx-4 mb-2 rounded-xl bg-muted px-3" : "border-b border-border px-3")}>
         <SearchSm size={16} className="shrink-0 text-muted-foreground" />
         <input

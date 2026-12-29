@@ -370,7 +370,7 @@ describe("publish and rollback", () => {
 });
 
 describe("a publish's bucket calls", () => {
-  test("a one-block publish: 12 operations (14 before) on a path 7 calls long (11 and the purge before)", async () => {
+  test("a one-block publish: 11 operations (12 with latest.json read again for the hosts, 14 before) on a path 6 calls long (7 with the draft's files read after its index; 11 and the purge before)", async () => {
     const t = site();
     await seedRelease(createR2DeliveryStore(t.r2.bucket, { publicOrigin: null }), "acme", "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55", { a: { __resolveType: "x", v: 0 }, b: { __resolveType: "x", v: 0 } });
     await t.call("POST", "drafts", { name: "d" });
@@ -398,21 +398,21 @@ describe("a publish's bucket calls", () => {
     );
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toMatchObject({ result: "published", draftEmptied: true });
-    expect(Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1])).toBe(12);
+    expect(Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1])).toBe(11);
     expect(purges).toEqual(["https://delivery.decocms.com/sites/acme/latest.json"]);
     // latest.json is the last write before the draft's marker and index.
     const puts = t.r2.log.filter((l) => l.startsWith("put")).map((l) => l.replace(/^put sites\/acme\//, "").replace(/drafts\/[^/]+\//, "drafts/<slug>/").replace(/revisions\/[^/]+\//, "revisions/<id>/"));
     expect(puts.slice(2)).toEqual(["revisions/<id>/meta.json", "latest.json", "drafts/<slug>/a.json", "drafts/<slug>/index.json"]);
     expect(puts.slice(0, 2).sort()).toEqual([expect.stringMatching(/^blocks\//), "revisions/<id>/index.json"]);
-    // 10 bucket calls and the purge; the longest chain of calls each started after the one before it ended: 7 (12
+    // 9 bucket calls and the purge; the longest chain of calls each started after the one before it ended: 6 (12
     // before, every call in turn).
     const sorted = [...calls].sort((x, y) => x.start - y.start);
     const depth: number[] = [];
     sorted.forEach((c, i) => {
       depth[i] = 1 + Math.max(0, ...sorted.slice(0, i).map((d, j) => (d.end <= c.start ? depth[j]! : 0)));
     });
-    expect(calls).toHaveLength(11);
-    expect(Math.max(...depth)).toBe(7);
+    expect(calls).toHaveLength(10);
+    expect(Math.max(...depth)).toBe(6);
   });
 });
 
@@ -453,7 +453,7 @@ describe("a save batch reads the draft once", () => {
   }
   const edit = (t: Awaited<ReturnType<typeof withDraft>>, name: string, v: unknown) => ({ set: { [name]: { __resolveType: "x", v } }, ifMatch: { [name]: t.versions[name] ?? null } });
 
-  test("a one-block draft: 9 operations (15 before); each more name in the draft adds 2 (4 before)", async () => {
+  test("a one-block draft: 8 operations (15, then 9, before); each more name in the draft adds 2 (4 before)", async () => {
     const counts: number[] = [];
     for (const n of [1, 3, 6]) {
       const t = await withDraft(n);
@@ -462,7 +462,7 @@ describe("a save batch reads the draft once", () => {
       expect(b.ops).toBe(a.ops);
       counts.push(b.ops);
     }
-    expect(counts).toEqual([9, 13, 19]);
+    expect(counts).toEqual([8, 12, 18]);
   });
 
   test("changes.list and cms.draft answer what they answer on their own right after the save, save after save", async () => {
@@ -656,9 +656,12 @@ describe("helpers", () => {
     expect(parseLabelPatch({ previewServerUrl: "pr-1.acme.app/x" })).toEqual({ previewServerUrl: "https://pr-1.acme.app" });
     expect(parseLabelPatch({ previewServerUrl: null })).toEqual({ previewServerUrl: null });
     expect(parseLabelPatch({ previewServerUrl: 3 })).toBeNull();
+    expect(parseLabelPatch({ previewServerUrl: "https://dev.acme.example", trustHost: false })).toEqual({ previewServerUrl: "https://dev.acme.example", trustHost: false });
+    expect(parseLabelPatch({ trustHost: true })).toEqual({ trustHost: true });
+    for (const trustHost of ["false", 0, 1, null, "yes"]) expect(parseLabelPatch({ previewServerUrl: "https://dev.acme.example", trustHost })).toBeNull();
   });
 
-  test("migrate adds the preview and schema columns to an older drafts table", () => {
+  test("migrate adds the preview and schema columns to an older drafts table", async () => {
     const db = new Database(":memory:");
     db.run(`CREATE TABLE drafts (name TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL, via TEXT NOT NULL, created_at TEXT NOT NULL, label TEXT, color TEXT)`);
     db.run(`INSERT INTO drafts VALUES ('d', 's', 'u', 'cli', '2026-12-01T00:00:00.000Z', null, null)`);
@@ -669,6 +672,10 @@ describe("helpers", () => {
     expect(table.setLabel("acme", "d", { previewServerUrl: "https://p.app" })).toMatchObject({ previewServerUrl: "https://p.app", ownSchema: false });
     expect(table.markOwnSchema("acme", "d")?.ownSchema).toBe(true);
     expect(table.draftPreviewHosts()).toEqual(["p.app"]);
+    // trust_host came later too: an old row trusts its host.
+    expect((await table.get("acme", "d"))?.trustHost).toBe(true);
+    expect(table.setLabel("acme", "d", { trustHost: false })?.trustHost).toBe(false);
+    expect(table.draftPreviewHosts()).toEqual([]);
   });
 
   test("the drafts table: newest first, unknown via refused, owner kept", async () => {
@@ -813,6 +820,75 @@ describe("drafts' preview hosts in latest.json", () => {
     expect(raced).toBe(true);
     expect(hosts(t)).toContain(PR);
     expect(Object.keys(latest(t).blocks)).toEqual(["b1", "b2"]);
+  });
+
+  test("trustHost false: the address is saved, its host never reaches latest.json, not after a publish, a rollback or another draft's change", async () => {
+    const DEV = "abc123.dev.acme.example";
+    const t = await live();
+    const before = latest(t);
+    const res = await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${DEV}`, trustHost: false });
+    expect(res.body).toMatchObject({ previewServerUrl: `https://${DEV}`, trustHost: false, previewHosts: { ok: true, state: "unchanged" } });
+    expect(latest(t)).toEqual(before);
+    // The draft previews on its own address all the same.
+    expect((await t.call("GET", "drafts/pr")).body.previewUrl).toStartWith(`https://${DEV}/`);
+    expect((await t.call("GET", "drafts")).body.drafts.find((d: { name: string }) => d.name === "pr")).toMatchObject({ previewServerUrl: `https://${DEV}`, trustHost: false });
+    await edit(t, "d", 2);
+    expect((await t.call("POST", "drafts/d/publish", {})).body.result).toBe("published");
+    expect(hosts(t)).not.toContain(DEV);
+    expect((await t.call("POST", `releases/${t.first}/rollback`, {})).body.result).toBe("published");
+    expect(hosts(t)).not.toContain(DEV);
+    await strip(t);
+    expect((await t.call("POST", "drafts/d/publish", {})).body.result).toBe("up-to-date");
+    expect(hosts(t)).not.toContain(DEV);
+    expect((await point(t, "d", PR)).body.previewHosts).toEqual({ ok: true, state: "written" });
+    expect(hosts(t)).toContain(PR);
+    expect(hosts(t)).not.toContain(DEV);
+    await t.call("POST", "drafts", { name: "x" });
+    await t.call("DELETE", "drafts/x");
+    expect(hosts(t)).not.toContain(DEV);
+    // A label change keeps the flag.
+    expect((await t.call("PATCH", "drafts/pr", { label: "Coding" })).body.trustHost).toBe(false);
+  });
+
+  test("trustHost false on a draft whose host is listed removes it in the same call; a new address without it, or null, trusts again", async () => {
+    const t = await live();
+    const before = hosts(t);
+    await point(t, "pr", PR);
+    expect(hosts(t)).toContain(PR);
+    const res = await t.call("PATCH", "drafts/pr", { trustHost: false });
+    expect(res.body).toMatchObject({ previewServerUrl: `https://${PR}`, trustHost: false, previewHosts: { ok: true, state: "written" } });
+    expect(hosts(t)).toEqual(before);
+    // Same address, the flag in the same call: also removed. Trusting it again takes trustHost true.
+    await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost: true });
+    expect(hosts(t)).toContain(PR);
+    await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost: false });
+    expect(hosts(t)).toEqual(before);
+    // The same address sent again without trustHost keeps it untrusted (also with a path, which is cleaned away).
+    expect((await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}/any/path` })).body).toMatchObject({ trustHost: false });
+    expect(hosts(t)).toEqual(before);
+    // A new address without trustHost: the default (true) again.
+    expect((await point(t, "pr", "pr-2.acme.vercel.app")).body).toMatchObject({ trustHost: true, previewHosts: { state: "written" } });
+    expect(hosts(t)).toContain("pr-2.acme.vercel.app");
+    // null clears the flag too; trustHost alone on a draft without an address changes nothing.
+    await t.call("PATCH", "drafts/pr", { trustHost: false });
+    expect((await point(t, "pr", null)).body.trustHost).toBe(true);
+    expect((await t.call("PATCH", "drafts/pr", { trustHost: false })).body.trustHost).toBe(true);
+    expect(hosts(t)).toEqual(before);
+  });
+
+  test("trustHost false keeps out only that draft's address: another trusted draft on the same host keeps it listed", async () => {
+    const t = await live();
+    await point(t, "d", PR);
+    await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost: false });
+    expect(hosts(t)).toContain(PR);
+    await t.call("DELETE", "drafts/d");
+    expect(hosts(t)).not.toContain(PR);
+  });
+
+  test("PATCH drafts/:name refuses a trustHost that is not a boolean", async () => {
+    const t = await live();
+    for (const trustHost of ["false", 0, null]) expect((await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost })).status).toBe(400);
+    expect(hosts(t)).not.toContain(PR);
   });
 
   test("no release, or one with no list: every host previews, so nothing is written", async () => {

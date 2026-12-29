@@ -194,6 +194,22 @@ test("the server's share of a save stays (perf.ts saveTiming)", () => {
   expect(JSON.parse(row!.props)).toEqual({ server_ms: 470, do_ms: 420, do_run_ms: 180 });
 });
 
+test("a save's conflict props stay (perf.ts saveConflictProps); an unknown reason or timing word is dropped", () => {
+  const props = { rounds: 2, rebase_reason: "draft_emptied", first_round_ms: 900, rebase_ms: 2100, reconcile_read_ms: 300, server_timing: "present", last_server_ms: 470, last_do_ms: 420, last_do_run_ms: 180, last_do_ops: 7, last_do_r2_ms: 140, last_do_wait_ms: 3 };
+  const [row] = rumRows(RumReport.parse(report({ events: [event({ flow: "save", props })] })), 1_800_000_000_000);
+  expect(JSON.parse(row!.props)).toEqual(props);
+  const [bad] = rumRows(RumReport.parse(report({ events: [event({ flow: "save", props: { rebase_reason: "someone", server_timing: "maybe", rebase_ms: -1, last_do_ops: 1.5 } })] })), 1_800_000_000_000);
+  expect(JSON.parse(bad!.props)).toEqual({});
+});
+
+test("content_change's save calls stay (perf.ts contentChangeTracker)", () => {
+  const props = { kind: "edit", writes: 3, saves: 7, save_ms: 10850, save_busy_ms: 8100, save_wait_ms: 2400, preview_ms: 900 };
+  const [row] = rumRows(RumReport.parse(report({ events: [event({ flow: "content_change", props })] })), 1_800_000_000_000);
+  expect(JSON.parse(row!.props)).toEqual(props);
+  const [bad] = rumRows(RumReport.parse(report({ events: [event({ flow: "content_change", props: { saves: -1, save_busy_ms: -5, save_wait_ms: "1" } })] })), 1_800_000_000_000);
+  expect(JSON.parse(bad!.props)).toEqual({});
+});
+
 test("section_open's wait for saved blocks stays (perf.ts reportSectionOpen)", () => {
   const props = { source: "list", waited_blocks: 2, blocks_failed: 0, blocks_outcome: "ok", final_ms: 840 };
   const [row] = rumRows(RumReport.parse(report({ events: [event({ flow: "section_open", props })] })), 1_800_000_000_000);

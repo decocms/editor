@@ -6,6 +6,7 @@ import { act } from "react";
 import type { Change } from "../../src/cms/watch-messages";
 import { ConflictDialog } from "../../web/editor/conflict-dialog";
 import { StaleNotice } from "../../web/editor/stale-notice";
+import { CmsClient } from "../../web/editor/cms";
 import { EditorProvider, useEditor, type EditorState } from "../../web/editor/store";
 import type { Watch, WatchHandlers } from "../../web/editor/watch";
 import { realCms } from "../real-cms";
@@ -17,7 +18,26 @@ type Obj = Record<string, unknown>;
 const hero = (title: string) => ({ __resolveType: "site/sections/Hero.tsx", title, sub: "Sub", image: "a.png" });
 const shelf = (title: string) => ({ __resolveType: "site/sections/Shelf.tsx", title, size: 4 });
 const home = (sections: Obj[]) => ({ __resolveType: "website/pages/Page.tsx", name: "Home", path: "/", sections });
-const tick = (ms = 20) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+const pause = () => new Promise<void>((r) => setTimeout(r, 1));
+/** One turn of the timers, with the renders and effects that it caused. */
+const turn = () => act(pause);
+/** Waits for a state, never for a time: how long the work takes depends on the machine. */
+async function until(what: string, ok: () => boolean, next = turn) {
+  for (const end = Date.now() + 20_000; !ok(); await next()) if (Date.now() > end) throw new Error(`never happened: ${what}`);
+}
+/** The calls of the open tab's client: started, and not answered yet. */
+let calls = { started: 0, open: 0 };
+/** Everything that was asked is done: no call is open, and none starts in 20 turns (between two calls the store waits
+ * for a few timers of 0 ms at most). After this, a notice that is not on screen does not come. */
+async function idle(next = turn) {
+  let quiet = 0;
+  let seen = calls.started;
+  await until("the tab has no more calls", () => {
+    quiet = calls.open || calls.started !== seen ? 0 : quiet + 1;
+    seen = calls.started;
+    return quiet > 20;
+  }, next);
+}
 
 let end: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -33,7 +53,17 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
   const Grab = () => ((ref.ed = useEditor()), null);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const client = cms.client();
+  const send = cms.transport("usr_ana");
+  const mine = (calls = { started: 0, open: 0 }); // the last test's tab can still have a call open
+  const client = new CmsClient(async (tool, args) => {
+    mine.started++;
+    mine.open++;
+    try {
+      return await send(tool, args);
+    } finally {
+      mine.open--;
+    }
+  });
   await act(async () =>
     root.render(
       <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" watch={watch}>
@@ -46,26 +76,33 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
       </EditorProvider>,
     ),
   );
-  for (let i = 0; i < 50 && !ref.ed?.index; i++) await tick();
+  await until("the draft is open", () => !!ref.ed?.index);
   const ed = () => ref.ed!;
   await act(() => ed().load(["home"]));
   await act(async () => on!.onOpen("usr_ana"));
-  await tick();
+  await idle();
   end = async () => {
     await act(async () => root.unmount());
     host.remove();
   };
+  const hear = (c: Change) => on!.onChange(c);
   const say = async (c: Change) => {
-    await act(async () => on!.onChange(c));
-    await tick(40);
+    await act(async () => hear(c));
+    await idle();
   };
   return {
     ed,
     client,
+    hear,
     say,
+    saved: async () => {
+      await until("the edit is saved", () => !ed().unsaved);
+      await idle();
+    },
+    refused: () => until("the save failed", () => ed().save.kind === "error"),
     reconnect: async () => {
       await act(async () => on!.onOpen("usr_ana"));
-      await tick(40);
+      await idle();
     },
     edit: (f: (b: Obj) => Obj) => act(async () => ed().edit("home", f(structuredClone(ed().blocks.home!.body) as Obj))),
   };
@@ -75,7 +112,7 @@ const press = async (name: string) => {
   const b = [...document.querySelectorAll("button")].find((x) => x.textContent === name);
   if (!b) throw new Error(`no button ${name}`);
   await act(async () => b.click());
-  await tick(40);
+  await idle();
 };
 const at = 1793800000;
 const saved = (version: string | null, by = "usr_bia", draft = "ana-1"): Change => ({ t: "saved", draft, blocks: { home: version }, by, at });
@@ -120,7 +157,7 @@ describe("a page that changed elsewhere", () => {
     for (const title of ["One", "Two"]) {
       await t.edit((b) => ({ ...b, sections: [hero(title)] }));
       // The news can come before the save's own answer.
-      for (let i = 0; i < 60 && t.ed().unsaved; i++) await tick(10);
+      await t.saved();
       versions.push(await versionOf(cms));
     }
     await t.say(saved(versions[1]!, "usr_ana"));
@@ -129,7 +166,6 @@ describe("a page that changed elsewhere", () => {
     // Another tab of the same person (or a chat's change that another frame applied): updated by itself, no notice.
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
     await t.say(saved(await versionOf(cms), "usr_ana"));
-    await tick(60);
     expect(notice()).toBeNull();
     await act(() => t.ed().load(["home"])); // the form reads it again, as after "Update page"
     expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Other tab");
@@ -142,7 +178,6 @@ describe("a page that changed elsewhere", () => {
     (document.getElementById("home-field") as HTMLInputElement).focus();
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
     await t.say(saved(await versionOf(cms), "usr_ana"));
-    await tick(60);
     expect(notice()).toContain("another tab");
     expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Hello");
     (document.activeElement as HTMLElement | null)?.blur();
@@ -153,34 +188,40 @@ describe("a page that changed elsewhere", () => {
     const t = await open(cms);
     cms.hooks.offline = true;
     await t.edit((b) => ({ ...b, sections: [hero("Mine")] }));
-    await tick(400);
+    await t.refused();
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Other tab")] }));
     await t.say(saved(await versionOf(cms), "usr_ana"));
     cms.hooks.offline = false;
-    await tick(60);
+    await idle();
     expect(notice()).toContain("another tab");
     expect((t.ed().blocks.home!.body as { sections: Obj[] }).sections[0]!.title).toBe("Mine");
     await press("Compare versions");
     expect(t.ed().conflicts).toMatchObject([{ name: "home", mine: home([hero("Mine")]), theirs: home([hero("Other tab")]) }]);
     await act(() => t.ed().resolveConflict("home", "mine"));
-    await tick(40);
+    await idle();
     expect(((await cms.body("home")) as { sections: Obj[] }).sections[0]!.title).toBe("Mine");
   });
 
   test("the news of an own save that comes before its answer waits for it", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
     const t = await open(cms);
-    cms.hooks.beforeAnswer = async (calls) => {
-      if (!calls.some((c) => c.method === "blocks.apply")) return;
+    let answer = () => {};
+    let told = false;
+    cms.hooks.beforeAnswer = async (sent) => {
+      if (!sent.some((c) => c.method === "blocks.apply")) return;
       cms.hooks.beforeAnswer = undefined;
-      const version = await versionOf(cms);
-      void t.say(saved(version, "usr_ana"));
-      await new Promise((r) => setTimeout(r, 60));
-      expect(notice()).toBeNull();
+      const answered = new Promise<void>((r) => (answer = r));
+      t.hear(saved(await versionOf(cms), "usr_ana"));
+      told = true;
+      await answered;
     };
     await t.edit((b) => ({ ...b, sections: [hero("Mine")] }));
-    await tick(600);
-    expect(t.ed().unsaved).toBe(false);
+    await until("the news came", () => told);
+    for (let i = 0; i < 20; i++) await turn();
+    expect(t.ed().unsaved).toBe(true); // the save has no answer yet
+    expect(notice()).toBeNull();
+    answer();
+    await t.saved();
     expect(notice()).toBeNull();
   });
 
@@ -200,7 +241,9 @@ describe("a page that changed elsewhere", () => {
     const cms = await realCms({ home: home([hero("Hello")]), other: home([]) });
     const t = await open(cms);
     await cms.publishAsOther("other", (b) => ({ ...b, name: "Other" }));
+    const before = calls.started;
     await t.say(released());
+    expect(calls.started).toBeGreaterThan(before); // it did compare
     expect(notice()).toBeNull(); // the release did not change this page
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
     await t.say(released());
@@ -213,8 +256,7 @@ describe("a page that changed elsewhere", () => {
     const t = await open(cms);
     cms.hooks.offline = true;
     await t.edit((b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
-    await tick(400);
-    expect(t.ed().save.kind).toBe("error");
+    await t.refused();
     await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs"), shelf("Best")] }));
     await t.say(saved(await versionOf(cms)));
     cms.hooks.offline = false;
@@ -224,7 +266,7 @@ describe("a page that changed elsewhere", () => {
     expect(document.querySelector('[data-testid="conflict-dialog"]')).not.toBeNull();
     expect(notice()).toBeNull(); // the question is open: one thing at a time
     await act(() => t.ed().resolveConflict("home", "mine"));
-    await tick(40);
+    await idle();
     expect(((await cms.body("home")) as { sections: Obj[] }).sections[0]!.title).toBe("Mine");
     expect(notice()).toBeNull();
   });
@@ -233,7 +275,7 @@ describe("a page that changed elsewhere", () => {
     const cms = await realCms({ home: home([hero("Hello"), shelf("Best")]) });
     const t = await open(cms);
     await t.edit((b) => ({ ...b, sections: [hero("Mine"), shelf("Best")] }));
-    await tick(400);
+    await t.saved();
     await cms.publishAsOther("home", (b) => ({ ...b, sections: [hero("Hello"), shelf("Theirs")] }));
     await t.say(released());
     expect(notice()).toContain("Your draft also changed it");
@@ -242,8 +284,9 @@ describe("a page that changed elsewhere", () => {
     expect(notice()).not.toContain("Hero");
     await press("Compare versions");
     expect(t.ed().conflicts).toMatchObject([{ name: "home", publish: true, base: home([hero("Hello"), shelf("Best")]) }]);
+    expect(notice()).toBeNull(); // the question is open: one thing at a time
     await act(() => t.ed().resolveConflict("home", "mine"));
-    await tick(60);
+    await idle();
     expect(notice()).toBeNull();
     // The choice counts: the publish does not ask again.
     await act(async () => void (await t.ed().publish("")));
@@ -310,7 +353,9 @@ describe("a saved block that the page uses changed elsewhere", () => {
     const cms = await site();
     const t = await open(cms);
     await cms.publishAsOther("Unused", (b) => ({ ...b, title: "Other" }));
+    const before = calls.started;
     await t.say(released());
+    expect(calls.started).toBeGreaterThan(before); // it did compare
     expect(notice()).toBeNull();
   });
 
@@ -330,17 +375,27 @@ describe("a saved block that the page uses changed elsewhere", () => {
     const t = await open(cms);
     await act(() => t.ed().load(["Header%20Night"]));
     await act(async () => t.ed().edit("Header%20Night", { ...hero("Mine"), menu: ref("Main Menu") }));
-    for (let i = 0; i < 60 && t.ed().unsaved; i++) await tick(10);
+    await t.saved();
     await t.say(savedOf("Header%20Night", await versionIn(cms, "Header%20Night"), "usr_ana"));
     expect(notice()).toBeNull();
-    const shown: Array<string | null> = [];
-    const watching = setInterval(() => shown.push(notice()), 1);
+    // Every notice that enters the page, also one that leaves at once.
+    const shown: string[] = [];
+    const note = (all: MutationRecord[]) => {
+      for (const n of all.flatMap((m) => [...m.addedNodes])) if ((n as Element).matches?.('[data-testid="stale-notice"]')) shown.push(n.textContent ?? "");
+    };
+    const watching = new MutationObserver(note);
+    watching.observe(document.body, { childList: true, subtree: true });
     const done = t.ed().discardChanges(["Header%20Night"]);
-    await t.say(savedOf("Header%20Night", null, "usr_ana"));
-    await done;
-    await tick(60);
-    clearInterval(watching);
-    expect(shown.filter(Boolean)).toEqual([]);
+    // In one act: the page renders late, when the news was already compared.
+    await act(async () => {
+      t.hear(savedOf("Header%20Night", null, "usr_ana"));
+      await done;
+      await idle(pause);
+    });
+    await idle();
+    note(watching.takeRecords());
+    watching.disconnect();
+    expect(shown).toEqual([]);
   });
 
   test("an edit of it that is not saved: Compare versions, about that block", async () => {
@@ -349,7 +404,7 @@ describe("a saved block that the page uses changed elsewhere", () => {
     await act(() => t.ed().load(["Header%20Night"]));
     cms.hooks.offline = true;
     await act(async () => t.ed().edit("Header%20Night", { ...hero("Mine"), menu: ref("Main Menu") }));
-    await tick(400);
+    await t.refused();
     await cms.saveAsOther("Header%20Night", (b) => ({ ...b, title: "Theirs" }));
     await t.say(savedOf("Header%20Night", await versionIn(cms, "Header%20Night")));
     cms.hooks.offline = false;
@@ -359,7 +414,7 @@ describe("a saved block that the page uses changed elsewhere", () => {
     expect(t.ed().conflicts).toMatchObject([{ name: "Header%20Night", mine: { title: "Mine" }, theirs: { title: "Theirs" } }]);
     expect(notice()).toBeNull();
     await act(() => t.ed().resolveConflict("Header%20Night", "mine"));
-    await tick(40);
+    await idle();
     expect(((await cms.body("Header%20Night")) as Obj).title).toBe("Mine");
     expect(notice()).toBeNull();
   });
@@ -374,7 +429,7 @@ describe("a saved block that the page uses changed elsewhere", () => {
     await press("Compare versions");
     expect(t.ed().conflicts).toMatchObject([{ name: "Header%20Night", publish: true, mine: { title: "Draft" }, theirs: { title: "Live" } }]);
     await act(() => t.ed().resolveConflict("Header%20Night", "mine"));
-    await tick(60);
+    await idle();
     expect(notice()).toBeNull();
   });
 });

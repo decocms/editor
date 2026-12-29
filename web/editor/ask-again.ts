@@ -58,7 +58,7 @@ type ToolCall = { name: string; arguments?: Record<string, unknown> };
 type ToolOptions = { signal?: AbortSignal; timeout?: number };
 type ToolResult = { isError?: boolean; structuredContent?: unknown };
 
-/** An error with no status is an answer: some tools refuse like that (src/mcp.ts). The host's own failure rejects the call. */
+/** Our server gives each error a status (src/mcp.ts). One with none is the host's own "no", so it is an answer; a host that could not make the call rejects it. */
 const toolFailed = (r: ToolResult) => !!r.isError && Number((r.structuredContent as { status?: unknown } | undefined)?.status) >= 500;
 
 /**

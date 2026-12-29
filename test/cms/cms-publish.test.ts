@@ -15,6 +15,7 @@ import {
   PublishConflictError,
   PUBLISH_ATTEMPTS,
   publishCmsDraft,
+  ReleaseUnknownError,
   RevisionNotFoundError,
   RevisionTooLargeError,
   rollbackToRevision,
@@ -309,12 +310,13 @@ describe("publishCmsDraft", () => {
     const purge = call(deliveryKeys.latest(SITE), "purge");
     const marker = call(deliveryKeys.draftFile(SITE, draft.slug, "a"), "put");
     const indexWrite = call(deliveryKeys.draftIndex(SITE, draft.slug), "put");
-    // latest.json and the draft index are read at once; the draft's files after its index.
+    // latest.json, the draft index and the files of the names this isolate last saw it list (the save's) are read at
+    // once (`knownDraftNames`).
     expect(indexRead.start).toBeLessThan(latestRead.end);
-    expect(fileRead.start).toBeGreaterThanOrEqual(indexRead.end);
+    expect(fileRead.start).toBeLessThan(indexRead.end);
     // The block object and the revision's index.json at once, after the reads; meta.json after both, latest.json
     // after meta.json.
-    expect(block.start).toBeGreaterThanOrEqual(fileRead.end);
+    expect(block.start).toBeGreaterThanOrEqual(Math.max(fileRead.end, indexRead.end, latestRead.end));
     expect(revIndex.start).toBeLessThan(block.end);
     expect(meta.start).toBeGreaterThanOrEqual(Math.max(block.end, revIndex.end));
     expect(latest.start).toBeGreaterThanOrEqual(meta.end);
@@ -324,10 +326,10 @@ describe("publishCmsDraft", () => {
     expect(marker.start).toBeLessThan(purge.end);
     expect(indexWrite.start).toBeGreaterThanOrEqual(marker.end);
     expect(slow.calls.filter((c) => c.key === deliveryKeys.draftIndex(SITE, draft.slug) && c.op === "get")).toHaveLength(1);
-    // 10 calls with the purge (11 before: the draft index read again), on a path 7 calls long (11 before, one at a
-    // time). From the recorded start and end times, not the wall clock.
+    // 10 calls with the purge (11 before: the draft index read again), on a path 6 calls long (7 with the files read
+    // after the index, 11 one at a time). From the recorded start and end times, not the wall clock.
     expect(slow.calls).toHaveLength(10);
-    expect(criticalPath(slow.calls)).toBe(7);
+    expect(criticalPath(slow.calls)).toBe(6);
   });
 
   it("deco Editor: the parallel run writes what a queued run (one store call at a time) of the same code writes", async () => {
@@ -585,6 +587,19 @@ describe("publishCmsDraft", () => {
     expect(
       (await readDraftIndex(delivery.store, SITE, draft.slug)).names,
     ).toEqual(["a"]);
+  });
+
+  it("deco Editor: only a failure of the last write is a release that may be live", async () => {
+    const { deps, draft, save, delivery } = setup();
+    await save("a", { v: 1 });
+    const failOn = (match: (key: string) => boolean) => {
+      delivery.hooks.beforePut = (key) => {
+        if (match(key)) throw new DeliveryUnavailableError(key, new Error("500"));
+      };
+      return publishCmsDraft(deps, draft, "").catch((e: unknown) => e);
+    };
+    expect(await failOn((k) => k.endsWith("/meta.json"))).not.toBeInstanceOf(ReleaseUnknownError);
+    expect(await failOn((k) => k === deliveryKeys.latest(SITE))).toBeInstanceOf(ReleaseUnknownError);
   });
 
   // deco Editor: the block objects, the revision's index.json and the preview hosts run at once (writeAndPoint);

@@ -14,7 +14,8 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
-import { useFocus, useFocusAction } from "./focus";
+import { useFocus } from "./focus";
+import { PillOver, usePill } from "./pill";
 import { ASSET_MAX_BYTES } from "../../src/asset-limits";
 import { isSafeImageUrl } from "@/components/sections-editor/fields/safe-image-url";
 import { isImageKey, isVideoKey } from "./asset-utils";
@@ -170,8 +171,6 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
   }, [upload.data]);
 
   const pickFiles = () => input.current?.click();
-  // The section's Upload is focus mode's action item; the image picker (onPick) is not the section.
-  useFocusAction(onPick ? null : { label: tr("assets.upload"), icon: UploadCloud02, run: pickFiles, disabled: upload.isPending || list.page?.storage === null });
   const uploadButton = (
     <Button size="sm" onClick={pickFiles} disabled={upload.isPending}>
       <UploadCloud02 size={14} /> {upload.isPending ? upload.label : tr("assets.upload")}
@@ -441,56 +440,73 @@ export function AssetPicker({
     if (!upload.data.several && upload.data.url) use(upload.data.url);
   }, [upload.data]);
   const urlForm = <UrlForm value={value} only={only} onUse={use} />;
+  const phone = usePill() !== null;
+  const title = tr(TEXT[only ?? "any"].title);
+  const body = (
+    <>
+      {failed.length > 0 && (
+        <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive">
+          <span className="min-w-0 break-words">{tr("assets.couldNotUpload", { files: failed.map((f) => `${f.file.name}: ${f.message}`).join(" · ") })}</span>
+          <Button variant="outline" size="sm" onClick={() => upload.send(failed.map((f) => f.file), upload.data!.several)}>
+            {tr("form.tryAgain")}
+          </Button>
+        </div>
+      )}
+      {upload.data?.several && upload.data.keys.length > 0 && (
+        <p role="status" className="text-sm">
+          {tr("assets.uploadFinished")}
+        </p>
+      )}
+      {/* While files upload, nothing else can be chosen. */}
+      <fieldset disabled={upload.isPending} className="contents">
+        {open &&
+          (api ? (
+            <Gallery api={api} upload={upload} compact only={only} onPick={(a) => use(a.publicUrl)}>
+              {urlForm}
+            </Gallery>
+          ) : (
+            urlForm
+          ))}
+      </fieldset>
+    </>
+  );
+  const ask = (
+    <AlertDialog open={asking} onOpenChange={setAsking}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{tr("assets.cancelTheUpload")}</AlertDialogTitle>
+          <AlertDialogDescription>{tr("assets.alreadyUploadedStay")}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{tr("assets.wait")}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={close}>
+            {tr("assets.cancelUpload")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+  if (phone)
+    return (
+      <PillOver open={open} onClose={dismiss} title={title} back={{ label: tr("common.back"), go: dismiss }} size="tall">
+        <div className="flex flex-col gap-4 **:data-[slot=button]:min-h-11 **:data-[slot=input]:h-11">{body}</div>
+        {ask}
+      </PillOver>
+    );
   return (
     <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{tr(TEXT[only ?? "any"].title)}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{tr("assets.uploadFilesUseAUrl")}</DialogDescription>
         </DialogHeader>
-        {failed.length > 0 && (
-          <div role="alert" className="flex items-center justify-between gap-3 text-sm text-destructive">
-            <span className="min-w-0 break-words">{tr("assets.couldNotUpload", { files: failed.map((f) => `${f.file.name}: ${f.message}`).join(" · ") })}</span>
-            <Button variant="outline" size="sm" onClick={() => upload.send(failed.map((f) => f.file), upload.data!.several)}>
-              {tr("form.tryAgain")}
-            </Button>
-          </div>
-        )}
-        {upload.data?.several && upload.data.keys.length > 0 && (
-          <p role="status" className="text-sm">
-            {tr("assets.uploadFinished")}
-          </p>
-        )}
-        {/* While files upload, nothing else can be chosen. */}
-        <fieldset disabled={upload.isPending} className="contents">
-          {open &&
-            (api ? (
-              <Gallery api={api} upload={upload} compact only={only} onPick={(a) => use(a.publicUrl)}>
-                {urlForm}
-              </Gallery>
-            ) : (
-              urlForm
-            ))}
-        </fieldset>
+        {body}
         <DialogFooter>
           <Button variant="outline" onClick={dismiss}>
             {tr("common.cancel")}
           </Button>
         </DialogFooter>
-        <AlertDialog open={asking} onOpenChange={setAsking}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{tr("assets.cancelTheUpload")}</AlertDialogTitle>
-              <AlertDialogDescription>{tr("assets.alreadyUploadedStay")}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{tr("assets.wait")}</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={close}>
-                {tr("assets.cancelUpload")}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {ask}
       </DialogContent>
     </Dialog>
   );

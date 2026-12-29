@@ -23,6 +23,8 @@ export const RUM_KEEP_DAYS = 30;
 
 export const EDITOR_FLOWS = ["preview_load", "section_open", "content_change", "preview_render", "save", "publish"] as const;
 export const FLOW_OUTCOMES = ["ok", "error", "timeout", "needs_input", "abandoned"] as const;
+/** Why a save was first refused (web/editor/perf.ts SaveRebaseReason). */
+export const SAVE_REBASE_REASONS = ["live_moved", "deleted", "draft_emptied", "own_lost_answer", "same_body", "guard_only", "other_writer", "unknown"] as const;
 
 /** The oldest object instance a save's `do_age_s` may name: 30 days. */
 const RUM_MAX_AGE_S = 30 * 86_400;
@@ -51,6 +53,11 @@ export const RUM_PROPS = {
   error_code: z.union([label, z.int()]),
   error_status: z.int().check(z.minimum(0), z.maximum(999)),
   writes: count,
+  // content_change: the save calls inside it (counted in the store, so chained saves count), the sum of their times and
+  // of their waits for an earlier save in flight (perf.ts contentChangeTracker).
+  saves: count,
+  save_busy_ms: ms,
+  save_wait_ms: ms,
   failed_writes: count,
   blocks: count,
   rounds: count,
@@ -76,6 +83,21 @@ export const RUM_PROPS = {
   do_wait_ms: ms,
   do_body_ms: ms,
   do_sent_kb: count,
+  // save, a flow that met a conflict (web/editor/perf.ts saveConflictProps): why its first round was refused, that
+  // round's call, the time from the refusal to the flow's end, the block reads the conflict needed. With more than one
+  // round and a last round that saved: whether that answer carried Server-Timing, and its server share (`last_*`, the
+  // keys above for the last round only; the plain keys stay for flows of one round).
+  rebase_reason: z.enum(SAVE_REBASE_REASONS),
+  first_round_ms: ms,
+  rebase_ms: ms,
+  reconcile_read_ms: ms,
+  server_timing: z.enum(["present", "absent"]),
+  last_server_ms: ms,
+  last_do_ms: ms,
+  last_do_run_ms: ms,
+  last_do_ops: count,
+  last_do_r2_ms: ms,
+  last_do_wait_ms: ms,
   settle_ms: ms,
   publish_ms: ms,
   page_age_ms: z.number().check(z.minimum(0), z.maximum(7 * 86_400_000)),

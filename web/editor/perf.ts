@@ -20,6 +20,7 @@
 //
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
+import type { SAVE_REBASE_REASONS } from "../../src/rum-schema";
 
 export const EDITOR_FLOW_EVENT = "perf_editor_flow";
 
@@ -237,6 +238,69 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
   return out;
 }
 
+/**
+ * Why the first refused round of a `save` flow was refused (rum-schema SAVE_REBASE_REASONS), from what the refusal and
+ * the store's reconcile know of the block (block versions are hashes of their bodies, so a version moves only with the
+ * body or with the draft holding or not holding the block):
+ * - `live_moved`: the save's `ifLive` no longer matched: another draft published the block since this copy was read.
+ * - `deleted`: the draft holds a delete of the block now.
+ * - `draft_emptied`: the save named a draft version and the draft no longer holds the block: a publish or a discard
+ *   emptied it (this tab's own publish included: it keeps the guards of the blocks it published).
+ * - `own_lost_answer`: the draft holds a body this tab sent in a save whose answer never came.
+ * - `same_body`: the draft holds this edit's body already (the same change made elsewhere).
+ * - `guard_only`: the draft holds the body this edit started from: only the version this tab knew was wrong.
+ * - `other_writer`: the draft holds another body (someone else's change, or this person's in another tab or chat).
+ * - `unknown`: a refusal without the data that tells (or for another draft than the one open).
+ */
+export type SaveRebaseReason = (typeof SAVE_REBASE_REASONS)[number];
+
+/** What a `save` flow learns of its rounds, filled by the store's saveNow and reconcile. Telemetry only. */
+export interface SaveTrace {
+  /** The last round's call: when it was answered (ok or refused), its Server-Timing props (`saveTiming`) and whether the
+   *  answer carried the header (both only for an answered save; reset each round). */
+  ok: boolean;
+  timing: EditorFlowProps;
+  timed: boolean;
+  /** The first round's call, from its send to its answer (ms); null before it answered. */
+  firstRoundMs: number | null;
+  /** When the first refused answer came (performance.now()), and why it was refused. */
+  conflictAt: number | null;
+  reason: SaveRebaseReason | null;
+  /** The reads of the draft's block that the conflicts needed (reconcile's `client.blocks`), summed (ms). */
+  readMs: number;
+}
+
+export const newSaveTrace = (): SaveTrace => ({ ok: false, timing: {}, timed: false, firstRoundMs: null, conflictAt: null, reason: null, readMs: 0 });
+
+/** The `last_*` props: the last round's server share in a flow of more than one round (the plain keys stay for flows
+ *  of one round, where they cover the whole flow). */
+const LAST_ROUND_KEYS = ["server_ms", "do_ms", "do_run_ms", "do_ops", "do_r2_ms", "do_wait_ms"] as const;
+
+/**
+ * The props of a `save` flow that met a conflict ({} for one that did not): why it was first refused (`rebase_reason`),
+ * its first call (`first_round_ms`), the time from the first refusal to the flow's end (`rebase_ms`) and the block
+ * reads the conflicts needed (`reconcile_read_ms`). With more than one round and a last round that saved: whether that
+ * answer carried Server-Timing (`server_timing`) and its server share (`last_server_ms`, `last_do_*`).
+ */
+export function saveConflictProps(trace: SaveTrace, rounds: number, endedAt = performance.now()): EditorFlowProps {
+  if (trace.conflictAt === null) return {};
+  const out: EditorFlowProps = {
+    rebase_reason: trace.reason ?? "unknown",
+    rebase_ms: Math.max(0, Math.round(endedAt - trace.conflictAt)),
+    reconcile_read_ms: Math.round(trace.readMs),
+    ...(trace.firstRoundMs !== null ? { first_round_ms: Math.round(trace.firstRoundMs) } : {}),
+  };
+  if (rounds > 1 && trace.ok) {
+    out.server_timing = trace.timed ? "present" : "absent";
+    for (const k of LAST_ROUND_KEYS) if (trace.timing[k] !== undefined) out[`last_${k}`] = trace.timing[k]!;
+  }
+  return out;
+}
+
+/** One save call (one round trip) of the store's flush: when it was sent and answered, and how long it waited before
+ * it was sent for an earlier save still in flight (performance.now() times and ms). */
+export type SaveCall = { startedAt: number; endedAt: number; waitMs: number };
+
 /** Where a save ended, for the `save` flow. */
 export type SaveEnd = { outcome: "ok" } | { outcome: "needs_input" } | { outcome: "error"; error: unknown };
 
@@ -247,10 +311,27 @@ export type SaveEnd = { outcome: "ok" } | { outcome: "needs_input" } | { outcome
  *
  * The preview is idle for a moment between a save's answer and the HTML swap or reload that it starts (they start in
  * effects after it). So an idle preview ends the flow only when it stays idle for `settleMs`; the flow's end is the
- * moment it went idle, not the moment that was confirmed.
+ * moment it went idle, not the moment that was confirmed. *
+ * Props about its saves:
+ * - `writes`: the saves the preview's effect saw start. Saves chained in one task (one answers and the next starts) are
+ *   batched by React into one render, so this undercounts while the person types; kept as it was for continuity.
+ * - `saves`: the save calls that answered (or failed) inside the flow, counted where they run (`saveCall`, from the
+ *   store's flush), so each round trip counts.
+ * - `save_busy_ms`: the sum of those calls' times (from the later of the call's start and the flow's start); `save_ms`
+ *   is still the wall time from the flow's start to the last save's answer, typing between saves included.
+ * - `save_wait_ms`: the sum of the time those calls waited for an earlier save still in flight before they were sent.
  */
 export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 300) {
-  let span: { startedAt: number; writes: number; failed: number; asked: boolean; reloadingAt: number | null } | null = null;
+  let span: {
+    startedAt: number;
+    writes: number;
+    saves: number;
+    busyMs: number;
+    waitMs: number;
+    failed: number;
+    asked: boolean;
+    reloadingAt: number | null;
+  } | null = null;
   let idle: { at: number; outcome: EditorFlowOutcome; timer: ReturnType<typeof setTimeout> } | null = null;
   const end = (outcome: EditorFlowOutcome, at = performance.now()) => {
     const s = span;
@@ -263,6 +344,9 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
       ...props(),
       kind: "edit",
       writes: s.writes,
+      saves: s.saves,
+      save_busy_ms: Math.round(s.busyMs),
+      save_wait_ms: Math.round(s.waitMs),
       failed_writes: s.failed,
       waited_for_preview: s.reloadingAt !== null,
       save_ms: Math.round((s.reloadingAt ?? at) - s.startedAt),
@@ -279,13 +363,20 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
       if (kind === "saving") {
         // A save after the preview showed the change (still being confirmed) is the next change.
         if (idle) end(idle.outcome, idle.at);
-        span ??= { startedAt: performance.now(), writes: 0, failed: 0, asked: false, reloadingAt: null };
+        span ??= { startedAt: performance.now(), writes: 0, saves: 0, busyMs: 0, waitMs: 0, failed: 0, asked: false, reloadingAt: null };
         span.writes++;
         span.reloadingAt = null;
       } else if (!span) return;
       else if (kind === "saved") span.reloadingAt = performance.now();
       else if (kind === "error") span.failed++;
       else span.asked = true;
+    },
+    /** A save call answered or failed (the store's flush, not a React effect): counted in the open flow, if any. */
+    saveCall(call: SaveCall) {
+      if (!span) return;
+      span.saves++;
+      span.busyMs += Math.max(0, call.endedAt - Math.max(call.startedAt, span.startedAt));
+      span.waitMs += call.waitMs;
     },
     /** The preview's busy state changed: idle for `settleMs` ends the flow. `stuck`: the bar gave up waiting. */
     settle(busy: boolean, stuck: boolean) {
@@ -557,7 +648,8 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
       page_age_ms: Math.round(startedAt),
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
-      final_ms: mark(finalAt),
+      // On the first load it is that load: one time, not a second reading of the clock a moment before the duration's.
+      final_ms: mark(finalStep === "first_load" ? (loadedAt ?? finalAt) : finalAt),
       final_step: finalAt === null ? null : finalStep,
       ...extra,
     }, at);

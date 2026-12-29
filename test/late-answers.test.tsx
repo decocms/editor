@@ -1,7 +1,7 @@
 // A read that goes out again (web/editor/ask-again.ts) can be answered long after the person went on to something else:
 // the answer does not change the open draft or the shown files then.
 import { createRoot, useDom } from "./dom";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { FakeCms, longMeta, tick } from "./editor-harness";
@@ -16,11 +16,12 @@ const render = async (node: ReactNode) => {
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root!.render(node));
 };
+// Another file can leave the draft it used last on the same site.
+beforeEach(() => localStorage.clear());
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   document.body.replaceChildren();
-  localStorage.clear();
 });
 
 const page = (name: string) => ({ __resolveType: "page", name, path: "/", sections: [] });
@@ -45,16 +46,20 @@ async function editor() {
   });
   const ref: { ed: EditorState | null } = { ed: null };
   const Grab = () => ((ref.ed = useEditor()), null);
-  await render(
-    <EditorProvider org="acme" site="shop" client={client} person="ana@example.com">
-      <Grab />
-    </EditorProvider>,
-  );
+  /** The host names a draft (null: none). */
+  const host = (hostDraft: string | null) =>
+    render(
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" hostDraft={hostDraft}>
+        <Grab />
+      </EditorProvider>,
+    );
+  await host(null);
   for (let i = 0; i < 5; i++) await tick();
   expect(ref.ed!.draft?.name).toBe("ana-3");
   client.getDraft = ((name) => new Promise((go) => waiting.push({ name, go }))) as typeof getDraft;
   return {
     ed: () => ref.ed!,
+    host,
     saves,
     waits: () => waiting.map((w) => w.name),
     /** The oldest read of `name` that waits is answered now. */
@@ -88,9 +93,10 @@ test("a pick does not open over a draft that was opened meanwhile", async () => 
   expect(ed().draft?.name).toBe("ana-2");
 });
 
-test("an edit made while the other draft is read is saved in its own draft, before the other one opens", async () => {
-  const { ed, answer, saves } = await editor();
-  await act(async () => ed().selectDraft("ana-1"));
+test.each(["the person", "the host"])("an edit made while the draft that %s asks for is read is saved in its own draft, before the other one opens", async (who) => {
+  const { ed, host, answer, saves } = await editor();
+  if (who === "the host") await host("ana-1");
+  else await act(async () => ed().selectDraft("ana-1"));
   await act(async () => ed().edit("pages-home", page("Home 2")));
   expect(saves).toEqual([]);
   await answer("ana-1");
