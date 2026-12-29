@@ -25,15 +25,20 @@ export function studioOrigins(env: Pick<Env, "STUDIO_ORIGIN">): string[] {
  */
 export const APP_FRAME_SRC = "https:";
 
+/** This origin's Studio modules and video encoder (dist/studio-modules, scripts/build.ts); a path prefix in CSP. */
+export const STUDIO_MODULES_PREFIX = "/studio-modules/";
+
 /**
  * The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors
  * and two connections to this Worker's own origin: a WebSocket (the watch channel, src/cms/watch.ts) and POST /rum (the
  * flow timings, src/rum.ts). No other fetch is allowed: data still comes only from tool calls that Studio proxies.
+ * Scripts may also come from this origin's /studio-modules/: the video encoder the app imports on the first video upload
+ * (web/editor/optimized-assets.ts); without it the upload skips the compression.
  */
 export function appPageCsp(ancestors: string[], origin: string): string {
   return [
     "default-src 'none'",
-    "script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${origin}${STUDIO_MODULES_PREFIX}`,
     "style-src 'unsafe-inline'",
     "img-src * data: blob:",
     "media-src * data: blob:",
