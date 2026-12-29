@@ -257,7 +257,7 @@ export const CMS_TOOLS = {
   }),
   list_site_tokens: tool({
     title: "List site tokens",
-    description: "The site's tokens (key ids and dates only), which the site uses to send telemetry. Tokens are issued in deco Studio.",
+    description: "The site's keys: id and date and, for a pair, the public key (browser analytics). A private key is never here. A person creates keys in deco Editor (Settings, Site data).",
     perm: PERMS.read,
     annotations: READ,
     input: z.strictObject({}),

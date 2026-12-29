@@ -58,7 +58,7 @@ Studio issues it at `POST /api/_apps/editor/token { org, site }` (one call, 60 p
 - **The editor owns the site's settings** (Gimenes, 2026-12-05): `previewServerUrl`, `productionUrl` and `fastPreviewInPlace` live in the site's Durable Object (`meta.settings`, `src/cms/settings.ts`). The first request whose app token carries the site's Studio values (`sites[slug].settings`, origins only) imports them once; after that only the editor changes them: the tool `update_site_settings`, with `editor:settings.write`. Studio › Project settings › Site no longer changes what the editor uses. The values are origins (`cleanSiteUrl`: http(s), no user or password).
 - `productionUrl` is imported once and editable here (Settings › Production address). `GET settings` names who changed them last (`updatedBy`) only to a token with `editor:settings.write`.
 - The preview address is, as in Studio: `previewServerUrl`, else `productionUrl`, else the first non-loopback host of `previewHosts` in the live release. A new preview server shows drafts only after the next publish, because each release carries the trusted hosts. A draft's own address does not wait for a publish (see "Drafts").
-- Settings also has a link to the project settings page in Studio (`SiteAccess.studioSettingsUrl`); site tokens are listed and issued there. The `list_site_tokens` tool stays for agents.
+- Settings also has a link to the project settings page in Studio (`SiteAccess.studioSettingsUrl`); the site's keys are in Settings › Site data (see "Site data").
 - Releases and rollback: the tools `list_releases` and `rollback` (see "Editor").
 - Writes from the browser must send the app's own `Origin`; so must `POST /authorize` (consent) and `POST /auth/logout`, with `Sec-Fetch-Site: same-origin` when the browser sends it.
 
@@ -177,6 +177,24 @@ Studio checks that the org owns the site and that monitoring is in the plan (403
 ## Hosting
 
 The site's domains, deployments, deploy history, build logs, environment variables and secret names, from the same Studio routes as Studio's Hosting tab (`/api/:org/hosting/:site/*`, a BFF over the deco control-plane), as the person: `/api/:org/:site/hosting/<path>` (standalone) or the MCP tool `hosting_call`, allowlisted with checked bodies in `hostingCall` (`src/studio.ts`). Reads: `access`, `deployments`, `deployments/history`, `deployments/logs`, `domains`, `env`, `secrets`. Writes: `PUT domains` / `DELETE domains/<host>`, `PUT env` (replaces the whole list), `POST deploy` (redeploy the current commit). Studio checks that the org owns the site, lets every member read and only org owners and admins write; the section shows write actions only when `access.canWrite`. Not ported: secret writes, redirects, E2E and analytics setup.
+
+## Site data
+
+Settings › Site data (`web/editor/site-data.tsx`) turns on a site's data: the two keys, the code to paste, and the allowed hosts. The Worker makes the calls (`src/site-data.ts`), as the person. Studio is only the vault: it signs the keys and the permissions.
+
+| Action | Standalone | MCP | Studio and Deco Analytics |
+|---|---|---|---|
+| Create the two keys | `POST /api/:org/:site/site-data/keys` | none: the app opens the standalone editor | `POST /api/cms/:site/key-pairs` |
+| List the keys (public keys only) | the tool `list_site_tokens` | the tool `list_site_tokens` | `GET /api/cms/:site/site-tokens` |
+| Read the allowed and the refused hosts | `GET /api/:org/:site/site-data/hosts` | `get_data_hosts` | `POST /api/_apps/analytics/token`, then `GET /origins/<id>` and `/refused` |
+| Change the allowed hosts | `PUT /api/:org/:site/site-data/hosts` | `set_data_hosts` | the same permission, then `GET` and `PUT /origins/<id>` |
+
+- **The private key** is in one `no-store` answer and in the memory of the open page. Do not log it, store it, send it to RUM, put it in a URL or return it from an MCP tool.
+- **Each action asks Studio for a new permission** (5 minutes or less). The Worker uses it at once and keeps no copy. The browser never gets it.
+- The analytics id comes only from that permission (`analyticsSiteId`). Do not guess it from the slug.
+- Inside Studio, the only Studio credential is the `x-studio-token`, and Studio gives no permission for it (403 `credential_not_supported`). The screen then opens the standalone editor for the hosts.
+- A save sends the date of the list that the person saw. If the stored list is newer, the answer is 409 `hosts_changed` and nothing is saved.
+- `ANALYTICS_ADMIN_ORIGIN` is the address of Deco Analytics' admin API. Without it, the Worker uses the public `workers.dev` address (`analyticsAdminOrigin`).
 
 ## Next phase (planned, not built)
 
