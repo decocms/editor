@@ -1252,6 +1252,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-29 · perf-loop/h-pr12-swap-breakdown · Parts of a preview_render swap
+
+- Agent: claude-opus-5-5
+- Context: H-PR12 of the performance loop asked for the parts of each `preview_render` swap: start, server, body, CSS, apply. The details below were the agent's.
+- Decision:
+  - A new prop `swap_mode` (`html` or `router`) tells the module's own document swap from the page's router refresh. In `router` mode, only `apply_ms` is sent, because the router does the fetch itself.
+  - `css_ms` is from the body read until all stylesheet links of the new HTML are fetched. It includes the parse of the new head. `css_n` counts all those links, not only the new ones, as the module fetches all of them.
+  - `html_kb` is the decoded body (the module reads it as bytes, then decodes it as UTF-8, as `res.text()` does).
+  - `site_server_ms` reads only the `total` entry of `Server-Timing`.
+  - The host drops a part from the page that is not a finite number from 0 to 1 hour, before the RUM schema checks it again.
+- Other options: `css_ms` only for links that are not in the page yet; no `swap_mode` (a row without `ttfb_ms` would then be ambiguous).
+- Risk: low. Telemetry only. The swap does the same steps.
+- Undo: Revert this change.
+- Status: open
+
 ### 2026-12-29 · feat/site-data-screen · Site data: keys and allowed hosts
 
 - Agent: claude-opus-5-6

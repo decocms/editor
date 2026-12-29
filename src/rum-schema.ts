@@ -98,10 +98,22 @@ export const RUM_PROPS = {
   frame_loading: z.boolean(),
   late_start_ms: z.nullable(ms),
   // preview_render `timeout` / `abandoned`: where the swap had stopped (perf.ts SwapStage), when the page said
-  // `html-swap:start` (from the ask; null: never), and how many frame loads were asked while it ran.
+  // `html-swap:start` (from the ask; null: never; every row has it), and how many frame loads were asked while it ran.
   swap_stage: z.enum(["not_asked", "asked", "started", "ended_elsewhere"]),
   start_ms: z.nullable(ms),
   frame_reloads: count,
+  // preview_render `ok` / `error`: where the swap's time went (perf.ts swapEndProps; the page's HtmlSwapTiming): `start_ms`
+  // above (the ask until the page said start), then how the page swapped (`html` its own fetch, `router` the site's
+  // refresh), its fetch until the headers, the headers until the body was read and the body's KB, the site's own
+  // Server-Timing `total`, the stylesheets it waited for and how many, and the DOM swap until it said end. Numbers only.
+  swap_mode: z.enum(["html", "router"]),
+  ttfb_ms: ms,
+  body_ms: ms,
+  html_kb: z.int().check(z.minimum(0), z.maximum(100_000)),
+  site_server_ms: ms,
+  css_ms: ms,
+  css_n: z.int().check(z.minimum(0), z.maximum(1_000)),
+  apply_ms: ms,
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
 
