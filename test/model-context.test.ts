@@ -10,6 +10,9 @@ describe("draftModelContext", () => {
     expect(text).toContain("Open draft: `ana-bta0bjsm` (shown to the person as \"Black Friday\")");
     expect(text).toContain('`edit_open_draft` with { org: "acme", site: "storefront", draft: "ana-bta0bjsm", summary, changes: [{ block, path, value }] }');
     expect(text).toContain("Do not write the draft with `content_rpc`");
+    // Checking goes through the open editor too: the draft tools answer 401 from a chat.
+    expect(text).toContain('call `read_open_draft` with { org: "acme", site: "storefront", draft: "ana-bta0bjsm", blocks: [names] }');
+    expect(text).toContain("Do not read the draft with `content_rpc` or `get_draft` from the chat");
     expect(text).not.toContain("blocks.apply");
     expect(text).toContain("do not edit `.deco/blocks`");
     expect(text).toContain("Do not call `publish` or `rollback`");

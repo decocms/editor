@@ -30,7 +30,7 @@ import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
 import { signInOf } from "../src/signed-out";
-import { HANDOFF_TOOL, isHandoff, type Handoff } from "../src/handoff";
+import { HANDOFF_TOOL, isHandoff, READ_TOOL, type Handoff } from "../src/handoff";
 import { outcomeLine, type Outcome } from "./handoff";
 import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
 
@@ -132,8 +132,11 @@ let setStudio: (v: boolean) => void = () => {};
 /** Studio already lists the sections in its sidebar, so the tab bar is hidden there. */
 const inStudio = () => isStudioHost(app.getHostVersion(), app.getHostContext() as { project?: unknown } | undefined);
 
-/** This frame is the card of an `edit_open_draft` call: the host names the tool, or the arguments are a change. */
-const isCardFrame = () => (app.getHostContext()?.toolInfo?.tool as { name?: unknown } | undefined)?.name === HANDOFF_TOOL;
+/** This frame is the card of an `edit_open_draft` or `read_open_draft` call: the host names the tool, or the arguments are a change or a read. */
+const isCardFrame = () => {
+  const name = (app.getHostContext()?.toolInfo?.tool as { name?: unknown } | undefined)?.name;
+  return name === HANDOFF_TOOL || name === READ_TOOL;
+};
 const toCard = () => {
   if (pending) return;
   pending = { card: true };
@@ -148,7 +151,7 @@ const openAgain = () => gate.call({ name: "open_site_editor", arguments: openArg
 // The arguments come first: a card shows nothing (not the editor's skeleton) until its result lands.
 app.ontoolinput = ({ arguments: args }) => {
   openArgs = args ?? {};
-  if (args && Array.isArray(args.changes) && typeof args.summary === "string") toCard();
+  if (args && ((Array.isArray(args.changes) && typeof args.summary === "string") || (Array.isArray(args.blocks) && typeof args.draft === "string"))) toCard();
 };
 /** Tells the host's model how a change handed from this card ended (the card itself shows nothing). */
 const reportOutcome = (h: Handoff, o: Outcome) => {

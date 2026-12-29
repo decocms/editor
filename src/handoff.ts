@@ -5,6 +5,12 @@
 import { DRAFT_NAME } from "./cms/names";
 
 export const HANDOFF_TOOL = "edit_open_draft";
+/**
+ * A read the chat hands to the open editor the same way: the open editor reads the blocks with its own session and the
+ * bodies come back in its App Context on the next turn. The chat never holds a credential for the draft.
+ */
+export const READ_TOOL = "read_open_draft";
+export const READ_MAX_BLOCKS = 10;
 /** `structuredContent.kind` of the tool's answer: the app is the (empty) card, not the editor. */
 export const HANDOFF_KIND = "deco-editor/draft-change";
 export const HANDOFF_MAX_CHANGES = 20;
@@ -34,6 +40,8 @@ export interface Handoff {
   /** What the change does, in the person's words: the model's outcome line quotes it. */
   summary: string;
   changes: HandoffChange[];
+  /** A read (READ_TOOL): the blocks to read, and `changes` is empty. Absent for a change. */
+  read?: string[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -58,6 +66,19 @@ export function parseHandoffArgs(args: Record<string, unknown>): Pick<Handoff, "
   return { draft, summary: summary.replace(/\s+/g, " ").trim().slice(0, SUMMARY_MAX), changes: out };
 }
 
+/** The arguments of READ_TOOL, checked: the open draft and the blocks to read. Throws an Error that tells the model what to fix. */
+export function parseReadArgs(args: Record<string, unknown>): Pick<Handoff, "draft" | "summary" | "changes" | "read"> {
+  const { draft, blocks } = args;
+  if (typeof draft !== "string" || !DRAFT_NAME.test(draft)) throw new Error("draft must be the open draft's name (App Context).");
+  if (!Array.isArray(blocks) || blocks.length === 0) throw new Error("blocks must list at least one block name.");
+  if (blocks.length > READ_MAX_BLOCKS) throw new Error(`At most ${READ_MAX_BLOCKS} blocks in one call.`);
+  const read = [...new Set(blocks.map((b, i) => {
+    if (typeof b !== "string" || !b || b.length > BLOCK_MAX) throw new Error(`blocks[${i}] must be a block name.`);
+    return b;
+  }))];
+  return { draft, summary: `Read ${read.join(", ")}`.slice(0, SUMMARY_MAX), changes: [], read };
+}
+
 /** A tool answer that is a handoff (the card's input). */
 export function isHandoff(v: unknown): v is Handoff {
   if (!isRecord(v) || v.kind !== HANDOFF_KIND) return false;
@@ -69,7 +90,8 @@ export function isHandoff(v: unknown): v is Handoff {
     typeof v.draft === "string" &&
     typeof v.summary === "string" &&
     Array.isArray(v.changes) &&
-    v.changes.every((c) => isRecord(c) && typeof c.block === "string" && typeof c.path === "string" && "value" in c)
+    v.changes.every((c) => isRecord(c) && typeof c.block === "string" && typeof c.path === "string" && "value" in c) &&
+    (v.read === undefined || (Array.isArray(v.read) && v.read.length > 0 && v.read.every((b) => typeof b === "string")))
   );
 }
 
