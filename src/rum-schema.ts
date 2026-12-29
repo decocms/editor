@@ -70,6 +70,12 @@ export const RUM_PROPS = {
   do_reqs: z.int().check(z.minimum(0)),
   do_cache_kb: count,
   do_ws: count,
+  // save and publish: what came before and after the object's run (site-object.ts `withEntry`): its whole time from the
+  // request's arrival (`do_ms` minus it: the hop), the wait for the draft's lock, the request body's arrival and KB.
+  do_in_ms: ms,
+  do_wait_ms: ms,
+  do_body_ms: ms,
+  do_sent_kb: count,
   settle_ms: ms,
   publish_ms: ms,
   page_age_ms: z.number().check(z.minimum(0), z.maximum(7 * 86_400_000)),
