@@ -10,6 +10,9 @@ describe("draftModelContext", () => {
     expect(text).toContain("Open draft: `ana-bta0bjsm` (shown to the person as \"Black Friday\")");
     expect(text).toContain('`edit_open_draft` with { org: "acme", site: "storefront", draft: "ana-bta0bjsm", summary, changes: [{ block, path, value }] }');
     expect(text).toContain("Do not write the draft with `content_rpc`");
+    // A check reads this context: the draft tools answer 401 from the chat (Studio gives the editor token to the open editor only).
+    expect(text).toContain("To check a change, read this context on the next turn");
+    expect(text).toContain("Do not read the draft with `content_rpc`, `get_draft`");
     expect(text).not.toContain("blocks.apply");
     expect(text).toContain("do not edit `.deco/blocks`");
     expect(text).toContain("Do not call `publish` or `rollback`");

@@ -23,6 +23,10 @@ export { DRAFT_NAME, REVISION_ID };
 /** A releases cursor: the base64url text `GET releases` answered as `nextCursor`. */
 const CURSOR = /^[A-Za-z0-9_-]{1,2048}$/;
 /** The content protocol's methods (@decocms/blocks) and Studio's own (`cms.*`, src/cms/studio/cms-rpc.ts). */
+/** A CMS call with no deco Editor token. Inside Studio only the open editor gets one, never the chat, so the text says what the chat does instead. */
+export const NO_APP_TOKEN =
+  "deco Studio sent no deco Editor token for this call. From a chat next to the open editor this is expected: hand changes with edit_open_draft and check them in the editor's App Context on the next turn. Elsewhere, reload the page; if it persists, Studio needs an update.";
+
 export const RPC_METHODS = ["schema.get", "cms.index", "cms.blocks", "cms.draft", "blocks.list", "blocks.apply", "blocks.rename", "changes.list", "changes.get", "changes.discard"] as const;
 const MAX_MESSAGE = 10_000;
 
@@ -335,7 +339,7 @@ export async function runCmsTool(
   const body = req.body === undefined ? null : JSON.stringify(req.body);
   const maxBody = def.maxBody ?? CMS_MAX_BODY;
   if (body !== null && byteLength(body) > maxBody) throw new ToolInputError(`The arguments of ${name} are over ${maxBody / 1024 / 1024} MiB.`);
-  if (!caller.cred) throw new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
+  if (!caller.cred) throw new AppTokenError(401, "unauthenticated", NO_APP_TOKEN);
   // The gate: the app token for this org and site, the route's permission, then the site's object (or Studio's routes).
   const started = performance.now();
   const res = await cmsCall(env, org, site, caller.cred, caller.studio, req.method, req.path, req.search ?? "", body, caller.session === true);

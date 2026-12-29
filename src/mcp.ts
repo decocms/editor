@@ -21,7 +21,7 @@ import { parseRpcBody } from "./upload-body";
 import { MCP_ASSET_MAX_BYTES } from "./asset-limits";
 import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } from "./assets";
 import { SIGNED_OUT, STUDIO_SILENT_CODE, type SignIn } from "./signed-out";
-import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
+import { callCmsTool, cmsToolList, isCmsTool, NO_APP_TOKEN, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, type Handoff } from "./handoff";
@@ -178,7 +178,7 @@ const TOOLS = [
 
 /** What the model reads back from edit_open_draft: the change is not saved yet, and where its outcome comes. */
 export const handoffText = (h: Handoff) =>
-  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). The open editor checks it against the draft and saves it as the person in a moment; no card in the chat shows the result. Tell the person in your own words what you sent and to which draft, and do not say it is saved yet. How it ended (saved, refused and why, or waiting for the person's choice) comes in the App Context ("The last change handed from the chat …") on the next turn: if it was not applied, tell the person why. Do not repeat the call, do not write the draft another way, and do not publish.`;
+  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). The open editor checks it against the draft and saves it as the person in a moment; no card in the chat shows the result. Tell the person in your own words what you sent and to which draft, and do not say it is saved yet. How it ended (saved, refused and why, or waiting for the person's choice) comes in the App Context ("The last change handed from the chat …") on the next turn: if it was not applied, tell the person why. Do not repeat the call, do not write or read the draft another way (\`content_rpc\` and \`get_draft\` answer 401 from the chat), and do not publish.`;
 
 /** The largest body of a call: the largest file as base64, and its other arguments. */
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
@@ -225,7 +225,7 @@ async function callCmsToolAs(env: Env, name: Parameters<typeof callCmsTool>[1], 
   return { ...out, _meta: { ...out._meta, [SERVER_TIMING_META]: serverTiming(timing, started) } };
 }
 
-const noAppToken = () => new AppTokenError(401, "unauthenticated", "deco Studio sent no deco Editor token for this call. Reload the page; if it persists, Studio needs an update.");
+const noAppToken = () => new AppTokenError(401, "unauthenticated", NO_APP_TOKEN);
 
 /** An org as the tools give it: slug, name and logo (null when it has none), so the app can show its avatar. */
 const orgSummary = (o: Organization) => ({ slug: o.slug, name: o.name, logo: o.logo ?? null });

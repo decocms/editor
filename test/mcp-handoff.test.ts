@@ -53,6 +53,7 @@ describe(HANDOFF_TOOL, () => {
     expect(typeof h.issuedAt).toBe("number");
     expect(out.result.content[0].text).toContain("no card in the chat shows the result");
     expect(out.result.content[0].text).toContain("Tell the person in your own words what you sent and to which draft, and do not say it is saved yet");
+    expect(out.result.content[0].text).toContain("do not write or read the draft another way (`content_rpc` and `get_draft` answer 401 from the chat)");
     expect(out.result.content[0].text).toContain("do not publish");
     expect(objectCalls).toEqual([]);
     expect(fetched).toEqual([]);

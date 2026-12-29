@@ -196,6 +196,7 @@ describe("mcp", () => {
     const out = (await (await rpc("tools/call", { name: "list_drafts", arguments: { site: "docs", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(out.result.isError).toBe(true);
     expect(out.result.content[0].text).toContain("sent no deco Editor token");
+    expect(out.result.content[0].text).toContain("check them in the editor's App Context on the next turn");
     const access = (await (await rpc("tools/call", { name: "site_access", arguments: { site: "docs", org: "acme" } }, { "x-studio-token": studioToken })).json()) as any;
     expect(access.result.isError).toBe(true);
     expect(objectCalls).toHaveLength(0);
