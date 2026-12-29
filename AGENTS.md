@@ -33,6 +33,7 @@ This file contains only the global rules. Read the specific document before you 
 13. Every empty state that means a product area isn't set up must offer a "Copy prompt" (short; tells the agent to read the linked docs) and a docs link. Use `EmptyWithPrompt` (`web/editor/empty.tsx`), with its URLs in `DOCS` (Gimenes, 2026-12-07). Check that each docs URL answers 200.
 
 14. **This repository is public. Do not write data that identifies a customer.** This rule applies to code, comments, tests, fixtures, documents, branch names, commit messages, pull requests and their comments. Do not write a customer's name, organization or site slug, domain, preview URL, repository, product, user, email or ID. Do not paste production content or schemas. Describe the shape of the problem ("a site with its preview on its own domain"). Use placeholders: `acme`, `acme.example.com`, `<org-id>`. Put the real names and the evidence in the project room. Before you copy a real schema or payload into a fixture, replace each name in it, also in base64 keys. If customer data is already in a commit or a pull request, tell a human.
+15. **deco.chat never knows about this editor** (Gimenes, 2026-12-28). For deco.chat, the editor is one MCP app of many. Do not ask for an allowlist, a reserved address or a special case in decocms/chat. In deco.chat the app runs at `https://<label>.apps.decocms.com`, and the label changes. Sites allow `*.apps.decocms.com`. If something does not work there, correct it here, in blocks or in the site.
 
 ## Procedure for a change
 
