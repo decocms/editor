@@ -2,10 +2,10 @@
 // (web/editor/content.tsx `reloadAfterStuckSwap`, StudioChannelHost `abandonSwap`): each swap asked for is closed once,
 // a replaced one as `abandoned`, and a swap the bar gave up on reloads the frame instead of leaving the old content.
 import { afterEach, describe, expect, jest, test } from "bun:test";
-import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
+import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapEndProps, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
 import { fromSaveNow, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
-import { StudioChannelHost, SWAP_START_TIMEOUT_MS, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
+import { StudioChannelHost, SWAP_START_TIMEOUT_MS, swapTimingOf, type SwapEndInfo, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
 import { studioModuleUrl } from "../web/studio/studio-modules/messages";
 
 let sent: EditorFlowProps[] = [];
@@ -523,5 +523,115 @@ describe("preview_render: where a swap the preview gave up on had stopped", () =
     });
     expect(bad?.props).toEqual({});
     expect(rumEvent({ flow: "preview_render", outcome: "timeout", duration_ms: 1, props: { start_ms: "180", frame_reloads: -1 } })?.props).toEqual({});
+  });
+});
+
+// H-PR12: an `ok` row said only that the swap took ~1.2 s. Each ended swap now says where the time went: the ask until
+// the page's start (`start_ms`), and the page's own parts from `html-swap:end` / `error` (html-swap.ts HtmlSwapTiming).
+describe("preview_render: where an ended swap's time went", () => {
+  const STUDIO = "https://editor.test";
+  const SITE = "https://site.test";
+  const PARTS = { mode: "html", ttfb_ms: 612.4, body_ms: 40, html_kb: 180, site_server_ms: 590, css_ms: 12, css_n: 3, apply_ms: 95 };
+  const setup = () => {
+    const frameA = { postMessage: () => {} };
+    const ends: SwapEndInfo[] = [];
+    const fails: [SwapFailure, SwapEndInfo][] = [];
+    const host = new StudioChannelHost({
+      studioOrigin: STUDIO,
+      build: "",
+      frame: () => frameA as never,
+      onSwapEnd: (info) => void ends.push(info),
+      onSwapFailed: (reason, info) => void fails.push([reason, info]),
+    });
+    const from = (data: unknown) => host.handle({ origin: SITE, source: frameA as never, data });
+    from({ type: "deco:ready" });
+    from({ type: "deco:loaded", url: studioModuleUrl(STUDIO, "html-swap", "") });
+    return { host, from, ends, fails };
+  };
+
+  test("host: an end with the page's parts gives start_ms and the parts, rounded", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.from({ type: "html-swap:start", id: 1 });
+    h.from({ type: "html-swap:end", id: 1, timing: PARTS });
+    expect(h.ends).toHaveLength(1);
+    expect(h.ends[0]!.startMs).toBeGreaterThanOrEqual(0);
+    expect(h.ends[0]!.timing).toEqual({ ...PARTS, mode: "html", ttfb_ms: 612 });
+  });
+
+  test("host: a module of an older build (no timing) still ends the swap, without parts", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.from({ type: "html-swap:start", id: 1 });
+    h.from({ type: "html-swap:end", id: 1 });
+    expect(h.ends).toHaveLength(1);
+    expect(h.ends[0]).not.toHaveProperty("timing");
+    expect(swapEndProps(h.ends[0])).toEqual({ start_ms: Math.round(h.ends[0]!.startMs!) });
+  });
+
+  test("host: a page error carries its parts; a swap the new document ended carries none", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.from({ type: "html-swap:start", id: 1 });
+    h.from({ type: "html-swap:error", id: 1, message: "x", timing: { mode: "html", ttfb_ms: 2_000 } });
+    expect(h.fails).toHaveLength(1);
+    expect(h.fails[0]![0]).toBe("page");
+    expect(h.fails[0]![1].timing).toEqual({ mode: "html", ttfb_ms: 2_000 });
+    h.host.refresh(`${SITE}/?__draft=c`);
+    h.from({ type: "deco:ready" });
+    expect(h.ends).toEqual([{ startMs: null }]);
+  });
+
+  test("swapTimingOf: only known fields, finite numbers from 0 to an hour; nothing else from the page", () => {
+    expect(swapTimingOf(undefined)).toBeUndefined();
+    expect(swapTimingOf("1200")).toBeUndefined();
+    expect(swapTimingOf({})).toBeUndefined();
+    expect(
+      swapTimingOf({
+        mode: "morph",
+        ttfb_ms: "300",
+        body_ms: -1,
+        css_ms: Number.NaN,
+        apply_ms: Infinity,
+        html_kb: 4 * 3_600_000,
+        css_n: 2.4,
+        url: "https://site.test/secret",
+        html: "<p>content</p>",
+      }),
+    ).toEqual({ css_n: 2 });
+  });
+
+  test("swapEndProps: start_ms always, each part only when sent", () => {
+    expect(swapEndProps(null)).toEqual({ start_ms: null });
+    expect(swapEndProps({ startMs: 41.6 })).toEqual({ start_ms: 42 });
+    expect(swapEndProps({ startMs: 10, timing: { mode: "router", apply_ms: 400 } })).toEqual({ start_ms: 10, swap_mode: "router", apply_ms: 400 });
+    expect(swapEndProps({ startMs: 10, timing: { mode: "html", ttfb_ms: 612, body_ms: 40, html_kb: 180, site_server_ms: 590, css_ms: 12, css_n: 3, apply_ms: 95 } })).toEqual({
+      start_ms: 10,
+      swap_mode: "html",
+      ttfb_ms: 612,
+      body_ms: 40,
+      html_kb: 180,
+      site_server_ms: 590,
+      css_ms: 12,
+      css_n: 3,
+      apply_ms: 95,
+    });
+  });
+
+  test("the ok row carries them, and the RUM schema keeps them bounded", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.ended("ok", swapEndProps({ startMs: 30, timing: { mode: "html", ttfb_ms: 612, body_ms: 40, html_kb: 180, css_ms: 12, css_n: 3, apply_ms: 95 } }));
+    expect(sent[0]).toMatchObject({ outcome: "ok", trigger: "save", start_ms: 30, swap_mode: "html", ttfb_ms: 612, apply_ms: 95 });
+    const ev = rumEvent({ flow: "preview_render", outcome: "ok", duration_ms: 820, props: sent[0] });
+    expect(ev?.props).toMatchObject({ start_ms: 30, swap_mode: "html", ttfb_ms: 612, body_ms: 40, html_kb: 180, css_ms: 12, css_n: 3, apply_ms: 95 });
+    const bad = rumEvent({
+      flow: "preview_render",
+      outcome: "ok",
+      duration_ms: 1,
+      props: { swap_mode: "morph", ttfb_ms: -5, body_ms: "40", html_kb: 1.5, site_server_ms: 2 * 3_600_000, css_n: 5_000, apply_ms: 7, page_url: "https://site.test/" },
+    });
+    expect(bad?.props).toEqual({ apply_ms: 7 });
   });
 });

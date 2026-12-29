@@ -105,11 +105,62 @@ export type HtmlSwapIn =
    */
   { type: "html-swap:refresh"; id: number; url?: string };
 
-/** HTML swap → Studio, for the refresh `id`. A refresh superseded by a later one reports nothing. */
+/**
+ * Where a swap's time went in the page, for Studio's RUM (`preview_render`):
+ * durations in ms of the page's clock, sizes and counts. Numbers only: no
+ * URL, no content. Each one is absent when the swap did not get to it (a
+ * failed fetch has no `body_ms`; the page's router does all in `apply_ms`).
+ * A module of an older build sends none: Studio leaves them out.
+ *
+ * - `mode`: `html` the module fetched and swapped the document, `router` the
+ *   page's own refresh (`STUDIO_PAGE_REFRESH`) did it.
+ * - `ttfb_ms`: the fetch of the page's HTML until its response headers (the
+ *   site's server render and the network).
+ * - `body_ms`: the headers until the body was read; `html_kb`: its size (KB,
+ *   decoded).
+ * - `site_server_ms`: the `total` of the response's `Server-Timing`, when the
+ *   site sends one.
+ * - `css_ms`: the body read until the stylesheets of the new HTML were
+ *   fetched (its head parsed too); `css_n`: how many.
+ * - `apply_ms`: the DOM swap and its View Transition until the page says
+ *   `end` (the router's refresh, all of it, in `router` mode).
+ */
+export interface HtmlSwapTiming {
+  mode?: "html" | "router";
+  ttfb_ms?: number;
+  body_ms?: number;
+  html_kb?: number;
+  site_server_ms?: number;
+  css_ms?: number;
+  css_n?: number;
+  apply_ms?: number;
+}
+
+/** The numeric fields of {@link HtmlSwapTiming}. */
+export const HTML_SWAP_TIMING_FIELDS = [
+  "ttfb_ms",
+  "body_ms",
+  "html_kb",
+  "site_server_ms",
+  "css_ms",
+  "css_n",
+  "apply_ms",
+] as const satisfies readonly Exclude<keyof HtmlSwapTiming, "mode">[];
+
+/**
+ * HTML swap → Studio, for the refresh `id`. A refresh superseded by a later
+ * one reports nothing. `end` and `error` carry where its time went
+ * (`timing`); a module of an older build sends them without it.
+ */
 export type HtmlSwapOut =
   | { type: "html-swap:start"; id: number }
-  | { type: "html-swap:end"; id: number }
-  | { type: "html-swap:error"; id: number; message: string };
+  | { type: "html-swap:end"; id: number; timing?: HtmlSwapTiming }
+  | {
+      type: "html-swap:error";
+      id: number;
+      message: string;
+      timing?: HtmlSwapTiming;
+    };
 
 /** Every module message Studio sends or receives. */
 export type StudioModuleMessage =
