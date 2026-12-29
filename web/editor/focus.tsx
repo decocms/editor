@@ -1,8 +1,8 @@
 // Focus mode: the editor at 640px or less (a phone, a narrow chat panel), in both entry points. The top bar has the
-// preview's device and, at its right end, the draft. An iOS-style tab bar at the bottom has three fixed items (Page ·
-// the section's action · Publish). In the MCP app the top bar is the section's name, which opens the list of sections;
-// in the standalone app it is the page's own bar (the menu and the site switcher), and the controls are portalled into
-// it. Every sheet opens an existing part of the editor: the drafts of the store, the page list and block form of
+// section, which opens the list of sections, and at its right end the draft. An iOS-style tab bar at the bottom has
+// four fixed items (Page · the section's action · Publish · the preview's device). Where the page has a bar of its own
+// with the site switcher, the section and the draft are portalled into it; in deco Studio the frame draws the bar.
+// Every sheet opens an existing part of the editor: the drafts of the store, the page list and block form of
 // ContentView, the publish dialog. Wide widths do not use it.
 import { tr, trn } from "@/i18n/use-t.ts";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
@@ -25,7 +25,7 @@ import { editCycleRunning, useEditor } from "./store";
 type Icon = ComponentType<{ size?: number; className?: string }>;
 export type FocusSheet = "drafts" | "pages" | "edit" | "review" | "sections" | null;
 export type FocusViewport = "desktop" | "mobile";
-/** A section's primary action (New, Upload, Save…), shown as the tab bar's middle item. */
+/** A section's primary action (New, Upload, Save…), shown as the tab bar's second item. */
 export interface FocusAction {
   label: string;
   icon: Icon;
@@ -182,9 +182,9 @@ export function FocusFrameSkeleton({ sections, section, topbar, children }: { se
       {f.on && (
         <nav aria-hidden className={TAB_BAR}>
           <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
-          <Tab label={tr("common.mobile")} off onClick={() => {}}><Phone01 size={22} /></Tab>
           <Tab label={waiting.label} off onClick={() => {}}><waiting.icon size={22} /></Tab>
           <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
+          <Tab label={tr("common.mobile")} off onClick={() => {}}><Phone01 size={22} /></Tab>
         </nav>
       )}
     </div>
@@ -269,14 +269,6 @@ function TabBar({ section }: { section: string }) {
         <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
         </Tab>
-        <Tab
-          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
-          off={!slots.device}
-          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
-          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
-        >
-          {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
-        </Tab>
         <Tab label={action.label} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
           <action.icon size={22} />
         </Tab>
@@ -287,6 +279,14 @@ function TabBar({ section }: { section: string }) {
               <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-white tabular-nums">{count}</span>
             )}
           </span>
+        </Tab>
+        <Tab
+          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
+          off={!slots.device}
+          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
+          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
+        >
+          {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
         </Tab>
       </nav>
       <DraftSheet />
