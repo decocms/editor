@@ -497,6 +497,14 @@ describe("Studio's limit of token requests", () => {
 });
 
 describe("the MCP tool", () => {
+  it("monitor_call says what to do for each detail, not deco support for all", async () => {
+    const res = await handleMcp(new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), world().env, { bearer: "oauth-1" });
+    const { tools } = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result;
+    const advice = tools.find((t) => t.name === "monitor_call")!.description.split(";").map((s) => s.trim());
+    const of = (detail: string) => advice.filter((s) => s.includes(detail));
+    for (const detail of ["in_doubt", "unproven"]) expect(of(detail)).toEqual([expect.stringContaining("deco support")]);
+    for (const detail of ["no_permission", "app_token", "unknown_app"]) expect(of(detail)).toEqual([expect.not.stringContaining("deco support")]);
+  });
   it("monitor_call reads the same layer, with the same refusal", async () => {
     const w = world({ ids: { acme: "s1" } });
     const call = async (site: string) => {
