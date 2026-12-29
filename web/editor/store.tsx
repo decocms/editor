@@ -227,6 +227,15 @@ export function draftPrefix(person: string | null | undefined): string {
   return local || "sites";
 }
 
+/**
+ * The newest draft of these, but one that previews on the site's address when there is one: a draft with its own
+ * address (a coding session's sandbox, a pull request's deploy preview) can stop answering when that server stops.
+ */
+export function newestDraft<T extends Pick<DraftRow, "createdAt" | "previewServerUrl">>(rows: readonly T[]): T | undefined {
+  const sorted = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return sorted.find((d) => !d.previewServerUrl) ?? sorted[0];
+}
+
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
 function nextDraftName(prefix: string): string {
   const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
@@ -342,6 +351,11 @@ export function EditorProvider({
   /** The host's draft that the editor last took (opened, tried, or saw go away): a change of `hostDraft` is news. */
   const followed = useRef<string | null>(null);
   /**
+   * The open draft when the host opened it: it is not kept as the draft used last, because its preview server (a coding
+   * session's sandbox) stops with the session. A pick in the selector keeps it.
+   */
+  const hostOpened = useRef<string | null>(null);
+  /**
    * The host's draft when the drafts list does not have it: read it, else create it (`create_draft` returns a draft
    * that exists). Null when neither works: the editor keeps its usual pick, and the boot does not fail.
    */
@@ -386,10 +400,12 @@ export function EditorProvider({
         const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
         if (!live) return;
         if (added) list = [...list, added];
-        const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const mine = newestDraft(list.filter((d) => d.name.startsWith(`${prefix}-`)));
         // Someone who may only read opens the newest draft of anyone: they cannot start one of their own.
-        const newest = canWrite ? undefined : [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-        const pick = (wanted ? list.find((d) => d.name === wanted) : undefined) ?? list.find((d) => d.name === stored) ?? mine[0] ?? newest;
+        const newest = canWrite ? undefined : newestDraft(list);
+        const fromHost = wanted ? list.find((d) => d.name === wanted) : undefined;
+        hostOpened.current = fromHost?.name ?? null;
+        const pick = fromHost ?? list.find((d) => d.name === stored) ?? mine ?? newest;
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
@@ -466,7 +482,7 @@ export function EditorProvider({
     seenLive.current.clear();
     liveStart.current.clear();
     openedAt.current.clear();
-    writeStored(storeKey(org, site), draftName);
+    if (hostOpened.current !== draftName) writeStored(storeKey(org, site), draftName);
     // One request: the schema, the index and the changes (revalidated against this browser's copies).
     client.boot(draftName).then(
       ({ schema, index: idx, changes: ch }) => {
@@ -928,6 +944,7 @@ export function EditorProvider({
         fetchHostDraft(name).then((d) => {
           // A newer name from the host wins.
           if (!d || followed.current !== name) return;
+          hostOpened.current = name;
           if (!listed) {
             setDrafts((ds) => (ds && !ds.some((r) => r.name === name) ? [...ds, d] : ds));
             takeLabel(d);
@@ -1015,7 +1032,13 @@ export function EditorProvider({
       selectDraft(name) {
         // Another draft only once this one's edits are saved: they would be lost, or saved into the other draft.
         void settle().then(
-          () => client.getDraft(name).then(setDraft, (e) => setError(String(e))),
+          () =>
+            client.getDraft(name).then((d) => {
+              // The person's pick is the draft used last, also the host's draft (already open: no new draft name).
+              hostOpened.current = null;
+              writeStored(storeKey(org, site), name);
+              setDraft(d);
+            }, (e) => setError(String(e))),
           (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
         );
       },
@@ -1325,7 +1348,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
