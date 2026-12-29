@@ -17,6 +17,8 @@ import {
   reportSectionOpen,
   sectionOpenLoads,
   saveTiming,
+  newSaveTrace,
+  saveConflictProps,
   setEditorFlowHost,
   setEditorFlowSink,
   type EditorFlowProps,
@@ -143,6 +145,23 @@ describe("editorFlowError", () => {
   });
   test("not an Error: its type", () => {
     expect(editorFlowError("secret text")).toEqual({ error_kind: "string" });
+  });
+});
+
+describe("saveConflictProps", () => {
+  test("no conflict: nothing", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), ok: true, timed: true, timing: { server_ms: 1 }, firstRoundMs: 10 }, 1, 100)).toEqual({});
+  });
+  test("a conflict settled in a second round: why, the rounds' times and the last round's server share", () => {
+    const trace = { ...newSaveTrace(), ok: true, timed: true, timing: saveTiming('do;desc="7 ops 140ms run 180ms wait 3ms max 90ms";dur=420, total;dur=470'), firstRoundMs: 812.4, conflictAt: 1000, reason: "draft_emptied" as const, readMs: 250.6 };
+    expect(saveConflictProps(trace, 2, 3500)).toEqual({ rebase_reason: "draft_emptied", first_round_ms: 812, rebase_ms: 2500, reconcile_read_ms: 251, server_timing: "present", last_server_ms: 470, last_do_ms: 420, last_do_run_ms: 180, last_do_ops: 7, last_do_r2_ms: 140, last_do_wait_ms: 3 });
+  });
+  test("a last answer without Server-Timing: absent, no last_* keys", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), ok: true, conflictAt: 0, firstRoundMs: 5, reason: "guard_only" }, 2, 10)).toEqual({ rebase_reason: "guard_only", first_round_ms: 5, rebase_ms: 10, reconcile_read_ms: 0, server_timing: "absent" });
+  });
+  test("a flow that ended refused (one round, or a last round refused): no server_timing; no reason known: unknown", () => {
+    expect(saveConflictProps({ ...newSaveTrace(), conflictAt: 0, firstRoundMs: 5 }, 1, 10)).toEqual({ rebase_reason: "unknown", first_round_ms: 5, rebase_ms: 10, reconcile_read_ms: 0 });
+    expect(saveConflictProps({ ...newSaveTrace(), conflictAt: 0, firstRoundMs: 5, reason: "other_writer" }, 3, 10)).not.toHaveProperty("server_timing");
   });
 });
 

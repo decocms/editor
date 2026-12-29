@@ -16,7 +16,7 @@ import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type 
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
-import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, saveTiming, type EditorFlowProps, type SaveCall, type SaveEnd } from "./perf";
+import { EDITOR_BACKEND, editorFlowError, newSaveTrace, reportEditorFlow, saveConflictProps, saveTiming, type EditorFlowProps, type SaveCall, type SaveEnd, type SaveRebaseReason, type SaveTrace } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -314,6 +314,9 @@ export function EditorProvider({
   const pending = useRef(new Map<string, unknown>());
   /** name → body of the save in flight. */
   const sending = useRef(new Map<string, unknown>());
+  /** name → the body of this tab's last save of it that failed without an answer that says it was not written (it may
+   *  have landed). Telemetry only: it tells a conflict with this tab's own write (perf.ts SaveRebaseReason). */
+  const unanswered = useRef(new Map<string, unknown>());
   /**
    * name → the body this tab last read or saved, and the guard of the next save: the draft's version of that body. An
    * edit is a change from this body; only a save of this tab or a choice of the person moves it, never a read of the
@@ -518,6 +521,7 @@ export function EditorProvider({
     setError(null);
     setConflicts({});
     held.current.clear();
+    unanswered.current.clear();
     seen.current.clear();
     seenLive.current.clear();
     liveStart.current.clear();
@@ -596,13 +600,15 @@ export function EditorProvider({
     let startedAt: number | null = null;
     let blocks = 0;
     let rounds = 0;
-    // The server's share of this flow's last round (perf.ts `saveTiming`): kept only for a flow of one round, where it
-    // covers the whole flow (a conflict's reads and refused rounds are not timed).
-    const server: { timing: EditorFlowProps } = { timing: {} };
+    // The server's share of this flow's last round (perf.ts `saveTiming`): its plain keys only for a flow of one round,
+    // where it covers the whole flow. A flow that met a conflict also says why and where its time went (`last_*` keys
+    // for the last round of several; perf.ts saveConflictProps).
+    const trace = newSaveTrace();
     const ended = (end: SaveEnd) => {
       if (startedAt === null) return;
-      const split = rounds === 1 && end.outcome === "ok" ? server.timing : {};
-      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+      const endedAt = performance.now();
+      const split = rounds === 1 && end.outcome === "ok" ? trace.timing : {};
+      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...saveConflictProps(trace, rounds, endedAt), ...(end.outcome === "error" ? editorFlowError(end.error) : {}) }, endedAt);
     };
     for (let round = 0; ; round++) {
       const asked = performance.now();
@@ -616,7 +622,7 @@ export function EditorProvider({
       rounds++;
       saveEnd.current = { outcome: "ok" };
       const sentAt = performance.now();
-      const run = saveNow(name, ready, round >= MAX_REBASES, server);
+      const run = saveNow(name, ready, round >= MAX_REBASES, trace);
       inflight.current = run.then(() => {});
       let again = false;
       try {
@@ -647,7 +653,7 @@ export function EditorProvider({
     setBlocks((b) => ({ ...b, [k]: { body, version: version ?? b[k]?.version ?? "", rev: (b[k]?.rev ?? 0) + (remount ? 1 : 0) } }));
 
   /** Saves `names` (their waiting bodies). True when a conflict was solved without the person: save again. */
-  async function saveNow(name: string, names: string[], noMoreRebases: boolean, server?: { timing: EditorFlowProps }): Promise<boolean> {
+  async function saveNow(name: string, names: string[], noMoreRebases: boolean, trace?: SaveTrace): Promise<boolean> {
     const set: Record<string, unknown> = {};
     const ifMatch: Record<string, Guard> = {};
     const ifLive: Record<string, string | null> = {};
@@ -665,12 +671,23 @@ export function EditorProvider({
       // A newer edit made while this save was out wins over the body it sent.
       if (!pending.current.has(k)) pending.current.set(k, set[k]);
     };
+    // Telemetry (the `save` flow's trace): when the call answered, ok or refused.
+    const sentAt = performance.now();
+    let answeredAt: number | null = null;
+    const answered = () => {
+      answeredAt ??= performance.now();
+      if (trace && trace.firstRoundMs === null) trace.firstRoundMs = answeredAt - sentAt;
+      return answeredAt;
+    };
+    if (trace) Object.assign(trace, { ok: false, timing: {}, timed: false });
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
-      if (server) server.timing = saveTiming(r.timing);
+      answered();
+      if (trace) Object.assign(trace, { ok: true, timing: saveTiming(r.timing), timed: r.timing != null });
       for (const k of names) {
         sending.current.delete(k);
+        unanswered.current.delete(k);
         // The draft's copy starts here, from the live version that it was made on.
         const h = held.current.get(k);
         if (h?.live !== undefined) liveStart.current.set(k, { live: h.live, body: h.body });
@@ -713,6 +730,8 @@ export function EditorProvider({
       for (const k of names) sending.current.delete(k);
       const code = e instanceof CmsError ? e.code : (e as { code?: unknown } | null)?.code;
       const data = (e as { data?: unknown } | null)?.data as ConflictData | undefined;
+      const at = answered();
+      if (trace && code === CONFLICT && trace.conflictAt === null) trace.conflictAt = at;
       if (code === CONFLICT && data?.entries && draftRef.current === name) {
         let again = false;
         for (const k of names) {
@@ -724,7 +743,7 @@ export function EditorProvider({
           }
           const mine = pending.current.get(k) ?? set[k];
           pending.current.delete(k);
-          const res = await reconcile(name, k, mine, entry.actual, data.draft?.[k], noMoreRebases, data.live?.[k]);
+          const res = await reconcile(name, k, mine, entry, data.draft?.[k], noMoreRebases, data.live?.[k], trace);
           again ||= res;
         }
         touch();
@@ -738,7 +757,10 @@ export function EditorProvider({
       for (const k of names) {
         if (landed.includes(k)) held.current.set(k, { body: set[k], guard: held.current.get(k)?.guard ?? null });
         else back(k);
+        // Telemetry: a save without an answer may still have landed (perf.ts SaveRebaseReason `own_lost_answer`).
+        if (code !== CONFLICT && !landed.includes(k)) unanswered.current.set(k, set[k]);
       }
+      if (trace && code === CONFLICT) trace.reason ??= "unknown";
       if (landed.length) {
         await refresh().catch(() => {});
         for (const k of landed) held.current.set(k, { body: set[k], guard: indexGuard(k) });
@@ -752,26 +774,48 @@ export function EditorProvider({
     }
   }
 
+  /** Why a save of `k` was refused, for the `save` flow (perf.ts SaveRebaseReason). Changes nothing. */
+  function rebaseReason(k: string, mine: unknown, theirs: unknown, base: unknown, expected: Guard, actual: Guard, liveMoved: boolean): SaveRebaseReason {
+    if (liveMoved) return "live_moved";
+    if (actual === "tombstone") return "deleted";
+    if (expected !== null && actual === null) return "draft_emptied";
+    if (unanswered.current.has(k) && sameValue(unanswered.current.get(k), theirs)) return "own_lost_answer";
+    if (sameValue(mine, theirs)) return "same_body";
+    if (base !== undefined && sameValue(base, theirs)) return "guard_only";
+    return "other_writer";
+  }
+
   /**
    * A refused save of `k`: someone else's version (`actual` guard; `block` from the refusal, else read) against `mine`.
    * True when it is solved without the person (save again); else the conflict waits for their choice.
    */
-  async function reconcile(name: string, k: string, mine: unknown, actual: Guard, block: ConflictBlock | null | undefined, noMoreRebases: boolean, live?: LiveBlock): Promise<boolean> {
+  async function reconcile(name: string, k: string, mine: unknown, { expected, actual }: { expected: Guard; actual: Guard }, block: ConflictBlock | null | undefined, noMoreRebases: boolean, live?: LiveBlock, trace?: SaveTrace): Promise<boolean> {
     let theirs: unknown = block?.block ?? undefined;
     if (live) {
       // Live moved under a copy built on it (another draft published): theirs is live's body now.
       theirs = live.block ?? undefined;
     } else if (actual !== "tombstone" && block?.block == null) {
       // The draft does not hold it (or the refusal did not carry it): the body as the draft reads now.
+      const readAt = performance.now();
       try {
         theirs = (await client.blocks(name, [k])).blocks[k];
       } catch {
         theirs = undefined;
+      } finally {
+        if (trace) trace.readMs += performance.now() - readAt;
       }
     }
     if (actual === "tombstone") theirs = undefined;
     const editor = block?.editor ? { userId: block.editor.userId, at: Number(block.editor.at) } : null;
     const base = held.current.get(k);
+    if (trace && trace.reason === null) {
+      // Telemetry never changes how the save ends.
+      try {
+        trace.reason = rebaseReason(k, mine, theirs, base?.body, expected, actual, !!live);
+      } catch {
+        trace.reason = "unknown";
+      }
+    }
     held.current.set(k, live ? { body: theirs, guard: actual, live: live.version } : { body: theirs, guard: actual });
     if (sameValue(mine, theirs)) {
       // Theirs is this edit already (a save whose answer was lost, or the same change).

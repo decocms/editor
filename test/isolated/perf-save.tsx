@@ -103,6 +103,105 @@ describe("the save flow", () => {
     expect(saves().at(-1)).toMatchObject({ flow: "save", outcome: "needs_input" });
   });
 
+  test("a save after this tab's publish is refused (the draft no longer holds the block), rebased and saved again", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms wait 3ms";dur=420, cms;dur=455, total;dur=470';
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await act(async () => void (await ed().publish("")));
+    await tick(50);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "After");
+    await settled(ed);
+    await tick(50);
+    expect(ed().conflicts).toEqual([]);
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "After" }] });
+    const e = saves().at(-1)!;
+    expect(e).toMatchObject({ flow: "save", outcome: "ok", rounds: 2, rebase_reason: "draft_emptied", server_timing: "present", last_server_ms: 470, last_do_ms: 420, last_do_run_ms: 180, last_do_ops: 7, last_do_r2_ms: 140, last_do_wait_ms: 3 });
+    expect(e.first_round_ms).toBeNumber();
+    expect(e.rebase_ms).toBeNumber();
+    expect(e.reconcile_read_ms).toBeNumber();
+    expect(e.first_round_ms as number).toBeLessThanOrEqual(e.duration_ms as number);
+    expect(e.rebase_ms as number).toBeLessThanOrEqual(e.duration_ms as number);
+    // The plain keys stay for flows of one round.
+    expect(e.server_ms).toBeUndefined();
+    expect(e.do_run_ms).toBeUndefined();
+  });
+
+  test("a rebased save whose last answer has no Server-Timing says so", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    await act(async () => void (await ed().publish("")));
+    await tick(50);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "After");
+    await settled(ed);
+    await tick(50);
+    const e = saves().at(-1)!;
+    expect(e).toMatchObject({ outcome: "ok", rounds: 2, rebase_reason: "draft_emptied", server_timing: "absent" });
+    expect(Object.keys(e).filter((k) => k.startsWith("last_"))).toEqual([]);
+  });
+
+  test("a save of one round with no conflict carries none of the conflict props", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    cms.hooks.timing = 'do;desc="7 ops 140ms run 180ms";dur=420, cms;dur=455, total;dur=470';
+    const ed = await open(cms);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "Timed");
+    await settled(ed);
+    await tick(50);
+    const e = saves().at(-1)!;
+    expect(e).toMatchObject({ outcome: "ok", rounds: 1, server_ms: 470, do_ms: 420, do_run_ms: 180, do_ops: 7, do_r2_ms: 140 });
+    for (const k of ["rebase_reason", "first_round_ms", "rebase_ms", "reconcile_read_ms", "server_timing"]) expect(e[k]).toBeUndefined();
+    expect(Object.keys(e).filter((k) => k.startsWith("last_"))).toEqual([]);
+  });
+
+  test("someone else's change: other_writer, and the refused round's time", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "Mine");
+    await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    await settled(ed);
+    await tick(50);
+    const e = saves().at(-1)!;
+    expect(e).toMatchObject({ outcome: "needs_input", rounds: 1, rebase_reason: "other_writer", reconcile_read_ms: 0 });
+    expect(e.first_round_ms).toBeNumber();
+    expect(e.server_timing).toBeUndefined();
+  });
+
+  test("a save whose answer was lost, then a newer edit: own_lost_answer", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    // The first save lands, and its answer never comes back.
+    let lose = true;
+    cms.hooks.beforeAnswer = (calls) => {
+      if (lose && calls.some((c) => c.method === "blocks.apply")) {
+        lose = false;
+        throw new TypeError("Failed to fetch");
+      }
+    };
+    await edit(ed, "Landed");
+    await settled(ed);
+    await tick(50);
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Landed" }] });
+    sent = [];
+    setEditorFlowSink((d) => sent.push(d));
+    await edit(ed, "Newer");
+    await settled(ed);
+    await tick(50);
+    expect(saves().at(-1)).toMatchObject({ rebase_reason: "own_lost_answer", rounds: 1 });
+  });
+
   test("no sink: an autosave sends nothing", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
     const ed = await open(cms);
