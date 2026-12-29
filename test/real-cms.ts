@@ -28,7 +28,21 @@ export async function realCms(blocks: Record<string, unknown>) {
     return (await dispatchCmsRpc(storage, handler, request, body, () => {}, async () => draft)).json();
   };
   /** Set by a test: runs before each answer of `content_rpc` reaches the editor (a slow network, someone saving meanwhile). */
-  const hooks: { beforeAnswer?: (calls: Array<{ method: string; params?: unknown }>) => Promise<void> | void; offline?: boolean; timing?: string } = {};
+  const hooks: {
+    beforeAnswer?: (calls: Array<{ method: string; params?: unknown }>) => Promise<void> | void;
+    offline?: boolean;
+    timing?: string;
+    /** Runs inside a publish, after it read the draft and before it goes live (someone saving meanwhile). */
+    beforeLatestWrite?: (attempt: number) => Promise<void>;
+    /** The next publish fails with this status, nothing published. */
+    publishFails?: number;
+    /** Runs as a publish arrives, before it reads the draft (someone saving between the editor's last save and it). */
+    beforePublish?: () => Promise<void>;
+    /** The answer of the last publish that went through. */
+    lastPublish?: Awaited<ReturnType<typeof publishCmsDraft>>;
+    /** The next publish answers without `draftEmptied` (a server that does not say). `lastPublish` keeps it. */
+    noDraftEmptied?: boolean;
+  } = {};
   const transport = (who: string): CmsTransport => async (tool, args) => {
     await new Promise((r) => setTimeout(r, 1));
     if (hooks.offline && who === "usr_ana") throw new TypeError("Failed to fetch");
@@ -36,9 +50,22 @@ export async function realCms(blocks: Record<string, unknown>) {
     if (tool === "get_draft") return { status: 200, body: draft };
     if (tool === "publish") {
       const name = (args as { draft: string }).draft;
-      const deps = { store: delivery.store, purge: delivery.purge, site: SITE, previewHosts: [], author: who, via: "editor" as const };
+      if (hooks.publishFails) {
+        const status = hooks.publishFails;
+        hooks.publishFails = undefined;
+        return { status, body: { error: "publish failed" } };
+      }
+      await hooks.beforePublish?.();
+      const deps = { store: delivery.store, purge: delivery.purge, site: SITE, previewHosts: [], author: who, via: "editor" as const, beforeLatestWrite: (attempt: number) => hooks.beforeLatestWrite?.(attempt) ?? Promise.resolve() };
       try {
-        return { status: 200, body: await publishCmsDraft(deps, { name, slug: slugs[name]! }, ""), timing: hooks.timing ?? null };
+        hooks.lastPublish = await publishCmsDraft(deps, { name, slug: slugs[name]! }, "");
+        let body: object = hooks.lastPublish;
+        if (hooks.noDraftEmptied) {
+          hooks.noDraftEmptied = undefined;
+          const { draftEmptied: _, ...rest } = hooks.lastPublish as { draftEmptied?: boolean };
+          body = rest;
+        }
+        return { status: 200, body, timing: hooks.timing ?? null };
       } catch (e) {
         const conflicts = (e as { conflicts?: unknown }).conflicts;
         if (conflicts) return { status: 409, body: { error: (e as Error).message, code: "publish_conflict", data: { conflicts } } };
