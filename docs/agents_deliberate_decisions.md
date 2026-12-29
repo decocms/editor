@@ -1354,3 +1354,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A person whose newest draft is a deploy preview now opens an older draft at boot, until they pick that draft once.
 - Undo: Revert the commits. Without `project.draft` from the host, only the boot's preference for drafts on the site's address changes.
 - Status: open
+
+### 2026-12-29 · thalesvf/update-draft-trust-host · A draft's host can stay out of latest.json
+
+- Agent: claude-opus-5-5
+- Context: latest.json is public, and a coding session's dev server (its own preview address) shows the site's source. The coordinator gave the contract: `update_draft { draft, previewServerUrl, trustHost? }`, default true, `false` keeps the host out of `previewHosts` and removes it if it is there for this draft, stored per draft row. The details below were the agent's.
+- Decision:
+  - The same address sent again without `trustHost` keeps the flag; only a different address (or null) goes back to true. A caller that repeats the address (an agent, the CLI) must not list an untrusted host by accident (review, 2026-12-29).
+  - `trustHost` alone (without `previewServerUrl`) is accepted. On a draft with an address it changes the flag and syncs the list; on a draft without one it changes nothing (an address of null always means true).
+  - `trustHost` needs `editor:settings.write`, as `previewServerUrl` does: both decide what latest.json trusts.
+  - A host that this draft no longer adds is removed only when nothing else keeps it: another trusted draft on the same host, or the site's settings. The existing rule of `withDraftHosts` does this.
+  - The list rows (`list_drafts`, `GET drafts`) show `trustHost`. `get_draft` and the draft selector do not change.
+  - A call with `trustHost: false` and nothing to remove still runs the sync: the answer says `unchanged`, and latest.json is purged as on any address change.
+- Other options: Refuse `trustHost` without `previewServerUrl`. Refuse `trustHost: false` with `previewServerUrl: null`. Keep `trustHost` out of the rows.
+- Risk: low. Without `trustHost` every call behaves as before.
+- Undo: Revert the commit. The `trust_host` column stays (default 1), and nothing reads it then.
+- Status: open

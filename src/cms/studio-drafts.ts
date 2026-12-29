@@ -128,7 +128,7 @@ export function mergeDrafts(own: DraftIndexRow[], studio: CmsDraftRow[], dismiss
     if (names.has(r.name) || slugs.has(r.slug)) continue;
     names.add(r.name);
     slugs.add(r.slug);
-    all.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: null, color: null, previewServerUrl: null, ownSchema: false });
+    all.push({ site: r.site, name: r.name, slug: r.slug, createdBy: r.createdBy, via: r.via, createdAt: r.createdAt, label: null, color: null, previewServerUrl: null, ownSchema: false, trustHost: true });
   }
   return all
     .map((r) => {

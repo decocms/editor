@@ -144,6 +144,27 @@ describe("every tool", () => {
     expect(new URL(objectCalls[4]!.url).search).toBe("?cursor=eyJhIjoxfQ");
   });
 
+  test("update_draft's trustHost goes to the object as a boolean, through MCP, the tools route and the CLI", async () => {
+    await viaMcp("update_draft", { draft: "ana-x1", previewServerUrl: "dev.acme.example/x", trustHost: false });
+    await viaUi("update_draft", { draft: "ana-x1", trustHost: true });
+    await viaCli("PATCH", "drafts/ana-x1", { previewServerUrl: "https://dev.acme.example", trustHost: false });
+    expect(objectCalls.map((c) => c.body)).toEqual([
+      { previewServerUrl: "https://dev.acme.example", trustHost: false },
+      { trustHost: true },
+      { previewServerUrl: "https://dev.acme.example", trustHost: false },
+    ]);
+  });
+
+  test("update_draft with trustHost or previewServerUrl needs editor:settings.write", async () => {
+    perms = ALL_PERMS.filter((p) => p !== "editor:settings.write");
+    expect((await viaMcp("update_draft", { draft: "ana-x1", trustHost: false })).structuredContent).toMatchObject({ status: 403, code: "forbidden" });
+    expect((await viaMcp("update_draft", { draft: "ana-x1", previewServerUrl: "https://dev.acme.example" })).structuredContent).toMatchObject({ status: 403, code: "forbidden" });
+    expect((await viaCli("PATCH", "drafts/ana-x1", { trustHost: false })).status).toBe(403);
+    expect(objectCalls).toHaveLength(0);
+    // A label alone needs only editor:draft.write.
+    expect((await viaMcp("update_draft", { draft: "ana-x1", label: "x" })).isError).toBe(false);
+  });
+
   test("publish and rollback carry the message through every door (MCP, the tools route, the CLI)", async () => {
     await viaMcp("publish", { draft: "ana-x1", message: "Spring" });
     await viaUi("publish", { draft: "ana-x1", message: "Summer" });
@@ -235,6 +256,9 @@ describe("wrong identifiers are refused before the token and the object", () => 
       ["update_draft", { draft: "d", label: " " }],
       ["update_draft", { draft: "d", label: "x".repeat(81) }],
       ["update_draft", { draft: "d", color: "red" }],
+      ["update_draft", { draft: "d", previewServerUrl: "https://dev.acme.example", trustHost: "false" }],
+      ["update_draft", { draft: "d", trustHost: 0 }],
+      ["update_draft", { draft: "d", trustHost: null }],
       ["update_site_settings", {}],
       ["update_site_settings", { previewServerUrl: "javascript:alert(1)" }],
       ["update_site_settings", { siteSlug: "other" }],
