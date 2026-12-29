@@ -20,6 +20,7 @@
 //
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
+import type { SAVE_REBASE_REASONS } from "../../src/rum-schema";
 
 export const EDITOR_FLOW_EVENT = "perf_editor_flow";
 
@@ -233,6 +234,65 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
       const v = re.exec(part)?.[1];
       if (v !== undefined) out[prop] = Number(v);
     }
+  }
+  return out;
+}
+
+/**
+ * Why the first refused round of a `save` flow was refused (rum-schema SAVE_REBASE_REASONS), from what the refusal and
+ * the store's reconcile know of the block (block versions are hashes of their bodies, so a version moves only with the
+ * body or with the draft holding or not holding the block):
+ * - `live_moved`: the save's `ifLive` no longer matched: another draft published the block since this copy was read.
+ * - `deleted`: the draft holds a delete of the block now.
+ * - `draft_emptied`: the save named a draft version and the draft no longer holds the block: a publish or a discard
+ *   emptied it (this tab's own publish included: it keeps the guards of the blocks it published).
+ * - `own_lost_answer`: the draft holds a body this tab sent in a save whose answer never came.
+ * - `same_body`: the draft holds this edit's body already (the same change made elsewhere).
+ * - `guard_only`: the draft holds the body this edit started from: only the version this tab knew was wrong.
+ * - `other_writer`: the draft holds another body (someone else's change, or this person's in another tab or chat).
+ * - `unknown`: a refusal without the data that tells (or for another draft than the one open).
+ */
+export type SaveRebaseReason = (typeof SAVE_REBASE_REASONS)[number];
+
+/** What a `save` flow learns of its rounds, filled by the store's saveNow and reconcile. Telemetry only. */
+export interface SaveTrace {
+  /** The last round's call: when it was answered (ok or refused), its Server-Timing props (`saveTiming`) and whether the
+   *  answer carried the header (both only for an answered save; reset each round). */
+  ok: boolean;
+  timing: EditorFlowProps;
+  timed: boolean;
+  /** The first round's call, from its send to its answer (ms); null before it answered. */
+  firstRoundMs: number | null;
+  /** When the first refused answer came (performance.now()), and why it was refused. */
+  conflictAt: number | null;
+  reason: SaveRebaseReason | null;
+  /** The reads of the draft's block that the conflicts needed (reconcile's `client.blocks`), summed (ms). */
+  readMs: number;
+}
+
+export const newSaveTrace = (): SaveTrace => ({ ok: false, timing: {}, timed: false, firstRoundMs: null, conflictAt: null, reason: null, readMs: 0 });
+
+/** The `last_*` props: the last round's server share in a flow of more than one round (the plain keys stay for flows
+ *  of one round, where they cover the whole flow). */
+const LAST_ROUND_KEYS = ["server_ms", "do_ms", "do_run_ms", "do_ops", "do_r2_ms", "do_wait_ms"] as const;
+
+/**
+ * The props of a `save` flow that met a conflict ({} for one that did not): why it was first refused (`rebase_reason`),
+ * its first call (`first_round_ms`), the time from the first refusal to the flow's end (`rebase_ms`) and the block
+ * reads the conflicts needed (`reconcile_read_ms`). With more than one round and a last round that saved: whether that
+ * answer carried Server-Timing (`server_timing`) and its server share (`last_server_ms`, `last_do_*`).
+ */
+export function saveConflictProps(trace: SaveTrace, rounds: number, endedAt = performance.now()): EditorFlowProps {
+  if (trace.conflictAt === null) return {};
+  const out: EditorFlowProps = {
+    rebase_reason: trace.reason ?? "unknown",
+    rebase_ms: Math.max(0, Math.round(endedAt - trace.conflictAt)),
+    reconcile_read_ms: Math.round(trace.readMs),
+    ...(trace.firstRoundMs !== null ? { first_round_ms: Math.round(trace.firstRoundMs) } : {}),
+  };
+  if (rounds > 1 && trace.ok) {
+    out.server_timing = trace.timed ? "present" : "absent";
+    for (const k of LAST_ROUND_KEYS) if (trace.timing[k] !== undefined) out[`last_${k}`] = trace.timing[k]!;
   }
   return out;
 }
