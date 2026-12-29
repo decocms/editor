@@ -70,7 +70,7 @@ The database `editor-rum` exists in production, with its id in `wrangler.jsonc`.
 - The default is to fix forward.
 - Emergency only: `bunx wrangler rollback` goes back to the Worker version before the cutover (Studio's proxy). The drafts made in the Durable Objects leave the UI (they stay in the objects and in R2), and the old editor makes new drafts in Postgres for people who "have none". The next deploy of `main` undoes the rollback.
 - A publish that answers `purge.ok: false`: the release is live; the CDN may show the old latest.json for up to 1 hour. Publish again (an `up-to-date` publish purges too).
-- A publish that answers 502 `publish_unknown`: the object broke during the call. Releases shows what is live.
+- A publish that answers 502 `publish_unknown`: the object broke during the call, or the bucket failed at the write of latest.json. Releases shows what is live.
 
 ## Check before release
 

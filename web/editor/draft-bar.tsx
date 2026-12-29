@@ -93,13 +93,17 @@ export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
-/** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on. */
-export function useSaveErrorToast() {
+/** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
+ * The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`: not on a phone, where the
+ * pill says it (`SaveProblem`). */
+export function useSaveErrorToast(on: boolean) {
   const ed = useEditor();
   const { save } = ed;
-  const saveError = save.kind === "error" ? save : null;
+  const saveError = on && save.kind === "error" ? save : null;
   const retrySave = ed.retrySave;
   const reloadDraft = ed.reloadDraft;
+  // The site closed.
+  useEffect(() => () => void toast.dismiss(SAVE_TOAST), []);
   useEffect(() => {
     if (!saveError) return void toast.dismiss(SAVE_TOAST);
     const conflict = !!saveError.conflict;
@@ -149,7 +153,6 @@ function WritableDraftBar() {
     count,
     saving: editCycleRunning(save, ed.previewCycle),
   });
-  useSaveErrorToast();
   const saveRename = () => {
     const e = editing;
     setEditing(null);
@@ -369,7 +372,7 @@ function WritableDraftBar() {
 }
 
 const SAVE_TOAST = "draft-save-error";
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 

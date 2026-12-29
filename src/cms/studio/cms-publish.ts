@@ -97,6 +97,7 @@ import {
 import type { DeliveryPurge } from "./delivery-purge";
 import {
   type DeliveryStore,
+  DeliveryUnavailableError,
   deliveryKeys,
   ObjectChangedError,
 } from "./delivery-store";
@@ -202,6 +203,17 @@ export interface CmsPublishDeps {
   beforeLatestWrite?: (attempt: number) => Promise<void>;
 }
 
+/**
+ * deco Editor addition: the bucket failed on the last write, of latest.json: it may have landed, so the release may be
+ * live. Not "nothing was published, try again".
+ */
+export class ReleaseUnknownError extends DeliveryUnavailableError {
+  constructor(key: string, cause: unknown) {
+    super(key, cause);
+    this.name = "ReleaseUnknownError";
+  }
+}
+
 /** Step 7's purge: best effort, only logged. */
 async function purgeLatest(deps: CmsPublishDeps) {
   const key = deliveryKeys.latest(deps.site);
@@ -280,6 +292,11 @@ async function writeAndPoint(
     );
   } catch (error) {
     if (error instanceof ObjectChangedError) return null;
+    if (error instanceof DeliveryUnavailableError) {
+      // If it landed, the CDN must not keep the old one.
+      await purgeLatest(deps);
+      throw new ReleaseUnknownError(deliveryKeys.latest(deps.site), error);
+    }
     throw error;
   }
   return id;

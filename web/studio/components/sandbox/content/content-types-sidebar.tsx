@@ -64,6 +64,8 @@ export function ContentTypesSidebar({
   onSelect,
   onOpenEntry,
   settings,
+  touch,
+  className,
 }: {
   tree: ContentTypeTree;
   view: ContentTypesView;
@@ -77,6 +79,9 @@ export function ContentTypesSidebar({
    * (even with no settings saved yet); `changed`: they have a draft change.
    */
   settings?: { changed: boolean } | null;
+  /** On a phone: rows for a finger, and text that iOS does not zoom into. */
+  touch?: boolean;
+  className?: string;
 }) {
   const t = useT();
   const label = useTypeLabel();
@@ -127,7 +132,13 @@ export function ContentTypesSidebar({
   return (
     <nav
       aria-label={t("sandbox.collectionsSidebar.content")}
-      className="w-[232px] shrink-0 border-r flex flex-col min-h-0"
+      data-content-column
+      className={cn(
+        "w-[232px] shrink-0 border-r flex flex-col min-h-0",
+        touch &&
+          "[&_button]:min-h-11 [&_input]:h-11 [&_input]:text-base",
+        className,
+      )}
     >
       <div className="px-2.5 pt-3 pb-1 shrink-0">
         <input
