@@ -255,6 +255,15 @@ export const CMS_TOOLS = {
     input: z.strictObject({}),
     request: () => ({ method: "GET", path: "watch" }),
   }),
+  direct_ticket: tool({
+    title: "Get a direct ticket",
+    description:
+      "Used by the editor's own page inside deco Studio: a ticket (until the deco Editor token ends, at most 5 minutes) that lets the page send its saves and publishes straight to the deco Editor, with the same permissions. Only from deco Studio's proxy; only deco Editor's own pages use it.",
+    perm: PERMS.read,
+    annotations: READ,
+    input: z.strictObject({}),
+    request: () => ({ method: "GET", path: "direct-ticket" }),
+  }),
   list_site_tokens: tool({
     title: "List site tokens",
     description: "The site's tokens (key ids and dates only), which the site uses to send telemetry. Tokens are issued in deco Studio.",

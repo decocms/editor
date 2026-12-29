@@ -77,7 +77,10 @@ export function editorFlowError(error: unknown): EditorFlowProps {
 export function reportEditorFlow(flow: EditorFlow, outcome: EditorFlowOutcome, startedAt: number, props: EditorFlowProps = {}, endedAt = performance.now()) {
   if (!sink) return;
   try {
-    const where: EditorFlowProps = host ? { host, ...(TOOL_FLOWS.has(flow) ? { transport: EDITOR_TRANSPORT[host] } : {}) } : {};
+    // A call's own `transport` (the Host said how it went, web/direct-tools.ts) wins over the host's usual one; any
+    // other value is not taken.
+    const own = props.transport === "direct" || props.transport === "studio_proxy" ? props.transport : null;
+    const where: EditorFlowProps = host ? { host, ...(TOOL_FLOWS.has(flow) ? { transport: own ?? EDITOR_TRANSPORT[host] } : {}) } : {};
     sink({ ...props, ...where, flow, outcome, duration_ms: Math.max(0, Math.round(endedAt - startedAt)), editor: "v8" });
   } catch {
     // Telemetry never breaks the editor.

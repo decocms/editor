@@ -1146,3 +1146,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Each handoff takes up to 120 ms more. A block the person did not touch here follows their own save elsewhere, the same as a press on "Update page"; a block with an edit here keeps the guard and the question.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-28 · perf/studio-direct-tools · Saves and publishes inside Studio go straight to the Worker
+
+- Agent: claude-opus-5-5
+- Context: Perf loop H-SV1. On demo-storefront (same draft, 10 saves each), a save took p50 985 ms inside Studio (client minus server 375 ms) and 708 ms on the standalone page (64 ms). Production RUM showed the same gap (420 to 570 ms in Studio). The extra ~310 ms is Studio's proxy hop: app.callServerTool, postMessage, Studio's server, its MCP proxy, then this Worker. The page has no credential of its own by design (AGENTS.md rules 3 and 4).
+- Decision: A direct ticket. The page gets it through the proxy (tool `direct_ticket`, only from Studio's proxy), and sends it in a header to the tools route for `content_rpc` and `publish` only. The ticket is the watch ticket's design (signed by this Worker, one person, org and site, no token in it) with the app token's permissions for the site, and it ends with the app token. Every failure that is not the CMS's own answer goes through the proxy.
+- Other options: Give the page Studio's app token (rule 3 forbids a Studio token in a browser; it can name 100 sites); keep the app token in KV under a random handle (a KV read per call, and KV is eventually consistent across locations); a Studio change so that its proxy is faster or the host gives the page a token (rule 2; still a round trip through Studio); all tools direct (more surface for no measured gain: the hot paths are save and publish).
+- Risk: high (an auth change). This is a second way in for two tools, which rule 4 does not list: it needs a human's yes. A ticket that leaks (an XSS in the page) acts as the person on one site for at most 5 minutes; the same XSS can already call every tool through the proxy while the page is open. Revocation stays as with the app token (up to 5 minutes). A network failure after the Worker wrote sends the call again through the proxy, as a retry does today (saves carry `ifMatch`; a second publish answers `up-to-date`).
+- Undo: Revert this change (the page then uses the proxy for every call; tickets in flight end in 5 minutes).
+- Status: open

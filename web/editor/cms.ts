@@ -16,7 +16,10 @@ export type { CmsToolName };
  * is the CMS's status and `body` has `error` and `code`. `timing`: the answer's Server-Timing (standalone: the header;
  * MCP: the result's `_meta`, SERVER_TIMING_META), null when it has none.
  */
-export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null }>;
+export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null; transport?: CallTransport }>;
+
+/** How one call went, when the Host's transport has more than one way (web/direct-tools.ts): the RUM `transport`. */
+export type CallTransport = "direct" | "studio_proxy";
 
 /** A tool result (MCP's `CallToolResult`) as `{ status, body }`, with its Server-Timing when its `_meta` has one. */
 export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }>; _meta?: Record<string, unknown> }): {
@@ -186,8 +189,8 @@ export class CmsClient {
     await new Promise((r) => setTimeout(r));
   }
 
-  /** `seen`: gets the answer's Server-Timing header, when the transport has one. */
-  private async json<T>(tool: CmsToolName, args: Record<string, unknown> = {}, seen?: { timing?: string | null }): Promise<T> {
+  /** `seen`: gets the answer's Server-Timing header, when the transport has one, and how the call went. */
+  private async json<T>(tool: CmsToolName, args: Record<string, unknown> = {}, seen?: { timing?: string | null; transport?: CallTransport }): Promise<T> {
     const sent = this.call(tool, args);
     const calls = (tool === "content_rpc" ? args.calls : []) as Array<{ method: string }>;
     if (tool === "publish" || tool === "rollback" || calls.some((c) => c.method === "blocks.apply" || c.method === "changes.discard")) {
@@ -197,7 +200,10 @@ export class CmsClient {
       sent.then(done, done);
     }
     const r = await sent;
-    if (seen) seen.timing = r.timing ?? null;
+    if (seen) {
+      seen.timing = r.timing ?? null;
+      if (r.transport) seen.transport = r.transport;
+    }
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string; data?: unknown };
       throw new CmsError(b.error || `HTTP ${r.status}`, r.status, b.code, b.data);
@@ -214,13 +220,13 @@ export class CmsClient {
   /** Rename or recolor a draft (its display name; the draft's own name never changes). */
   labelDraft = (name: string, patch: { label?: string; color?: string }) => this.json<DraftRow>("update_draft", { draft: name, ...patch });
   /** `seen`: gets the answer's Server-Timing, for the `publish` flow (perf.ts `saveTiming`). */
-  publish = (name: string, message: string, seen?: { timing?: string | null }) =>
+  publish = (name: string, message: string, seen?: { timing?: string | null; transport?: CallTransport }) =>
     this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message }, seen);
   rollback = (revision: string, message: string) => this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("rollback", { revision, message });
   releases = (cursor: string | null) => this.json<ReleasesPage>("list_releases", cursor ? { cursor } : {});
 
   /** One content batch on a draft (`content_rpc`, at most 10 calls). Each answer is a result, or a CmsError. */
-  async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>, seen?: { timing?: string | null }): Promise<Array<unknown | CmsError>> {
+  async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>, seen?: { timing?: string | null; transport?: CallTransport }): Promise<Array<unknown | CmsError>> {
     const { results } = await this.json<{ results?: Array<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }> }>(
       "content_rpc",
       { draft, calls: calls.map((c) => ({ method: c.method, params: c.params ?? {} })) },
@@ -369,8 +375,8 @@ export class CmsClient {
   async save(
     draft: string,
     p: { set?: Record<string, unknown>; delete?: string[]; ifMatch: Record<string, string | null>; ifLive?: Record<string, string | null> },
-  ): Promise<{ revision: string; versions: Record<string, string>; changes: Record<string, Change> | null; draft: DraftResource | null; timing: string | null }> {
-    const seen: { timing?: string | null } = {};
+  ): Promise<{ revision: string; versions: Record<string, string>; changes: Record<string, Change> | null; draft: DraftResource | null; timing: string | null; transport?: CallTransport }> {
+    const seen: { timing?: string | null; transport?: CallTransport } = {};
     const [applied, changes, resource] = await this.rpc(
       draft,
       [{ method: "blocks.apply", params: p }, { method: "changes.list" }, { method: "cms.draft" }],
@@ -381,6 +387,7 @@ export class CmsClient {
     return {
       ...r,
       timing: seen.timing ?? null,
+      ...(seen.transport ? { transport: seen.transport } : {}),
       changes: changes instanceof CmsError ? null : (changes as { changes: Record<string, Change> }).changes,
       draft: resource instanceof CmsError ? null : (resource as DraftResource),
     };

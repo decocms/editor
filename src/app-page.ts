@@ -8,6 +8,9 @@ import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
 import { RUM_PATH } from "./rum-schema";
 
+/** The path prefix the page may fetch with a direct ticket (the tools route is below it). */
+export const DIRECT_API_PATH = "/api/";
+
 export const STUDIO_ORIGINS = ["https://studio.decocms.com", "https://studio-stg.decocms.com"];
 /** Read by web/host-transport.ts (same name there). */
 export const STUDIO_ORIGINS_META = "deco-studio-origins";
@@ -27,8 +30,9 @@ export const APP_FRAME_SRC = "https:";
 
 /**
  * The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors
- * and two connections to this Worker's own origin: a WebSocket (the watch channel, src/cms/watch.ts) and POST /rum (the
- * flow timings, src/rum.ts). No other fetch is allowed: data still comes only from tool calls that Studio proxies.
+ * and three connections to this Worker's own origin: a WebSocket (the watch channel, src/cms/watch.ts), POST /rum (the
+ * flow timings, src/rum.ts) and `/api/` (saves and publishes with a direct ticket, src/cms/direct-ticket.ts; the
+ * ticket itself, like every other call, comes through Studio's proxy). No other origin is allowed.
  */
 export function appPageCsp(ancestors: string[], origin: string): string {
   return [
@@ -38,7 +42,7 @@ export function appPageCsp(ancestors: string[], origin: string): string {
     "img-src * data: blob:",
     "media-src * data: blob:",
     "font-src data:",
-    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}`,
+    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH} ${origin}${DIRECT_API_PATH}`,
     `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",

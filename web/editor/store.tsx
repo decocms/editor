@@ -9,7 +9,7 @@ import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
-import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
+import { blockLabel, CmsClient, CmsError, type CallTransport, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
 import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type Author, type StaleBlock } from "./stale";
@@ -500,11 +500,19 @@ export function EditorProvider({
     let rounds = 0;
     // The server's share of this flow's last round (perf.ts `saveTiming`): kept only for a flow of one round, where it
     // covers the whole flow (a conflict's reads and refused rounds are not timed).
-    const server: { timing: EditorFlowProps } = { timing: {} };
+    // `transport`: how the last round's call went, when the Host says (web/direct-tools.ts).
+    const server: { timing: EditorFlowProps; transport?: string } = { timing: {} };
     const ended = (end: SaveEnd) => {
       if (startedAt === null) return;
       const split = rounds === 1 && end.outcome === "ok" ? server.timing : {};
-      reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
+      reportEditorFlow("save", end.outcome, startedAt, {
+        backend: EDITOR_BACKEND,
+        blocks,
+        rounds,
+        ...split,
+        ...(server.transport ? { transport: server.transport } : {}),
+        ...(end.outcome === "error" ? editorFlowError(end.error) : {}),
+      });
     };
     for (let round = 0; ; round++) {
       while (inflight.current) await inflight.current;
@@ -536,7 +544,7 @@ export function EditorProvider({
     setBlocks((b) => ({ ...b, [k]: { body, version: version ?? b[k]?.version ?? "", rev: (b[k]?.rev ?? 0) + (remount ? 1 : 0) } }));
 
   /** Saves `names` (their waiting bodies). True when a conflict was solved without the person: save again. */
-  async function saveNow(name: string, names: string[], noMoreRebases: boolean, server?: { timing: EditorFlowProps }): Promise<boolean> {
+  async function saveNow(name: string, names: string[], noMoreRebases: boolean, server?: { timing: EditorFlowProps; transport?: string }): Promise<boolean> {
     const set: Record<string, unknown> = {};
     const ifMatch: Record<string, Guard> = {};
     const ifLive: Record<string, string | null> = {};
@@ -557,7 +565,10 @@ export function EditorProvider({
     try {
       // One request: the save, then the changes and the new preview pointer read after it (Studio's cms.draft).
       const r = await client.save(name, { set, ifMatch, ...(Object.keys(ifLive).length ? { ifLive } : {}) });
-      if (server) server.timing = saveTiming(r.timing);
+      if (server) {
+        server.timing = saveTiming(r.timing);
+        server.transport = r.transport;
+      }
       for (const k of names) {
         sending.current.delete(k);
         // The draft's copy starts here, from the live version that it was made on.
@@ -1088,7 +1099,7 @@ export function EditorProvider({
         // Never a publish without the edits on screen: they are saved first, or it stops.
         await settle();
         const t1 = performance.now();
-        const seen: { timing?: string | null } = {};
+        const seen: { timing?: string | null; transport?: CallTransport } = {};
         let r: Awaited<ReturnType<CmsClient["publish"]>>;
         try {
           r = await client.publish(d, message, seen);
@@ -1110,7 +1121,7 @@ export function EditorProvider({
           const labels = found.map((c) => blockLabel(c.name, c.theirs ?? c.mine));
           throw new CmsError(tr("conflict.publishRefused", { blocks: labels.join(", ") }), (e as CmsError).status, (e as CmsError).code, (e as CmsError).data);
         }
-        const timing: EditorFlowProps = { settle_ms: Math.round(t1 - t0), publish_ms: Math.round(performance.now() - t1), ...saveTiming(seen.timing) };
+        const timing: EditorFlowProps = { settle_ms: Math.round(t1 - t0), publish_ms: Math.round(performance.now() - t1), ...saveTiming(seen.timing), ...(seen.transport ? { transport: seen.transport } : {}) };
         if (r.result === "published") releasesChanged();
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).

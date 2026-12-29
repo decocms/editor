@@ -336,9 +336,11 @@ export async function exchangeAppToken(
 /**
  * The credential of a CMS-type request, before verification:
  * - `appToken`: an app token as sent (Studio's proxy, or the CLI directly);
- * - `studioBearer`: a Studio OAuth access token (a session, an MCP grant, the CLI), exchanged per site.
+ * - `studioBearer`: a Studio OAuth access token (a session, an MCP grant, the CLI), exchanged per site;
+ * - `ticket`: the access of a direct ticket this Worker signed from an app token (src/cms/direct-ticket.ts), already
+ *   checked for its signature, org, site and end.
  */
-export type AppCredential = { appToken: string } | { studioBearer: string };
+export type AppCredential = { appToken: string } | { studioBearer: string } | { ticket: AppAccess };
 
 export interface AppAccess {
   claims: AppClaims;
@@ -354,6 +356,11 @@ export async function appAccess(
   opts: { now?: number; fetch?: typeof fetch } = {},
 ): Promise<AppAccess> {
   if (!ORG_SLUG.test(org) || !SITE_SLUG.test(site)) throw new AppTokenError(404, "site_not_found", "Site not found in this organization.");
+  if ("ticket" in cred) {
+    const { claims } = cred.ticket;
+    if (claims.exp <= Math.floor((opts.now ?? Date.now()) / 1000)) throw unauthenticated("expired");
+    return { claims, grant: siteGrant(claims, org, site) };
+  }
   const token = "appToken" in cred ? cred.appToken : await exchangeAppToken(env, cred.studioBearer, org, site, opts);
   const claims = await verifyAppToken(env, token, opts);
   return { claims, grant: siteGrant(claims, org, site) };

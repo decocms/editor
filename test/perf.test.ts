@@ -113,6 +113,15 @@ describe("where the editor runs", () => {
     expect(sent[0]).toMatchObject({ host: "standalone", transport: "direct" });
   });
 
+  test("a call that went straight to the Worker inside Studio says so (web/direct-tools.ts)", () => {
+    capture();
+    setEditorFlowHost("studio");
+    reportEditorFlow("save", "ok", performance.now(), { transport: "direct" });
+    reportEditorFlow("publish", "ok", performance.now(), { transport: "studio_proxy" });
+    reportEditorFlow("save", "ok", performance.now(), { transport: "host_proxy" });
+    expect(sent.map((e) => e.transport)).toEqual(["direct", "studio_proxy", "studio_proxy"]);
+  });
+
   test("the schema keeps the known values and drops anything else", () => {
     capture();
     for (const h of ["studio", "mcp_app", "standalone"] as const) {

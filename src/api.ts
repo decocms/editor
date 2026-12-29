@@ -8,6 +8,7 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person } from "./site-status";
 import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
+import { DIRECT_TICKET_HEADER, DIRECT_TOOLS, readDirectTicket } from "./cms/direct-ticket";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
@@ -89,6 +90,19 @@ async function cmsCredentials(c: C): Promise<{ cred: AppCredential; studio: Stud
   const s = await sessionCredentials(c);
   if (!s) return { refuse: c.json({ error: "unauthenticated" }, 401) };
   return { ...s, bearer: false };
+}
+
+/**
+ * The credentials of a direct call from the editor's page inside deco Studio (src/cms/direct-ticket.ts): its ticket
+ * only. The cookie is never read; a Bearer beside it is refused; only DIRECT_TOOLS. The `Origin` check above still applies.
+ */
+async function ticketCredentials(c: C, org: string, site: string, name: string): Promise<{ cred: AppCredential; studio: null; bearer: true } | { refuse: Response }> {
+  const refuse = (status: 401 | 403, code: string, error: string) => ({ refuse: c.json({ error, code }, status) });
+  if (c.req.header("authorization") !== undefined) return refuse(401, "mixed_credentials", "Send a direct ticket or an Authorization header, not both.");
+  if (!DIRECT_TOOLS.has(name)) return refuse(403, "direct_tool_not_allowed", `A direct ticket does not run ${name}.`);
+  const ticket = await readDirectTicket(c.env, c.req.header(DIRECT_TICKET_HEADER) ?? "", org, site);
+  if (!ticket) return refuse(401, "ticket_invalid", "The direct ticket is missing, wrong or too old.");
+  return { cred: { ticket }, studio: null, bearer: true };
 }
 
 /** The signed-in session's credentials: its Studio token for Studio, exchanged for app tokens for the CMS. */
@@ -249,10 +263,12 @@ api.post("/:org/:site/tools/:name", (c) => toolsRoute(c, c.req.param("org"), c.r
 async function toolsRoute(c: C, org: string, site: string, name: string) {
   if (!isCmsTool(name)) return c.json(toolError(404, "unknown_tool", `Unknown tool: ${name}`), 404);
   if (!validSlugs(org, site)) return c.json(toolError(400, "bad_request", "site and org must be lowercase slugs."), 400);
-  const s = await cmsCredentials(c);
+  const s = c.req.header(DIRECT_TICKET_HEADER) !== undefined ? await ticketCredentials(c, org, site, name) : await cmsCredentials(c);
   if ("refuse" in s) {
-    const b = (await s.refuse.json()) as { error: string };
-    return c.json(toolError(401, "unauthenticated", b.error === "unauthenticated" ? "Sign in again." : b.error), 401);
+    const b = (await s.refuse.json()) as { error: string; code?: string };
+    const status = s.refuse.status === 403 ? 403 : 401;
+    const code = b.code && b.code !== "unauthenticated" && c.req.header(DIRECT_TICKET_HEADER) !== undefined ? b.code : "unauthenticated";
+    return c.json(toolError(status, code, b.error === "unauthenticated" ? "Sign in again." : b.error), status);
   }
   // The schema may be larger than other arguments (Studio takes 16 MiB); the tool checks its own limit again.
   const raw = await cmsBody(c, name === "push_schema" ? SCHEMA_MAX_BYTES + 1024 : CMS_MAX_BODY);

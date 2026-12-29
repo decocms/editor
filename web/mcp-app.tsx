@@ -1,5 +1,7 @@
 // The same editor as an MCP app inside deco Studio. Studio renders this page in a sandboxed iframe and proxies every
-// tool call with the user's identity, so the page never holds a token or the Worker URL.
+// tool call with the user's identity, so the page never holds a Studio token. On the `/app` page (this Worker's own
+// origin), saves and publishes go straight to the Worker with a direct ticket that comes through that proxy
+// (web/direct-tools.ts); any failure goes through the proxy.
 import { tr } from "@/i18n/use-t.ts";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -33,6 +35,7 @@ import { signInOf } from "../src/signed-out";
 import { HANDOFF_TOOL, isHandoff, type Handoff } from "../src/handoff";
 import { outcomeLine, type Outcome } from "./handoff";
 import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
+import { directOrigin, directTools } from "./direct-tools";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -63,6 +66,14 @@ async function call<T>(name: string, args: Record<string, unknown>, options?: { 
   return r.structuredContent as T;
 }
 
+/** Saves and publishes straight to this Worker when the page is served from it (`/app`), with the proxy as the fallback. */
+const direct = directTools({
+  proxy: (org, site) => async (tool, args) => toolAnswer(await gate.call({ name: tool, arguments: { ...args, org, site } })),
+  // No sign-in prompt for the background ticket: the next proxied call asks when it must.
+  ticket: (org, site) => app.callServerTool({ name: "direct_ticket", arguments: { org, site } }),
+  origin: directOrigin(location.origin, studioModulesOrigin()),
+});
+
 /** Longer than the MCP default (1 minute): the host decides how long an upload may take. */
 const UPLOAD_TIMEOUT = 5 * 60_000;
 
@@ -91,7 +102,8 @@ const host: Host = {
     remove: async (key) => void (await call("delete_asset", { org, site, key })),
   }),
   // The CMS tools are the ones agents call (src/cms/tools.ts); a refusal is a result with its status, not a throw.
-  cms: (org, site) => async (tool, args) => toolAnswer(await gate.call({ name: tool, arguments: { ...args, org, site } })),
+  // Saves and publishes may go straight to this Worker (web/direct-tools.ts); every other tool through the host.
+  cms: (org, site) => direct.cms(org, site),
 };
 
 // The open draft goes to the host's model (web/model-context.ts), so a chat next to the app edits that draft.

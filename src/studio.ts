@@ -7,6 +7,7 @@ import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from
 import { legacyCmsCall } from "./cms/legacy";
 import { withStudioDrafts } from "./cms/studio-drafts";
 import { watchTicket } from "./cms/watch";
+import { directTicket } from "./cms/direct-ticket";
 import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
 import { studioOrigin, type Env } from "./env";
 import { PATHS_ROUTE, sitePaths } from "./monitor-paths";
@@ -231,8 +232,9 @@ export async function projects(env: Env, org: string, auth: StudioAuth, f: typeo
   return (out.items ?? []).flatMap((raw) => toProject(raw) ?? []);
 }
 
-/** The CMS routes this app answers, below `cms/`, besides the owned sites' routes (`permOf`): the list of site tokens, and the ticket of the watch channel. */
-export const cmsRouteAllowed = (method: string, path: string) => cmsPathSafe(path) && (permOf(method, path) !== null || (method === "GET" && (path === "site-tokens" || path === "watch")));
+/** The CMS routes this app answers, below `cms/`, besides the owned sites' routes (`permOf`): the list of site tokens, the ticket of the watch channel, and the direct ticket. */
+export const cmsRouteAllowed = (method: string, path: string) =>
+  cmsPathSafe(path) && (permOf(method, path) !== null || (method === "GET" && (path === "site-tokens" || path === "watch" || path === "direct-ticket")));
 
 /**
  * A CMS path's segments must be plain names: no `.`/`..`, no backslash, no encoded backslash. The route
@@ -296,6 +298,12 @@ export async function cmsCall(
     if (!studio) return fail(401, "studio_sign_in_required", "The list of site tokens needs a deco Studio sign-in.");
     const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
+  }
+  if (path === "direct-ticket") {
+    // Only for the page inside deco Studio: the call came through Studio's proxy (its app token, and Studio's own token
+    // beside it). Not from a ticket (a ticket never makes another), the CLI or the standalone page.
+    if (!("appToken" in cred) || !studio) return fail(403, "direct_ticket_studio_only", "A direct ticket is given only to the deco Editor inside deco Studio.");
+    return directTicket(env, org, site, access);
   }
   if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), { exp: access.claims.exp, writes: access.grant.perms.has(PERMS.draft) });
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
