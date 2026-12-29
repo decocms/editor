@@ -1,6 +1,6 @@
 // The editor's flow timings (web/editor/perf.ts): the event's shape, no message in an error, the content_change span,
 // and nothing without a sink.
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { CmsError } from "../web/editor/cms";
 import {
   contentChangeTracker,
@@ -511,11 +511,35 @@ describe("previewLoadTracker", () => {
     const t = make();
     t.requested();
     t.ready();
-    t.final();
+    t.final(undefined, "first_load");
     t.loaded(true);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.final_ms).toBe(sent[0]!.duration_ms);
-    expect(sent[0]!.final_step).toBeNull();
+    expect(sent[0]!.final_step).toBe("first_load");
+  });
+
+  test("the first load has one time, however long the editor takes between final and loaded, in both orders", () => {
+    const clock = spyOn(performance, "now");
+    try {
+      for (const finalFirst of [true, false]) {
+        capture();
+        clock.mockReturnValue(1_000);
+        const t = make();
+        t.requested();
+        t.ready();
+        // What the preview does in one `load` event: 45.4 ms and 45.6 ms round to two numbers.
+        clock.mockReturnValue(1_045.4);
+        if (finalFirst) t.final(undefined, "first_load");
+        else t.loaded(true);
+        clock.mockReturnValue(1_045.6);
+        if (finalFirst) t.loaded(true);
+        else t.final(1_045.4 - 1, "first_load");
+        expect(sent).toHaveLength(1);
+        expect([finalFirst, sent[0]!.final_ms]).toEqual([finalFirst, sent[0]!.duration_ms]);
+      }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("final_step says how the page asked for came on screen; null when it never did", async () => {
@@ -553,6 +577,7 @@ describe("previewLoadTracker", () => {
     const e = sent[0]!;
     expect(e.outcome).toBe("ok");
     expect(e.final_ms as number).toBeGreaterThanOrEqual((e.duration_ms as number) + 9);
+    expect(e.final_step).toBeNull();
   });
 
   test("final with a past time (the page on screen was already the one asked for): that time", async () => {
