@@ -1423,3 +1423,24 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The relay from Studio's drafts still answers "try again"; that path is leaving.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-29 · fix/reads-ask-again · Send a read again when it gets no answer
+
+- Agent: claude-opus-5-6
+- Context: Viktor asked to bring the improvements of deco Studio's CMS to the editor. The editor already had the early reads and the copies in the browser. It did not send a read again when it got no answer. The details below were the agent's.
+- Decision:
+  - The second request goes out after 10 seconds of silence, and the third after 20 more. The read fails 30 seconds later. In one week, the slowest read took the server 3.4 seconds. Inside deco Studio a read fails after 60 seconds today, so that limit is the same.
+  - The first request stays open when the second one goes out. If its answer is only slow, the editor still uses it.
+  - Only reads go out again (`onlyReads` in `src/cms/names.ts`). A tool or a content call that is not in the lists counts as a write.
+  - In an MCP host, the limit is under the sign-in gate. The time that a person takes to sign in does not count.
+  - On the standalone page, each part of an answer starts the clock again, so a slow connection is not silence. In an MCP host, the editor cannot see the parts.
+  - On the standalone page, the second and third requests do not use the browser's cache. Chrome holds a second GET of the same address for 20 seconds while the first one has no answer.
+  - A late answer does not open a draft over the one that the person opened since. It also does not show the assets of an older search. Before another draft opens, the edits made in the meantime are saved in their own draft.
+  - The reads of Monitoring, Hosting and Site data go out one time, as before.
+- Other options: Cancel the first request before the second one (on a slow connection, a read could never end). Send a save again too (the server can have it already).
+- Risk: low.
+  - A read that takes more than 10 seconds costs two or three requests.
+  - In an MCP host, the requests share the person's line. If an answer needs more than 30 seconds on that line, the read can now fail.
+  - deco Studio can be silent for more than 30 seconds while it renews a login. Then a later request can end all logins of that person in the editor (`src/auth.ts`). A reload in that time does the same.
+- Undo: Revert this change.
+- Status: open

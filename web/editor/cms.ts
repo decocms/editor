@@ -7,7 +7,8 @@ import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
 import { pageMultivariate } from "./variants";
-import { SERVER_TIMING_META } from "../../src/cms/names";
+import { onlyReads, SERVER_TIMING_META } from "../../src/cms/names";
+import { ASKS, pauseMs } from "./ask-again";
 
 export type { CmsToolName };
 
@@ -110,6 +111,9 @@ export interface ChangesGetResult {
   entries: Record<string, { kind: "set" | "delete" | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null; version: string | null; baseVersion: string | null }>;
   diagnostics?: Array<{ name?: string; side: "before" | "after"; message?: string }>;
 }
+
+/** The JSON-RPC code of a storage that did not answer. A save can have written some blocks (`data.landed`). */
+export const UNAVAILABLE = -32008;
 
 export class CmsError extends Error {
   constructor(
@@ -267,11 +271,14 @@ export class CmsClient {
 
   /** One content batch on a draft (`content_rpc`, at most 10 calls). Each answer is a result, or a CmsError. */
   async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>, seen?: { timing?: string | null }): Promise<Array<unknown | CmsError>> {
-    const { results } = await this.json<{ results?: Array<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }> }>(
-      "content_rpc",
-      { draft, calls: calls.map((c) => ({ method: c.method, params: c.params ?? {} })) },
-      seen,
-    );
+    const args = { draft, calls: calls.map((c) => ({ method: c.method, params: c.params ?? {} })) };
+    const ask = () => this.json<{ results?: Array<{ result?: unknown; error?: { code: number; message: string; data?: unknown } }> }>("content_rpc", args, seen);
+    let { results } = await ask();
+    // The storage did not answer: the server says so in a good answer, so the transport does not ask again (./ask-again.ts).
+    for (let n = 1; n < ASKS && onlyReads("content_rpc", args) && results?.some((a) => a.error?.code === UNAVAILABLE); n++) {
+      await new Promise((r) => setTimeout(r, pauseMs(n)));
+      ({ results } = await ask());
+    }
     return calls.map((_, i) => {
       const a = results?.[i];
       if (!a) return new CmsError(tr("cms.noAnswer"), 502);

@@ -10,6 +10,7 @@
 import type { AppAccess, Perm } from "../app-token";
 import { PERMS } from "../app-token";
 import type { Env } from "../env";
+import { READ_RPC } from "./names";
 import { CTX_HEADER, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
 import { readLatest } from "./studio/cms-release";
@@ -33,9 +34,6 @@ const ROUTES: Array<[string, RegExp, Perm]> = [
   ["PUT", /^schema$/, PERMS.draft],
   ["PUT", /^drafts\/[^/]+\/schema$/, PERMS.draft],
 ];
-
-/** The content protocol's calls that only read a draft: a batch of these alone needs only editor:site.read. */
-const READ_RPC = new Set(["schema.get", "cms.index", "cms.blocks", "cms.draft", "blocks.list", "changes.list", "changes.get", "describe"]);
 
 /** Does this `rpc` body only read (every call a known read)? A body that does not parse is not a read. */
 export function rpcOnlyReads(body: string | null): boolean {

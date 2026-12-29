@@ -18,6 +18,7 @@ import { SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Sec
 import { ContentSkeleton } from "./editor/content";
 import { AppFrame } from "./app-frame";
 import { type PhoneSite, FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
+import { againForReads } from "./editor/ask-again";
 import { toolAnswer } from "./editor/cms";
 import { checkSize } from "./editor/asset-utils";
 import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
@@ -54,9 +55,9 @@ type PickingOrg = { org: null; site: null; organizations: Org[] };
 type Card = { handoff: Handoff } | { card: true };
 type State = Opened | Picking | PickingOrg | Card | { error: string };
 
-/** Every tool call of the app goes through it: a call that needs a new sign-in waits for the person (web/sign-in.tsx). */
+/** Every tool call of the app goes through it: a call that needs a new sign-in waits for the person (web/sign-in.tsx). A read with no answer is asked again. */
 const gate = signInGate({
-  call: (params: Parameters<typeof app.callServerTool>[0], options?: Parameters<typeof app.callServerTool>[1]) => app.callServerTool(params, options),
+  call: againForReads((params, options) => app.callServerTool(params, options)),
   probe: () => app.callServerTool({ name: "list_organizations", arguments: {} }),
   open: async (url) => !(await app.openLink({ url })).isError,
 });
