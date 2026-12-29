@@ -36,10 +36,14 @@ import {
 import {
   CACHE_BLOCK,
   CACHE_LATEST,
+  type DeliveryStore,
   DeliveryUnavailableError,
   deliveryKeys,
+  type GetOptions,
   newDraftSlug,
+  type StoredObject,
 } from "../../src/cms/studio/delivery-store";
+import type { DeliveryPurge } from "../../src/cms/studio/delivery-purge";
 import { memoryDeliveryStore } from "./hosted-test-helpers";
 import { newRevisionId } from "../../src/cms/studio/revision-id";
 
@@ -221,18 +225,136 @@ describe("publishCmsDraft", () => {
     const markerKeys = ["a", "b", "c", "d"].map((n) => deliveryKeys.draftFile(SITE, draft.slug, n));
     const isMarker = (k: string) => markerKeys.includes(k);
     const at = (part: string) => peaks.filter((p) => p.key.includes(part));
-    // Four new block objects at once, all before the revision; four markers at once, all after latest.json.
+    // Four new block objects at once with the revision's index.json, all before its meta.json; four markers at once,
+    // all after latest.json.
     expect(Math.max(...at("/blocks/").map((p) => p.inFlight))).toBe(4);
+    expect(at("/index.json").find((p) => p.key.includes("/revisions/"))!.inFlight).toBe(5);
+    // meta.json (the revision visible) and latest.json each start alone: every object they name has landed.
+    expect(at("/meta.json")[0]!.inFlight).toBe(1);
     expect(Math.max(...peaks.filter((p) => isMarker(p.key)).map((p) => p.inFlight))).toBe(4);
     const order = peaks.map((p) => p.key);
     const last = (part: string) => order.findLastIndex((k) => k.includes(part));
     const first = (part: string) => order.findIndex((k) => k.includes(part));
     const latest = order.indexOf(deliveryKeys.latest(SITE));
-    expect(last("/blocks/")).toBeLessThan(first("/revisions/"));
+    expect(last("/blocks/")).toBeLessThan(first("/meta.json"));
     expect(last("/revisions/")).toBeLessThan(latest);
     expect(at(deliveryKeys.latest(SITE))[0]!.inFlight).toBe(1);
     expect(latest).toBeLessThan(order.findIndex(isMarker));
     expect(order.findLastIndex(isMarker)).toBeLessThan(order.lastIndexOf(deliveryKeys.draftIndex(SITE, draft.slug)));
+  });
+
+  /** `store` and `purge` whose every call takes `ms`, each call's start and end (ms since `t0`) in `calls`. */
+  function timed(delivery: ReturnType<typeof memoryDeliveryStore>, ms: number) {
+    const calls: Array<{ op: string; key: string; start: number; end: number }> = [];
+    let t0 = performance.now();
+    const wait = () => new Promise((r) => setTimeout(r, ms));
+    const wrap =
+      <A extends [string, ...unknown[]], R>(op: string, fn: (...a: A) => Promise<R>) =>
+      async (...a: A): Promise<R> => {
+        const call = { op, key: a[0], start: performance.now() - t0, end: Infinity };
+        calls.push(call);
+        await wait();
+        try {
+          return await fn(...a);
+        } finally {
+          call.end = performance.now() - t0;
+        }
+      };
+    const s = delivery.store;
+    const store: DeliveryStore = {
+      ...s,
+      get: wrap("get", s.get.bind(s) as (key: string, options?: GetOptions) => Promise<StoredObject | null>) as DeliveryStore["get"],
+      putText: wrap("put", s.putText.bind(s)),
+      putJson: wrap("put", s.putJson.bind(s)),
+    };
+    const purge: DeliveryPurge = { purge: wrap("purge", delivery.purge.purge.bind(delivery.purge)) };
+    return {
+      store,
+      purge,
+      calls,
+      start: () => {
+        calls.length = 0;
+        t0 = performance.now();
+      },
+    };
+  }
+
+  it("deco Editor: independent calls run together; meta.json, then latest.json, each after everything before it", async () => {
+    const { delivery, deps, draft, save, seed, ids } = setup();
+    await seed({ a: { v: 0 }, b: { v: 0 } });
+    await save("a", { v: 1 });
+    const slow = timed(delivery, 50);
+    slow.start();
+    const t = performance.now();
+    const result = await publishCmsDraft({ ...deps, store: slow.store, purge: slow.purge }, draft, "");
+    const wall = performance.now() - t;
+    expect(result).toMatchObject({ result: "published", draftEmptied: true });
+    const id = ids.at(-1)!;
+    const call = (key: string, op?: string) => slow.calls.find((c) => c.key === key && (!op || c.op === op))!;
+    const latestRead = call(deliveryKeys.latest(SITE), "get");
+    const indexRead = call(deliveryKeys.draftIndex(SITE, draft.slug), "get");
+    const fileRead = call(deliveryKeys.draftFile(SITE, draft.slug, "a"), "get");
+    const block = call(deliveryKeys.block(SITE, blockVersion({ v: 1 })));
+    const revIndex = call(deliveryKeys.revisionIndex(SITE, id));
+    const meta = call(deliveryKeys.revisionMeta(SITE, id));
+    const latest = call(deliveryKeys.latest(SITE), "put");
+    const purge = call(deliveryKeys.latest(SITE), "purge");
+    const marker = call(deliveryKeys.draftFile(SITE, draft.slug, "a"), "put");
+    const indexWrite = call(deliveryKeys.draftIndex(SITE, draft.slug), "put");
+    // latest.json and the draft index are read at once; the draft's files after its index.
+    expect(indexRead.start).toBeLessThan(latestRead.end);
+    expect(fileRead.start).toBeGreaterThanOrEqual(indexRead.end);
+    // The block object and the revision's index.json at once, after the reads; meta.json after both, latest.json
+    // after meta.json.
+    expect(block.start).toBeGreaterThanOrEqual(fileRead.end);
+    expect(revIndex.start).toBeLessThan(block.end);
+    expect(meta.start).toBeGreaterThanOrEqual(Math.max(block.end, revIndex.end));
+    expect(latest.start).toBeGreaterThanOrEqual(meta.end);
+    // The purge and the marker at once, after latest.json; the draft index after the marker, never read again.
+    expect(purge.start).toBeGreaterThanOrEqual(latest.end);
+    expect(marker.start).toBeGreaterThanOrEqual(latest.end);
+    expect(marker.start).toBeLessThan(purge.end);
+    expect(indexWrite.start).toBeGreaterThanOrEqual(marker.end);
+    expect(slow.calls.filter((c) => c.key === deliveryKeys.draftIndex(SITE, draft.slug) && c.op === "get")).toHaveLength(1);
+    // 10 calls (11 before: the draft index read again), on a path 7 calls long (11 before, one at a time): 350 ms,
+    // 550 ms before.
+    expect(slow.calls.map((c) => `${c.op} ${c.key}`)).toHaveLength(10);
+    expect(wall).toBeGreaterThanOrEqual(7 * 50 - 5);
+    expect(wall).toBeLessThan(10 * 50);
+  });
+
+  it("deco Editor: writes what a store that runs one call at a time gets, byte for byte", async () => {
+    const run = async (serial: boolean) => {
+      clearRevisionCache();
+      const { delivery, deps, draft, save, remove } = setup();
+      deps.newId = () => "fe6c5e0d97fe-0193a1f2-6801-7c3e-9d2a-4b8e1f0c7a56";
+      await seedRelease(delivery.store, SITE, "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55", { a: { v: 0 }, b: { v: 0 }, c: { v: 0 } });
+      await save("a", { v: 1 });
+      await save("d", { v: 1 });
+      await remove("b");
+      let store = delivery.store;
+      if (serial) {
+        // Each call waits for the one before it to finish.
+        let queue: Promise<unknown> = Promise.resolve();
+        const one =
+          <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
+          (...a: A): Promise<R> => {
+            const next = queue.then(() => fn(...a));
+            queue = next.catch(() => {});
+            return next;
+          };
+        const s = delivery.store;
+        store = { ...s, get: one(s.get.bind(s)) as DeliveryStore["get"], putText: one(s.putText.bind(s)), putJson: one(s.putJson.bind(s)) };
+      }
+      const result = await publishCmsDraft({ ...deps, store }, draft, "note");
+      const objects = Object.fromEntries([...delivery.objects].map(([k, o]) => [k.replace(draft.slug, "<slug>"), [o.text, o.cacheControl]]));
+      return { result, objects };
+    };
+    const serial = await run(true);
+    const parallel = await run(false);
+    expect(parallel.result).toEqual(serial.result);
+    expect(parallel.objects).toEqual(serial.objects);
+    expect(Object.keys(parallel.objects).some((k) => k.endsWith("/latest.json"))).toBe(true);
   });
 
   it("applies sets and deletes over the live index; new names are appended in code-unit order", async () => {
