@@ -16,6 +16,7 @@ import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { siteDataSearch } from "./editor/settings-link";
 import { SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
+import { AppFrame } from "./app-frame";
 import { type PhoneSite, FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
 import { checkSize } from "./editor/asset-utils";
@@ -311,14 +312,6 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   );
 }
 
-/** A site on a phone: as high as the panel that the host gives, so that the pill is always in sight. A host that asks the
- * page for its height still reads the one the editor works well in. */
-const PhoneScreen = ({ children }: { children: ReactNode }) => (
-  <div className="min-h-[520px]">
-    <div className="fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground">{children}</div>
-  </div>
-);
-
 /** On a phone the skeleton is the section's own as soon as the section is known; wider, the page waits for the result. */
 function setPhoneView(asked: unknown) {
   const view = initialView(SECTION_IDS, asked);
@@ -341,7 +334,7 @@ function PhoneSkeleton({ args, section, studio }: { args: Record<string, unknown
       </div>
     );
   return (
-    <PhoneScreen>
+    <AppFrame phone>
       <div inert aria-busy className="flex min-h-0 flex-1 flex-col">
         <FocusProvider on>
           <FocusFrameSkeleton section={section}>
@@ -349,7 +342,7 @@ function PhoneSkeleton({ args, section, studio }: { args: Record<string, unknown
           </FocusFrameSkeleton>
         </FocusProvider>
       </div>
-    </PhoneScreen>
+    </AppFrame>
   );
 }
 
@@ -435,9 +428,8 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
       live = false;
     };
   }, [state.org, site]);
-  const Frame = children && narrow ? PhoneScreen : WideScreen;
   return (
-    <Frame>
+    <AppFrame phone={!!children && narrow}>
       {showsSelector(studio) && !(children && narrow) && <OrgSiteBar api={api} org={state.org} site={site} siteTitle={title} siteIcon={icon} compact />}
       {children?.({
         site: { title: title ?? site ?? "", org: orgs?.find((o) => o.slug === state.org)?.name ?? state.org ?? undefined, icon },
@@ -449,10 +441,9 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
       )}
       <CreateDialog kind="site" open={creating !== null} onOpenChange={(o) => !o && setCreating(null)} where={orgs?.find((o) => o.slug === creating)?.name ?? creating ?? undefined} create={create} />
       <OneToaster />
-    </Frame>
+    </AppFrame>
   );
 }
-const WideScreen = ({ children }: { children: ReactNode }) => <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">{children}</div>;
 
 // The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts): its origin is the page's at /app,
 // or the one the Worker wrote into a srcdoc page.

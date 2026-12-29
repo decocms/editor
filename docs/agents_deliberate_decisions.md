@@ -1381,6 +1381,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - A section has buttons (Up, Down, Hide, Duplicate, Remove) and no drag, because a drag and a scroll are the same movement in a low panel.
   - After a move, a hide or a remove, the pill offers "Undo" for 6 seconds. It restores the page as it was before that change. The offer goes away when the page changes again, so it cannot remove another edit. Wide screens do not have it.
   - While a publish runs, the pill shows it and has no buttons. The result shows the error message of the product. It adds that the changes are still in the draft, except when it is not known if the publish is live (`publish_unknown`).
+  - A turned phone or a wider host panel (across 640 px) keeps the work: the page's frame stays in its place and the form is one lasting element that moves (`web/editor/pane-home.tsx`). The state of a publish is above both layouts (`FocusProvider`): there is one publish at a time, the wide screen shows its dialog while a publish of the pill runs, and a toast says how it ended when the screen that started it is gone.
+  - "Done", back and Escape leave the field first. When the field then asks or complains (the path of a page), the panel stays open.
+  - A frame cannot always see the keyboard. When a field takes the focus on a touch screen and the visual viewport does not change in 400 ms, the field goes to the top of its panel.
   - A panel is opaque and the bar is a little transparent: the text of a panel over a page was hard to read where the browser does not blur.
   - Messages show at the top on a phone, because the pill and the keyboard are at the foot. A failed save now shows on the page's screen too. It did not on a phone.
   - In the MCP app, a site on a phone fills the panel that the host gives. The page keeps a height of 520 px in the document, for hosts that ask for the height of the content.

@@ -52,6 +52,7 @@ Edited copies (keep these changes when you copy the files again):
 - `components/sections-editor/fields/rich-text-field.tsx`: the editable area has the field's `id` (`path`), so the form gives the focus and the caret back to it after a merge with someone else's change (`web/editor/form-panel.tsx`).
 
 - `studio-modules/{messages,wireframe}.ts`, `components/sandbox/preview/studio-channel-host.ts`: the `wireframe:link` message (a clicked link is reported, so the editor opens that page). In `messages.ts` and `wireframe.ts` also `wireframe:outlines` and `wireframe:inset`, for the editor on a phone.
+- `components/sections-editor/sections-editor-panels.tsx`: the error of a page's path has `role="alert"` (the phone's pill does not close over it).
 - `components/sections-editor/add-section-modal.tsx`: the `frame` prop shows its search and its grid in another frame than the dialog (the phone's pill), in two columns.
 - `studio-modules/wireframe.ts`: the scroll offset is held while a save refreshes the page, and kept fresh while the page is open; a refresh during a `wireframe:scroll-to` keeps that section as the destination instead of the offset halfway there.
 - `studio-modules/wireframe.ts`: while active, each aligned section has `data-deco-section-index="<i>"` (`tagSections`), for the edit inside the preview (`web/editor/preview-edit-protocol.ts`). The tags are set again after an alignment, an HTML swap and a DOM change (next frame), and removed on deactivate.

@@ -116,6 +116,7 @@ export function useSaveErrorToast() {
 function WritableDraftBar() {
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
+  const publishing = useFocus().publishing !== null;
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Who made each draft: the org's members, read only while the menu is open (shared and kept for 5 minutes).
@@ -347,7 +348,8 @@ function WritableDraftBar() {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <PublishDialog open={open} onOpenChange={setOpen} />
+      {/* Also over a publish that the pill started before the panel got wider: it is this dialog's wait. */}
+      <PublishDialog open={open || publishing} onOpenChange={setOpen} />
       <AlertDialog open={pendingDelete !== null} onOpenChange={(v) => !v && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

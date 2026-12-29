@@ -67,7 +67,7 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo";
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
@@ -89,6 +89,7 @@ import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
 import { Notice, useFocus } from "./focus";
 import { BigButton, Group, PillOver, PillPanel, REST_HEIGHT, Row, SearchField as PillSearch, usePill } from "./pill";
+import { usePaneHome } from "./pane-home";
 import { PhoneSectionList } from "./phone-sections";
 
 type Obj = Record<string, unknown>;
@@ -217,7 +218,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const phonePages = inPages ? pickerPages.filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq)) : [];
   const phoneRows = useGrowingRows(phonePages.length, pq);
   // What the pill says is open, also from another screen.
-  const { setPage, setPageHere, notify } = focus;
+  const { setPage, setPageHere } = focus;
   const pageLabel = selected ? openName : offCms ? tr("content.notInTheCms") : null;
   useEffect(() => {
     if (focused && pageLabel !== null) setPage({ name: selected, visited, label: pageLabel });
@@ -237,10 +238,26 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     }, 200);
     return () => clearTimeout(t);
   }, [focused, inEdit]);
-  // An open form is a new piece of work: the change before it is not offered to undo over it.
+  // Across 640px with a form open (a turned phone, a wider panel), it stays open: in the pill, or in the pane.
+  const wasFocused = useRef(focused);
+  const { open: openPanel } = focus;
+  useLayoutEffect(() => {
+    if (focused && !wasFocused.current && dock && screen.kind !== "list") openPanel("edit");
+    wasFocused.current = focused;
+  }, [focused, dock, screen, openPanel]);
   useEffect(() => {
-    if (focused && screen.kind !== "list") notify(null);
-  }, [focused, screen, notify]);
+    if (focused && inEdit) setDock(true);
+  }, [focused, inEdit]);
+  // A closed panel of the pill keeps its form until it has faded.
+  const paneOpen = focused ? inEdit : dock;
+  const [lingers, setLingers] = useState(paneOpen);
+  if (paneOpen && !lingers) setLingers(true);
+  useEffect(() => {
+    if (paneOpen || !lingers) return;
+    const t = setTimeout(() => setLingers(false), 200);
+    return () => clearTimeout(t);
+  }, [paneOpen, lingers]);
+  const home = usePaneHome(focused);
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
@@ -453,35 +470,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </section>
     </HeaderSlotProvider>
   );
-  if (focused) {
-    const inForm = screen.kind !== "list" || crumbs.length > 0;
+  const inForm = screen.kind !== "list" || crumbs.length > 0;
+  const closePanel = () => focus.send({ type: "close" });
+  const panels = () => {
     const parent = screen.kind === "section" && screen.manage && !crumbs.length ? tr("common.back") : path.length > 2 ? path.at(-2)!.label : tr("common.sections");
     const saved = ed.save.kind === "error" ? tr("draftBar.notSaved") : editCycleRunning(ed.save, false) ? tr("common.saving") : ed.canWrite ? tr("pill.savedInTheDraft") : tr("draftBar.viewOnly");
-    const closePanel = () => focus.send({ type: "close" });
     return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selected && !inEdit && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} />}
-        <DraftPreview
-          path={previewPath}
-          page={selected}
-          nonce={nonce}
-          viewport={viewport}
-          variants={forced}
-          variantsPending={!!selected && pageBody === undefined}
-          sections={active?.wire ?? null}
-          editing={focus.nav.editing}
-          focus={inEdit && screen.kind === "section" ? screen.index : null}
-          edit={previewEdit}
-          phone={{ names: active?.names ?? null, foot: focus.nav.mini ? 64 : inEdit && pill ? pill.sizes.form + 32 : PILL_FOOT }}
-          onPick={(index) => {
-            reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
-            setJson(false);
-            setScreen({ kind: "section", index });
-            focus.open("edit");
-          }}
-          // While editing, a tap on a link picks its section, and a link outside the sections does nothing.
-          onLink={focus.nav.editing ? undefined : followLink}
-        />
+      <>
         <PillPanel
           id="edit"
           nav={focus.nav}
@@ -494,7 +489,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           end={{ label: tr("common.done"), go: closePanel }}
           view={`${selected} ${JSON.stringify(screen)} ${crumbs.length}`}
         >
-          {pane}
+          {home.slot}
         </PillPanel>
         <PillPanel
           id="pages"
@@ -510,7 +505,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           }
         >
           {pickerPages.length > 8 && <PillSearch value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />}
-          {phonePages.length === 0 && <p className="px-1 py-2 text-[15px] text-muted-foreground">{tr("common.noneMatch")}</p>}
+          {phonePages.length === 0 && <p className="px-1 py-2 text-[15px] text-muted-foreground">{pq ? tr("common.noneMatch") : tr("content.nothingHereYet")}</p>}
           <Group>
             {phonePages.slice(0, phoneRows.count).map((p) => (
               <Row
@@ -530,15 +525,16 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           </Group>
         </PillPanel>
         <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} back={focus.nav.panel === "pages" ? tr("publishDialog.pages") : tr("common.back")} />
-      </div>
+      </>
     );
-  }
+  };
+  // One tree for both layouts: the page's frame would load again in another place, and the form would start again.
   if (withPreview)
     return (
-      <div className="flex min-h-0 flex-1">
-        {dock && pane}
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {!focused && dock && home.slot}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {topbar}
+          {focused ? selected && !inEdit && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} /> : topbar}
           <DraftPreview
             path={previewPath}
             page={selected}
@@ -547,18 +543,23 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             variants={forced}
             variantsPending={!!selected && pageBody === undefined}
             sections={active?.wire ?? null}
-            editing={dock}
-            focus={screen.kind === "section" ? screen.index : null}
+            editing={focused ? focus.nav.editing : dock}
+            focus={(focused ? inEdit : true) && screen.kind === "section" ? screen.index : null}
             edit={previewEdit}
+            phone={focused ? { names: active?.names ?? null, foot: focus.nav.mini ? 64 : inEdit && pill ? pill.sizes.form + 32 : PILL_FOOT } : null}
             onPick={(index) => {
               reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
-              setDock(true);
               setJson(false);
               setScreen({ kind: "section", index });
+              if (focused) focus.open("edit");
+              else setDock(true);
             }}
-            onLink={followLink}
+            // On a phone, while editing, a tap on a link picks its section, and a link outside the sections does nothing.
+            onLink={focused && focus.nav.editing ? undefined : followLink}
           />
         </div>
+        {focused && panels()}
+        {(paneOpen || (focused && lingers)) && home.draw(pane)}
       </div>
     );
   return (
@@ -911,6 +912,10 @@ function BlockPanel({
   const linkOf = useContentLink();
   const copyLink = useCopyContentLink();
   const { on: phone, notify, notice } = useFocus();
+  // An open form is a new piece of work: the change before it is not offered to undo over it.
+  useEffect(() => {
+    if (phone && screen.kind !== "list") notify(null);
+  }, [phone, screen, notify]);
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;

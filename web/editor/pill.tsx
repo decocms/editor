@@ -4,7 +4,7 @@
 import { tr } from "@/i18n/use-t.ts";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronLeft, SearchMd } from "@untitledui/icons";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { dragHeight, letGoCloses, panelHeights, restDrag, side, stepSide } from "./pill-motion";
@@ -89,6 +89,17 @@ const Ctx = createContext<PillState | null>(null);
 export const usePill = () => useContext(Ctx);
 
 const editable = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+/** Leaves the open panel. A field that is saved when it is left (a page's path) is left first; when it then asks or
+ * complains, the panel stays, or the answer would go nowhere. */
+function leave(run: () => void) {
+  const el = document.activeElement as HTMLElement | null;
+  const panel = el?.closest("[data-layer]");
+  if (!panel || !editable(el)) return run();
+  const said = panel.querySelectorAll("[role=alert]").length;
+  flushSync(() => el!.blur());
+  if (!document.querySelector("[role=alertdialog]") && panel.querySelectorAll("[role=alert]").length <= said) run();
+}
+
 const scrollerOf = (el: Element | null, within: Element): HTMLElement | null => {
   for (let at = el as HTMLElement | null; at && within.contains(at); at = at.parentElement) if (at.scrollHeight > at.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
   return null;
@@ -114,6 +125,48 @@ function useKeyboard(frame: RefObject<HTMLElement | null>): number {
     };
   }, [frame]);
   return covered;
+}
+
+/** How long a keyboard takes to show in the visual viewport. */
+export const KEYBOARD_WAIT_MS = 400;
+/** In a frame of another site the visual viewport may stay as it is while the keyboard covers the frame's foot. Then the
+ * field goes to the top of its panel, with room under the last one, and the browser is asked to show it. */
+function useUnseenKeyboard(on: boolean, box: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let roomy: HTMLElement | null = null;
+    const undo = () => {
+      clearTimeout(timer);
+      if (roomy) roomy.style.paddingBottom = "";
+      roomy = null;
+    };
+    const onIn = (e: FocusEvent) => {
+      undo();
+      const field = e.target as HTMLElement;
+      if (!editable(field) || !globalThis.matchMedia?.("(pointer: coarse)").matches) return;
+      const before = globalThis.visualViewport?.height ?? innerHeight;
+      timer = setTimeout(() => {
+        // It did shrink (`useKeyboard`), or the whole frame did.
+        if (document.activeElement !== field || before - (globalThis.visualViewport?.height ?? innerHeight) > 90) return;
+        const scroller = scrollerOf(field.parentElement, el) ?? field.closest("[data-layer]")?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+        if (scroller?.contains(field)) {
+          roomy = scroller;
+          scroller.style.paddingBottom = `${Math.round(scroller.clientHeight * 0.7)}px`;
+          scroller.scrollTop += field.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 44;
+        }
+        field.scrollIntoView?.({ block: "nearest" });
+      }, KEYBOARD_WAIT_MS);
+    };
+    el.addEventListener("focusin", onIn);
+    el.addEventListener("focusout", undo);
+    return () => {
+      undo();
+      el.removeEventListener("focusin", onIn);
+      el.removeEventListener("focusout", undo);
+    };
+  }, [on, box]);
 }
 
 /** The page (`children`) with the pill over it. The same elements with the pill off, so that turning the phone, or a
@@ -217,10 +270,7 @@ export function PillFrame({
     return () => clearTimeout(t);
   }, [keyboard, height]);
 
-  const shut = () => {
-    if (topOver) closers.current.get(topOver)?.();
-    else send({ type: "close" });
-  };
+  const shut = () => leave(() => (topOver ? closers.current.get(topOver)?.() : send({ type: "close" })));
   const live = useRef({ front, height, mini, locked, nav, send, shut });
   live.current = { front, height, mini, locked, nav, send, shut };
 
@@ -246,6 +296,7 @@ export function PillFrame({
     wasOpen.current = !!front;
   }, [front]);
 
+  useUnseenKeyboard(on, box);
   usePillDrag(on, box, motion, live);
 
   const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, report, over }), [slot, width, sizes, front, dir, report, over]);
@@ -522,7 +573,9 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
       inert={!front || undefined}
       style={{ width, ...(size === "fit" ? { maxHeight: sizes.fit } : { height: sizes[size] }) }}
       className={cn(
-        "absolute top-0 left-1/2 flex -translate-x-1/2 flex-col outline-none transition-[opacity,visibility,transform] duration-200 ease-out motion-reduce:transition-none",
+        "absolute top-0 left-1/2 flex -translate-x-1/2 flex-col outline-none duration-200 ease-out motion-reduce:transition-none",
+        // In front it is visible at once: a hidden element cannot take the focus.
+        front ? "transition-[opacity,transform]" : "transition-[opacity,visibility,transform]",
         front ? "visible opacity-100 starting:opacity-0" : "invisible opacity-0 duration-100",
         front && dir > 0 && "starting:translate-x-[calc(-50%+28px)]",
         // Under a deeper panel, and on the way out to the one under it.
@@ -534,7 +587,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
         <div aria-hidden className="mx-auto mt-[7px] h-[5px] w-9 rounded-full bg-foreground/20" />
         {c.back ? (
           <div className="grid min-h-12 grid-cols-[minmax(76px,auto)_minmax(0,1fr)_minmax(76px,auto)] items-center px-2 max-[359px]:grid-cols-[auto_minmax(0,1fr)_auto]">
-            <HeaderButton onClick={c.back.go} aria={tr("pill.backTo", { name: c.back.label })} className="justify-self-start pl-1">
+            <HeaderButton onClick={() => leave(c.back!.go)} aria={tr("pill.backTo", { name: c.back.label })} className="justify-self-start pl-1">
               <ChevronLeft size={20} className="shrink-0" />
               <span className="max-w-24 truncate">{c.back.label}</span>
             </HeaderButton>
@@ -542,7 +595,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
               <h2 className="truncate text-[17px] leading-[21px] font-semibold">{c.title}</h2>
               {c.subtitle && <p className="truncate text-[13px] leading-4 text-muted-foreground">{c.subtitle}</p>}
             </div>
-            {c.end && <HeaderButton onClick={c.end.go} strong className="justify-self-end">{c.end.label}</HeaderButton>}
+            {c.end && <HeaderButton onClick={() => leave(c.end!.go)} strong className="justify-self-end">{c.end.label}</HeaderButton>}
           </div>
         ) : c.title && c.end !== null ? (
           <div className="flex min-h-12 items-center pr-2 pl-5">
@@ -550,7 +603,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
               <h2 className="truncate text-xl leading-[26px] font-bold tracking-[-0.015em]">{c.title}</h2>
               {c.subtitle && <p className="truncate text-[13px] leading-4 text-muted-foreground">{c.subtitle}</p>}
             </div>
-            {c.end && <HeaderButton onClick={c.end.go} strong>{c.end.label}</HeaderButton>}
+            {c.end && <HeaderButton onClick={() => leave(c.end!.go)} strong>{c.end.label}</HeaderButton>}
           </div>
         ) : null}
       </div>

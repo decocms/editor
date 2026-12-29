@@ -27,6 +27,7 @@ import { blockLabel, CmsError, type Change, type ChangesGetResult, type ContentI
 import { EDITOR_BACKEND, editorFlowError, reportEditorFlow } from "./perf";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
+import { useFocus, type PublishEnd } from "./focus";
 import { useEditor } from "./store";
 
 /** Studio's MAX_TITLE_LENGTH for the release note. */
@@ -151,6 +152,12 @@ const REVIEW_PANE = "flex h-[45%] min-h-0 min-w-0 shrink-0 md:h-auto md:flex-1";
  * (web/editor/phone-review.tsx) show the same. `lock`: true while a publish runs. */
 export function usePublish(lock: RefObject<boolean>) {
   const ed = useEditor();
+  const shared = useFocus();
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const draftName = ed.draft?.name ?? null;
   const [sides, setSides] = useState<Record<string, Sides>>({});
   const summary = publishChanges(ed.changes ?? {}, ed.index, ed.meta, sides);
@@ -158,9 +165,11 @@ export function usePublish(lock: RefObject<boolean>) {
   const count = changes.length;
   const [sidesPending, setSidesPending] = useState(true);
   const [discarding, setDiscarding] = useState(false);
-  const [editedNote, setEditedNote] = useState<string | null>(null);
-  const [publishing, setPublishing] = useState(false);
-  const [failure, setFailure] = useState<{ message: string; code?: string } | null>(null);
+  // Another try after a failure keeps the note, also when the phone was turned meanwhile.
+  const [editedNote, setEditedNote] = useState<string | null>(shared.outcome?.note ?? null);
+  const [own, setPublishing] = useState(false);
+  const publishing = own || shared.publishing !== null;
+  const [failure, setFailure] = useState<{ message: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [lastPublished, setLastPublished] = useState<{ when: string; author: string } | null>(null);
   const people = usePeople(useMonitorTransport());
@@ -212,8 +221,11 @@ export function usePublish(lock: RefObject<boolean>) {
       setDiscarding(false);
     }
   };
-  /** Resolves to how it ended; `conflict`: live changed the same blocks, and the conflict dialog asks about each one. */
-  const publish = async (): Promise<"done" | "failed" | "conflict"> => {
+  const publish = async (): Promise<void> => {
+    // One at a time, whichever layout started it (web/editor/focus.tsx).
+    if (lock.current || !shared.beginPublish(count)) return;
+    const sent = note.trim();
+    let end: PublishEnd = { kind: "failed", message: "", note: sent };
     // The `publish` flow (perf.ts): the click until it settled.
     const startedAt = performance.now();
     const flowProps = { mode: "hosted", backend: EDITOR_BACKEND };
@@ -221,19 +233,23 @@ export function usePublish(lock: RefObject<boolean>) {
     lock.current = true;
     setFailure(null);
     try {
-      const { revision, purgeFailed, timing } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
+      const { revision, purgeFailed, timing } = await ed.publish(sent || autoNote(summary) || tr("common.publish"));
       reportEditorFlow("publish", "ok", startedAt, { ...flowProps, ...timing, published: !!revision });
-      setDone(`${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`);
-      return "done";
+      const message = `${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`;
+      setDone(message);
+      end = { kind: "done", message, note: "" };
     } catch (e) {
       // A publish refused over blocks live changed asks the person about each one (the conflict dialog).
       const asks = e instanceof CmsError && e.code === "publish_conflict";
       reportEditorFlow("publish", asks ? "needs_input" : "error", startedAt, { ...flowProps, ...(asks ? {} : editorFlowError(e)) });
-      setFailure({ message: e instanceof Error ? e.message : String(e), ...(e instanceof CmsError && e.code ? { code: String(e.code) } : {}) });
-      return asks ? "conflict" : "failed";
+      const message = e instanceof Error ? e.message : String(e);
+      setFailure({ message });
+      // Cut off (publish_unknown): it may be live.
+      end = asks ? { kind: "conflict" } : { kind: e instanceof CmsError && e.code === "publish_unknown" ? "unsure" : "failed", message, note: sent };
     } finally {
       lock.current = false;
       setPublishing(false);
+      shared.endPublish(end, here.current);
     }
   };
 

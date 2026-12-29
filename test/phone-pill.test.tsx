@@ -1,13 +1,16 @@
 // The phone's pill with the real editor in it, over a fake CMS (web/editor/focus.tsx, web/editor/phone-review.tsx).
 import { afterEach, describe, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot, useDom } from "./dom";
-import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
+import { buttonNamed, click, FakeCms, longMeta, tick, type } from "./editor-harness";
+import { AppFrame } from "../web/app-frame";
 import { SECTIONS } from "../web/editor";
 import { CmsError, type CmsClient } from "../web/editor/cms";
 import { ContentView } from "../web/editor/content";
+import { ContentBrowser } from "../web/editor/content-browser";
 import { FocusFrame, FocusProvider, useFocus } from "../web/editor/focus";
+import { KEYBOARD_WAIT_MS } from "../web/editor/pill";
 import { EditorProvider } from "../web/editor/store";
 
 useDom();
@@ -31,10 +34,12 @@ interface Shown {
   account?: string;
   canWrite?: boolean;
   publish?: () => Promise<unknown>;
+  /** The blocks of the site; not given: Home with two sections, and About us. */
+  blocks?: Record<string, Record<string, unknown>>;
 }
 /** The editor as a phone shows it. */
-async function phone({ section: at = "editor", onSection = () => {}, sites, account, canWrite = true, publish }: Shown = {}) {
-  const cms = new FakeCms({ "pages-Home": home(), "pages-About": about() }, longMeta(1));
+async function phone({ section: at = "editor", onSection = () => {}, sites, account, canWrite = true, publish, blocks }: Shown = {}) {
+  const cms = new FakeCms(blocks ?? { "pages-Home": home(), "pages-About": about() }, longMeta(1));
   const base = cms.client() as unknown as Record<string, unknown>;
   const changes = () => (cms.saves.length ? { "pages-Home": { kind: "set", version: cms.versions["pages-Home"], baseVersion: "v0" } } : {});
   const client = {
@@ -51,22 +56,30 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
   const Grab = () => ((focus = useFocus()), null);
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const render = (now: string) =>
+  let shown = at;
+  const render = (now: string, on = true) => (
+    (shown = now),
     act(async () =>
       root!.render(
         <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={canWrite}>
-          <FocusProvider on>
+          <FocusProvider on={on}>
             <Grab />
             <FocusFrame sections={SECTIONS} section={now} onSection={onSection} site={{ title: "Acme store", org: "Acme" }} sites={sites} account={account}>
-              {now === "editor" ? <ContentView mode="editor" /> : <p>screen</p>}
+              {now === "editor" ? <ContentView mode="editor" /> : now === "content" ? <ContentBrowser /> : <p>screen</p>}
             </FocusFrame>
           </FocusProvider>
         </EditorProvider>,
       ),
-    );
+    )
+  );
   await render(at);
   for (let i = 0; i < 6; i++) await tick();
-  return { cms, focus: () => focus, render };
+  /** The phone turns, or the host's panel changes its width. */
+  const turn = async (on: boolean) => {
+    await render(shown, on);
+    await tick(30);
+  };
+  return { cms, focus: () => focus, render, turn };
 }
 const pill = () => document.querySelector("[data-pill]")!;
 const open = () => pill().getAttribute("data-pill");
@@ -309,4 +322,249 @@ test("with view access only there is no Publish and no new page", async () => {
   await key("Escape");
   await click(bar().querySelector('[data-rest="middle"]'));
   expect(buttonNamed("New page")).toBeNull();
+});
+
+/** At 640px and less, and wider: a phone that turns, a host's panel that changes its width. */
+describe("turned", () => {
+  const field = (text: string) => [...document.querySelectorAll<HTMLInputElement>("input")].find((i) => i.value === text) ?? null;
+  const saved = (cms: FakeCms) => (cms.blocks["pages-Home"] as unknown as Page).sections.map((s) => s.field1);
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await tick(60);
+  };
+  const form = async () => {
+    const p = await phone();
+    await click(buttonNamed("Edit"));
+    await click(buttonNamed("Sections"));
+    await click(document.querySelector("[data-section-row] button"));
+    await tick();
+    return p;
+  };
+
+  test("the MCP app's frame keeps what is in it", async () => {
+    let mounts = 0;
+    const Inside = () => {
+      useEffect(() => void mounts++, []);
+      return <input />;
+    };
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const at = (on: boolean) => act(async () => root!.render(<AppFrame phone={on}><Inside /></AppFrame>));
+    await at(true);
+    const input = document.querySelector("input");
+    await at(false);
+    await at(true);
+    expect([mounts, document.querySelector("input") === input]).toEqual([1, true]);
+  });
+  test("while typing: the same field, with its text, its caret and its next letters", async () => {
+    const p = await form();
+    const input = field("one")!;
+    await type(input, "one more");
+    input.setSelectionRange(3, 3);
+    await p.turn(false);
+    expect(field("one more")).toBe(input);
+    expect([document.activeElement === input, input.selectionStart]).toEqual([true, 3]);
+    await type(input, "one more word");
+    await p.turn(true);
+    expect(open()).toBe("edit");
+    expect([field("one more word") === input, document.activeElement === input]).toEqual([true, true]);
+    await type(input, "one more word!");
+    await settle();
+    expect(saved(p.cms)).toEqual(["one more word!", "two"]);
+  });
+  test("a form opened on the wide screen is open in the pill", async () => {
+    const p = await form();
+    await p.turn(false);
+    await settle();
+    await p.turn(true);
+    await settle();
+    expect(open()).toBe("edit");
+    expect(front()!.contains(field("one"))).toBe(true);
+  });
+  test("while it saves: both edits are saved, in order", async () => {
+    const p = await form();
+    await type(field("one"), "first");
+    await tick(420);
+    await p.turn(false);
+    await type(field("first"), "second");
+    await p.turn(true);
+    await settle();
+    expect(saved(p.cms)).toEqual(["second", "two"]);
+    expect(field("second")).not.toBeNull();
+  });
+  test("with the menu open: it is there again on the way back, and the wide screen has none", async () => {
+    const p = await phone();
+    await click(buttonNamed("Menu"));
+    await p.turn(false);
+    expect(document.querySelector("[data-pill]")).toBeNull();
+    await p.turn(true);
+    expect(open()).toBe("menu");
+  });
+
+  describe("while it publishes", () => {
+    const publishing = async () => {
+      let asked = 0;
+      let end!: { ok(): void; fail(e: Error): void };
+      const p = await phone({
+        publish: () => {
+          asked++;
+          return new Promise((ok, fail) => (end = { ok: () => ok({ result: "published", revision: "r9" }), fail }));
+        },
+      });
+      await click(buttonNamed("Edit"));
+      await click(buttonNamed("Sections"));
+      await click(document.querySelector("[data-section-row] button[aria-expanded]"));
+      await click(document.querySelector("[data-move=down]"));
+      await settle();
+      await act(async () => p.focus().send({ type: "done" }));
+      await act(async () => p.focus().open("review"));
+      await tick();
+      await click(buttonNamed("Publish 1 change"));
+      return { ...p, asked: () => asked, end: async (run: (e: typeof end) => void) => {
+        await act(async () => run(end));
+        await tick(50);
+      } };
+    };
+    const wideButton = () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === "Publishing…" || b.textContent?.startsWith("Publish"));
+
+    test("the wide screen waits for the same publish and cannot start another", async () => {
+      const p = await publishing();
+      expect(p.asked()).toBe(1);
+      await p.turn(false);
+      expect(wideButton()!.disabled).toBe(true);
+      expect(p.focus().beginPublish(1)).toBe(false);
+      await p.turn(true);
+      expect(bar().textContent).toContain("Publishing");
+      await p.end((e) => e.ok());
+      expect(open()).toBe("result");
+      expect(front()!.textContent).toContain("Published");
+      expect(p.asked()).toBe(1);
+    });
+    test("a publish that ends well on the wide screen is never a failure on the way back", async () => {
+      const p = await publishing();
+      await p.turn(false);
+      await p.end((e) => e.ok());
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      await p.turn(true);
+      expect(open()).toBe("bar");
+      expect(document.body.textContent).not.toContain("Couldn't publish");
+    });
+    test("the result stays what it was when the phone turns twice", async () => {
+      const p = await publishing();
+      await p.end((e) => e.ok());
+      expect(front()!.textContent).toContain("Published");
+      await p.turn(false);
+      await p.turn(true);
+      expect(open()).toBe("result");
+      expect(front()!.textContent).toContain("Published");
+      expect(front()!.textContent).not.toContain("Couldn't publish");
+    });
+    test("a failure is still one after a turn, and tries again", async () => {
+      const p = await publishing();
+      await p.end((e) => e.fail(new CmsError("The release could not be written.", 503)));
+      await p.turn(false);
+      await p.turn(true);
+      expect(front()!.textContent).toContain("The release could not be written.");
+      await click(buttonNamed("Try again"));
+      await p.end((e) => e.ok());
+      expect([p.asked(), front()!.textContent!.includes("Published")]).toEqual([2, true]);
+    });
+  });
+});
+
+test("a site with no page: the middle of the pill opens the pages, with New page", async () => {
+  await phone({ blocks: { "blocks-Logo": section("logo") } });
+  const middle = bar().querySelector<HTMLButtonElement>('button[data-rest="middle"]');
+  expect(middle).not.toBeNull();
+  await click(middle);
+  expect(open()).toBe("pages");
+  expect(front()!.textContent).toContain("Nothing here yet.");
+  await click(buttonNamed("New page"));
+  expect(front()!.textContent).toContain("Path");
+});
+
+test("Undo keeps the options on the section that moved", async () => {
+  await phone();
+  await click(buttonNamed("Edit"));
+  await click(buttonNamed("Sections"));
+  const rows = () => [...document.querySelectorAll("[data-section-row]")];
+  await click(rows()[0]!.querySelector("button[aria-expanded]"));
+  await click(rows()[0]!.querySelector("[data-move=down]"));
+  const openRow = () => rows().findIndex((r) => r.querySelector("[data-move]"));
+  expect(openRow()).toBe(1);
+  await click(buttonNamed("Undo"));
+  expect(openRow()).toBe(0);
+});
+
+test("in Content, an opened form ends the offer to undo", async () => {
+  const p = await phone({ section: "content" });
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent!.includes("Home") && b.textContent!.includes("/"))!);
+  await tick(50);
+  await click(document.querySelector("[data-section-row] button[aria-expanded]"));
+  await click(document.querySelector("[data-move=down]"));
+  expect(p.focus().notice).not.toBeNull();
+  await click(document.querySelector("[data-section-row] button"));
+  await tick();
+  expect(p.focus().notice).toBeNull();
+  expect(buttonNamed("Undo")).toBeNull();
+});
+
+describe("Done with the page's path still in its field", () => {
+  const path = () => [...document.querySelectorAll<HTMLInputElement>("input")].find((i) => i.placeholder.startsWith("/") || i.value.startsWith("/"))!;
+  const settings = async () => {
+    const p = await phone({ blocks: { "pages-Home": home(), "pages-About": about() } });
+    await click(buttonNamed("Edit"));
+    await click(buttonNamed("Sections"));
+    const menu = document.querySelector<HTMLElement>("[data-front] button[aria-haspopup=menu]")!;
+    await act(async () => void menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await tick(30);
+    await click([...document.querySelectorAll("[role=menuitem]")].find((m) => m.textContent!.includes("Page settings"))!);
+    await tick(30);
+    return p;
+  };
+  const done = () => click([...front()!.querySelectorAll("button")].find((b) => b.textContent === "Done")!);
+
+  test("asks before it closes, and saves the answer", async () => {
+    const p = await settings();
+    await type(path(), "/new-home");
+    await done();
+    const dialog = document.querySelector("[role=alertdialog]")!;
+    expect(dialog.textContent).toContain("/new-home");
+    expect(p.focus().nav.panel).toBe("edit");
+    await click([...dialog.querySelectorAll("button")].at(-1)!);
+    for (let i = 0; i < 10; i++) await tick(60);
+    expect((p.cms.blocks["pages-Home"] as { path: string }).path).toBe("/new-home");
+    await done();
+    expect(p.focus().nav.panel).toBeNull();
+  });
+  test("a path that cannot be saved says so instead of closing", async () => {
+    const p = await settings();
+    await type(path(), "no slash");
+    await done();
+    expect(p.focus().nav.panel).toBe("edit");
+    expect(front()!.querySelector("[role=alert]")).not.toBeNull();
+    await done();
+    expect(p.focus().nav.panel).toBeNull();
+  });
+});
+
+test("a keyboard that the frame cannot see: the field goes to the top of its panel, with room under it", async () => {
+  const real = globalThis.matchMedia;
+  globalThis.matchMedia = ((q: string) => ({ matches: q.includes("coarse"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+  try {
+    await phone();
+    await click(buttonNamed("Edit"));
+    await click(buttonNamed("Sections"));
+    await click(document.querySelector("[data-section-row] button"));
+    const input = front()!.querySelector("input")!;
+    const scroller = input.closest<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+    Object.defineProperty(scroller, "clientHeight", { value: 200 });
+    input.getBoundingClientRect = () => ({ top: 700, bottom: 740 }) as DOMRect;
+    scroller.getBoundingClientRect = () => ({ top: 400, bottom: 600 }) as DOMRect;
+    await act(async () => input.focus());
+    await tick(KEYBOARD_WAIT_MS + 60);
+    expect([scroller.style.paddingBottom, scroller.scrollTop]).toEqual(["140px", 256]);
+    await act(async () => input.blur());
+    expect(scroller.style.paddingBottom).toBe("");
+  } finally {
+    globalThis.matchMedia = real;
+  }
 });

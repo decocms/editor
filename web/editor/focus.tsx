@@ -8,6 +8,7 @@ import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { displayDrafts, draftMatches } from "./draft-names";
 import { draftLine, useSaveErrorToast } from "./draft-bar";
@@ -52,10 +53,25 @@ interface FocusState {
   setPageHere(v: boolean): void;
   notice: PhoneNotice | null;
   notify(n: PhoneNotice | null): void;
-  /** The number of changes that a running publish sends; null: none runs. */
+  /** The number of changes that a running publish sends; null: none runs. At every width: one publish at a time. */
   publishing: number | null;
-  setPublishing(n: number | null): void;
+  /** Starts a publish of `count` changes. False: one runs already. */
+  beginPublish(count: number): boolean;
+  /** Ends it. `seen`: the screen that started it is still there and shows how it ended. */
+  endPublish(end: PublishEnd, seen: boolean): void;
+  /** How the last publish ended, for the pill's result; null: nothing to show. */
+  outcome: PublishOutcome | null;
 }
+
+export interface PublishOutcome {
+  kind: "done" | "failed" | "unsure";
+  message: string;
+  /** The release note, for another try. */
+  note: string;
+}
+/** `conflict`: the conflict dialog asks about each block. */
+export type PublishEnd = PublishOutcome | { kind: "conflict" };
+export const outcomeTitle = (kind: PublishOutcome["kind"]) => (kind === "done" ? tr("common.published") : kind === "unsure" ? tr("pill.publishUnsure") : tr("pill.couldNotPublish"));
 
 const nothing = () => {};
 const Ctx = createContext<FocusState>({
@@ -72,7 +88,9 @@ const Ctx = createContext<FocusState>({
   notice: null,
   notify: nothing,
   publishing: null,
-  setPublishing: nothing,
+  beginPublish: () => true,
+  endPublish: nothing,
+  outcome: null,
 });
 export const useFocus = () => useContext(Ctx);
 
@@ -97,13 +115,38 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   const [pageHere, setPageHere] = useState(false);
   const [notice, notify] = useState<PhoneNotice | null>(null);
   const [publishing, setPublishing] = useState<number | null>(null);
+  const [outcome, setOutcome] = useState<PublishOutcome | null>(null);
   const locked = useRef(false);
-  locked.current = publishing !== null;
-  const send = useCallback((e: PillEvent) => setNav((s) => nextNav(s, e, locked.current)), []);
+  const phone = useRef(on);
+  phone.current = on;
+  const send = useCallback((e: PillEvent) => {
+    const now = locked.current;
+    setNav((s) => nextNav(s, e, now));
+  }, []);
+  // Here and not in the panel that starts it: the panel goes away when the phone turns, and the publish goes on.
+  const beginPublish = useCallback((count: number) => {
+    if (locked.current) return false;
+    locked.current = true;
+    setPublishing(count);
+    setOutcome(null);
+    setNav((s) => nextNav(s, { type: "close" }));
+    return true;
+  }, []);
+  const endPublish = useCallback((end: PublishEnd, seen: boolean) => {
+    locked.current = false;
+    setPublishing(null);
+    if (phone.current) {
+      if (end.kind !== "conflict") setOutcome(end);
+      // Blocks that live changed: the dialog asks about each one, over the list to publish again from.
+      return setNav((s) => nextNav(s, { type: "open", panel: end.kind === "conflict" ? "review" : "result" }));
+    }
+    if (seen || end.kind === "conflict") return;
+    (end.kind === "done" ? toast.success : end.kind === "unsure" ? toast.warning : toast.error)(outcomeTitle(end.kind), { description: end.message, duration: 15_000 });
+  }, []);
   const open = useCallback((panel: Panel) => send({ type: "open", panel }), [send]);
   const value = useMemo(
-    () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, notice, notify, publishing, setPublishing }),
-    [on, nav, send, open, viewport, page, pageHere, notice, publishing],
+    () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, notice, notify, publishing, beginPublish, endPublish, outcome }),
+    [on, nav, send, open, viewport, page, pageHere, notice, publishing, beginPublish, endPublish, outcome],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -287,7 +330,7 @@ function Bar({ section, name, site, onPage }: { section: string; name: string; s
   return (
     <div className={BAR}>
       {menu}
-      {f.pageHere && f.page ? (
+      {f.pageHere ? (
         <Middle title={name} line={[f.viewport === "mobile" && tr("common.mobile"), line].filter(Boolean).join(" · ")} onClick={() => f.open("pages")} aria={tr("pill.pageChangePage", { name })} />
       ) : loading || !ed.index ? (
         <div className={cn(MIDDLE, "gap-2")} aria-busy>

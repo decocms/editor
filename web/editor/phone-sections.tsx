@@ -11,6 +11,7 @@ import { MissingRequiredMarker } from "@/components/sections-editor/missing-requ
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowDown, ArrowUp, ChevronRight, Copy01, Cube01, Eye, EyeOff, Globe01, LayersThree01, Link01, Trash01 } from "@untitledui/icons";
 import { useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { followItem } from "./conflict";
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
 
@@ -35,6 +36,15 @@ export function PhoneSectionList({
   /** The row whose options are open. */
   const [open, setOpen] = useState<number | null>(null);
   useEffect(() => setOpen(null), [listKey]);
+  // They follow their section, not its place: after a move, an undo, or someone else's change.
+  const was = useRef(rawSections);
+  if (was.current !== rawSections) {
+    const mine = open === null ? undefined : was.current[open];
+    const same = mine ? rawSections.indexOf(mine) : -1;
+    const to = open === null ? null : same >= 0 ? same : followItem(was.current, rawSections, open);
+    was.current = rawSections;
+    if (to !== open) setOpen(to);
+  }
   // The options are in sight, also in a low panel; after a move the finger, or the focus, goes on with the same section.
   const list = useRef<HTMLUListElement>(null);
   const moved = useRef<"up" | "down" | null>(null);
@@ -63,9 +73,8 @@ export function PhoneSectionList({
           run();
         };
         const move = (to: number) => () => {
-          onReorder?.(i, to);
           moved.current = to < i ? "up" : "down";
-          setOpen(to);
+          onReorder?.(i, to);
         };
         return (
           <li key={i} data-section-row={i}>

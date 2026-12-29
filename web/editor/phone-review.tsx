@@ -7,7 +7,7 @@ import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertCircle, CheckCircle, LinkExternal01 } from "@untitledui/icons";
 import { useRef, useState } from "react";
-import { useCurrentDraft, useFocus } from "./focus";
+import { outcomeTitle, useCurrentDraft, useFocus } from "./focus";
 import { BigButton, Group, Label, PillOver, PillPanel } from "./pill";
 import { changeDigest, MAX_NOTE, PublishCompare, STATUS_LABEL, usePublish, type PublishChange } from "./publish-dialog";
 
@@ -17,27 +17,16 @@ const DOT = { new: "bg-success", edited: "bg-warning", removed: "bg-destructive"
 /** Mounted from the first look at the changes until the result is closed: a publish goes on under the bar. */
 export function PhoneReview({ onReleases }: { onReleases(): void }) {
   const f = useFocus();
-  const { nav, send } = f;
+  const { nav, send, outcome } = f;
   const lock = useRef(false);
   const p = usePublish(lock);
   const { ed, changes, count, failure } = p;
   const draft = useCurrentDraft();
-  // Cut off: it may be live. The message says to look at Releases before another try, so that is the button.
-  const unsure = failure?.code === "publish_unknown";
-  const ended = p.done ? tr("common.published") : unsure ? tr("pill.publishUnsure") : tr("pill.couldNotPublish");
   /** The change that is open, and the one (or "all") whose discard waits for a yes. */
   const [seen, setSeen] = useState<PublishChange | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
 
-  const publish = async () => {
-    f.setPublishing(count);
-    send({ type: "close" });
-    const end = await p.publish();
-    f.setPublishing(null);
-    // Blocks that live changed: the conflict dialog asks about each one, over the list to publish again from.
-    f.open(end === "conflict" ? "review" : "result");
-  };
-  const run = () => void publish();
+  const run = () => void p.publish();
 
   const group = (label: string, list: PublishChange[]) =>
     list.length > 0 && (
@@ -146,16 +135,25 @@ export function PhoneReview({ onReleases }: { onReleases(): void }) {
       >
         {seen && <PublishCompare key={`${seen.name} ${seen.pagePath}`} change={seen} sides={p.sides[seen.name]} sidesPending={p.sidesPending} phone />}
       </PillOver>
-      <PillPanel id="result" nav={nav} send={send} title={ended} end={null} footer={p.done ? <Published url={ed.productionUrl} /> : <Failed onRetry={run} onReleases={unsure ? onReleases : undefined} />}>
-        <div role={p.done ? "status" : "alert"} className="flex flex-col items-center gap-1 px-3 pt-4 pb-2 text-center">
-          {p.done ? <CheckCircle size={32} className="mb-1.5 text-success" /> : <AlertCircle size={32} className="mb-1.5 text-destructive" />}
-          <p className="text-xl leading-[26px] font-bold tracking-[-0.01em]">{ended}</p>
-          <p className="max-w-full text-[15px] leading-[21px] break-words text-muted-foreground">
-            {p.done ?? failure?.message}
-          </p>
-          {!p.done && !unsure && <p className="text-[15px] leading-[21px] text-muted-foreground">{tr("pill.changesStayInTheDraft")}</p>}
-        </div>
-      </PillPanel>
+      {/* No outcome is not a failure: then there is nothing to show. */}
+      {outcome && (
+        <PillPanel
+          id="result"
+          nav={nav}
+          send={send}
+          title={outcomeTitle(outcome.kind)}
+          end={null}
+          // It may be live: its message says to look at Releases before another try, so that is the button.
+          footer={outcome.kind === "done" ? <Published url={ed.productionUrl} /> : <Failed onRetry={run} onReleases={outcome.kind === "unsure" ? onReleases : undefined} />}
+        >
+          <div role={outcome.kind === "done" ? "status" : "alert"} className="flex flex-col items-center gap-1 px-3 pt-4 pb-2 text-center">
+            {outcome.kind === "done" ? <CheckCircle size={32} className="mb-1.5 text-success" /> : <AlertCircle size={32} className="mb-1.5 text-destructive" />}
+            <p className="text-xl leading-[26px] font-bold tracking-[-0.01em]">{outcomeTitle(outcome.kind)}</p>
+            <p className="max-w-full text-[15px] leading-[21px] break-words text-muted-foreground">{outcome.message}</p>
+            {outcome.kind === "failed" && <p className="text-[15px] leading-[21px] text-muted-foreground">{tr("pill.changesStayInTheDraft")}</p>}
+          </div>
+        </PillPanel>
+      )}
     </>
   );
 }
