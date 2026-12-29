@@ -16,7 +16,7 @@ import { authorOfChange, editingInForm, liveMoved, ownUpdates, versionNow, type 
 import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
-import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, saveTiming, type EditorFlowProps, type SaveEnd } from "./perf";
+import { EDITOR_BACKEND, editorFlowError, reportEditorFlow, saveTiming, type EditorFlowProps, type SaveCall, type SaveEnd } from "./perf";
 import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
@@ -109,6 +109,9 @@ export interface EditorState {
   previewCycle: boolean;
   /** The draft preview reports its edit cycle here, so the bar and the toolbar end together. */
   setPreviewCycle(on: boolean): void;
+  /** Hears each save call (round trip) when it answers or fails, for the `content_change` flow (perf.ts). Returns the
+   * unsubscribe. */
+  onSaveCall(listener: (call: SaveCall) => void): () => void;
   error: string | null;
   selectDraft(name: string): void;
   /** Create the first draft of the site when it has none. */
@@ -584,6 +587,7 @@ export function EditorProvider({
   );
 
   const flushRef = useRef<() => Promise<void>>(async () => {});
+  const saveCallListeners = useRef(new Set<(call: SaveCall) => void>());
   /** How the last saveNow ended, for the `save` flow. */
   const saveEnd = useRef<SaveEnd>({ outcome: "ok" });
   const flush = useCallback(async (): Promise<void> => {
@@ -601,7 +605,9 @@ export function EditorProvider({
       reportEditorFlow("save", end.outcome, startedAt, { backend: EDITOR_BACKEND, blocks, rounds, ...split, ...(end.outcome === "error" ? editorFlowError(end.error) : {}) });
     };
     for (let round = 0; ; round++) {
+      const asked = performance.now();
       while (inflight.current) await inflight.current;
+      const waitMs = performance.now() - asked;
       const name = draftRef.current;
       const ready = [...pending.current.keys()].filter((k) => !conflictsRef.current[k]);
       if (!name || ready.length === 0) return ended(saveEnd.current);
@@ -609,6 +615,7 @@ export function EditorProvider({
       blocks = Math.max(blocks, ready.length);
       rounds++;
       saveEnd.current = { outcome: "ok" };
+      const sentAt = performance.now();
       const run = saveNow(name, ready, round >= MAX_REBASES, server);
       inflight.current = run.then(() => {});
       let again = false;
@@ -619,6 +626,16 @@ export function EditorProvider({
         throw e;
       } finally {
         inflight.current = null;
+        // Counted here, not from the save state: chained saves change it twice in one task, and React shows one render.
+        // Telemetry only: a listener that throws never changes how the save ends.
+        const call: SaveCall = { startedAt: sentAt, endedAt: performance.now(), waitMs };
+        for (const l of saveCallListeners.current) {
+          try {
+            l(call);
+          } catch {
+            // ignored
+          }
+        }
       }
       if (!again) return ended(saveEnd.current);
     }
@@ -1116,6 +1133,10 @@ export function EditorProvider({
       save,
       previewCycle,
       setPreviewCycle,
+      onSaveCall(listener) {
+        saveCallListeners.current.add(listener);
+        return () => void saveCallListeners.current.delete(listener);
+      },
       error,
       selectDraft(name) {
         const my = ++intent.current;

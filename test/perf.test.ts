@@ -434,6 +434,49 @@ describe("contentChangeTracker", () => {
     expect(sent[0]!.outcome).toBe("abandoned");
   });
 
+  test("chained saves in one task (the effect sees one `saving`) are each counted, with their own time", async () => {
+    capture();
+    const t = contentChangeTracker(props, 5);
+    t.save("saving"); // the only state the effect sees: saved and the next saving land in one render
+    const at = performance.now();
+    t.saveCall({ startedAt: at, endedAt: at + 1000, waitMs: 0 });
+    t.saveCall({ startedAt: at + 1000, endedAt: at + 2200, waitMs: 700 });
+    t.saveCall({ startedAt: at + 2200, endedAt: at + 3000, waitMs: 300 });
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ writes: 1, saves: 3, save_busy_ms: 3000, save_wait_ms: 1000 });
+  });
+
+  test("one save: one call, its time inside the flow (a call that began before the flow counts from its start)", async () => {
+    capture();
+    const before = performance.now() - 50;
+    const t = contentChangeTracker(props, 5);
+    t.save("saving");
+    await wait(10);
+    t.saveCall({ startedAt: before, endedAt: performance.now(), waitMs: 0 });
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ writes: 1, saves: 1, save_wait_ms: 0 });
+    expect(sent[0]!.save_busy_ms as number).toBeGreaterThanOrEqual(9);
+    expect(sent[0]!.save_busy_ms as number).toBeLessThanOrEqual(sent[0]!.save_ms as number);
+  });
+
+  test("a save call with no flow open is not counted (nor carried into the next one)", async () => {
+    capture();
+    const t = contentChangeTracker(props, 5);
+    const at = performance.now();
+    t.saveCall({ startedAt: at, endedAt: at + 100, waitMs: 0 });
+    t.save("saving");
+    t.save("saved");
+    t.settle(false, false);
+    await wait(20);
+    expect(sent[0]).toMatchObject({ saves: 0, save_busy_ms: 0, save_wait_ms: 0 });
+  });
+
   test("closed while its idle was being confirmed: it ends as it was, at once", () => {
     capture();
     const t = contentChangeTracker(props, 1000);

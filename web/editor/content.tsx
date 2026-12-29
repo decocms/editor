@@ -1775,6 +1775,7 @@ export function DraftPreview({
   // The `content_change` flow (perf.ts): the first save of an edit until the preview is idle again.
   const [change] = useState(() => contentChangeTracker(flowProps));
   useEffect(() => change.save(ed.save.kind), [ed.save.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => ed.onSaveCall((call) => change.saveCall(call)), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => change.settle(pending, stuck), [pending, stuck]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => change.abandon(), []); // eslint-disable-line react-hooks/exhaustive-deps
   const barOn = usePreviewBar(pending);

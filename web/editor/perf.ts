@@ -237,6 +237,10 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
   return out;
 }
 
+/** One save call (one round trip) of the store's flush: when it was sent and answered, and how long it waited before
+ * it was sent for an earlier save still in flight (performance.now() times and ms). */
+export type SaveCall = { startedAt: number; endedAt: number; waitMs: number };
+
 /** Where a save ended, for the `save` flow. */
 export type SaveEnd = { outcome: "ok" } | { outcome: "needs_input" } | { outcome: "error"; error: unknown };
 
@@ -247,10 +251,27 @@ export type SaveEnd = { outcome: "ok" } | { outcome: "needs_input" } | { outcome
  *
  * The preview is idle for a moment between a save's answer and the HTML swap or reload that it starts (they start in
  * effects after it). So an idle preview ends the flow only when it stays idle for `settleMs`; the flow's end is the
- * moment it went idle, not the moment that was confirmed.
+ * moment it went idle, not the moment that was confirmed. *
+ * Props about its saves:
+ * - `writes`: the saves the preview's effect saw start. Saves chained in one task (one answers and the next starts) are
+ *   batched by React into one render, so this undercounts while the person types; kept as it was for continuity.
+ * - `saves`: the save calls that answered (or failed) inside the flow, counted where they run (`saveCall`, from the
+ *   store's flush), so each round trip counts.
+ * - `save_busy_ms`: the sum of those calls' times (from the later of the call's start and the flow's start); `save_ms`
+ *   is still the wall time from the flow's start to the last save's answer, typing between saves included.
+ * - `save_wait_ms`: the sum of the time those calls waited for an earlier save still in flight before they were sent.
  */
 export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 300) {
-  let span: { startedAt: number; writes: number; failed: number; asked: boolean; reloadingAt: number | null } | null = null;
+  let span: {
+    startedAt: number;
+    writes: number;
+    saves: number;
+    busyMs: number;
+    waitMs: number;
+    failed: number;
+    asked: boolean;
+    reloadingAt: number | null;
+  } | null = null;
   let idle: { at: number; outcome: EditorFlowOutcome; timer: ReturnType<typeof setTimeout> } | null = null;
   const end = (outcome: EditorFlowOutcome, at = performance.now()) => {
     const s = span;
@@ -263,6 +284,9 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
       ...props(),
       kind: "edit",
       writes: s.writes,
+      saves: s.saves,
+      save_busy_ms: Math.round(s.busyMs),
+      save_wait_ms: Math.round(s.waitMs),
       failed_writes: s.failed,
       waited_for_preview: s.reloadingAt !== null,
       save_ms: Math.round((s.reloadingAt ?? at) - s.startedAt),
@@ -279,13 +303,20 @@ export function contentChangeTracker(props: () => EditorFlowProps, settleMs = 30
       if (kind === "saving") {
         // A save after the preview showed the change (still being confirmed) is the next change.
         if (idle) end(idle.outcome, idle.at);
-        span ??= { startedAt: performance.now(), writes: 0, failed: 0, asked: false, reloadingAt: null };
+        span ??= { startedAt: performance.now(), writes: 0, saves: 0, busyMs: 0, waitMs: 0, failed: 0, asked: false, reloadingAt: null };
         span.writes++;
         span.reloadingAt = null;
       } else if (!span) return;
       else if (kind === "saved") span.reloadingAt = performance.now();
       else if (kind === "error") span.failed++;
       else span.asked = true;
+    },
+    /** A save call answered or failed (the store's flush, not a React effect): counted in the open flow, if any. */
+    saveCall(call: SaveCall) {
+      if (!span) return;
+      span.saves++;
+      span.busyMs += Math.max(0, call.endedAt - Math.max(call.startedAt, span.startedAt));
+      span.waitMs += call.waitMs;
     },
     /** The preview's busy state changed: idle for `settleMs` ends the flow. `stuck`: the bar gave up waiting. */
     settle(busy: boolean, stuck: boolean) {
