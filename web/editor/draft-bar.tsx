@@ -133,7 +133,11 @@ function WritableDraftBar() {
   const retrySave = ed.retrySave;
   const reloadDraft = ed.reloadDraft;
   useEffect(() => {
-    if (!saveError) return void toast.dismiss(SAVE_TOAST);
+    if (!saveError) {
+      // Only a toast on the screen: a dismissal ends two frames later, and would take the toast of a save that fails meanwhile.
+      if (toast.getToasts().some((t) => t.id === SAVE_TOAST)) toast.dismiss(SAVE_TOAST);
+      return;
+    }
     const conflict = !!saveError.conflict;
     const run = conflict ? reloadDraft : retrySave;
     (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
