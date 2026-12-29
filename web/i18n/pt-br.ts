@@ -348,12 +348,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "empty.thisSiteHasNoSchemaYet": "Este site ainda não tem schema",
 
   // focus
-  "focus.device": "Dispositivo: {device} (toque para trocar)",
   "focus.draft2": "Rascunho: {label}",
   "focus.reviewAndPublish": "Revisar e publicar",
-  "focus.reviewAndPublishChanges.one": "Revisar e publicar {count} alteração",
-  "focus.reviewAndPublishChanges.other": "Revisar e publicar {count} alterações",
-  "focus.sectionChangeSection": "Seção: {label}. Trocar de seção",
 
   // form
   "form.blockNotLoaded": "Não foi possível carregar este bloco.",
@@ -615,6 +611,47 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // pathParams
   "pathParams.pagesFor": "Páginas para {address}",
+
+  // pill
+  "pill.backTo": "Voltar para {name}",
+  "pill.bar": "Editor",
+  "pill.changes.one": "{count} alteração",
+  "pill.changes.other": "{count} alterações",
+  "pill.changesStayInTheDraft": "Suas alterações continuam no rascunho.",
+  "pill.couldNotPublish": "Não foi possível publicar",
+  "pill.publishUnsure": "Talvez tenha sido publicado",
+  "pill.discardChange": "Descartar a alteração em {name}",
+  "pill.down": "Descer",
+  "pill.hid": "{name}: ocultada",
+  "pill.hidden": "Oculta",
+  "pill.hide": "Ocultar",
+  "pill.keep": "Manter",
+  "pill.less": "Menos",
+  "pill.menu": "Menu",
+  "pill.monitor": "Monitor",
+  "pill.more": "Mais",
+  "pill.moved": "{name}: movida",
+  "pill.notNow": "Agora não",
+  "pill.options": "Opções",
+  "pill.optionsOf": "Opções de {name}",
+  "pill.pageChangePage": "Página: {name}. Trocar de página",
+  "pill.remove": "Remover",
+  "pill.removed": "{name}: removida",
+  "pill.savedAsYouGo": "Já fica salvo",
+  "pill.savedInTheDraft": "Salvo no rascunho",
+  "pill.screens": "Telas",
+  "pill.seeDesktop": "Ver no desktop",
+  "pill.seeMobile": "Ver no celular",
+  "pill.seeTheSite": "Ver no site",
+  "pill.show": "Mostrar",
+  "pill.showBar": "Mostrar a barra. {name}",
+  "pill.shown": "{name}: visível de novo",
+  "pill.switch": "Trocar",
+  "pill.switchSite": "Trocar de site",
+  "pill.tapASection": "Toque numa seção",
+  "pill.tryAgain": "Tentar de novo",
+  "pill.up": "Subir",
+  "pill.withVariants": "Com variantes",
 
   // publishDialog
   "publishDialog.1FieldChanged": "1 campo alterado",

@@ -21,16 +21,17 @@ import { Textarea } from "@decocms/ui/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { CheckCircle, Eye, File06, Globe01, LayoutAlt01, LinkExternal01, Monitor01, Phone01, Plus, Trash01 } from "@untitledui/icons";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { blockLabel, CmsError, type Change, type ChangesGetResult, type ContentIndex } from "./cms";
 import { EDITOR_BACKEND, editorFlowError, reportEditorFlow } from "./perf";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
+import { useFocus, type PublishEnd } from "./focus";
 import { useEditor } from "./store";
 
 /** Studio's MAX_TITLE_LENGTH for the release note. */
-const MAX_NOTE = 200;
+export const MAX_NOTE = 200;
 
 export type ChangeStatus = "new" | "edited" | "removed";
 
@@ -129,17 +130,13 @@ export function previewFromSettings(s: { previewServerUrl?: string | null; produ
   return !!(s?.previewServerUrl?.trim() || s?.productionUrl?.trim());
 }
 
-/** `sheet`: a bottom sheet over the whole width (the focus mode of narrow screens, web/editor/focus.tsx). */
-export function PublishDialog({ open, onOpenChange, sheet }: { open: boolean; onOpenChange(v: boolean): void; sheet?: boolean }) {
+export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenChange(v: boolean): void }) {
   const lock = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(v) => (v || !lock.current) && onOpenChange(v)}>
       <DialogContent
         aria-describedby={undefined}
-        className={cn(
-          "flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row",
-          sheet && "top-auto bottom-0 left-0 h-[92dvh] w-full translate-x-0 translate-y-0 rounded-b-none pb-[env(safe-area-inset-bottom)] data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100 data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
-        )}
+        className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row"
         closeButtonClassName="top-3.5 right-3.5"
       >
         <DialogTitle className="sr-only">{tr("common.publish")}</DialogTitle>
@@ -151,26 +148,32 @@ export function PublishDialog({ open, onOpenChange, sheet }: { open: boolean; on
 
 const REVIEW_PANE = "flex h-[45%] min-h-0 min-w-0 shrink-0 md:h-auto md:flex-1";
 
-function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<boolean>; onOpenChange(v: boolean): void }) {
+/** The draft's changes and what a person does with them: read, discard, name, publish. The dialog and the phone's panels
+ * (web/editor/phone-review.tsx) show the same. `lock`: true while a publish runs. */
+export function usePublish(lock: RefObject<boolean>) {
   const ed = useEditor();
+  const shared = useFocus();
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const draftName = ed.draft?.name ?? null;
   const [sides, setSides] = useState<Record<string, Sides>>({});
   const summary = publishChanges(ed.changes ?? {}, ed.index, ed.meta, sides);
   const changes = [...summary.pages, ...summary.blocks];
   const count = changes.length;
   const [sidesPending, setSidesPending] = useState(true);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [discardAll, setDiscardAll] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [editedNote, setEditedNote] = useState<string | null>(null);
-  const [publishing, setPublishing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Another try after a failure keeps the note, also when the phone was turned meanwhile.
+  const [editedNote, setEditedNote] = useState<string | null>(shared.outcome?.note ?? null);
+  const [own, setPublishing] = useState(false);
+  const publishing = own || shared.publishing !== null;
+  const [failure, setFailure] = useState<{ message: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [lastPublished, setLastPublished] = useState<{ when: string; author: string } | null>(null);
   const people = usePeople(useMonitorTransport());
   const note = editedNote ?? autoNote(summary);
-  const selected = changes.find((c) => c.name === activeId) ?? changes[0] ?? null;
   const namesKey = changes.map((c) => `${c.name}@${ed.changes?.[c.name]?.version}`).join("|");
   // The changes as the draft has them now (also other people's): nothing reads them on a timer.
   useEffect(() => {
@@ -213,30 +216,40 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
     try {
       await ed.discardChanges(names);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setFailure({ message: e instanceof Error ? e.message : String(e) });
     } finally {
       setDiscarding(false);
     }
   };
-  const publish = async () => {
+  const publish = async (): Promise<void> => {
+    // One at a time, whichever layout started it (web/editor/focus.tsx).
+    if (lock.current || !shared.beginPublish(count)) return;
+    const sent = note.trim();
+    let end: PublishEnd = { kind: "failed", message: "", note: sent };
     // The `publish` flow (perf.ts): the click until it settled.
     const startedAt = performance.now();
     const flowProps = { mode: "hosted", backend: EDITOR_BACKEND };
     setPublishing(true);
     lock.current = true;
-    setError(null);
+    setFailure(null);
     try {
-      const { revision, purgeFailed, timing } = await ed.publish(note.trim() || autoNote(summary) || tr("common.publish"));
+      const { revision, purgeFailed, timing } = await ed.publish(sent || autoNote(summary) || tr("common.publish"));
       reportEditorFlow("publish", "ok", startedAt, { ...flowProps, ...timing, published: !!revision });
-      setDone(`${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`);
+      const message = `${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`;
+      setDone(message);
+      end = { kind: "done", message, note: "" };
     } catch (e) {
       // A publish refused over blocks live changed asks the person about each one (the conflict dialog).
       const asks = e instanceof CmsError && e.code === "publish_conflict";
       reportEditorFlow("publish", asks ? "needs_input" : "error", startedAt, { ...flowProps, ...(asks ? {} : editorFlowError(e)) });
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setFailure({ message });
+      // Cut off (publish_unknown): it may be live.
+      end = asks ? { kind: "conflict" } : { kind: e instanceof CmsError && e.code === "publish_unknown" ? "unsure" : "failed", message, note: sent };
     } finally {
       lock.current = false;
       setPublishing(false);
+      shared.endPublish(end, here.current);
     }
   };
 
@@ -244,6 +257,15 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
   const lastBy = lastPublished ? authorLabel(lastPublished.author, people) : null;
   const subLine = lastPublished ? (lastBy ? tr("publishDialog.lastPublishedBy", { when: lastPublished.when, name: lastBy }) : tr("publishDialog.lastPublished", { when: lastPublished.when })) : null;
   const busy = publishing || discarding;
+  return { ed, summary, changes, count, sides, sidesPending, discard, note, setEditedNote, publish, publishing, busy, discarding, failure, done, title, subLine };
+}
+
+function PublishBody({ lock, onOpenChange }: { lock: RefObject<boolean>; onOpenChange(v: boolean): void }) {
+  const { ed, summary, changes, count, sides, sidesPending, discard, note, setEditedNote, publish, publishing, busy, discarding, failure, done, title, subLine } = usePublish(lock);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [discardAll, setDiscardAll] = useState(false);
+  const selected = changes.find((c) => c.name === activeId) ?? changes[0] ?? null;
 
   const group = (label: string, list: PublishChange[]) =>
     list.length === 0 ? null : (
@@ -353,7 +375,7 @@ function PublishBody({ lock, onOpenChange }: { lock: React.MutableRefObject<bool
                 </Button>
               )}
             </div>
-            {error && <p className="text-xs text-destructive">{error}</p>}
+            {failure && <p className="text-xs text-destructive">{failure.message}</p>}
           </div>
         </div>
       </div>
@@ -385,7 +407,7 @@ function relativeTime(iso: string): string {
   return rtf.format(-Math.round(s / 86400), "day");
 }
 
-const STATUS_LABEL: Record<ChangeStatus, string> = { get new() {
+export const STATUS_LABEL: Record<ChangeStatus, string> = { get new() {
       return tr("common.new");
     }, get edited() {
       return tr("publishDialog.edited");
@@ -540,12 +562,13 @@ export function blockComparePath(name: string, index: ContentIndex | null, chang
   return first ?? "/";
 }
 
-/** The review pane (Studio's PublishCompare): the change's page as published and with the changes, or its JSON. */
-function PublishCompare({ change, sides, sidesPending }: { change: PublishChange; sides: Sides | undefined; sidesPending: boolean }) {
+/** The review pane (Studio's PublishCompare): the change's page as published and with the changes, or its JSON. `phone`:
+ * one side at a time, with controls for a finger. */
+export function PublishCompare({ change, sides, sidesPending, phone }: { change: PublishChange; sides: Sides | undefined; sidesPending: boolean; phone?: boolean }) {
   const ed = useEditor();
   const canRender = !!ed.draft?.previewUrl;
   const [picked, setView] = useState<View | null>(null);
-  const view: View = !canRender ? "code" : (picked ?? "split");
+  const view: View = !canRender ? "code" : (picked ?? (phone ? "after" : "split"));
   const [device, setDevice] = useState<Device>("desktop");
   const [path, setPath] = useState(() =>
     change.kind === "page" ? (change.pagePath && !/(^|\/):/.test(change.pagePath) ? change.pagePath : "") : blockComparePath(change.name, ed.index, ed.changes),
@@ -560,14 +583,16 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
   const missing = tr("publishDialog.typeAPageAddressToCompare");
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2.5 max-md:pr-12">
+      <div className={cn("flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2.5 max-md:pr-12", phone && "bg-transparent px-4 pt-0 max-md:pr-4")}>
         <Tabs value={view} onValueChange={(v) => setView(v as View)}>
-          <TabsList className="h-8 w-auto" variant="pill">
+          <TabsList className={cn("h-8 w-auto", phone && "h-11 *:h-9")} variant="pill">
             {canRender && (
               <>
-                <TabsTrigger value="split" className="px-3 text-xs">
-                  {tr("publishDialog.sideBySide")}
-                </TabsTrigger>
+                {!phone && (
+                  <TabsTrigger value="split" className="px-3 text-xs">
+                    {tr("publishDialog.sideBySide")}
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value="before" className="px-3 text-xs">
                   {tr("common.before")}
                 </TabsTrigger>
@@ -588,7 +613,7 @@ function PublishCompare({ change, sides, sidesPending }: { change: PublishChange
             ) : (
               <Input value={path} onChange={(e) => setPath(e.target.value)} placeholder={change.pagePath ?? "/"} aria-label={tr("publishDialog.pageAddress")} className="h-8 w-56 font-mono text-xs" />
             )}
-            <div className="flex items-center rounded-lg border p-0.5">
+            <div className={cn("flex items-center rounded-lg border p-0.5", phone && "*:size-10")}>
               <DeviceButton active={device === "desktop"} label={tr("common.desktop")} onClick={() => setDevice("desktop")}>
                 <Monitor01 className="size-3.5" />
               </DeviceButton>

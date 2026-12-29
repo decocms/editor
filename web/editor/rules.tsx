@@ -25,7 +25,7 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { Calendar, ChevronDown, ChevronRight, DotsHorizontal, List as ListIcon, Plus, SearchMd, Trash01 } from "@untitledui/icons";
-import { useFocus, useFocusAction } from "./focus";
+import { useFocus } from "./focus";
 import { useCallback, useEffect, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
@@ -171,7 +171,6 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
     }
   };
   const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
-  useFocusAction({ label: kind === "experiments" ? tr("rules.newTest") : tr("rules.campaign"), icon: Plus, run: () => setAdding(true), disabled: !canAdd || queued !== null });
   const [view, setView] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
   const toggleView = useCallback(() => setView(view === "list" ? "calendar" : "list"), [view]);
   useKey("v", toggleView, kind === "campaigns" && !adding);

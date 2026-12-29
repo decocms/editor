@@ -7,8 +7,8 @@ import { Input } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Save01, Settings01, Activity, Server01 } from "@untitledui/icons";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
 import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
@@ -31,7 +31,6 @@ import { LinkSiteProvider } from "./editor/content-link";
 import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
-import { useFocusAction } from "./editor/focus";
 import { SiteData, SiteDataSkeleton, type SiteDataApi } from "./editor/site-data";
 import { Segmented } from "./editor/ui/segmented";
 
@@ -236,9 +235,6 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const canEdit = access.perms?.includes("editor:settings.write") ?? true;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
-  // Focus mode's action item is Save; `save` and `dirty` are defined below, after the early return.
-  const saveNow = useRef<(() => void) | null>(null);
-  useFocusAction(initial ? { label: tr("common.save"), icon: Save01, run: () => saveNow.current?.(), disabled: !canEdit || status.kind === "saving" } : null);
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -272,7 +268,6 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
       (e: Error) => setStatus({ kind: "error", message: e.message }),
     );
   };
-  saveNow.current = dirty ? save : null;
   const saveActions = (
     <>
       {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}

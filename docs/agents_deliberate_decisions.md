@@ -1370,3 +1370,26 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Without `trustHost` every call behaves as before.
 - Undo: Revert the commit. The `trust_host` column stays (default 1), and nothing reads it then.
 - Status: open
+
+### 2026-12-29 · phone-pill · Phone: one pill replaces the bars and the sheets
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved a mock where one pill at the foot of the screen replaces the top bar, the tab bar and the sheets of a phone. Two rules are theirs: the middle of the pill has one target (the pages), and the person taps "Edit" first, then a section, so links work while they only look. The details below were the agent's.
+- Decision:
+  - The pill applies at 640 px or less in both entry points and in every host. From 641 px nothing changes. The home and the pages of an organization keep the top bar. A site that does not open also shows it, because it is the way out.
+  - The panels are not dialogs of a library. The pill is one element that changes its size, so the panels share its focus, Escape and back rules. The dialogs of the editor that ask a question (delete a page, a conflict) stay dialogs, over the pill.
+  - A section has buttons (Up, Down, Hide, Duplicate, Remove) and no drag, because a drag and a scroll are the same movement in a low panel.
+  - After a move, a hide or a remove, the pill offers "Undo" for 6 seconds. It restores the page as it was before that change. The offer goes away when the page changes again, so it cannot remove another edit. Wide screens do not have it.
+  - While a publish runs, the pill shows it and has no buttons. The result shows the error message of the product. It adds that the changes are still in the draft, except when it is not known if the publish is live (`publish_unknown`).
+  - A turned phone or a wider host panel (across 640 px) keeps the work: the page's frame stays in its place and the form is one lasting element that moves (`web/editor/pane-home.tsx`). The state of a publish is above both layouts (`FocusProvider`): there is one publish at a time, the wide screen shows its dialog while a publish of the pill runs, and a toast says how it ended when the screen that started it is gone.
+  - "Done", back and Escape leave the field first. When the field then asks or complains (the path of a page), the panel stays open.
+  - A frame cannot always see the keyboard. When a field takes the focus on a touch screen and the visual viewport does not change in 400 ms, the field goes to the top of its panel.
+  - A panel is opaque and the bar is a little transparent: the text of a panel over a page was hard to read where the browser does not blur.
+  - Messages show at the top on a phone, because the pill and the keyboard are at the foot. A failed save now shows on the page's screen too. It did not on a phone.
+  - In the MCP app, a site on a phone fills the panel that the host gives. The page keeps a height of 520 px in the document, for hosts that ask for the height of the content.
+  - The review shows one side of a change at a time (before, after, code).
+  - "New" of Content is in its header on a phone, because the list's own button is outside the screen and the tab bar that had it is gone.
+- Other options: Keep a drawer for each panel (each one has its own focus and drag, and the page is hidden). Draw the outlines in the editor, over the frame (they do not follow the scroll of a page of another origin).
+- Risk: medium. The whole phone layout changes at once. The keyboard of a real iPhone inside the frame of a chat was not tested.
+- Undo: Revert the pull request.
+- Status: open
