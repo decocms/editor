@@ -33,7 +33,7 @@ export async function readPeople(call: MonitorTransport): Promise<Map<string, Pe
   const { status, body } = await call("people", {});
   const p = (body as { people?: Record<string, Person> } | null)?.people;
   if (status === 200 && p && typeof p === "object") return new Map(Object.entries(p));
-  if (status >= 500) throw new Error(`HTTP ${status}`);
+  if (status >= 500 || status === 429) throw new Error(`HTTP ${status}`);
   return new Map();
 }
 

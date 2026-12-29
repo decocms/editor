@@ -23,7 +23,7 @@ type Id = string | null | undefined;
  * Studio (with its `analytics` app), the analytics database, the telemetry warehouse and the customer lake.
  * `ids`: the analytics id Studio proves per site; null refuses it (409), undefined is a Studio without the app (404).
  */
-function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; override?: Record<string, string>; analyticsToken?: (site: string) => Claims; env?: Partial<Env> } = {}) {
+function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; override?: Record<string, string>; analyticsToken?: (site: string) => Claims; env?: Partial<Env>; analyticsApp?: () => Response | Promise<Response> | null } = {}) {
   const sites = Object.fromEntries(["acme", "beta"].map((s) => [s, { projectId: `vir_${s}`, perms: ALL_PERMS }]));
   const calls: Call[] = [];
   const studioCalls: string[] = [];
@@ -33,6 +33,8 @@ function world(o: { ids?: Record<string, Id>; db?: (c: Call) => Response; overri
     if (url.origin === STUDIO) {
       studioCalls.push(url.pathname);
       if (url.pathname === "/api/_apps/analytics/token") {
+        const other = o.analyticsApp?.();
+        if (other) return other;
         const { site } = JSON.parse(String(init?.body)) as { site: string };
         const id = o.ids?.[site];
         if (id === null) return Response.json({ error: "not proven", code: "analytics_site_unproven" }, { status: 409 });
@@ -111,10 +113,20 @@ describe("whose data", () => {
     expect(w.db()[0]!.url.href).not.toContain("s2");
   });
   it("is not connected without a proof", async () => {
-    for (const ids of [{}, { acme: null }]) {
+    const refused = (status: number, code?: string) => ({ ids: { acme: "s1" }, analyticsApp: () => (code ? Response.json({ error: "x", code }, { status }) : new Response("Not found", { status })) });
+    const cases = [
+      [{ ids: {} }, "unknown_app"],
+      [refused(404), "unknown_app"],
+      [{ ids: { acme: null } }, "unproven"],
+      [refused(404, "site_not_found"), "no_permission"],
+      [refused(404, "org_not_found"), "no_permission"],
+      [refused(403, "credential_not_supported"), "no_permission"],
+    ] as const;
+    for (const [o, detail] of cases) {
       resetSiteDataCache();
-      const w = world({ ids });
-      expect(await (await w.read("acme", "visitors")).json()).toEqual({ available: false, reason: "not_connected", source: "analytics" });
+      resetTokenCaches();
+      const w = world(o);
+      expect(await (await w.read("acme", "visitors")).json()).toEqual({ available: false, reason: "not_connected", detail, source: "analytics" });
       expect(w.db()).toHaveLength(0);
     }
   });
@@ -210,6 +222,30 @@ describe("a database that cannot be read", () => {
     broken = false;
     expect((await w.read("acme", "visitors", { view: "pages" })).status).toBe(200);
   });
+  it("a failed readiness check leaves the tab on the source it has, and is not repeated for each read", async () => {
+    const silent = () => {
+      throw new DOMException("x", "TimeoutError");
+    };
+    for (const db of [down(500, "241"), silent]) {
+      resetSiteDataCache();
+      const w = world({ ids: { acme: "p-1" }, db });
+      for (const [path, query] of [["audience", { view: "summary" }], ["analytics/status", {}], ["analytics/data", { view: "vitals" }]] as const)
+        expect(await (await w.read("acme", path, query as Record<string, string>)).json()).toEqual({ from: "studio" });
+      expect(w.db()).toHaveLength(1);
+      expect(w.db()[0]!.url.searchParams.get("max_execution_time")).toBe("3");
+      await w.read("acme", "analytics/status", {}, NOW + 60_000);
+      expect(w.db()).toHaveLength(2);
+      // The path with no other source still says that it failed.
+      expect((await w.read("acme", "visitors")).status).toBe(502);
+    }
+  });
+  it("a site known to be there gets the error for hours, not another source", async () => {
+    let broken = false;
+    const w = world({ ids: { acme: "s1" }, db: () => (broken ? down(500, "241")() : new Response('{"n":1}\n')) });
+    expect((await w.read("acme", "audience", { view: "pages" })).status).toBe(200);
+    broken = true;
+    expect((await w.read("acme", "audience", { view: "pages" }, NOW + 5 * 3600_000)).status).toBe(502);
+  });
   it("a cut answer and a silent database are errors", async () => {
     const bad: Array<() => Response> = [
       () => new Response('{"n":1}\nCode: 159. DB::Exception'),
@@ -241,6 +277,22 @@ describe("cache and limits", () => {
       expect(count()).toHaveLength(n);
       await w.read("acme", path, { range: "24h" }, NOW + 60_000);
       expect(count().length).toBeGreaterThan(n);
+    }
+  });
+  it("fresh=1 reads again and keeps the answer, but not more than once in 10 seconds", async () => {
+    const w = world({ ids: { acme: "s1" } });
+    const fresh = { view: "pages", fresh: "1" };
+    for (const [path, count] of [["visitors", w.db], ["site/pages", w.warehouse]] as const) {
+      await w.read("acme", path, { view: "pages" });
+      const once = count().length;
+      await w.read("acme", path, fresh, NOW + 9_000);
+      expect(count()).toHaveLength(once);
+      await w.read("acme", path, fresh, NOW + 20_000);
+      expect(count()).toHaveLength(2 * once);
+      // The new answer took the place of the first one: same key, and it lives from now on.
+      await w.read("acme", path, { view: "pages" }, NOW + 60_000);
+      expect(count()).toHaveLength(2 * once);
+      expect(count().some((c) => c.url.href.includes("fresh"))).toBe(false);
     }
   });
   it("does not mix sites, views or parameters", async () => {
@@ -293,6 +345,21 @@ describe("the Traffic tab on Deco Analytics", () => {
     expect(await (await w.read("acme", "visitors", { view: "events" })).json()).toMatchObject({
       data: { rows: [{ name: "banner_click", count: 3, visitors: 2, custom: true }, { name: "$scroll", count: 9, visitors: 4, custom: false }] },
     });
+  });
+});
+
+describe("Studio's limit of token requests", () => {
+  const busy = () => Response.json({ error: "too many token requests", code: "rate_limited" }, { status: 429, headers: { "retry-after": "42" } });
+
+  it("passes the 429 on with its wait, and does not remember it", async () => {
+    let limited = true;
+    const w = world({ ids: { acme: "s1" }, analyticsApp: () => (limited ? busy() : null) });
+    const e = (await refusal(w.read("acme", "visitors")))!;
+    expect([e.status, e.code, e.response().headers.get("retry-after")]).toEqual([429, "rate_limited", "42"]);
+    // The Traffic tab has another source meanwhile.
+    expect(await (await w.read("acme", "audience")).json()).toEqual({ from: "studio" });
+    limited = false;
+    expect(await (await w.read("acme", "visitors")).json()).toMatchObject({ available: true });
   });
 });
 
@@ -359,7 +426,7 @@ describe("the CLI's route", () => {
   it("an app token opens its own site only, and has no proof of an analytics id", async () => {
     const w = world({ ids: { acme: "s1" } });
     const authorization = `Bearer ${await mint(claims({ sites: { acme: { projectId: "vir_acme", perms: ALL_PERMS } } }))}`;
-    expect(await (await get(w.env, "acme/data/visitors", { authorization })).json()).toEqual({ available: false, reason: "not_connected", source: "analytics" });
+    expect(await (await get(w.env, "acme/data/visitors", { authorization })).json()).toEqual({ available: false, reason: "not_connected", detail: "app_token", source: "analytics" });
     expect((await get(w.env, "beta/data/visitors", { authorization })).status).toBe(404);
     expect(w.db()).toHaveLength(0);
   });

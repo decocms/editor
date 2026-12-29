@@ -262,7 +262,8 @@ function TabBar({ section }: { section: string }) {
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
   const action = f.action ?? actionOf(section);
-  const mobile = f.viewport === "mobile";
+  // Outside Preview the device tab is dimmed and always says Mobile, in its text, icon and label alike.
+  const mobile = !slots.device || f.viewport === "mobile";
   return (
     <>
       <nav aria-label="Editor" className={TAB_BAR}>
@@ -281,12 +282,12 @@ function TabBar({ section }: { section: string }) {
           </span>
         </Tab>
         <Tab
-          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
+          label={mobile ? tr("common.mobile") : tr("common.desktop")}
           off={!slots.device}
           aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
           onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
         >
-          {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
+          {mobile ? <Phone01 size={22} /> : <Monitor01 size={22} />}
         </Tab>
       </nav>
       <DraftSheet />
