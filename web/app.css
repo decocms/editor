@@ -2,6 +2,7 @@
 @import "./ui/styles/global.css";
 @source "./*.tsx";
 @source "./index.html";
+@source "./mcp.html";
 @source "./editor/**/*.tsx";
 @source "./studio/**/*.tsx";
 @source "./studio/**/*.ts";

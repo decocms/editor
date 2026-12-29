@@ -43,6 +43,9 @@ export interface SelectorApi {
   onCreate?(kind: "org" | "site", org?: string): void;
 }
 
+/** The selector before the person's orgs are known: everything loads, nothing answers. */
+export const LOADING_SELECTOR: SelectorApi = { orgs: undefined, loadSites: () => new Promise(() => {}), recent: () => [], goHome() {}, openOrg() {}, openSite() {} };
+
 const host_ = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 const recentSite = (r: RecentSite): SelectorSite => ({ id: r.site, title: r.title, site: r.site });
 /** A plain click opens in place; a modified click keeps the browser's own link behavior. */
@@ -173,7 +176,8 @@ const GROUP_LABEL: Record<SwitcherOption<SelectorOrg, SelectorSite>["kind"], str
 
 /**
  * The org and the site as one button, for a phone's top bar: the site over its org. It opens the switcher as a drawer
- * from the bottom. It fills the room the bar leaves, and long names are cut.
+ * from the bottom. It fills the room the bar leaves, and long names are cut. While the orgs load, a name that is not known
+ * is a bar, not its slug: the bar has the size of the name, so nothing moves.
  */
 export function SiteSwitcher({
   api,
@@ -195,6 +199,13 @@ export function SiteSwitcher({
   const o = api.orgs?.find((x) => x.slug === org);
   const orgName = o?.name ?? org;
   const siteName = site ? (siteTitle ?? site) : null;
+  const loading = !!org && !api.orgs;
+  const noSite = loading && !siteTitle;
+  const bar = (w: string) => (
+    <span className={cn("flex items-center", w === "w-14" ? "h-4" : "h-[1.09375rem]")}>
+      <Skeleton className={cn("h-3", w)} />
+    </span>
+  );
   const label = orgName ? `${orgName} / ${siteName ?? tr("common.selectASite")}` : tr("common.organizationsAndSites");
   return (
     <div className="flex min-w-0 flex-1">
@@ -208,11 +219,11 @@ export function SiteSwitcher({
       >
         {/* The narrowest phones keep the room for the name. */}
         <span className="flex shrink-0 max-[374px]:hidden">
-          {siteName ? <SiteMark icon={siteIcon} title={siteName} size="xs" /> : orgName ? <OrgAvatar logo={o?.logo} name={orgName} size="xs" /> : <Building02 size={18} className="text-muted-foreground" />}
+          {noSite ? <Skeleton className="size-6 rounded-md" /> : siteName ? <SiteMark icon={siteIcon} title={siteName} size="xs" /> : orgName ? <OrgAvatar logo={o?.logo} name={orgName} size="xs" /> : <Building02 size={18} className="text-muted-foreground" />}
         </span>
         <span className="flex min-w-0 flex-col">
-          <span className="truncate text-sm leading-tight font-medium">{siteName ?? orgName ?? tr("common.organizationsAndSites")}</span>
-          {siteName && <span className="truncate text-xs leading-tight text-muted-foreground">{orgName}</span>}
+          {noSite ? bar("w-20") : <span className="truncate text-sm leading-tight font-medium">{siteName ?? orgName ?? tr("common.organizationsAndSites")}</span>}
+          {siteName && (loading ? bar("w-14") : <span className="truncate text-xs leading-tight text-muted-foreground">{orgName}</span>)}
         </span>
         <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
       </button>
@@ -263,6 +274,9 @@ export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: 
   const row = sheet ? "h-11 gap-3 rounded-lg px-2 text-[15px]" : "h-8 gap-2 rounded-md px-2 text-sm";
   const [focusSearch] = useState(() => !sheet || !globalThis.matchMedia?.("(pointer: coarse)").matches);
   const loadingSites = scope === "site" && !!org && !sites.items && !sites.error;
+  // In the drawer the sites load in their own place, before the orgs, so the orgs move as little as they can.
+  const firstOrg = all.findIndex((x) => x.kind === "org");
+  const sitesLoading = <SheetLoading title={tr("selector.sitesIn", { org: org ? orgName(org) : "" })} />;
   return (
     <div className={cn("flex flex-col", sheet && "min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]")} onKeyDown={onKey}>
       <div className={cn("flex shrink-0 items-center gap-2", sheet ? "mx-4 mb-2 rounded-xl bg-muted px-3" : "border-b border-border px-3")}>
@@ -285,9 +299,11 @@ export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: 
       <div ref={listRef} id="switcher-list" role="listbox" aria-label={tr("common.organizationsAndSites")} className={cn("flex flex-col overflow-y-auto", sheet ? "min-h-0 flex-1 overscroll-contain px-3 pb-3" : "max-h-[min(360px,60dvh)] p-1.5")}>
         {all.map((x, i) => {
           const head = i === 0 || all[i - 1]!.kind !== x.kind;
+          const before = sheet && loadingSites && i === firstOrg;
           const current = x.kind === "org" ? x.org.slug === org : x.kind === "site" ? x.org === org && !!site && x.site.site === site : false;
           return (
             <Fragment key={x.key}>
+              {before && sitesLoading}
               {head && (
                 <p className="shrink-0 truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                   {x.kind === "site" ? tr("selector.sitesIn", { org: orgName(x.org) }) : GROUP_LABEL[x.kind]}
@@ -317,8 +333,10 @@ export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: 
             </Fragment>
           );
         })}
-        {loadingSites && [0, 1].map((i) => <Skeleton key={i} className={cn("mx-2 shrink-0", sheet ? "my-3 h-5" : "my-1.5 h-5")} />)}
-        {!api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className={cn("mx-2 shrink-0", sheet ? "my-3 h-5" : "my-1.5 h-5")} />)}
+        {sheet && loadingSites && firstOrg < 0 && sitesLoading}
+        {!sheet && loadingSites && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-5" />)}
+        {!sheet && !api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className="mx-2 my-1.5 h-5" />)}
+        {sheet && !api.orgs && <SheetLoading title={tr("selector.organizations")} />}
         {sites.error && <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>}
         {!loadingSites && api.orgs && all.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">{tr("selector.nothingMatches", { query })}</p>}
       </div>
@@ -342,6 +360,21 @@ export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: 
         </div>
       )}
     </div>
+  );
+}
+
+/** A group of the drawer while it loads: its title and three rows, at the size of the loaded ones. */
+function SheetLoading({ title }: { title: string }) {
+  return (
+    <>
+      <p className="shrink-0 truncate px-2 pt-1.5 pb-1 text-2xs font-medium tracking-wide text-muted-foreground uppercase">{title}</p>
+      {["w-32", "w-24", "w-28"].map((w) => (
+        <div key={w} className="flex h-11 shrink-0 items-center gap-3 px-2" aria-hidden>
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+          <Skeleton className={cn("h-3.5", w)} />
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -445,7 +478,7 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
         {!orgs ? (
           <div className={cardGrid(compact)}>
             {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className={cn("rounded-xl", compact ? "h-14" : "h-[74px]")} />
+              <Skeleton key={i} className={cn("rounded-xl", compact ? "h-14" : "h-[74px] max-sm:h-18")} />
             ))}
           </div>
         ) : orgs.length === 0 ? (
@@ -474,6 +507,8 @@ export function SelectorHome({ api, compact, before }: { api: SelectorApi; compa
 /** An org's page with plain cards (the MCP app; standalone has its own cards with the sites' state). */
 export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string; compact?: boolean }) {
   const [query, setQuery] = useState("");
+  // On a phone the search is there from the start, not from the 7th site: nothing moves when the sites arrive.
+  const phone = useNarrow();
   const sites = useSiteList(api, org);
   const o = api.orgs?.find((x) => x.slug === org);
   const name = o?.name ?? org;
@@ -495,7 +530,7 @@ export function OrgSites({ api, org, compact }: { api: SelectorApi; org: string;
           </button>
         )}
       </div>
-      {(sites.items?.length ?? 0) > 6 && (
+      {(phone || (sites.items?.length ?? 0) > 6) && (
         <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:ring-2 focus-within:ring-ring/30">
           <SearchSm size={16} className="shrink-0 text-muted-foreground" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("common.searchSites")} aria-label={tr("common.searchSites")} className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />

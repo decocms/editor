@@ -53,7 +53,7 @@ import { checkSize } from "./editor/asset-utils";
 import { Home } from "./landing/home";
 import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
-import { SiteGrid, SiteSwitcher, SwitcherPopover, type SelectorApi } from "./selector";
+import { LOADING_SELECTOR, SiteGrid, SiteSwitcher, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
@@ -269,6 +269,7 @@ function App() {
   useLocale();
   const [me, setMe] = useState<Me | null | undefined | "unavailable">(undefined);
   const [route, go] = useRoute();
+  const noRail = useNarrow(NO_RAIL_QUERY);
   useEffect(() => {
     fetch("/api/me").then(
       // Only a 401 is a signed-out person: when Studio (or the network) does not answer, the session is still there.
@@ -276,7 +277,14 @@ function App() {
       () => setMe("unavailable"),
     );
   }, []);
-  if (me === undefined) return <div className="h-dvh bg-sidebar" />;
+  if (me === undefined)
+    return noRail ? (
+      <TooltipProvider>
+        <PhoneShellSkeleton route={route} />
+      </TooltipProvider>
+    ) : (
+      <div className="h-dvh bg-sidebar" />
+    );
   if (me === null) return <SignIn />;
   if (me === "unavailable")
     return (
@@ -418,13 +426,9 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
         }}
       />
       <main className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
-        <div className="flex h-12 shrink-0 items-center border-b border-border px-1 md:hidden">
-          <Button variant="ghost" size="icon" className="size-10" aria-label={tr("standalone.openTheMenu")} onClick={() => setMenuOpen(true)}>
-            <Menu01 size={18} />
-          </Button>
+        <PhoneBar onMenu={() => setMenuOpen(true)} end={setTopbar}>
           <SiteSwitcher api={selector} org={route.org} site={route.site} siteTitle={siteName} siteIcon={current?.icon} open={switcherOpen && noRail} onOpenChange={setSwitcherOpen} />
-          <div ref={setTopbar} className="flex shrink-0 items-center" />
-        </div>
+        </PhoneBar>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:border md:border-border md:shadow-xs">
           {!route.org ? (
             <Home
@@ -452,6 +456,42 @@ function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string
   );
 }
 
+/** The top bar on a phone: the menu, the switcher (`children`), and at the right end the open section's controls. */
+function PhoneBar({ onMenu, end, children }: { onMenu?(): void; end(el: HTMLElement | null): void; children: ReactNode }) {
+  return (
+    <div className="flex h-12 shrink-0 items-center border-b border-border px-1 md:hidden">
+      <Button variant="ghost" size="icon" className="size-10" aria-label={tr("standalone.openTheMenu")} onClick={onMenu}>
+        <Menu01 size={18} />
+      </Button>
+      {children}
+      <div ref={end} className="flex shrink-0 items-center" />
+    </div>
+  );
+}
+
+/** The shell on a phone until /api/me answers: the page's own layout with its loading states, inert. It takes over from
+ * the static frame of web/index.html, and the shell takes over from it, with nothing blank in between. */
+function PhoneShellSkeleton({ route: { org, site, section } }: { route: Route }) {
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null);
+  const nobody = { email: "", name: null, organizations: [] };
+  return (
+    <div inert aria-busy className="flex h-dvh flex-col overflow-hidden bg-sidebar text-sidebar-foreground md:hidden">
+      <PhoneBar end={setTopbar}>
+        <SiteSwitcher api={LOADING_SELECTOR} org={org} site={site} open={false} onOpenChange={() => {}} />
+      </PhoneBar>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        {!org ? (
+          <Home me={nobody} selector={{ ...LOADING_SELECTOR, recent: readRecent }} onCreate={() => {}} api={{ go() {}, loadSites: LOADING_SELECTOR.loadSites, openSite() {} }} />
+        ) : site ? (
+          <SiteSkeleton section={section} topbar={topbar} />
+        ) : (
+          <OrgHome pending me={nobody} org={org} sites={{ org }} go={() => {}} onSwitch={() => {}} onCreate={() => {}} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 const host_ = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 const ago = (iso: string): string | null => {
   const t = Date.parse(iso);
@@ -464,8 +504,11 @@ const ago = (iso: string): string | null => {
 };
 
 /** The organization's home, when no site is open: its sites as cards, with a search when there are many. */
-function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void; onCreate: OnCreate }) {
+/** `pending`: the person's orgs are not known yet, so the org's name is a bar. On a phone the search is there from the start,
+ * not from the 7th site: the page does not move when the sites arrive. */
+function OrgHome({ pending, me, org, sites, go, onSwitch, onCreate }: { pending?: boolean; me: Me; org: string | null; sites: Sites; go(path: string): void; onSwitch(): void; onCreate: OnCreate }) {
   const [query, setQuery] = useState("");
+  const phone = useNarrow();
   const statuses = useStatuses(org, sites.items);
   const o = me.organizations.find((x) => x.slug === org);
   const name = o?.name ?? org;
@@ -494,15 +537,15 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10 md:py-16">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex items-center gap-3">
-            <OrgAvatar logo={o?.logo} name={name ?? "?"} size="md" className="shrink-0" />
+            {pending ? <Skeleton className="size-9 shrink-0 rounded-lg" /> : <OrgAvatar logo={o?.logo} name={name ?? "?"} size="md" className="shrink-0" />}
             <div className="flex flex-col">
-              <h1 className="text-xl font-semibold text-foreground">{name}</h1>
+              <h1 className="flex items-center text-xl font-semibold text-foreground">{pending ? <>&#8203;<Skeleton className="h-4 w-32" /></> : name}</h1>
               <p className="text-sm text-muted-foreground">
                 {sites.items ? trn("standalone.sitesPickOne", siteCount) : tr("common.loadingSites")}
               </p>
             </div>
           </div>
-          {(sites.items?.length ?? 0) > 6 && (
+          {(phone || (sites.items?.length ?? 0) > 6) && (
             <label className="flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background px-3 focus-within:ring-2 focus-within:ring-ring/30 sm:w-64">
               <SearchSm size={16} className="shrink-0 text-muted-foreground" />
               <input
@@ -515,7 +558,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
             </label>
           )}
         </div>
-        <NewProjectBar orgName={name ?? ""} onClick={() => onCreate("site", org)} />
+        <NewProjectBar orgName={pending ? null : (name ?? "")} onClick={() => onCreate("site", org)} />
         {sites.items && list.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">{tr("common.noSitesMatch", { query })}</p>
         ) : !sites.items ? (
@@ -537,7 +580,7 @@ function OrgHome({ me, org, sites, go, onSwitch, onCreate }: { me: Me; org: stri
 }
 
 /** The org page's "New project": the existing create-site dialog, in this org. */
-function NewProjectBar({ orgName, onClick }: { orgName: string; onClick(): void }) {
+function NewProjectBar({ orgName, onClick }: { orgName: string | null; onClick(): void }) {
   return (
     <button
       type="button"
@@ -549,7 +592,7 @@ function NewProjectBar({ orgName, onClick }: { orgName: string; onClick(): void 
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-medium text-foreground">{tr("standalone.newProject")}</span>
-        <span className="truncate text-xs text-muted-foreground">{tr("standalone.aNewSiteInNameIt", { orgName })}</span>
+        <span className="truncate text-xs text-muted-foreground">{orgName === null ? <Skeleton className="my-0.5 h-3 w-40" /> : tr("standalone.aNewSiteInNameIt", { orgName })}</span>
       </span>
       <span className="hidden shrink-0 sm:block">
         <Button size="sm" asChild>
@@ -646,8 +689,8 @@ function SiteCardSkeleton() {
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
-          {["w-4/5", "w-3/5", "w-1/2"].map((w) => (
-            <div key={w} className="flex h-5 items-center">
+          {["w-4/5", "w-3/5", "w-1/2"].map((w, i) => (
+            <div key={w} className={cn("flex h-5 items-center", i === 2 && "max-sm:hidden")}>
               <Skeleton className={cn("h-3", w)} />
             </div>
           ))}
@@ -702,8 +745,8 @@ function SiteCard({
         <div className="flex flex-col gap-1.5">
           {loading ? (
             <>
-              <Skeleton className="h-3.5 w-4/5" />
-              <Skeleton className="h-3.5 w-3/5" />
+              <Skeleton className="h-3.5 w-4/5 max-sm:my-0.75" />
+              <Skeleton className="h-3.5 w-3/5 max-sm:my-0.75" />
             </>
           ) : (
             <>
@@ -1042,6 +1085,17 @@ function useSites(org: string | null): Sites {
   return state.org === org ? state : (org && sitesCache.get(org)) || { org };
 }
 
+/** A section while its site opens. */
+function SiteSkeleton({ section, topbar }: { section: Section; topbar: HTMLElement | null }) {
+  return (
+    <FocusProvider on={useNarrow()}>
+      <FocusFrameSkeleton sections={SECTIONS} section={section} topbar={topbar}>
+        <SectionSkeleton section={section} />
+      </FocusFrameSkeleton>
+    </FocusProvider>
+  );
+}
+
 function SitePage({ org, site, section, go, person, topbar }: { org: string; site: string; section: Section; go(path: string): void; person: string; topbar: HTMLElement | null }) {
   const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
   const narrow = useNarrow();
@@ -1053,13 +1107,7 @@ function SitePage({ org, site, section, go, person, topbar }: { org: string; sit
   }, [org, site]);
   if (state.error) return <Empty kind="error" title={tr("standalone.couldntOpenThisSite")} body={state.error} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />;
   if (!state.access)
-    return (
-      <FocusProvider on={narrow}>
-        <FocusFrameSkeleton sections={SECTIONS} section={section} topbar={topbar}>
-          <SectionSkeleton section={section} />
-        </FocusFrameSkeleton>
-      </FocusProvider>
-    );
+    return <SiteSkeleton section={section} topbar={topbar} />;
   return (
     <SiteEditor access={state.access} host={host} person={person}>
       {/* 640px or less: focus mode, as in the MCP app; its top controls go into the shell's bar. */}

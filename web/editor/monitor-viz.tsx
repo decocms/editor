@@ -543,13 +543,14 @@ function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNod
   );
 }
 
-/** The timeline while it loads: the chart and the legend, at their sizes. */
-export function TimelineSkeleton() {
+/** The timeline while it loads: the chart and the legend, at their sizes. `kinds`: with the errors in the legend, which
+ * then wraps on a phone as the loaded one does. */
+export function TimelineSkeleton({ kinds = false }: { kinds?: boolean }) {
   const time = <Skeleton className="inline-block h-3 w-10 align-middle" />;
   return (
     <div className="relative" data-skeleton="timeline">
       <Skeleton className={TIMELINE.chart} />
-      <TimelineLegend start={time} end={time} kinds={[]} />
+      <TimelineLegend start={time} end={time} kinds={kinds ? ["5xx", "4xx"].map((key) => ({ key, label: key, color: "var(--muted)", on: false, toggle: () => {} })) : []} />
     </div>
   );
 }

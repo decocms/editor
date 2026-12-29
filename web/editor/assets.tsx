@@ -14,7 +14,8 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, Copy01, File06, SearchMd, Trash01, UploadCloud02 } from "@untitledui/icons";
-import { useFocusAction } from "./focus";
+import { useFocus, useFocusAction } from "./focus";
+import { ASSET_MAX_BYTES } from "../../src/asset-limits";
 import { isSafeImageUrl } from "@/components/sections-editor/fields/safe-image-url";
 import { isImageKey, isVideoKey } from "./asset-utils";
 import { SectionBody, SectionHeader } from "./ui/section";
@@ -515,8 +516,17 @@ function GridSkeleton({ compact }: { compact?: boolean }) {
   );
 }
 
-/** Assets before the site opens: the gallery's header and its loading masonry. */
+const NEVER: AssetsApi = { maxBytes: ASSET_MAX_BYTES, list: () => new Promise(() => {}), upload: () => new Promise(() => {}), remove: () => new Promise(() => {}) };
+
+/** Assets before the site opens: the gallery's header and its loading masonry. On a phone it is the gallery itself, inert
+ * and still loading: its header wraps there, and its upload bar floats over the list. */
 export function AssetsSkeleton() {
+  if (useFocus().on)
+    return (
+      <div inert className="flex min-h-0 flex-1 flex-col">
+        <AssetsGallery api={NEVER} />
+      </div>
+    );
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <SectionHeader title={tr("editor.assets")} description={tr("assets.description")} />

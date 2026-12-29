@@ -17,6 +17,7 @@ import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
 import { BAND_CHIP, bandLabel, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { useFocus } from "./focus";
 import { useEditorOptional } from "./store";
 import { authorOf, initialsOf, usePeople, type Person } from "./people";
 import { toast } from "sonner";
@@ -440,10 +441,24 @@ type ErrorKindsData = { kinds: Array<{ t: number; section: number; loader: numbe
 
 const okData = <T,>(s: Load<T>): T | null => (s.kind === "ok" && !s.reason && s.data != null ? s.data : null);
 
+/** The totals while they load: one line, and the three lines they wrap to on a phone. */
+function TotalsSkeleton() {
+  if (!useFocus().on) return <Skeleton className="h-4 w-72" />;
+  return (
+    <span className="flex flex-col items-end gap-1">
+      {["w-28", "w-40", "w-20"].map((w) => (
+        <span key={w} className="flex h-4 items-center">
+          <Skeleton className={cn("h-3", w)} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** The chart's header: requests, 5xx rate, p95 and edge cache hit rate of the period, against the period before. */
 function Totals({ summary }: { summary: Load<{ current: Period; previous: Period }> }) {
   const d = okData(summary);
-  if (summary.kind === "loading") return <Skeleton className="h-4 w-72" />;
+  if (summary.kind === "loading") return <TotalsSkeleton />;
   if (!d?.current) return null;
   const c = d.current,
     p = d.previous;
@@ -487,7 +502,7 @@ function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) 
   const rels = releases.kind === "ok" ? list(releases.data) : [];
   const kinds: ErrorKind[] = ["5xx", "4xx"];
   return (
-    <Block title={tr("monitor.requestsAndErrors")} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />} action={() => <Totals summary={summary} />}>
+    <Block title={tr("monitor.requestsAndErrors")} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton kinds={useFocus().on} />} skeletonAction={<TotalsSkeleton />} action={() => <Totals summary={summary} />}>
       {(pts) => <Timeline points={list(pts)} releases={rels} range={range} kinds={kinds} />}
     </Block>
   );
@@ -1174,7 +1189,7 @@ const LOADING: Load<never> = { kind: "loading" };
 function OverviewSkeleton() {
   return (
     <>
-      <Block title={tr("monitor.requestsAndErrors")} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />} skeletonAction={<Skeleton className="h-4 w-72" />}>
+      <Block title={tr("monitor.requestsAndErrors")} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton kinds={useFocus().on} />} skeletonAction={<TotalsSkeleton />}>
         {() => null}
       </Block>
       <Block title={tr("monitor.pages")} state={LOADING} empty={() => true} skeleton={<PagesSkeleton />}>

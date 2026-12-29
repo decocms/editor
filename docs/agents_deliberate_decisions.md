@@ -1164,3 +1164,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-29 · feat/mobile-skeletons · Phone layout for every loading state
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked that the loading skeletons follow the viewport, because they had only the desktop layout. The details below were the agent's.
+- Decision:
+  - On a phone, the page while `/api/me` loads is the app frame with the section's skeleton. It was blank. On wider screens it stays blank.
+  - `web/index.html` picks its phone frame from the route, with a small inline script. `web/mcp.html` now has a phone frame. On wider screens both are the same as before.
+  - The skeletons have more parts on a phone only (searches, group titles, wrapped totals). Desktop skeletons do not change.
+  - On a phone, the page of an org always shows its site search. It showed only with more than 6 sites, and pushed the page down when the sites arrived.
+  - While the orgs load, the phone switcher shows bars, not the slugs of the URL.
+  - In the phone drawer, the sites load in their own place, above the organizations.
+  - Content on a phone keeps two columns while it loads, because the loaded page has two columns there.
+- Other options: Make the frames at build time from the React skeletons (exact, but it adds every section in each language to the HTML); the same changes on desktop (Gimenes asked for the phone).
+- Risk: low. The static frames are written by hand, so they can become different from the app.
+- Undo: Revert this change.
+- Status: open

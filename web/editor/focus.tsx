@@ -9,7 +9,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/co
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
+import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, Save01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts, draftMatches } from "./draft-names";
@@ -167,6 +167,7 @@ export function FocusFrame({
 export function FocusFrameSkeleton({ sections, section, topbar, children }: { sections: Sections; section: string; topbar?: HTMLElement | null; children: ReactNode }) {
   const f = useFocus();
   const slots = focusSlots(section, { hasAction: false, canPublish: false });
+  const waiting = actionOf(section);
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy>
       {f.on && (
@@ -179,13 +180,31 @@ export function FocusFrameSkeleton({ sections, section, topbar, children }: { se
       {f.on && (
         <nav aria-hidden className={TAB_BAR}>
           <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
-          <Tab label={tr("common.edit")} off onClick={() => {}}><Edit05 size={22} /></Tab>
+          <Tab label={waiting.label} off onClick={() => {}}><waiting.icon size={22} /></Tab>
           <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
         </nav>
       )}
     </div>
   );
 }
+/** The middle tab until the section registers its action (`useFocusAction`), so the tab does not change its name. */
+function actionOf(section: string): Pick<FocusAction, "label" | "icon"> {
+  switch (section) {
+    case "content":
+      return { label: tr("common.new"), icon: Plus };
+    case "experiments":
+      return { label: tr("rules.newTest"), icon: Plus };
+    case "calendar":
+      return { label: tr("rules.campaign"), icon: Plus };
+    case "blog":
+      return { label: tr("blog.newPost"), icon: Plus };
+    case "settings":
+      return { label: tr("common.save"), icon: Save01 };
+    default:
+      return { label: tr("common.edit"), icon: Edit05 };
+  }
+}
+
 const DraftSkeleton = () => <Skeleton className="mx-1 h-8 w-24 rounded-full" />;
 
 /** The store's drafts as they show, and the current one. */
@@ -249,15 +268,15 @@ function TabBar({ section }: { section: string }) {
   const current = useCurrentDraft();
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
-  const ActionIcon = f.action?.icon ?? Edit05;
+  const action = f.action ?? actionOf(section);
   return (
     <>
       <nav aria-label="Editor" className={TAB_BAR}>
         <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
         </Tab>
-        <Tab label={f.action?.label ?? tr("common.edit")} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
-          <ActionIcon size={22} />
+        <Tab label={action.label} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
+          <action.icon size={22} />
         </Tab>
         <Tab label={tr("common.publish")} on={f.sheet === "review"} off={!slots.review} aria={count ? trn("focus.reviewAndPublishChanges", count) : tr("focus.reviewAndPublish")} onClick={() => f.setSheet("review")}>
           <span className="relative">

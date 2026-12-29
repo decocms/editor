@@ -41,6 +41,7 @@ import {
   type Secret,
   type Tone,
 } from "./hosting-data";
+import { useFocus } from "./focus";
 import { List, ListSkeleton, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
 
@@ -210,6 +211,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
         errorTitle={tr("hosting.couldntLoadHosting")}
         onRetry={() => void load()}
         loading={loading && !data}
+        skeleton={<BodySkeleton />}
         empty={
           nothing && (
             <EmptyWithPrompt
@@ -729,7 +731,25 @@ export function HostingSkeleton() {
   return (
     <>
       <SectionHeader title={tr("editor.hosting")} description={tr("hosting.description")} />
-      <SectionBody loading />
+      <SectionBody loading skeleton={<BodySkeleton />} />
     </>
+  );
+}
+
+/** The body while it loads: a list; on a phone, a list under the title of each group. */
+function BodySkeleton() {
+  if (!useFocus().on) return <ListSkeleton />;
+  return (
+    <div className="pb-6">
+      <Group label={tr("hosting.domains")}>
+        <ListSkeleton rows={2} />
+      </Group>
+      <Group label={tr("hosting.deployments")}>
+        <ListSkeleton rows={1} />
+      </Group>
+      <Group label={tr("hosting.environmentVariables")}>
+        <ListSkeleton rows={2} />
+      </Group>
+    </div>
   );
 }

@@ -9,7 +9,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ArrowLeft, Plus, SearchMd, Trash01 } from "@untitledui/icons";
-import { useFocusAction } from "./focus";
+import { useFocus, useFocusAction } from "./focus";
 import { useEffect, useMemo, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
@@ -65,6 +65,7 @@ export function BlogView() {
     setOpen(key);
   };
   useFocusAction({ label: newLabel, icon: Plus, run: create, disabled: !ready || !!open });
+  const phone = useFocus().on;
   const header = (
     <SectionHeader
       title={tr("editor.blog")}
@@ -72,8 +73,8 @@ export function BlogView() {
       actions={
         <>
           <DraftBar />
-          {ready && !open && (
-            <Button size="sm" onClick={create}>
+          {(ready || (phone && loading)) && !open && (
+            <Button size="sm" onClick={create} disabled={!ready}>
               <Plus size={14} /> {newLabel}
             </Button>
           )}
@@ -88,7 +89,7 @@ export function BlogView() {
         <SectionBody
           error={ed.error}
           loading={loading}
-          skeleton={BODY_SKELETON}
+          skeleton={<BodySkeleton />}
           empty={
             status === "none" && !ed.canWrite ? (
               <ViewOnlyNoDraft />
@@ -150,19 +151,7 @@ export function BlogView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {header}
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
-        <div className="flex rounded-lg bg-muted p-0.5 text-sm">
-          {KINDS.map((k) => (
-            <button key={k} className={cn("rounded-md px-3 py-1", kind === k ? "bg-background font-medium shadow-xs" : "text-muted-foreground")} onClick={() => setKind(k)}>
-              {tr(`blog.kind.${k}`)}
-            </button>
-          ))}
-        </div>
-        <div className="relative flex-1">
-          <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
-          <Input className="h-8 pl-8" placeholder={tr("common.search")} value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-      </div>
+      <Filters kind={kind} onKind={setKind} query={q} onQuery={setQ} />
       <SectionBody
         empty={
           rows.length === 0 &&
@@ -195,14 +184,52 @@ export function BlogView() {
   );
 }
 
-const BODY_SKELETON = <ListSkeleton thumb rows={5} />;
+/** The kinds and the search, over the list. */
+function Filters({ kind, onKind, query, onQuery }: { kind: Kind; onKind(k: Kind): void; query: string; onQuery(q: string): void }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+      <div className="flex rounded-lg bg-muted p-0.5 text-sm">
+        {KINDS.map((k) => (
+          <button key={k} className={cn("rounded-md px-3 py-1", kind === k ? "bg-background font-medium shadow-xs" : "text-muted-foreground")} onClick={() => onKind(k)}>
+            {tr(`blog.kind.${k}`)}
+          </button>
+        ))}
+      </div>
+      <div className="relative flex-1">
+        <SearchMd size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground" />
+        <Input className="h-8 pl-8" placeholder={tr("common.search")} value={query} onChange={(e) => onQuery(e.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+/** The list while it loads; on a phone with its filters, so the rows do not move down when they arrive. */
+function BodySkeleton() {
+  const phone = useFocus().on;
+  return (
+    <>
+      {phone && (
+        <div inert>
+          <Filters kind="posts" onKind={() => {}} query="" onQuery={() => {}} />
+        </div>
+      )}
+      <ListSkeleton thumb rows={5} />
+    </>
+  );
+}
 
 /** Blog before the site opens: its header (draft pill) over the loading list. */
 export function BlogSkeleton() {
+  const phone = useFocus().on;
+  const newPost = (
+    <Button size="sm" disabled>
+      <Plus size={14} /> {tr("blog.newPost")}
+    </Button>
+  );
   return (
     <>
-      <SectionHeader title={tr("editor.blog")} description={tr("blog.description")} actions={<DraftBarSkeleton />} />
-      <SectionBody loading skeleton={BODY_SKELETON} />
+      <SectionHeader title={tr("editor.blog")} description={tr("blog.description")} actions={phone ? newPost : <DraftBarSkeleton />} />
+      <SectionBody loading skeleton={<BodySkeleton />} />
     </>
   );
 }
