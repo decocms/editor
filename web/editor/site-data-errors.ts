@@ -1,4 +1,4 @@
-// What the "Site data" screen says for each refusal of its calls (src/site-data.ts gives the code), and what to do next.
+// What the "Site data" screen says for each refusal of its calls (src/site-keys-hosts.ts gives the code), and what to do next.
 import { tr, type TranslationKey } from "@/i18n/use-t.ts";
 
 /** Codes that share a text, as `siteData.error.<name>.title` and `.body`. A code that is not here reads `unexpected`. */

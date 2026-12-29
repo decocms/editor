@@ -1,5 +1,5 @@
 // Settings › Site data: a person turns on their site's data. The two keys (one button), the code to paste, and the hosts
-// that may send browser data. The calls are the Worker's (src/site-data.ts); each one asks deco Studio for a permission
+// that may send browser data. The calls are the Worker's (src/site-keys-hosts.ts); each one asks deco Studio for a permission
 // in the person's name.
 //
 // The private key lives in this component's state from the answer that made it until the person closes its box or leaves

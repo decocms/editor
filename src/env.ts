@@ -50,7 +50,7 @@ export interface Env {
   CONTROLPLANE_REST_URL?: string;
   /** Its service token. Secret. */
   CONTROLPLANE_SERVICE_TOKEN?: string;
-  /** Deco Analytics' admin API, where a site's allowed hosts are (src/site-data.ts). Default: its public workers.dev address. */
+  /** Deco Analytics' admin API, where a site's allowed hosts are (src/site-keys-hosts.ts). Default: its public workers.dev address. */
   ANALYTICS_ADMIN_ORIGIN?: string;
   /** OneDollarStats' backend key, the audience fallback for sites without Deco Analytics. Secret. */
   ONEDOLLAR_BACKEND_API_KEY?: string;

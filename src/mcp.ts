@@ -23,7 +23,7 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { SIGNED_OUT, STUDIO_SILENT_CODE, type SignIn } from "./signed-out";
 import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
-import { readDataHosts, saveDataHosts } from "./site-data";
+import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, type Handoff } from "./handoff";
 
@@ -110,7 +110,7 @@ const TOOLS = [
       required: ["site", "method", "path"],
     },
   },
-  // Creating the site's keys is not a tool: its answer has the private key (src/site-data.ts, the standalone app only).
+  // Creating the site's keys is not a tool: its answer has the private key (src/site-keys-hosts.ts, the standalone app only).
   {
     name: "get_data_hosts",
     description:

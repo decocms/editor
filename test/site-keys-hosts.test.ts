@@ -1,4 +1,4 @@
-// Site data on the Worker (src/site-data.ts): the two keys and the allowed hosts, against a mocked deco Studio and a
+// Site data on the Worker (src/site-keys-hosts.ts): the two keys and the allowed hosts, against a mocked deco Studio and a
 // mocked Deco Analytics admin API. What each refusal becomes, and where the private key and the permission never go.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { Hono } from "hono";
@@ -8,7 +8,7 @@ mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><bod
 const { handleMcp } = await import("../src/mcp");
 const { api } = await import("../src/api");
 const { hmac } = await import("../src/session");
-const { analyticsAdminOrigin } = await import("../src/site-data");
+const { analyticsAdminOrigin } = await import("../src/site-keys-hosts");
 const { dataHostOf, hostListed, isSharedDomain } = await import("../src/data-hosts");
 
 const ADMIN = "https://analytics-admin.test";

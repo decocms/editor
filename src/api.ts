@@ -9,7 +9,7 @@ import { mapCapped, MAX_SITES, peopleOf, siteStatus, SITES_AT_ONCE, type Person 
 import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./cms/tools";
 import { openWatch } from "./cms/watch";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
-import { createKeyPair, readDataHosts, saveDataHosts, type DataAnswer } from "./site-data";
+import { createKeyPair, readDataHosts, saveDataHosts, type DataAnswer } from "./site-keys-hosts";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, monitorCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -462,7 +462,7 @@ api.get("/:org/:site/monitor/*", async (c) => {
 });
 
 /**
- * Site data (src/site-data.ts): `POST .../site-data/keys` creates the site's two keys, `GET` and `PUT .../site-data/hosts`
+ * Site data (src/site-keys-hosts.ts): `POST .../site-data/keys` creates the site's two keys, `GET` and `PUT .../site-data/hosts`
  * are its allowed hosts. Cookie only. The app token ties the site to the org of the URL (Studio's key route names no
  * org); Studio decides who may create keys and change hosts. Every answer is `no-store` (above): one has the private key.
  */

@@ -180,7 +180,7 @@ The site's domains, deployments, deploy history, build logs, environment variabl
 
 ## Site data
 
-Settings › Site data (`web/editor/site-data.tsx`) turns on a site's data: the two keys, the code to paste, and the allowed hosts. The Worker makes the calls (`src/site-data.ts`), as the person. Studio is only the vault: it signs the keys and the permissions.
+Settings › Site data (`web/editor/site-data.tsx`) turns on a site's data: the two keys, the code to paste, and the allowed hosts. The Worker makes the calls (`src/site-keys-hosts.ts`), as the person. Studio is only the vault: it signs the keys and the permissions.
 
 | Action | Standalone | MCP | Studio and Deco Analytics |
 |---|---|---|---|
