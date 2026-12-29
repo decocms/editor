@@ -64,7 +64,7 @@ describe("upload_asset", () => {
   let toolCalls: string[] = [];
   let toolArgs: Array<{ name: string; args: Record<string, unknown> }> = [];
   const TOOL_ERROR = Symbol("tool error");
-  const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {}, CMS_EDITOR_SITES: "*" } as never;
+  const env = { STUDIO_ORIGIN: "https://studio.test", OAUTH_KV: memoryKv(), SESSION_SECRET: "x", ASSETS: {} } as never;
   const selfTools: Record<string, unknown> = {
     COLLECTION_VIRTUAL_MCP_LIST: { items: [{ id: "vir_1", title: "Docs", icon: null, metadata: { siteSlug: "docs", blocksV8: true, vtexMediaUpload: true } }] },
     FILE_CONFIG_LIST: { configs: [{ id: "cfg_1", name: "Docs", siteSlug: "docs", publicUrlBase: "https://assets.test/docs" }] },

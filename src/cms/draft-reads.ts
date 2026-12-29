@@ -16,8 +16,7 @@
 // that changed meanwhile answers Conflict, never an overwrite.
 //
 // The draft's lock (site-object.ts `locked`) is in memory, per object: it orders this object's saves, publishes and
-// discards of the draft, but not Studio's writes through S3 to the same bucket nor the `/rpc` job of a site on hold
-// (`legacyRpc`). A write of theirs that lands between `changes.list` and `cms.draft` is not in `cms.draft`'s answer:
+// discards of the draft, but not Studio's writes through S3 to the same bucket. A write of theirs that lands between `changes.list` and `cms.draft` is not in `cms.draft`'s answer:
 // that answer is the draft a moment before, the same as if their write had landed just after `cms.draft` read (before,
 // `cms.draft` read `latest.json` and the draft at once, with no atomicity either). The next request reads it. The same
 // holds for `latest.json`: `cms.draft` takes the read `changes.list` began after the request's last write

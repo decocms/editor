@@ -96,7 +96,6 @@ function harness() {
   const env = {
     STUDIO_ORIGIN: STUDIO,
     OAUTH_KV: memoryKv(),
-    CMS_EDITOR_SITES: "*",
     DELIVERY: r2.bucket,
     CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: (url: string, init: RequestInit) => object.fetch(new Request(url, init)) }) },
   } as never;

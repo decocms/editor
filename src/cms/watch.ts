@@ -11,7 +11,7 @@
 // access that was revoked ends here as it does on the CMS routes, and an idle tab costs nothing.
 import type { Env } from "../env";
 import { b64url, hmac, safeEqual } from "../session";
-import { fail, ownsSite } from "./direct";
+import { fail } from "./direct";
 import { CTX_HEADER, type EditorContext } from "./site-object";
 import { TOMBSTONE_VERSION } from "@decocms/blocks-npm/protocol";
 import { MAX_TAB_MESSAGE, WATCH_PROTOCOL, WATCH_TICKET_PREFIX, type Change, type TabMessage } from "./watch-messages";
@@ -45,7 +45,6 @@ const nowS = () => Math.floor(Date.now() / 1000);
 
 /** The answer of `watch_site`. The caller verified the app token (editor:site.read); `token`: its end, and whether it may write. */
 export async function watchTicket(env: Env, org: string, site: string, ctx: EditorContext, token: { exp: number; writes: boolean }): Promise<Response> {
-  if (!ownsSite(env, site)) return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: there is no watch channel.");
   if (!env.DELIVERY || !env.CMS_SITE || !env.SESSION_SECRET) return fail(503, "storage_unconfigured", "This deco Editor has no watch channel here.");
   // Nothing of the settings goes along: the socket reads none.
   const ticket: Ticket = { org, site, ctx: { ...ctx, seed: null, settingsWriter: false }, exp: nowS() + TICKET_LIFE_S, until: token.exp, writes: token.writes, id: crypto.randomUUID() };
@@ -74,7 +73,7 @@ export async function openWatch(request: Request, env: Env, org: string, site: s
   const raw = offered.find((p) => p.startsWith(WATCH_TICKET_PREFIX))?.slice(WATCH_TICKET_PREFIX.length);
   const ticket = raw && offered.includes(WATCH_PROTOCOL) ? await readTicket(env, raw, org, site) : null;
   if (!ticket) return fail(401, "unauthenticated", "The ticket is missing, wrong or too old.");
-  if (!ownsSite(env, site) || !env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no watch channel here.");
+  if (!env.DELIVERY || !env.CMS_SITE) return fail(503, "storage_unconfigured", "This deco Editor has no watch channel here.");
   const ns = env.CMS_SITE;
   return ns.get(ns.idFromName(site), { locationHint: "enam" }).fetch(`https://cms-site/${encodeURIComponent(site)}/watch`, {
     headers: { upgrade: "websocket", [CTX_HEADER]: encodeURIComponent(JSON.stringify(ticket.ctx)), [WATCH_HEADER]: `${ticket.id}.${ticket.until}.${ticket.writes ? 1 : 0}` },

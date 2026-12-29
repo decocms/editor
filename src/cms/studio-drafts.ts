@@ -1,3 +1,15 @@
+// DEPRECATED. Scheduled for removal in the near future: this is the last bridge to Studio's CMS. Studio stays only for
+// sign-in, identity and auth, and for orgs and projects (Gimenes, 2026-12-29); every site's drafts, publish, rollback
+// and releases are the editor's own (src/cms/direct.ts, src/cms/site-object.ts).
+// What it does: with a Studio sign-in, `GET drafts` adds the drafts that Studio's Postgres `drafts` table still lists
+// for the site (`GET /api/cms/:site/drafts`, waited for at most STUDIO_LIST_TIMEOUT_MS = 1.5 s), and a route on a draft
+// that the site's object answers `draft_not_found` adopts Studio's row into the object, then runs again.
+// Removing it entails: deleting this file and its test (test/cms/studio-drafts.test.ts); in src/studio.ts `cmsCall`,
+// calling `directCmsCall` directly instead of `withStudioDrafts`; in src/cms/site-object.ts, the STUDIO_DRAFTS_HEADER
+// routes (`GET drafts` with `dismissed`, `POST drafts/:name/adopt`); in src/cms/direct.ts, the `adopt` allowance; the
+// `dismissed` table in src/cms/drafts-table.ts can stay (harmless) or go in a migration. Drafts still only in Studio's
+// table then no longer show in the editor (their files stay in R2): tell the teams to publish or discard them first.
+//
 // Studio's drafts on a site this editor owns (Gimenes, 2026-12-10): a draft made in Studio's editor before the site
 // moved here has its files in the same delivery bucket, under the same slug and format (src/cms/studio/cms-drafts.ts);
 // only its row is in Studio's Postgres `drafts` table instead of the site's object (./drafts-table.ts). So:

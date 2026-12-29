@@ -58,12 +58,6 @@ export const permOf = (method: string, path: string, body?: string | null): Perm
   return perm === PERMS.draft && body !== undefined && /^drafts\/[^/]+\/rpc$/.test(path) && rpcOnlyReads(body) ? PERMS.read : perm;
 };
 
-/** Does this editor own the site's drafts and releases (`CMS_EDITOR_SITES`)? The others stay on Studio's routes. */
-export function ownsSite(env: Pick<Env, "CMS_EDITOR_SITES">, site: string): boolean {
-  const list = (env.CMS_EDITOR_SITES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return list.includes("*") || list.includes(site);
-}
-
 /** Studio's error answer (`{ error, code }`). */
 export const fail = (status: number, code: string, error: string) => Response.json({ error, code }, { status, headers: { "cache-control": "no-store" } });
 

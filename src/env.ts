@@ -17,11 +17,6 @@ export interface Env {
   CF_PURGE_API_TOKEN?: string;
   /** The decocms.com zone (delivery.decocms.com), for the purge. */
   CF_DELIVERY_ZONE_ID?: string;
-  /**
-   * The sites whose drafts, publish, rollback and releases this editor owns (comma list, `*` = every site). The other
-   * sites stay on Studio's routes (src/cms/legacy.ts) until the purge token is set and the teams were told.
-   */
-  CMS_EDITOR_SITES?: string;
   /** The editor's RUM rows (src/rum.ts). Absent in Previews: POST /rum then writes nothing. */
   RUM?: D1Database;
   /** Rate Limiting of POST /rum per client address (wrangler.jsonc `ratelimits`). Absent: the isolate's memory. */

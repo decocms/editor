@@ -257,7 +257,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: lift the hold automatically when the secret exists (no time to tell the teams, and publish with a real purge would be untested); keep publish on Studio's route while drafts live in the editor (Studio's publish looks the draft up in Postgres and would not find it).
 - Risk: low
 - Undo: set `CMS_EDITOR_SITES` to `*` in `wrangler.jsonc` (both blocks) and deploy; then delete `src/cms/legacy.ts` and its branches.
-- Status: open
+- Status: done (2026-12-29: the hold was lifted with `*`, then `src/cms/legacy.ts` and the code that read the var were removed; see "Every site takes the editor's own CMS")
 
 ### 2026-12-04 · main · The boot is one round, with no cache
 
@@ -1326,4 +1326,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: ask `/resolve` for older tokens too (they would stop until the route exists); a new name for the new source; a service binding to Deco Analytics (needs a change in `wrangler.jsonc`).
 - Risk: low. A correction in the map takes up to 5 minutes to show.
 - Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
+- Status: open
+
+### 2026-12-29 · chore/remove-legacy-cms · Every site takes the editor's own CMS
+
+- Agent: claude-opus-5-5
+- Context: Gimenes decided that Studio stays only for sign-in, identity and auth, and for orgs and projects. Production already had `CMS_EDITOR_SITES` = `*`, so no site took the legacy path. The details below were the agent's.
+- Decision:
+  - `src/cms/legacy.ts` (Studio's `/api/cms/:site/*` routes for the sites on hold), `ownsSite`, `Env.CMS_EDITOR_SITES`, the object's internal `/rpc` job (`x-editor-rpc-job`) and their tests are removed. `cmsCall` and `siteAccess` take the site's object for every site; `watch_site` no longer answers 409 `site_not_on_editor`.
+  - The var stays in `wrangler.jsonc` (this change does not edit it); nothing reads it. Its owner removes it, with the comments there that name `src/cms/legacy.ts`.
+  - Studio's drafts bridge (`src/cms/studio-drafts.ts`) is kept, with a notice at the top of the file and in `docs/architecture.md`: scheduled for removal in the near future.
+  - The other Studio `/api/cms/` calls stay: `site-tokens` (`list_site_tokens`) and `key-pairs` (Site data). They are not the CMS path, and moving them is a later step.
+- Other options: keep `ownsSite` as a no-op; remove the drafts bridge now (drafts still in Studio's table would disappear from the list).
+- Risk: low. Production already took the v8 path for every site.
+- Undo: revert this change.
 - Status: open

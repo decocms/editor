@@ -35,7 +35,6 @@ const env = {
   SESSION_SECRET: SECRET,
   OAUTH_KV: kv,
   ASSETS: {},
-  CMS_EDITOR_SITES: "*",
   DELIVERY: {},
   CMS_SITE: {
     idFromName: (n: string) => n,

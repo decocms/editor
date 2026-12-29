@@ -17,7 +17,6 @@ const env = {
   SESSION_SECRET: "s",
   OAUTH_KV: kv,
   ASSETS: {},
-  CMS_EDITOR_SITES: "*",
   DELIVERY: {
     put: async (key: string, text: string, opts: { httpMetadata?: { cacheControl?: string } }) => {
       puts.push({ key, text, cacheControl: opts.httpMetadata?.cacheControl });

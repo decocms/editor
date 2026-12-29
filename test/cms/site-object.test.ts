@@ -4,7 +4,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { draftsTable, migrate, parseLabelPatch, type Sql } from "../../src/cms/drafts-table";
-import { CmsSite, CTX_HEADER, hasWrites, lockName, RPC_JOB_HEADER, trustedHosts, type EditorContext } from "../../src/cms/site-object";
+import { CmsSite, CTX_HEADER, hasWrites, lockName, trustedHosts, type EditorContext } from "../../src/cms/site-object";
 import { clearRevisionCache } from "../../src/cms/studio/cms-release";
 import { clearSchemaCache } from "../../src/cms/studio/cms-storage";
 import { createR2DeliveryStore } from "../../src/cms/r2-store";
@@ -221,19 +221,6 @@ describe("drafts index", () => {
     expect((await t.call("GET", "drafts")).status).toBe(200);
     expect(t.db.query(`SELECT value FROM meta WHERE key = 'site'`).get()).toEqual({ value: "acme" });
     for (const name of ["victim", "ACME", "acme%2F..%2Fvictim"]) expect((await t.call("POST", "drafts", { name: "x" }, ctx(), name)).status).toBe(404);
-  });
-
-  test("the internal /rpc job needs its header, a context, this object's site and the context's user", async () => {
-    const t = site();
-    await t.call("GET", "drafts");
-    const job = { site: "acme", name: "d", slug: "s", userId: "usr_ana", via: "cli", origin: null, row: {}, text: "{}" };
-    const send = (headers: Record<string, string>, body: unknown = job) => t.object.fetch(new Request("https://cms-site/rpc", { method: "POST", headers, body: JSON.stringify(body) }));
-    const c = encodeURIComponent(JSON.stringify(ctx()));
-    expect((await send({})).status).toBe(400);
-    expect((await send({ [RPC_JOB_HEADER]: "1" })).status).toBe(400);
-    expect((await send({ [CTX_HEADER]: c })).status).toBe(404);
-    expect((await send({ [CTX_HEADER]: c, [RPC_JOB_HEADER]: "1" }, { ...job, site: "victim" })).status).toBe(400);
-    expect((await send({ [CTX_HEADER]: c, [RPC_JOB_HEADER]: "1" }, { ...job, userId: "usr_other" })).status).toBe(400);
   });
 
   test("a context without an organization id is refused", async () => {
@@ -611,18 +598,12 @@ describe("x-do-timing", () => {
     expect(waitOf(read)).toBeLessThan(10);
   });
 
-  test("an answer with no run (an early refusal, a bad job of a site on hold) has no timing", async () => {
+  test("an answer with no run (an early refusal) has no timing", async () => {
     const t = site();
     // No context: refused before any run, with no timing.
     const refused = await t.object.fetch(new Request("https://cms-site/acme/drafts", { method: "GET" }));
     expect(refused.status).toBe(400);
     expect(refused.headers.get("x-do-timing")).toBeNull();
-    // A job that isn't JSON: refused as before (its body is now read as text, then parsed).
-    const job = await t.object.fetch(
-      new Request("https://cms-site/rpc", { method: "POST", headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), [RPC_JOB_HEADER]: "1" }, body: "not json" }),
-    );
-    expect(job.status).toBe(400);
-    expect(job.headers.get("x-do-timing")).toBeNull();
   });
 });
 
