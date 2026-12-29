@@ -57,7 +57,7 @@ function PeoplePopover({ others, phone }: { others: Other[]; phone?: boolean }) 
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="draft-people" className={cn("flex h-8 shrink-0 cursor-pointer items-center rounded-full px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50", phone && "h-11 max-[374px]:hidden")} aria-label={tr("presence.alsoHere", { names: others.map((o) => nameOf(o, people)).join(", ") })}>
+        <button type="button" data-testid="draft-people" className={cn("flex h-8 shrink-0 cursor-pointer items-center rounded-full px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50", phone && "h-11 max-[389px]:hidden")} aria-label={tr("presence.alsoHere", { names: others.map((o) => nameOf(o, people)).join(", ") })}>
           <Faces others={others} people={people} shown={phone ? 1 : undefined} />
         </button>
       </PopoverTrigger>
