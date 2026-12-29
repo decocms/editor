@@ -338,17 +338,24 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     badge.style.background = color.solid;
   };
 
-  /** Document coordinates: the outline scrolls with the page, natively. */
+  /**
+   * Document coordinates: the outline scrolls with the page, natively. The
+   * outline is a child of `<html>`, not `<body>`: a site can zoom its body
+   * (CSS `zoom`, to scale a desktop layout to the viewport), and that zoom
+   * would scale these lengths a second time. The rect already has every zoom
+   * in it, so the lengths are divided by `<html>`'s own zoom (1 nearly always).
+   */
   const place = (section: Element) => {
     const r = section.getBoundingClientRect();
-    const top = r.top + scrollY;
-    const left = r.left + scrollX;
+    const zoom = Number.parseFloat(getComputedStyle(doc.documentElement).zoom) || 1;
+    const top = (r.top + scrollY) / zoom;
+    const left = (r.left + scrollX) / zoom;
     Object.assign(outline.style, {
       display: "block",
       top: `${top}px`,
       left: `${left}px`,
-      width: `${r.width}px`,
-      height: `${r.height}px`,
+      width: `${r.width / zoom}px`,
+      height: `${r.height / zoom}px`,
     });
     badge.textContent = label || displayKey(section);
     Object.assign(badge.style, {
@@ -483,8 +490,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       });
     }
     scrollHold?.settle();
-    // The old body went with the old document.
-    if (active) doc.body.append(outline, badge);
+    // The old outline went with the old document (HTML swap replaces all of `<html>`).
+    if (active) doc.documentElement.append(outline, badge);
     hover(null);
     // A swapped document's sections are new elements; a router's re-render keeps them (and their tags) until now.
     retag();
@@ -493,7 +500,8 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   const activate = () => {
     if (active) return;
     active = true;
-    doc.body.append(outline, badge);
+    // Not in `<body>`: a body's CSS `zoom` would scale the outline (`place`).
+    doc.documentElement.append(outline, badge);
     doc.addEventListener("mousemove", onMove, true);
     doc.addEventListener("mouseout", onOut, true);
     doc.addEventListener("click", onClick, true);
