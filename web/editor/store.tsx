@@ -343,7 +343,28 @@ export function EditorProvider({
         const ahead = stored ? client.getDraft(stored) : null;
         ahead?.catch(() => {});
         if (stored) client.prefetchBoot(stored);
-        const list = await client.listDrafts();
+        const listed = client.listDrafts();
+        listed.catch(() => {});
+        // The draft used last is the pick whenever it still exists (the list below would choose it first), and get_draft
+        // answering says it does: open it now, so the preview does not wait for the drafts list too (each is a ~1 s
+        // round trip through Studio's proxy). The list fills the draft menu when it lands.
+        const early = ahead ? await ahead.then((d) => d, () => null) : null;
+        if (!live) return;
+        if (early) {
+          setDraft(early);
+          setLabels(labelsOfRows([early]));
+          setPicked(true);
+          const list = await listed.catch((e: unknown) => {
+            // The draft is open: a failed list leaves the menu without the other drafts, not the editor on an error.
+            console.warn("list_drafts failed", e);
+            return null;
+          });
+          if (!live || !list) return;
+          setDrafts(list);
+          setLabels(labelsOfRows(list));
+          return;
+        }
+        const list = await listed;
         if (!live) return;
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         // Someone who may only read opens the newest draft of anyone: they cannot start one of their own.
