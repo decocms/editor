@@ -377,7 +377,7 @@ export async function callCmsTool(env: Env, name: CmsToolName, org: string, site
     return { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
   } catch (e) {
     if (e instanceof ToolInputError) return toolError(400, "invalid_arguments", e.message);
-    if (e instanceof AppTokenError) return toolError(e.status, e.code, e.message);
+    if (e instanceof AppTokenError) return toolError(e.status, e.code, e.message, e.retryAfter ? { retryAfter: e.retryAfter } : {});
     if (e instanceof StudioError) return toolError(e.status, "studio", e.message);
     // Anything else is ours: log it, and never send its message to the caller.
     console.error(JSON.stringify({ event: "cms.tool.failed", tool: name, org, site, error: e instanceof Error ? (e.stack ?? e.message) : String(e) }));

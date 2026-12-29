@@ -524,12 +524,36 @@ export async function writeRevision(
   id: string,
   meta: RevisionMeta,
 ) {
+  await writeRevisionIndex(store, site, indexText, id);
+  await writeRevisionMeta(store, site, id, meta);
+}
+
+/**
+ * deco Editor: a revision's `index.json` alone, create-only. Invisible until
+ * its `meta.json` lands (`writeRevisionMeta`), so a publish writes it along
+ * with the block objects.
+ */
+export async function writeRevisionIndex(
+  store: DeliveryStore,
+  site: string,
+  indexText: string,
+  id: string,
+) {
   await store.putText(
     deliveryKeys.revisionIndex(site, id),
     indexText,
     CACHE_REVISION,
     { ifNoneMatch: "*" },
   );
+}
+
+/** deco Editor: a revision's `meta.json`, create-only, after its `index.json`. */
+export async function writeRevisionMeta(
+  store: DeliveryStore,
+  site: string,
+  id: string,
+  meta: RevisionMeta,
+) {
   await store.putJson(
     deliveryKeys.revisionMeta(site, id),
     meta,

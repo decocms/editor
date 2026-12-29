@@ -230,7 +230,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   const [args, setArgsState] = useState(openArgs);
   // The switcher's bar takes the section and the draft on a phone; Studio has no such bar.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  // 640px or less: focus mode (a tab bar at the bottom; sections, device and draft at the top), in Studio too.
+  // 640px or less: focus mode (section and draft in the top bar; page, action, Publish and device in the bottom one), in Studio too.
   const narrow = useNarrow();
   useEffect(() => {
     setOpened = set;

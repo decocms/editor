@@ -1142,6 +1142,15 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
   const [tab, setTab] = useState<Tab>(telemetrySetup ? "traffic" : "overview");
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
+  const read = useContext(Ctx);
+  // The reads that the refresh button starts skip the server's cache (`fresh`); the timer's do not. A block can read in
+  // two steps (Web Vitals), so it is a short time and not one render.
+  const freshUntil = useRef(0);
+  const call = useMemo<MonitorTransport | null>(() => read && ((path, query) => read(path, Date.now() < freshUntil.current ? { ...query, fresh: "1" } : query)), [read]);
+  const refresh = () => {
+    freshUntil.current = Date.now() + 5_000;
+    setNonce((n) => n + 1);
+  };
   const [logs, setLogs] = useState<LogsState>({ mode: "grouped", route: null, group: null });
   // Like Studio: refresh every minute on the last hour.
   useEffect(() => {
@@ -1163,7 +1172,7 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
           actions={
             <>
               <Segmented<Range> label={tr("monitor.timeRange")} disabled={pending} value={range} onChange={setRange} options={[["1h", "1 h"], ["24h", "24 h"], ["7d", "7 d"]]} />
-              <Button variant="ghost" size="icon-sm" aria-label={tr("monitor.refresh")} disabled={pending} onClick={() => setNonce(nonce + 1)}>
+              <Button variant="ghost" size="icon-sm" aria-label={tr("monitor.refresh")} disabled={pending} onClick={refresh}>
                 <RefreshCw01 size={14} />
               </Button>
             </>
@@ -1172,9 +1181,11 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
             {pending && <OverviewSkeleton />}
-            {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
-            {!pending && tab === "logs" && <LogsTab range={range} nonce={nonce} state={logs} setState={setLogs} />}
-            {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} onLogs={openLogs} />}
+            <Ctx.Provider value={call}>
+              {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
+              {!pending && tab === "logs" && <LogsTab range={range} nonce={nonce} state={logs} setState={setLogs} />}
+              {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} onLogs={openLogs} />}
+            </Ctx.Provider>
             {!pending && telemetrySetup && <MonitorSetup title={telemetrySetup} size="inline" />}
           </div>
         </div>

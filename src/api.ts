@@ -270,6 +270,7 @@ async function toolsRoute(c: C, org: string, site: string, name: string) {
   const out = await callCmsTool(c.env, name, org, site, args, { cred: s.cred, studio: s.studio, session: !s.bearer, timing });
   c.header("server-timing", serverTiming(timing, started));
   const status = out.isError ? Number(out.structuredContent.status) || 500 : 200;
+  if (status === 429 && out.structuredContent.retryAfter) c.header("retry-after", String(out.structuredContent.retryAfter));
   return c.json(out, status as 200);
 }
 

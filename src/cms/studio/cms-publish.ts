@@ -10,7 +10,9 @@
  * Publish a draft:
  *   1. read latest.json (ETag L), the base index; none = first publish;
  *   2. read the draft index, then every listed file with its ETag; a
- *      missing file or a `published` marker is skipped;
+ *      missing file or a `published` marker is skipped (deco Editor: 1 and
+ *      2 run at once: neither read depends on the other, and what keeps the
+ *      publish consistent is the `If-Match` of 6 and 8, not their order);
  *   3. for each set block, PUT `blocks/<hash>.json` create-only (a 412 is
  *      "already there"), unless the base already names that hash;
  *   4. copy the index, replacing the changed entries and dropping the
@@ -18,7 +20,10 @@
  *      `META_VERSION` (every entry's meta recomputed when the base's is
  *      older); equal entries on a base at `META_VERSION` → skip to 8
  *      (`up-to-date`);
- *   5. PUT `revisions/<id>/index.json`, then `meta.json`, create-only;
+ *   5. PUT `revisions/<id>/index.json`, then `meta.json`, create-only (deco
+ *      Editor: index.json, invisible without its meta.json, is written
+ *      along with 3 and the preview hosts' read; meta.json after all of
+ *      them);
  *   6. PUT latest.json with `If-Match: L` (create-only on a first publish):
  *      live once it lands. A lost race starts again from 1, rereading the
  *      draft too; 3 attempts in total, then `ProductionMovedError` (409);
@@ -26,7 +31,8 @@
  *   8. empty the draft: for each file read in 2 of the committing attempt,
  *      PUT a `published` marker with `If-Match` on that read's ETag (a 412
  *      is a newer save, which stays), then drop from the draft index only
- *      the names whose marker landed.
+ *      the names whose marker landed (deco Editor: `If-Match` the index as
+ *      2 read it, read again only on a 412; 7 and 8 run at once).
  *
  * A rollback is a publish with no draft (1, 4–7): a copy of the target's
  * index under a new id and the next `sequence`, with `reapplyOf` (its
@@ -81,7 +87,8 @@ import {
   serializeIndex,
   writeBlockObject,
   writeLatest,
-  writeRevision,
+  writeRevisionIndex,
+  writeRevisionMeta,
 } from "./cms-release";
 import type { DeliveryPurge } from "./delivery-purge";
 import {
@@ -206,13 +213,17 @@ async function purgeLatest(deps: CmsPublishDeps) {
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
 
 /**
- * Steps 5–7 over the latest.json read in this attempt: writes the revision,
+ * Steps 5–6 over the latest.json read in this attempt: writes the revision,
  * then moves latest.json, `If-Match` the `etag` read (create-only when
  * there was none). The new index's `sequence` is one past `after.sequence`
  * and its meta's `previous` is `after.previous`: the live release's, or
  * (none live: a first publish, a malformed latest.json) the malformed
  * object's own `sequence` (else 0) and null for a publish. Returns the new
- * id, or null on a lost race.
+ * id, or null on a lost race. deco Editor: `alongside` (a publish's block
+ * objects) runs with the preview hosts' read and the revision's index.json,
+ * none of which the others need; meta.json, which makes the revision
+ * visible, waits for all three, and latest.json for meta.json. The caller
+ * purges (step 7).
  */
 async function writeAndPoint(
   deps: CmsPublishDeps,
@@ -221,11 +232,8 @@ async function writeAndPoint(
   blocks: BlockIndex,
   meta: Omit<RevisionMeta, "previous" | "publishedAt" | "author" | "via">,
   attempt: number,
+  alongside?: () => Promise<unknown>,
 ): Promise<string | null> {
-  const previewHosts =
-    typeof deps.previewHosts === "function"
-      ? await deps.previewHosts()
-      : deps.previewHosts;
   const id = (deps.newId ?? newRevisionId)();
   const index = {
     revision: id,
@@ -238,7 +246,14 @@ async function writeAndPoint(
   if (bytes > MAX_INDEX_BYTES) {
     throw new RevisionTooLargeError("the index", bytes, MAX_INDEX_BYTES);
   }
-  await writeRevision(deps.store, deps.site, text, id, {
+  const [, , previewHosts] = await Promise.all([
+    alongside?.(),
+    writeRevisionIndex(deps.store, deps.site, text, id),
+    typeof deps.previewHosts === "function"
+      ? deps.previewHosts()
+      : deps.previewHosts,
+  ]);
+  await writeRevisionMeta(deps.store, deps.site, id, {
     ...meta,
     previous: after.previous,
     author: deps.author,
@@ -257,7 +272,6 @@ async function writeAndPoint(
     if (error instanceof ObjectChangedError) return null;
     throw error;
   }
-  await purgeLatest(deps);
   return id;
 }
 
@@ -513,8 +527,13 @@ async function emptyDraft(
   });
   if (landed.size > 0) {
     try {
-      await updateDraftIndex(store, site, slug, (names) =>
-        names.filter((n) => !landed.has(n)),
+      // deco Editor: `If-Match` the index as step 2 read it (a 412 reads it again).
+      await updateDraftIndex(
+        store,
+        site,
+        slug,
+        (names) => names.filter((n) => !landed.has(n)),
+        state.index,
       );
     } catch (error) {
       // The markers read as "not in the draft" anyway.
@@ -537,9 +556,12 @@ export async function publishCmsDraft(
   const { store, site } = deps;
   for (let attempt = 1; attempt <= PUBLISH_ATTEMPTS; attempt++) {
     // A malformed latest.json is no release yet, overwritten `If-Match`.
-    const read = await readLatestObject(store, site);
+    // deco Editor: both reads at once (step 2 does not need step 1).
+    const [read, state] = await Promise.all([
+      readLatestObject(store, site),
+      readDraftState(store, site, draft.slug),
+    ]);
     const base = read.release;
-    const state = await readDraftState(store, site, draft.slug);
     const baseBlocks = base?.latest.blocks ?? {};
     const sets = new Map<string, Record<string, unknown>>();
     const deletes = new Set<string>();
@@ -633,10 +655,11 @@ export async function publishCmsDraft(
       texts.set(version, text);
     }
     // Create-only content-addressed objects, independent of each other: in parallel (bounded). All of them land
-    // before the revision and latest.json (writeAndPoint) are written.
-    await mapBounded([...texts], WRITE_CONCURRENCY, ([version, text]) =>
-      writeBlockObject(store, site, version, text),
-    );
+    // before the revision's meta.json and latest.json (writeAndPoint) are written.
+    const writeBlocks = () =>
+      mapBounded([...texts], WRITE_CONCURRENCY, ([version, text]) =>
+        writeBlockObject(store, site, version, text),
+      );
     const id = await writeAndPoint(
       deps,
       base
@@ -646,20 +669,19 @@ export async function publishCmsDraft(
       blocks,
       { draft: draft.name, message: message.trim() },
       attempt,
+      writeBlocks,
     );
     if (id === null) continue;
+    // deco Editor: the purge (step 7) and emptying the draft (step 8) need only latest.json written: at once.
+    const [, draftEmptied] = await Promise.all([
+      purgeLatest(deps),
+      emptyDraft(deps, draft.slug, draft.name, state, id, blocks),
+    ]);
     return {
       result: "published",
       revision: id,
       previous: base?.latest.revision ?? null,
-      draftEmptied: await emptyDraft(
-        deps,
-        draft.slug,
-        draft.name,
-        state,
-        id,
-        blocks,
-      ),
+      draftEmptied,
     };
   }
   throw new ProductionMovedError();
@@ -760,6 +782,7 @@ export async function rollbackToRevision(
       attempt,
     );
     if (id === null) continue;
+    await purgeLatest(deps);
     return {
       result: "published",
       revision: id,

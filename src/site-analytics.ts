@@ -17,7 +17,9 @@ import { audienceWindow, previousWindow } from "./monitor-audience";
 export type AnalyticsEnv = Pick<Env, "SITE_ANALYTICS_DB_ADDRESS" | "SITE_ANALYTICS_DB_PASSWORD">;
 
 const USER = "editor_reader";
-const TIMEOUT_MS = 15_000;
+const TIMEOUT_S = 15;
+/** The readiness check reads one row; the Traffic tab waits for it. */
+const CHECK_TIMEOUT_S = 3;
 
 export const analyticsConfigured = (env: AnalyticsEnv) => !!(env.SITE_ANALYTICS_DB_ADDRESS && env.SITE_ANALYTICS_DB_PASSWORD);
 
@@ -38,18 +40,20 @@ type Params = Record<string, string | number>;
 type Row = Record<string, string | number | null>;
 
 /** One query as the site `siteId`. The error never carries the database's text (it can quote the query). */
-export async function analyticsQuery(env: AnalyticsEnv, siteId: string, sql: string, params: Params, f: typeof fetch): Promise<Row[]> {
+export async function analyticsQuery(env: AnalyticsEnv, siteId: string, sql: string, params: Params, f: typeof fetch, timeoutS = TIMEOUT_S): Promise<Row[]> {
   if (!ANALYTICS_SITE_ID.test(siteId)) throw new AnalyticsError(false, "bad analytics site id");
   if (!analyticsConfigured(env)) throw new AnalyticsError(true, "not configured");
   const url = new URL(env.SITE_ANALYTICS_DB_ADDRESS!);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(`param_${k}`, String(v));
   url.searchParams.set("param_site", siteId);
   url.searchParams.set("SQL_tenant", siteId);
+  // Without it, a query that this Worker gave up on goes on in the database. A user with `readonly = 1` refuses it.
+  url.searchParams.set("max_execution_time", String(timeoutS));
   const res = await f(url, {
     method: "POST",
     headers: { "X-ClickHouse-User": USER, "X-ClickHouse-Key": env.SITE_ANALYTICS_DB_PASSWORD!, "content-type": "text/plain" },
     body: `${sql}\nFORMAT JSONEachRow`,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutS * 1000),
   }).catch((e: unknown) => {
     throw new AnalyticsError(false, e instanceof Error ? e.name : "no answer");
   });
@@ -73,7 +77,7 @@ export async function analyticsQuery(env: AnalyticsEnv, siteId: string, sql: str
 
 /** Whether Deco Analytics has ever counted anything for the site. */
 export const hasAnalytics = async (env: AnalyticsEnv, siteId: string, f: typeof fetch) =>
-  (await analyticsQuery(env, siteId, "SELECT 1 AS n FROM analytics.fact_analytics_hourly WHERE site_id = {site:String} LIMIT 1", {}, f)).length > 0;
+  (await analyticsQuery(env, siteId, "SELECT 1 AS n FROM analytics.fact_analytics_hourly WHERE site_id = {site:String} LIMIT 1", {}, f, CHECK_TIMEOUT_S)).length > 0;
 
 // --- SQL -----------------------------------------------------------------------------------------------------------
 
