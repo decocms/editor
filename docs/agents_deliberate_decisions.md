@@ -1406,3 +1406,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-29 · fix/save-after-publish-no-rebase · Guards move after this tab's publish
+
+- Agent: claude-opus-5-5
+- Context: The first save after a publish of this tab was refused once. Its guard named a draft version that the publish emptied.
+- Decision:
+  - After a publish, the guards of the emptied blocks move to `{ifMatch: null, ifLive: <version>}`.
+  - If the publish answers `draftEmptied: true`, all guards move at once.
+  - Else, one `cms.index` read decides for each block. A missing `draftEmptied` counts as `false`.
+  - The server still checks both halves. A wrong guard gives the old refused round, not an overwrite.
+- Other options: Always trust the publish and move every guard (a save during the publish can make the guard wrong). Keep the old guards (one more round after each publish).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

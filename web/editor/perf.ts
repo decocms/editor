@@ -244,8 +244,9 @@ export function saveTiming(header: string | null | undefined): EditorFlowProps {
  * body or with the draft holding or not holding the block):
  * - `live_moved`: the save's `ifLive` no longer matched: another draft published the block since this copy was read.
  * - `deleted`: the draft holds a delete of the block now.
- * - `draft_emptied`: the save named a draft version and the draft no longer holds the block: a publish or a discard
- *   emptied it (this tab's own publish included: it keeps the guards of the blocks it published).
+ * - `draft_emptied`: the save named a draft version and the draft no longer holds the block: a publish by another tab
+ *   or person, a discard, a save of this tab that was in flight or answered during its publish, or a publish whose
+ *   answer was lost (`publish_unknown`). A settled publish of this tab moves the guards (store.tsx `afterPublish`).
  * - `own_lost_answer`: the draft holds a body this tab sent in a save whose answer never came.
  * - `same_body`: the draft holds this edit's body already (the same change made elsewhere).
  * - `guard_only`: the draft holds the body this edit started from: only the version this tab knew was wrong.

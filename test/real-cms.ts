@@ -40,6 +40,8 @@ export async function realCms(blocks: Record<string, unknown>) {
     beforePublish?: () => Promise<void>;
     /** The answer of the last publish that went through. */
     lastPublish?: Awaited<ReturnType<typeof publishCmsDraft>>;
+    /** The next publish answers without `draftEmptied` (a server that does not say). `lastPublish` keeps it. */
+    noDraftEmptied?: boolean;
   } = {};
   const transport = (who: string): CmsTransport => async (tool, args) => {
     await new Promise((r) => setTimeout(r, 1));
@@ -57,7 +59,13 @@ export async function realCms(blocks: Record<string, unknown>) {
       const deps = { store: delivery.store, purge: delivery.purge, site: SITE, previewHosts: [], author: who, via: "editor" as const, beforeLatestWrite: (attempt: number) => hooks.beforeLatestWrite?.(attempt) ?? Promise.resolve() };
       try {
         hooks.lastPublish = await publishCmsDraft(deps, { name, slug: slugs[name]! }, "");
-        return { status: 200, body: hooks.lastPublish, timing: hooks.timing ?? null };
+        let body: object = hooks.lastPublish;
+        if (hooks.noDraftEmptied) {
+          hooks.noDraftEmptied = undefined;
+          const { draftEmptied: _, ...rest } = hooks.lastPublish as { draftEmptied?: boolean };
+          body = rest;
+        }
+        return { status: 200, body, timing: hooks.timing ?? null };
       } catch (e) {
         const conflicts = (e as { conflicts?: unknown }).conflicts;
         if (conflicts) return { status: 409, body: { error: (e as Error).message, code: "publish_conflict", data: { conflicts } } };
