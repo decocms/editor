@@ -453,7 +453,7 @@ describe("a save batch reads the draft once", () => {
   }
   const edit = (t: Awaited<ReturnType<typeof withDraft>>, name: string, v: unknown) => ({ set: { [name]: { __resolveType: "x", v } }, ifMatch: { [name]: t.versions[name] ?? null } });
 
-  test("a one-block draft: 9 operations (15 before); each more name in the draft adds 2 (4 before)", async () => {
+  test("a one-block draft: 8 operations (15, then 9, before); each more name in the draft adds 2 (4 before)", async () => {
     const counts: number[] = [];
     for (const n of [1, 3, 6]) {
       const t = await withDraft(n);
@@ -462,7 +462,7 @@ describe("a save batch reads the draft once", () => {
       expect(b.ops).toBe(a.ops);
       counts.push(b.ops);
     }
-    expect(counts).toEqual([9, 13, 19]);
+    expect(counts).toEqual([8, 12, 18]);
   });
 
   test("changes.list and cms.draft answer what they answer on their own right after the save, save after save", async () => {
