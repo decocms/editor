@@ -2,6 +2,7 @@
 // dist-mcp/index.html (imported by the Worker as text and served as ui://sites/editor).
 // CSS: Tailwind 4 over web/app.css, which imports deco Studio's design system (web/ui, vendored).
 import { cp, mkdir, rm } from "node:fs/promises";
+import { APP_ASSETS_PATH, APP_CSS_PATH, APP_JS_PATH, mcpAppPages } from "../src/app-assets";
 
 const root = new URL("..", import.meta.url).pathname;
 // The build id goes into the Studio module URLs (`?build=`), so a deploy reaches framed pages at once.
@@ -42,7 +43,7 @@ await Bun.write(`${root}dist/studio-modules/v1/media-encoder.js`, await encoder.
 // The MCP app's code and CSS for the /app page (src/app-page.ts) keep the assets' default caching (max-age=0,
 // must-revalidate, ETag), like /app.js: a 304 when unchanged. CORS too, so a host's iframe without allow-same-origin
 // (opaque origin) can still import the module.
-await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n/app-assets/*\n  Access-Control-Allow-Origin: *\n");
+await Bun.write(`${root}dist/_headers`, `/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n${APP_ASSETS_PATH}*\n  Access-Control-Allow-Origin: *\n`);
 
 const mcp = await Bun.build({ ...opts, entrypoints: [`${root}web/mcp-app.tsx`] });
 if (!mcp.success) throw new AggregateError(mcp.logs, "mcp app build failed");
@@ -51,18 +52,15 @@ const js = (await mcp.outputs[0]!.text()).replace(/<\/script/gi, "<\\/script");
 const mcpCss = css.replace(/@font-face\{[^}]*\}/g, "");
 const template = await Bun.file(`${root}web/mcp.html`).text();
 // The resource (ui://sites/editor, a srcdoc page with no origin) stays one self-contained file.
-const html = template.replace("<style><!-- CSS --></style>", () => `<style>${mcpCss}</style>`).replace("<!-- APP -->", () => `<script type="module">${js}</script>`);
-await Bun.write(`${root}dist-mcp/index.html`, html);
 // GET /app (src/app-page.ts) serves the same page with the CSS and the code as files: cached by the browser and, for
 // the script, by V8's code cache, which an inline script never gets. The same js and css as the resource.
 // Fixed names, not content hashes: a name missing from a deploy would get the SPA fallback (index.html), and during a
 // rollout a shell from one version may reach the files of the other; with fixed names it still gets working code.
-const jsPath = "/app-assets/mcp-app.js";
-const cssPath = "/app-assets/mcp-app.css";
-await Bun.write(`${root}dist${jsPath}`, js);
-await Bun.write(`${root}dist${cssPath}`, mcpCss);
-const shell = template.replace("<style><!-- CSS --></style>", () => `<link rel="stylesheet" href="${cssPath}">`).replace("<!-- APP -->", () => `<script type="module" src="${jsPath}"></script>`);
+const { bundle: html, shell } = mcpAppPages(template, js, mcpCss);
+await Bun.write(`${root}dist-mcp/index.html`, html);
+await Bun.write(`${root}dist${APP_JS_PATH}`, js);
+await Bun.write(`${root}dist${APP_CSS_PATH}`, mcpCss);
 await Bun.write(`${root}dist-mcp/app.html`, shell);
 console.log(
-  `dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${jsPath} ${(js.length / 1024).toFixed(0)} KB + ${cssPath} ${(mcpCss.length / 1024).toFixed(0)} KB`,
+  `dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${APP_JS_PATH} ${(js.length / 1024).toFixed(0)} KB + ${APP_CSS_PATH} ${(mcpCss.length / 1024).toFixed(0)} KB`,
 );

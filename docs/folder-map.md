@@ -11,6 +11,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/renew.ts`, `src/signed-out.ts` | The page where a person signs in again for an MCP grant, and the `signed_out` answer that leads to it. |
 | `src/page.ts` | The look of the Worker's own pages (consent, sign-in for a grant). |
 | `src/app-page.ts` | `GET /app`: the MCP app page on this origin (a shell over `/app-assets/`, with an ETag), with its CSP and `frame-ancestors`. |
+| `src/app-assets.ts` | The `/app-assets/` paths and the template fill that makes both MCP app pages (the self-contained resource and the `/app` shell), for `scripts/build.ts` and `src/app-page.ts`. |
 | `src/mcp.ts` | The MCP server: tools, the `ui://sites/editor` resource, and the identity rule. |
 | `src/app-token.ts` | Studio's app token: local verification (Studio's key set, claims, org, site, permission per route) and the exchange of a Studio OAuth token for one (cached per token, org and site). |
 | `src/site-data.ts`, `src/site-analytics.ts` | The one read layer of a site's data (`readSiteData`: access, limits, cache, sources), and the visitor data in Deco Analytics' ClickHouse. The server telemetry is in `src/monitor-*.ts`. |

@@ -6,7 +6,8 @@
 // (dist-mcp/app.html) that loads the same code and CSS from /app-assets/ (scripts/build.ts): static assets with an
 // ETag, so an open revalidates them (304) instead of downloading them, and V8 reuses its compiled code, which an
 // inline script never gets.
-import appShell from "../dist-mcp/app.html";
+import bundledHtml from "../dist-mcp/index.html";
+import { APP_ASSETS_PATH } from "./app-assets";
 import type { Env } from "./env";
 import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
@@ -32,8 +33,24 @@ export const APP_FRAME_SRC = "https:";
 /** This origin's Studio modules and video encoder (dist/studio-modules, scripts/build.ts); a path prefix in CSP. */
 export const STUDIO_MODULES_PREFIX = "/studio-modules/";
 
-/** Where the page's code and CSS live (dist/app-assets, scripts/build.ts); a trailing slash: a path prefix in CSP. */
-export const APP_ASSETS_PATH = "/app-assets/";
+export { APP_ASSETS_PATH };
+
+let shell: string | undefined;
+/**
+ * The shell (dist-mcp/app.html), imported on the first request. If it cannot load, the page is the self-contained
+ * resource (dist-mcp/index.html): the same app, only not cached (and not remembered, so the next request tries again).
+ * In the Worker it loads: a deploy runs scripts/build.ts first, which writes it (wrangler does not fail without it, so
+ * the fallback is what keeps /app working then). Lazy, so a test's mock of the file is in place before the import
+ * and CI needs no stub of it.
+ */
+async function appShell(): Promise<string> {
+  if (shell !== undefined) return shell;
+  try {
+    return (shell = (await import("../dist-mcp/app.html")).default as unknown as string);
+  } catch {
+    return bundledHtml as unknown as string;
+  }
+}
 
 /**
  * The CSP deco Studio injects into a srcdoc MCP app (packages/shared/src/mcp-apps/csp-injector.ts), plus frame-ancestors
@@ -65,7 +82,7 @@ export async function appPage(request: Request, env: Pick<Env, "STUDIO_ORIGIN">)
   const ancestors = studioOrigins(env);
   const origin = new URL(request.url).origin;
   const meta = `<meta name="${STUDIO_ORIGINS_META}" content="${ancestors.join(" ").replace(/[^a-z0-9:/.\-\[\] ]/gi, "")}">`;
-  const html = withEditorOrigin(appShell as unknown as string, origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
+  const html = withEditorOrigin(await appShell(), origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
   // The page changes with a deploy that changes web/mcp.html and with the origins written into it: its ETag is its hash.
   const etag = `"${await sha256Hex(html)}"`;
   const headers = {
