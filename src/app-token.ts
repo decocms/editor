@@ -66,14 +66,16 @@ export interface AppClaims {
 /** A refusal: its status and code go to the caller as `{ error, code }`. */
 export class AppTokenError extends Error {
   constructor(
-    readonly status: 401 | 403 | 404 | 409 | 422 | 502 | 503,
+    readonly status: 401 | 403 | 404 | 409 | 422 | 429 | 502 | 503,
     readonly code: string,
     message: string,
+    /** Seconds to wait before asking again (a 429). */
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
   response(): Response {
-    return Response.json({ error: this.message, code: this.code }, { status: this.status, headers: { "cache-control": "no-store" } });
+    return Response.json({ error: this.message, code: this.code }, { status: this.status, headers: { "cache-control": "no-store", ...(this.retryAfter ? { "retry-after": String(this.retryAfter) } : {}) } });
   }
 }
 
@@ -286,7 +288,8 @@ export function requirePerm(grant: SiteGrant, perm: Perm): void {
 // --- Exchange: a Studio OAuth token for an app token (standalone sessions, MCP grants, the CLI) ---
 
 const REFRESH_BEFORE_S = 60;
-const exchanged = new Map<string, { token: string; exp: number }>();
+type Exchanged = { token: string; exp: number };
+const exchanged = new Map<string, Exchanged>();
 
 export async function sha256hex(s: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -298,10 +301,33 @@ export function resetExchangeCache() {
   exchanged.clear();
 }
 
+async function askStudio(env: Pick<Env, "STUDIO_ORIGIN">, app: App, studioBearer: string, org: string, site: string, now: number, f: typeof fetch): Promise<Exchanged> {
+  const res = await f(`${studioOrigin(env)}/api/_apps/${app}/token`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${studioBearer}`, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ org, site }),
+  }).catch(() => null);
+  if (!res) throw new AppTokenError(502, "studio_unreachable", "deco Studio did not answer.");
+  const body = (await res.json().catch(() => null)) as { token?: unknown; expiresAt?: unknown; error?: unknown; code?: unknown } | null;
+  if (!res.ok || typeof body?.token !== "string") {
+    const said = typeof body?.code === "string" ? body.code : null;
+    if (res.status === 429) {
+      const wait = Number(res.headers.get("retry-after"));
+      throw new AppTokenError(429, said ?? "rate_limited", "deco Studio got too many requests from you. Try again in a minute.", Number.isInteger(wait) && wait > 0 ? Math.min(wait, 3600) : 60);
+    }
+    const status = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409 || res.status === 422 || res.status === 503 ? res.status : 502;
+    // Only the caller of the `analytics` app tells Studio's kinds of 404 apart (`provenAnalyticsSiteId`).
+    const code = status === 404 && app === "editor" ? "site_not_found" : (said ?? "studio_token");
+    throw new AppTokenError(status, code, status === 404 ? "Site not found in this organization." : typeof body?.error === "string" ? body.error : `deco Studio answered HTTP ${res.status}.`);
+  }
+  const exp = Math.floor(Date.parse(String(body.expiresAt)) / 1000);
+  return { token: body.token, exp: Number.isFinite(exp) ? exp : now + 60 };
+}
+
 /**
  * An app token for the person behind `studioBearer` (a Studio OAuth access token), for one site of `org`. Kept per
  * token, org and site (isolate, then KV under the SHA-256 of the OAuth token) until less than a minute is left; then
- * one call to Studio. Studio's refusals keep their status (401, 403, 404, 422, 503).
+ * one call to Studio. Studio's refusals keep their status (401, 403, 404, 409, 422, 429, 503).
  */
 export async function exchangeAppToken(
   env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
@@ -320,20 +346,8 @@ export async function exchangeAppToken(
     exchanged.set(key, stored);
     return stored.token;
   }
-  const res = await (opts.fetch ?? fetch)(`${studioOrigin(env)}/api/_apps/${app}/token`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${studioBearer}`, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ org, site }),
-  }).catch(() => null);
-  if (!res) throw new AppTokenError(502, "studio_unreachable", "deco Studio did not answer.");
-  const body = (await res.json().catch(() => null)) as { token?: unknown; expiresAt?: unknown; error?: unknown; code?: unknown } | null;
-  if (!res.ok || typeof body?.token !== "string") {
-    const status = res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409 || res.status === 422 || res.status === 503 ? res.status : 502;
-    const code = status === 404 ? "site_not_found" : typeof body?.code === "string" ? body.code : "studio_token";
-    throw new AppTokenError(status, code, status === 404 ? "Site not found in this organization." : typeof body?.error === "string" ? body.error : `deco Studio answered HTTP ${res.status}.`);
-  }
-  const exp = Math.floor(Date.parse(String(body.expiresAt)) / 1000);
-  const entry = { token: body.token, exp: Number.isFinite(exp) ? exp : now + 60 };
+  // Calls that miss together each ask Studio: a Worker's request cannot wait for the I/O of another one (#62).
+  const entry = await askStudio(env, app, studioBearer, org, site, now, opts.fetch ?? fetch);
   if (exchanged.size > 5_000) exchanged.clear();
   exchanged.set(key, entry);
   // KV keeps it for the other isolates; KV needs at least 60 s of life.
@@ -370,11 +384,21 @@ export async function appAccess(
 }
 
 /**
- * The site's id in Deco Analytics, or null when nobody proved it. Never from the request or from the project's editable
+ * Why no id is proven. The `deco` CLI reads these codes: do not rename them.
+ * - `unproven`: Studio cannot say which analytics id is the project's;
+ * - `no_permission`: the credential may not ask (an API key without the `analytics` permissions, or no access to the
+ *   other site that the project names);
+ * - `app_token`: the call carries only the editor's token, which has no id (inside deco Studio, or sent to the CLI's API);
+ * - `unknown_app`: this Studio has no `analytics` app.
+ */
+export type NotProven = "unproven" | "no_permission" | "app_token" | "unknown_app";
+
+/**
+ * The site's id in Deco Analytics, or why nobody proved it. Never from the request or from the project's editable
  * fields: a wrong id shows another customer's data. The proof is Studio's signature on `analyticsSiteId`, in the
  * editor's token when it has the claim, else in a token of Studio's `analytics` app for this person, org and site.
  * That exchange needs the person's OAuth token, so a call that carries only the editor's token (inside deco Studio)
- * depends on the claim. Throws AppTokenError 502/503 when Studio could not say.
+ * depends on the claim. Throws AppTokenError 429, 502 or 503 when Studio could not say.
  */
 export async function provenAnalyticsSiteId(
   env: Pick<Env, "STUDIO_ORIGIN" | "OAUTH_KV">,
@@ -383,18 +407,19 @@ export async function provenAnalyticsSiteId(
   org: string,
   site: string,
   opts: { now?: number; fetch?: typeof fetch } = {},
-): Promise<string | null> {
-  if (access.grant.analyticsSiteId) return access.grant.analyticsSiteId;
-  if ("appToken" in cred) return null;
+): Promise<{ id: string } | { why: NotProven }> {
+  if (access.grant.analyticsSiteId) return { id: access.grant.analyticsSiteId };
+  if ("appToken" in cred) return { why: "app_token" };
   let claims: AppClaims;
   try {
     claims = await verifyAppToken(env, await exchangeAppToken(env, cred.studioBearer, org, site, { ...opts, app: "analytics" }), { ...opts, app: "analytics" });
   } catch (e) {
-    if (e instanceof AppTokenError && e.status < 500) return null;
-    throw e;
+    if (!(e instanceof AppTokenError) || e.status >= 500 || e.status === 429) throw e;
+    if (e.status === 404) return { why: e.code === "site_not_found" || e.code === "org_not_found" ? "no_permission" : "unknown_app" };
+    return { why: e.status === 403 ? "no_permission" : "unproven" };
   }
   const grant = claims.sites.get(site);
   // The same person, organization and project as the token that opened the site.
-  if (!grant || claims.sub !== access.claims.sub || claims.org.id !== access.claims.org.id || claims.org.slug !== org || grant.projectId !== access.grant.projectId) return null;
-  return grant.analyticsSiteId;
+  if (!grant?.analyticsSiteId || claims.sub !== access.claims.sub || claims.org.id !== access.claims.org.id || claims.org.slug !== org || grant.projectId !== access.grant.projectId) return { why: "unproven" };
+  return { id: grant.analyticsSiteId };
 }

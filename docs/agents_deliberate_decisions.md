@@ -1235,3 +1235,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The route only reads, as the person who has the token.
 - Undo: Remove the route from `src/api.ts`.
 - Status: open
+
+### 2026-12-29 · fix/site-data-review · Corrections to the read layer after review
+
+- Agent: claude-opus-5-6
+- Context: The reviews of the pull requests 277 and 280 found these problems. The coordinator asked for the corrections. The numbers and names below were the agent's.
+- Decision:
+  - The readiness check waits 3 seconds, not 15. A failed check stays for 55 seconds, and a good one for 6 hours.
+  - `fresh=1` does not replace an answer that is less than 10 seconds old. The button sends it with each read that starts in the 5 seconds after the click.
+  - The codes of `detail` are `unproven`, `no_permission`, `app_token` and `unknown_app`. They are the editor's names, not Studio's, so a change in Studio does not change them.
+  - When Studio limits the token requests, `visitors` answers 429 with `Retry-After`. The Traffic tab uses the source that it has.
+  - Parallel token exchanges do not share one request. The pull request 61 did this, and it caused 502 errors, because a Worker request cannot wait for the I/O of another request. The pull request 62 removed it.
+  - Each query to Deco Analytics sends `max_execution_time`. A database user with `readonly = 1` refuses this setting, and the queries then fail.
+- Other options: Studio's codes in `detail`; a limit of reads per person; keep the good check in KV for all isolates.
+- Risk: low
+- Undo: Revert this change.
+- Status: open
