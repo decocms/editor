@@ -1327,3 +1327,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A correction in the map takes up to 5 minutes to show.
 - Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
 - Status: open
+
+### 2026-12-29 · thalesvf/wireframe-outline-html · A zoom probe for the wireframe outline
+
+- Agent: claude-opus-5-5
+- Context: The hover outline moved from `<body>` to `<html>`, so a body's CSS `zoom` does not scale it twice. A review asked for a placement that does not depend on the engine: measure the outline and correct it by the ratio of the section's rect to the outline's rect.
+- Decision: A hidden probe, once per activation, tells if `getBoundingClientRect()` includes zoom. Without standard zoom, the section's rect is multiplied by the zoom of the section and its ancestors. Then the measured correction compares both rects in viewport pixels, once per place.
+- Other options: The measured ratio alone. With the older WebKit zoom each rect is in its element's own unzoomed units, so the two rects agree while the outline is 1/zoom too small. Keep the outline in `<body>` on engines without standard zoom (two code paths).
+- Risk: low. A transform with scale on an ancestor of the section is not in the probe; the measured correction covers it only for the outline's own ancestors.
+- Undo: Revert the commit.
+- Status: open
