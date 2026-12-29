@@ -51,6 +51,11 @@ export const RUM_PROPS = {
   error_code: z.union([label, z.int()]),
   error_status: z.int().check(z.minimum(0), z.maximum(999)),
   writes: count,
+  // content_change: the save calls inside it (counted in the store, so chained saves count), the sum of their times and
+  // of their waits for an earlier save in flight (perf.ts contentChangeTracker).
+  saves: count,
+  save_busy_ms: ms,
+  save_wait_ms: ms,
   failed_writes: count,
   blocks: count,
   rounds: count,
