@@ -339,29 +339,96 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   };
 
   /**
+   * Whether `getBoundingClientRect()` includes the CSS `zoom` of the element
+   * and its ancestors (standard zoom: Chrome 128+, Firefox), or gives the
+   * element's own unzoomed lengths (the older zoom of WebKit and Chrome).
+   * Measured once per activation with a hidden probe: a 10px child of a
+   * `zoom: 2` box measures 20px with standard zoom.
+   */
+  let rectsZoomed: boolean | null = null;
+  const rectIncludesZoom = (): boolean => {
+    if (rectsZoomed !== null) return rectsZoomed;
+    const probe = doc.createElement("div");
+    probe.dataset.decoWireframe = "zoom-probe";
+    probe.style.cssText =
+      "position:absolute;visibility:hidden;pointer-events:none;top:0;left:0;zoom:2;";
+    const child = doc.createElement("div");
+    child.dataset.decoWireframe = "zoom-probe-child";
+    child.style.cssText = "width:10px;height:10px;";
+    probe.append(child);
+    doc.documentElement.append(probe);
+    rectsZoomed = child.getBoundingClientRect().width > 15;
+    probe.remove();
+    return rectsZoomed;
+  };
+
+  /** The product of the CSS `zoom` of `el` and of each ancestor. */
+  const zoomOf = (el: Element): number => {
+    let z = 1;
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      z *= Number.parseFloat(getComputedStyle(node).zoom) || 1;
+    }
+    return z;
+  };
+
+  type Box = { top: number; left: number; width: number; height: number };
+  /** `el`'s rect in viewport pixels, whichever zoom the engine has. */
+  const viewportRect = (el: Element): Box => {
+    const r = el.getBoundingClientRect();
+    const z = rectIncludesZoom() ? 1 : zoomOf(el);
+    return { top: r.top * z, left: r.left * z, width: r.width * z, height: r.height * z };
+  };
+
+  const setBox = (b: Box) =>
+    Object.assign(outline.style, {
+      display: "block",
+      top: `${b.top}px`,
+      left: `${b.left}px`,
+      width: `${b.width}px`,
+      height: `${b.height}px`,
+    });
+
+  /**
    * Document coordinates: the outline scrolls with the page, natively. The
    * outline is a child of `<html>`, not `<body>`: a site can zoom its body
    * (CSS `zoom`, to scale a desktop layout to the viewport), and that zoom
-   * would scale these lengths a second time. The rect already has every zoom
-   * in it, so the lengths are divided by `<html>`'s own zoom (1 nearly always).
+   * would scale these lengths a second time. The lengths are the section's
+   * viewport rect over `<html>`'s own zoom (1 nearly always). Then the outline
+   * is measured once, and a difference (an offset or a scale this did not
+   * know) is corrected by the measured ratio. Once per place: no loop.
    */
   const place = (section: Element) => {
-    const r = section.getBoundingClientRect();
-    const zoom = Number.parseFloat(getComputedStyle(doc.documentElement).zoom) || 1;
-    const top = (r.top + scrollY) / zoom;
-    const left = (r.left + scrollX) / zoom;
-    Object.assign(outline.style, {
-      display: "block",
-      top: `${top}px`,
-      left: `${left}px`,
-      width: `${r.width / zoom}px`,
-      height: `${r.height / zoom}px`,
-    });
+    const t = viewportRect(section);
+    const zoom = zoomOf(doc.documentElement);
+    let box: Box = {
+      top: (t.top + scrollY) / zoom,
+      left: (t.left + scrollX) / zoom,
+      width: t.width / zoom,
+      height: t.height / zoom,
+    };
+    setBox(box);
+    const o = viewportRect(outline);
+    if (o.width > 0 && o.height > 0 && box.width > 0 && box.height > 0) {
+      // Viewport pixels for each pixel set on the outline.
+      const kx = o.width / box.width;
+      const ky = o.height / box.height;
+      const next = {
+        top: box.top + (t.top - o.top) / ky,
+        left: box.left + (t.left - o.left) / kx,
+        width: t.width / kx,
+        height: t.height / ky,
+      };
+      const off = Math.max(...(["top", "left", "width", "height"] as const).map((k) => Math.abs(next[k] - box[k])));
+      if (off > 0.5) {
+        box = next;
+        setBox(box);
+      }
+    }
     badge.textContent = label || displayKey(section);
     Object.assign(badge.style, {
       display: "block",
-      top: `${Math.max(0, top - 20)}px`,
-      left: `${left}px`,
+      top: `${Math.max(0, box.top - 20)}px`,
+      left: `${box.left}px`,
     });
   };
 
@@ -500,6 +567,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
   const activate = () => {
     if (active) return;
     active = true;
+    rectsZoomed = null;
     // Not in `<body>`: a body's CSS `zoom` would scale the outline (`place`).
     doc.documentElement.append(outline, badge);
     doc.addEventListener("mousemove", onMove, true);
