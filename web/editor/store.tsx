@@ -242,6 +242,7 @@ export function EditorProvider({
   productionUrl = null,
   canWrite = true,
   watch = null,
+  hostDraft = null,
   children,
 }: {
   org: string;
@@ -253,6 +254,11 @@ export function EditorProvider({
   canWrite?: boolean;
   /** The site's watch channel; null where there is none. Keep it the same between renders. */
   watch?: Watch | null;
+  /**
+   * The draft that the MCP host names (web/host-draft.ts), or null. It wins over the draft used last. A new name opens
+   * that draft, as a pick in the selector does; null keeps the open draft.
+   */
+  hostDraft?: string | null;
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
@@ -331,26 +337,61 @@ export function EditorProvider({
   const unsaved = pending.current.size > 0 || sending.current.size > 0 || Object.keys(conflicts).length > 0;
   const touch = () => setUnsavedTick((n) => n + 1);
 
-  // Pick the draft: the one used last on this site, else the person's newest. Never someone else's by default.
+  const hostDraftRef = useRef(hostDraft);
+  hostDraftRef.current = hostDraft;
+  /** The host's draft that the editor last took (opened, tried, or saw go away): a change of `hostDraft` is news. */
+  const followed = useRef<string | null>(null);
+  /**
+   * The host's draft when the drafts list does not have it: read it, else create it (`create_draft` returns a draft
+   * that exists). Null when neither works: the editor keeps its usual pick, and the boot does not fail.
+   */
+  const fetchHostDraft = useCallback(
+    async (name: string, ahead?: Promise<DraftResource> | null): Promise<DraftResource | null> => {
+      try {
+        return await (ahead ?? client.getDraft(name));
+      } catch {}
+      if (canWrite) {
+        try {
+          return await client.createDraft(name);
+        } catch (e) {
+          console.warn(`deco Editor: could not open the host's draft "${name}".`, e);
+          return null;
+        }
+      }
+      console.warn(`deco Editor: the host's draft "${name}" does not exist, and this person may only read.`);
+      return null;
+    },
+    [client, canWrite],
+  );
+
+  // Pick the draft: the one the host names, else the one used last on this site, else the person's newest. Never
+  // someone else's by default.
   useEffect(() => {
     let live = true;
     (async () => {
       try {
         setPicked(false);
-        // The draft used last on this site is the likely pick: read it (the draft and its schema, index and changes)
-        // while the drafts list loads, instead of after it.
+        const wanted = hostDraftRef.current;
+        followed.current = wanted;
+        // The likely pick (the host's draft, else the one used last on this site): read it (the draft and its schema,
+        // index and changes) while the drafts list loads, instead of after it.
         const stored = storedDraft(org, site);
-        const ahead = stored ? client.getDraft(stored) : null;
+        const first = wanted ?? stored;
+        const ahead = first ? client.getDraft(first) : null;
         ahead?.catch(() => {});
-        if (stored) client.prefetchBoot(stored);
-        const list = await client.listDrafts();
+        if (first) client.prefetchBoot(first);
+        let list = await client.listDrafts();
         if (!live) return;
+        // Studio made the host's draft before it named it, but the list can be older than that.
+        const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
+        if (!live) return;
+        if (added) list = [...list, added];
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         // Someone who may only read opens the newest draft of anyone: they cannot start one of their own.
         const newest = canWrite ? undefined : [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-        const pick = list.find((d) => d.name === stored) ?? mine[0] ?? newest;
+        const pick = (wanted ? list.find((d) => d.name === wanted) : undefined) ?? list.find((d) => d.name === stored) ?? mine[0] ?? newest;
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
-        const res = pick ? await (ahead && pick.name === stored ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null;
+        const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
         setDrafts(list);
         setLabels(labelsOfRows(list));
@@ -363,7 +404,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, prefix, canWrite]);
+  }, [client, org, site, prefix, canWrite, fetchHostDraft]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -873,6 +914,29 @@ export function EditorProvider({
     if (Object.keys(conflictsRef.current).length) throw new Error(tr("conflict.chooseFirst"));
     if (pending.current.size || sending.current.size) throw new Error(tr("conflict.notSavedYetTryAgain"));
   }, [flush]);
+
+  // The host names another draft while the editor is open (a coding session starts): open it as a pick in the selector
+  // does, after the edits that wait are saved. When the host's draft goes away (the session ends), the open draft stays.
+  useEffect(() => {
+    if (!picked || hostDraft === followed.current) return;
+    followed.current = hostDraft;
+    if (!hostDraft || draftRef.current === hostDraft) return;
+    const name = hostDraft;
+    const listed = !!drafts?.some((d) => d.name === name);
+    void settle().then(
+      () =>
+        fetchHostDraft(name).then((d) => {
+          // A newer name from the host wins.
+          if (!d || followed.current !== name) return;
+          if (!listed) {
+            setDrafts((ds) => (ds && !ds.some((r) => r.name === name) ? [...ds, d] : ds));
+            takeLabel(d);
+          }
+          setDraft(d);
+        }),
+      (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+    );
+  }, [picked, hostDraft, drafts, settle, fetchHostDraft, takeLabel]);
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
   const creatingDraft = useCallback(async (run: () => Promise<void>) => {

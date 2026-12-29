@@ -1327,3 +1327,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A correction in the map takes up to 5 minutes to show.
 - Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
 - Status: open
+
+### 2026-12-29 · thalesvf/host-context-draft · The editor opens the host's draft
+
+- Agent: claude-opus-5-5
+- Context: The coordinator gave the contract: Studio sends `project.draft` in the host context, after it made the draft and set its `previewServerUrl` to the coding session's sandbox. The editor must open that draft, follow a change, ignore an invalid name and keep the current draft when the field goes away. The details below were the agent's.
+- Decision:
+  - The host's draft wins over the draft used last, also at boot. The editor keeps it as the draft used last (`sites:draft:<org>/<site>`), as a pick in the selector does. Thus a later open without `project.draft` opens it again.
+  - If `list_drafts` does not have it, the editor reads it with `get_draft`, else calls `create_draft` (it returns a draft that exists). It does not retry on a timer. It gives no label to a draft that it creates this way: Studio names the draft. A person who may only read cannot create it, so the editor opens its usual pick.
+  - A change of the field opens the new draft only after the waiting edits are saved (`settle`, as `selectDraft` does). If an edit is still in a conflict, the editor shows the save error and stays on its draft. It does not try again later.
+  - An invalid name counts as no draft: the open draft stays, and the editor writes a `console.warn`.
+- Other options: Do not keep the host's draft as the draft used last (after the session ends, the next open would show the person's own draft, but the sandbox's changes would be hidden again). Retry `list_drafts` for some seconds before `create_draft` (slower, and `create_draft` is idempotent).
+- Risk: low. After a coding session ends, the draft used last can point to a sandbox that is stopped, until the person picks another draft.
+- Undo: Revert the commit. Without `project.draft` from the host, nothing changes.
+- Status: open

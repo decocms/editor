@@ -57,8 +57,11 @@ export interface Host {
   openLink(url: string): void;
 }
 
-/** The editing state (draft, schema, content) shared by every section of one site. */
-export function SiteEditor({ access, host, person, children }: { access: SiteAccess; host: Host; person?: string | null; children: ReactNode }) {
+/**
+ * The editing state (draft, schema, content) shared by every section of one site. `hostDraft`: the draft that an MCP
+ * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes.
+ */
+export function SiteEditor({ access, host, person, hostDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
   const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
@@ -68,7 +71,7 @@ export function SiteEditor({ access, host, person, children }: { access: SiteAcc
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}

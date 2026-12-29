@@ -30,6 +30,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/model-context.ts` | What the MCP app tells the host's model (the open draft and block). |
 | `web/handoff.ts`, `web/handoff-ui.tsx` | A chat's change handed to the open editor (`edit_open_draft`): the protocol, the (empty) card and the receiver. |
 | `web/host-transport.ts` | The App SDK transport pinned to the Studio origin when the app runs at `/app`. |
+| `web/host-draft.ts` | The draft that the MCP host names in its context (`project.draft`), for the store to open. |
 | `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), flow timings (`perf.ts`) and their RUM batcher (`rum.ts`), watch channel (`watch.ts`), stale notice (`stale.ts`, `stale-notice.tsx`), who is here (`presence.ts`, `presence-ui.tsx`), form (`schema-form.tsx`), Content view, draft bar, Releases timeline (`releases.tsx`). |
 | `web/i18n/` | The interface's language (`locale-store.ts`) and the editor's texts in English (`en.ts`) and Brazilian Portuguese (`pt-br.ts`). |
 | `web/editor/ui/` | The frame of every section: `SectionHeader` and `SectionBody` (`section.tsx`), `List`, `Row` and `ListSkeleton` (`list.tsx`). |
