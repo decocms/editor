@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { handleMcp } = await import("../src/mcp");
-const { HANDOFF_KIND, HANDOFF_TOOL } = await import("../src/handoff");
+const { HANDOFF_KIND, HANDOFF_TOOL, READ_TOOL } = await import("../src/handoff");
 
 const objectCalls: string[] = [];
 const env = { STUDIO_ORIGIN: "https://studio.test", CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async (url: string) => (objectCalls.push(url), Response.json({})) }) } } as never;
@@ -79,5 +79,39 @@ describe(HANDOFF_TOOL, () => {
   test("needs some credential, as every tool", async () => {
     const out = await call(change, {});
     expect(out.result.isError).toBe(true);
+  });
+});
+
+describe(READ_TOOL, () => {
+  const callRead = async (args: Record<string, unknown>) =>
+    (await (
+      await handleMcp(
+        new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json", "x-studio-token": studioToken }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: READ_TOOL, arguments: args } }) }),
+        env,
+        null,
+      )
+    ).json()) as any;
+
+  test("is listed read-only with the editor's UI, so Studio mounts the (empty) card that asks the open editor", async () => {
+    const out = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), env, null)).json()) as any;
+    const t = out.result.tools.find((x: any) => x.name === READ_TOOL);
+    expect(t._meta.ui.resourceUri).toBe("ui://sites/editor");
+    expect(t.annotations.readOnlyHint).toBe(true);
+    expect(t.inputSchema.required).toEqual(["site", "draft", "blocks"]);
+    expect(t.description).toContain("Use it instead of `content_rpc` or `get_draft`");
+  });
+
+  test("with only Studio's generic token (a chat run), gives the read back and reads nothing", async () => {
+    const out = await callRead({ site: "docs", draft: "ana-bta0bjsm", blocks: ["pages-home"] });
+    expect(out.result.isError).toBe(false);
+    expect(out.result.structuredContent).toMatchObject({ kind: HANDOFF_KIND, org: "acme", site: "docs", draft: "ana-bta0bjsm", changes: [], read: ["pages-home"] });
+    expect(out.result.content[0].text).toContain("The bodies come in the App Context");
+    expect(objectCalls).toEqual([]);
+    expect(fetched).toEqual([]);
+  });
+
+  test("refuses what does not fit", async () => {
+    expect((await callRead({ site: "docs", draft: "ana-bta0bjsm", blocks: [] })).error?.message).toContain("at least one");
+    expect((await callRead({ site: "Not A Slug", draft: "ana-bta0bjsm", blocks: ["x"] })).error?.message).toContain("slugs");
   });
 });
