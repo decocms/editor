@@ -55,12 +55,15 @@ export function createR2DeliveryStore(
     fetch?: typeof fetch;
     /** Called after each bucket operation (`get`, `put`, `cdn`) with its duration, for Server-Timing. */
     trace?: (op: string, ms: number) => void;
+    /** Called with the characters of each body read (from R2 or the CDN), for Server-Timing. */
+    onRead?: (chars: number) => void;
   } = {},
 ): DeliveryStore {
   const timeoutMs = options.conditionalTimeoutMs ?? CONDITIONAL_PUT_TIMEOUT_MS;
   const cdn = options.publicOrigin === undefined ? "https://delivery.decocms.com" : options.publicOrigin;
   const doFetch = options.fetch ?? fetch;
   const trace = options.trace;
+  const onRead = options.onRead;
   const timed = async <T>(op: string, run: () => Promise<T>): Promise<T> => {
     if (!trace) return run();
     const t = performance.now();
@@ -80,7 +83,9 @@ export function createR2DeliveryStore(
         await res.body?.cancel();
         return null;
       }
-      return { text: await res.text(), etag: res.headers.get("etag") };
+      const text = await res.text();
+      onRead?.(text.length);
+      return { text, etag: res.headers.get("etag") };
     } catch {
       return null;
     }
@@ -128,7 +133,9 @@ export function createR2DeliveryStore(
     }
     try {
       const body = object as R2ObjectBody;
-      return { text: await timed("body", () => body.text()), etag: object.httpEtag };
+      const text = await timed("body", () => body.text());
+      onRead?.(text.length);
+      return { text, etag: object.httpEtag };
     } catch (error) {
       throw new DeliveryUnavailableError(key, error);
     }

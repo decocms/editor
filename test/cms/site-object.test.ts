@@ -367,6 +367,51 @@ describe("publish and rollback", () => {
   });
 });
 
+describe("x-do-timing", () => {
+  const timingOf = async (t: ReturnType<typeof site>, body: unknown) => {
+    const res = await t.object.fetch(
+      new Request("https://cms-site/acme/drafts/d/rpc", { method: "POST", headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), "content-type": "application/json" }, body: JSON.stringify(body) }),
+    );
+    const answer = (await res.json()) as Array<{ result?: { versions?: Record<string, string> }; error?: unknown }>;
+    expect(answer.map((a) => a.error ?? null)).toEqual([null, null, null]);
+    const header = res.headers.get("x-do-timing") ?? "";
+    const m = /^(\d+) ops \d+ms run \d+ms max \d+ms read (\d+)kb age \d+s reqs (\d+) cache \d+kb ws (\d+)$/.exec(header);
+    if (!m) throw new Error(`unexpected x-do-timing: ${header}`);
+    return { ops: Number(m[1]), readKb: Number(m[2]), reqs: Number(m[3]), ws: Number(m[4]), version: answer[0]!.result!.versions!.page! };
+  };
+  // The editor's autosave batch (web/editor/cms.ts `save`).
+  const save = (body: unknown, ifMatch: string | null) => [
+    { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { page: body }, ifMatch: { page: ifMatch } } },
+    { jsonrpc: "2.0", id: 2, method: "changes.list" },
+    { jsonrpc: "2.0", id: 3, method: "cms.draft" },
+  ];
+
+  test("a save of one block: the same operations however many saves came before; the KB read follow the draft's size", async () => {
+    const t = site();
+    await t.call("POST", "drafts", { name: "d" });
+    let version: string | null = null;
+    const ops: number[] = [];
+    const reqs: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const r = await timingOf(t, save({ __resolveType: "page", i }, version));
+      version = r.version;
+      if (i > 0) ops.push(r.ops); // the first save also adds the name to the draft's index
+      reqs.push(r.reqs);
+      expect(r.ws).toBe(0);
+      expect(r.readKb).toBe(0);
+    }
+    expect(new Set(ops).size).toBe(1);
+    // The instance counts its requests (the draft's creation was the first).
+    expect(reqs[0]).toBe(2);
+    expect(reqs.at(-1)).toBe(21);
+    // A large page: each save reads it back (the save's own read, changes.list, cms.draft).
+    const big = await timingOf(t, save({ __resolveType: "page", text: "x".repeat(40 * 1024) }, version));
+    const after = await timingOf(t, save({ __resolveType: "page", text: "y".repeat(40 * 1024) }, big.version));
+    expect(after.ops).toBe(ops[0]!);
+    expect(after.readKb).toBeGreaterThanOrEqual(3 * 40);
+  });
+});
+
 describe("helpers", () => {
   test("trustedHosts: current settings, plus live hosts that no changed setting added", () => {
     const s = { previewServerUrl: "https://new.acme.com", productionUrl: null };
