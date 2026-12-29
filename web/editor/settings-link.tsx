@@ -14,6 +14,18 @@ export function takeSettingsFocus(hash = typeof location === "undefined" ? "" : 
   return f;
 }
 
+const SITE_DATA = "site-data";
+type Address = Pick<Location, "search" | "hash">;
+/** Whether the address opens Settings on Site data: `?view=site-data`, or `#site-data`. */
+export const opensSiteData = (at: Address | undefined = typeof location === "undefined" ? undefined : location) => !!at && (new URLSearchParams(at.search).get("view") === SITE_DATA || at.hash === `#${SITE_DATA}`);
+/** The address's query with Site data open or not. In the query, because the sign-in loses the `#`. */
+export function siteDataSearch(open: boolean, search = ""): string {
+  const q = new URLSearchParams(search);
+  if (open) q.set("view", SITE_DATA);
+  else q.delete("view");
+  return q.size ? `?${q}` : "";
+}
+
 type OpenSettings = (field?: string) => void;
 const Ctx = createContext<OpenSettings | null>(null);
 /** How a section opens Settings (the caller's section navigation). Set by SectionView (../editor.tsx). */

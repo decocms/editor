@@ -28,7 +28,7 @@ import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
 import { LinkSiteProvider } from "./editor/content-link";
-import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
+import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
 import { useFocusAction } from "./editor/focus";
@@ -197,8 +197,6 @@ function SiteReleases() {
 }
 
 type SettingsView = "general" | "data";
-/** The `#` of the address that opens Settings on Site data. */
-export const SITE_DATA_HASH = "#site-data";
 
 const SettingsViews = ({ value, onChange }: { value: SettingsView; onChange?(v: SettingsView): void }) => (
   <Segmented<SettingsView> label={tr("siteData.views")} value={value} onChange={onChange ?? (() => {})} disabled={!onChange} options={[["general", tr("siteData.viewGeneral")], ["data", tr("siteData.title")]]} />
@@ -207,11 +205,11 @@ const SettingsViews = ({ value, onChange }: { value: SettingsView; onChange?(v: 
 /** Settings: the site's settings, and its data (keys and hosts) in a view of its own. */
 function Settings(props: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
   const { access, host } = props;
-  const [view, setView] = useState<SettingsView>(() => (location.hash === SITE_DATA_HASH ? "data" : "general"));
+  const [view, setView] = useState<SettingsView>(() => (opensSiteData() ? "data" : "general"));
   const pick = (v: SettingsView) => {
     setView(v);
     // The standalone page keeps the view in its address; inside an MCP host the page has none.
-    if (host.kind === "standalone") history.replaceState(history.state, "", location.pathname + location.search + (v === "data" ? SITE_DATA_HASH : ""));
+    if (host.kind === "standalone") history.replaceState(history.state, "", location.pathname + siteDataSearch(v === "data", location.search));
   };
   const views = <SettingsViews value={view} onChange={pick} />;
   const api = useMemo<SiteDataApi>(() => ({ ...host.siteData(access.org.slug, access.site), keys: () => host.cms(access.org.slug, access.site)("list_site_tokens", {}) }), [host, access.org.slug, access.site]);
@@ -395,7 +393,7 @@ export function SectionSkeleton({ section }: { section: Section }) {
 
 /** Settings while the site opens: the same cards, with bars where the site's values go. */
 function SettingsSkeleton() {
-  if (typeof location !== "undefined" && location.hash === SITE_DATA_HASH)
+  if (opensSiteData())
     return (
       <>
         <SectionHeader title={tr("common.settings")} description={null} views={<SettingsViews value="data" />} />

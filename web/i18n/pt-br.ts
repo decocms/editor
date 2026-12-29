@@ -1050,6 +1050,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "siteData.remove": "Remover",
   "siteData.removeTitle": "Remover {host}?",
   "siteData.removeBody": "As visitas e os eventos de {host} e de seus subdomínios deixam de ser gravados, em cerca de 2 minutos e meio. O que não é gravado não pode ser recuperado.",
+  "siteData.removeLast": "{host} é o último host da lista. Sem ele, todos os dados do navegador são recusados.",
   "siteData.onlyAdminsChangeHosts": "Só proprietários e administradores da organização mudam esta lista.",
   "siteData.changesTake": "As mudanças levam cerca de 2 minutos e meio para valer.",
   "siteData.savedApplies": "Salvo. Passa a valer em cerca de 2 minutos e meio.",

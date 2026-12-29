@@ -1049,6 +1049,7 @@ export const editorEn = {
   "siteData.remove": "Remove",
   "siteData.removeTitle": "Remove {host}?",
   "siteData.removeBody": "Visits and events from {host} and its subdomains stop being recorded, in about 2.5 minutes. What is not recorded can't be recovered.",
+  "siteData.removeLast": "{host} is the last host in the list. Without it, all browser data is refused.",
   "siteData.onlyAdminsChangeHosts": "Only owners and admins of the organization change this list.",
   "siteData.changesTake": "Changes take about 2.5 minutes to apply.",
   "siteData.savedApplies": "Saved. It applies in about 2.5 minutes.",

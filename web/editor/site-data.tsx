@@ -14,7 +14,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { AlertCircle, AlertTriangle, Check, Copy01, Trash01 } from "@untitledui/icons";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { SettingsCard, SettingsCardItem, SettingsCardRow, SettingsSection } from "@/components/settings/settings-section";
 import { localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { dataHostOf, hostListed, isDataHost, isSharedDomain, MAX_DATA_HOSTS } from "../../src/data-hosts";
@@ -80,6 +80,8 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(lo
 export function SiteData({ site, api, canManage }: { site: string; api: SiteDataApi; /** Owners and admins, as far as the editor knows; Studio decides. */ canManage: boolean }) {
   const [keys, setKeys] = useState<{ pairs: KeyPair[]; serverOnly: number } | null>(null);
   const [error, setError] = useState<DataError | null>(null);
+  /** Studio's own answer on who may write (the permission that creates keys too). Undefined: not here yet. Null: that read failed. */
+  const [canWrite, setCanWrite] = useState<boolean | null | undefined>(undefined);
   const load = useCallback(async () => {
     setError(null);
     const a = await ask(api.keys());
@@ -91,20 +93,21 @@ export function SiteData({ site, api, canManage }: { site: string; api: SiteData
   return (
     <div className="flex flex-col gap-8" data-testid="site-data">
       <p className="px-4 text-sm text-muted-foreground">{tr("siteData.intro")}</p>
-      <Keys site={site} api={api} canManage={canManage} keys={keys} error={error} reload={load} />
+      <Keys site={site} api={api} canManage={canWrite ?? canManage} checking={canWrite === undefined} keys={keys} error={error} reload={load} />
       {publicKey && <CodeToPaste site={site} publicKey={publicKey} />}
-      <Hosts site={site} api={api} />
+      <Hosts site={site} api={api} onAccess={setCanWrite} />
     </div>
   );
 }
 
 // --- The keys ---
 
-function Keys({ site, api, canManage, keys, error, reload }: { site: string; api: SiteDataApi; canManage: boolean; keys: ReturnType<typeof keyPairs> | null; error: DataError | null; reload(): Promise<void> }) {
+function Keys({ site, api, canManage, checking, keys, error, reload }: { site: string; api: SiteDataApi; canManage: boolean; /** `canManage` can still change: the button waits. */ checking: boolean; keys: ReturnType<typeof keyPairs> | null; error: DataError | null; reload(): Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<DataError | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [privateKey, setPrivateKey] = useState<string | null>(null);
+  const copyPrivateKey = useRef<HTMLButtonElement>(null);
   const create = async () => {
     if (!api.createKeys || busy) return;
     setBusy(true);
@@ -125,7 +128,7 @@ function Keys({ site, api, canManage, keys, error, reload }: { site: string; api
       title={tr("siteData.keys")}
       description={tr("siteData.keysDescription")}
     >
-      {privateKey && <PrivateKey value={privateKey} onDone={() => setPrivateKey(null)} />}
+      {privateKey && <PrivateKey value={privateKey} copyRef={copyPrivateKey} onDone={() => setPrivateKey(null)} />}
       {failed && <ErrorNote error={failed} openEditor={api.openEditor} />}
       <SettingsCard>
         {error ? (
@@ -138,7 +141,7 @@ function Keys({ site, api, canManage, keys, error, reload }: { site: string; api
             body={canManage ? (api.createKeys ? tr("siteData.noKeysBody") : tr("siteData.keysElsewhere")) : tr("siteData.askAnAdmin")}
             docs={DOCS_PAGES}
             task={TASK}
-            actions={start ? [{ label: start.label, primary: true, disabled: busy, onClick: start.run }] : []}
+            actions={start ? [{ label: start.label, primary: true, disabled: busy || checking, onClick: start.run }] : []}
           />
         ) : (
           keys.pairs.map((k, i) => (
@@ -156,7 +159,7 @@ function Keys({ site, api, canManage, keys, error, reload }: { site: string; api
         {keys && keys.serverOnly > 0 && !error ? <SettingsCardRow className="text-xs text-muted-foreground">{trn("siteData.serverOnly", keys.serverOnly)}</SettingsCardRow> : null}
         {keys && !first && !error && start ? (
           <SettingsCardRow>
-            <Button size="sm" variant="outline" disabled={busy} onClick={start.run}>
+            <Button size="sm" variant="outline" disabled={busy || checking} onClick={start.run}>
               {start.label}
             </Button>
           </SettingsCardRow>
@@ -165,7 +168,15 @@ function Keys({ site, api, canManage, keys, error, reload }: { site: string; api
       {keys && !first && !canManage && <p className="px-4 text-xs text-muted-foreground">{tr("siteData.askAnAdmin")}</p>}
       {confirm && (
         <Dialog open onOpenChange={(v) => !v && !busy && setConfirm(false)}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent
+            className="sm:max-w-md"
+            onCloseAutoFocus={(e) => {
+              // The dialog gives the focus back to its button; the new private key needs it more.
+              if (!copyPrivateKey.current) return;
+              e.preventDefault();
+              copyPrivateKey.current.focus();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>{tr("siteData.createNewKeysTitle")}</DialogTitle>
               <DialogDescription className="text-sm">{tr("siteData.createNewKeysBody")}</DialogDescription>
@@ -185,17 +196,19 @@ function Keys({ site, api, canManage, keys, error, reload }: { site: string; api
   );
 }
 
-/** The private key, shown once. */
-function PrivateKey({ value, onDone }: { value: string; onDone(): void }) {
+/** The private key, shown once. A region and not an alert: a screen reader reads a whole alert aloud, key included. The
+ * focus goes to the copy button, so the person hears the region's title and what to do. */
+function PrivateKey({ value, copyRef, onDone }: { value: string; copyRef: Ref<HTMLButtonElement>; onDone(): void }) {
+  const title = useId();
   return (
-    <Alert variant="warning" data-testid="private-key">
+    <Alert variant="warning" role="region" aria-labelledby={title} data-testid="private-key">
       <AlertTriangle />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <AlertTitle className="line-clamp-none">{tr("siteData.privateKeyTitle")}</AlertTitle>
+          <AlertTitle id={title} className="line-clamp-none">{tr("siteData.privateKeyTitle")}</AlertTitle>
           <AlertDescription>{tr("siteData.privateKeyBody")}</AlertDescription>
         </div>
-        <KeyValue value={value} label={tr("siteData.copyPrivateKey")} />
+        <KeyValue value={value} label={tr("siteData.copyPrivateKey")} focusRef={copyRef} />
         <div>
           <Button size="sm" variant="outline" onClick={onDone}>
             {tr("siteData.savedIt")}
@@ -208,23 +221,23 @@ function PrivateKey({ value, onDone }: { value: string; onDone(): void }) {
 
 const BOX = "min-w-0 rounded-md border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground";
 
-function KeyValue({ value, label }: { value: string; label: string }) {
+function KeyValue({ value, label, focusRef }: { value: string; label: string; focusRef?: Ref<HTMLButtonElement> }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-2">
       <code translate="no" className={`${BOX} w-full break-all select-all`}>
         {value}
       </code>
-      <CopyButton value={value} label={label} />
+      <CopyButton value={value} label={label} focusRef={focusRef} />
     </div>
   );
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+function CopyButton({ value, label, focusRef }: { value: string; label: string; /** Takes the focus when it appears. */ focusRef?: Ref<HTMLButtonElement> }) {
   const { handleCopy, copied } = useCopy();
   const [failed, setFailed] = useState(false);
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" onClick={() => void handleCopy(value).then(() => setFailed(false), () => setFailed(true))}>
+      <Button ref={focusRef} autoFocus={!!focusRef} size="sm" variant="outline" onClick={() => void handleCopy(value).then(() => setFailed(false), () => setFailed(true))}>
         {copied ? <Check size={14} /> : <Copy01 size={14} />}
         {copied ? tr("common.copied") : label}
       </Button>
@@ -279,7 +292,7 @@ interface Policy {
 type Refused = { state: "unavailable" } | { state: "error" } | { state: "ok"; days: number; hosts: Array<{ host: string; events: number; lastHour: string | null }> };
 type Change = { hosts: string[]; enforce: boolean | null };
 
-function Hosts({ site, api }: { site: string; api: SiteDataApi }) {
+function Hosts({ site, api, onAccess }: { site: string; api: SiteDataApi; /** Whether the person may write, or null when it could not be read. */ onAccess(canWrite: boolean | null): void }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [error, setError] = useState<DataError | null>(null);
@@ -294,11 +307,15 @@ function Hosts({ site, api }: { site: string; api: SiteDataApi }) {
   const load = useCallback(async () => {
     setError(null);
     const a = await ask(api.hosts());
-    if (a.status !== 200) return setError(dataError(a, site));
+    if (a.status !== 200) {
+      onAccess(null);
+      return setError(dataError(a, site));
+    }
     const { refused: r, ...p } = a.body as Policy & { refused: Refused };
+    onAccess(p.canWrite);
     setPolicy(p);
     setRefused(r);
-  }, [api, site]);
+  }, [api, site, onAccess]);
   useEffect(() => void load(), [load]);
 
   /** Saves the list; true when it is saved. With no choice about the other hosts yet, the person makes it first. */
@@ -510,12 +527,26 @@ function Hosts({ site, api }: { site: string; api: SiteDataApi }) {
             )
           }
         >
-          {asking.kind === "remove" ? <p>{tr("siteData.removeBody", { host: asking.host })}</p> : <RefusingMeans hosts={asking.hosts} choose={asking.kind === "choose"} />}
+          {asking.kind === "remove" ? (
+            <>
+              <p>{tr("siteData.removeBody", { host: asking.host })}</p>
+              {policy.enforce && policy.hosts.length === 1 && <AllRefused text={tr("siteData.removeLast", { host: asking.host })} />}
+            </>
+          ) : (
+            <RefusingMeans hosts={asking.hosts} choose={asking.kind === "choose"} />
+          )}
         </HostsDialog>
       )}
     </>
   );
 }
+
+const AllRefused = ({ text }: { text: string }) => (
+  <Alert variant="destructive">
+    <AlertCircle />
+    <AlertDescription>{text}</AlertDescription>
+  </Alert>
+);
 
 /** What refusing the other hosts does, before it is turned on. */
 function RefusingMeans({ hosts, choose }: { hosts: string[]; choose: boolean }) {
@@ -528,10 +559,7 @@ function RefusingMeans({ hosts, choose }: { hosts: string[]; choose: boolean }) 
         <li>{tr("siteData.means.time")}</li>
       </ul>
       {hosts.length === 0 ? (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertDescription>{tr("siteData.means.empty")}</AlertDescription>
-        </Alert>
+        <AllRefused text={tr("siteData.means.empty")} />
       ) : (
         <div className="flex flex-col gap-1">
           <p className="font-medium">{tr("siteData.means.only")}</p>

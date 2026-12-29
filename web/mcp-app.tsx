@@ -12,7 +12,8 @@ import { FOCUS_QUERY } from "./editor/focus-slots";
 import { followHostLocale, useLocale } from "./i18n/locale-store";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
-import { SECTIONS, SITE_DATA_HASH, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { siteDataSearch } from "./editor/settings-link";
+import { SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
 import { FocusFrame, FocusFrameSkeleton, FocusProvider, TOPBAR_SLOT, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
@@ -80,7 +81,7 @@ const host: Host = {
     createKeys: null,
     hosts: () => call<{ status: number; body: unknown }>("get_data_hosts", { org, site }),
     saveHosts: (change) => call<{ status: number; body: unknown }>("set_data_hosts", { org, site, ...change }),
-    openEditor: () => void app.openLink({ url: `${studioModulesOrigin() ?? "https://editor.decocms.com"}/${org}/${site}/settings${SITE_DATA_HASH}` }),
+    openEditor: () => void app.openLink({ url: `${studioModulesOrigin() ?? "https://editor.decocms.com"}/${org}/${site}/settings${siteDataSearch(true)}` }),
   }),
   assets: (org, site) => ({
     maxBytes: MCP_ASSET_MAX_BYTES,

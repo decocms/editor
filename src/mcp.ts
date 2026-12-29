@@ -122,7 +122,7 @@ const TOOLS = [
   {
     name: "set_data_hosts",
     description:
-      "Replace the hosts that may send a site's browser analytics. With enforce true, visits and events of every other host are not recorded and cannot be recovered: ask the person first. A host includes its subdomains. Takes about 2.5 minutes to apply. Owners and admins only.",
+      "Replace the hosts that may send a site's browser analytics. With enforce true, visits and events of every other host are not recorded and cannot be recovered: ask the person first. A host includes its subdomains. A new host that many sites share (workers.dev, com.br) is refused. Takes about 2.5 minutes to apply. Owners and admins only.",
     inputSchema: {
       ...siteArgs,
       properties: {

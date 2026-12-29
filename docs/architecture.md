@@ -204,6 +204,8 @@ Settings › Site data (`web/editor/site-data.tsx`) turns on a site's data: the 
 - The analytics id comes only from that permission (`analyticsSiteId`). Do not guess it from the slug.
 - Inside Studio, the only Studio credential is the `x-studio-token`, and Studio gives no permission for it (403 `credential_not_supported`). The screen then opens the standalone editor for the hosts.
 - A save sends the date of the list that the person saw. If the stored list is newer, the answer is 409 `hosts_changed` and nothing is saved.
+- A host that is new to the list must be a host name of one site. An IP address or a domain that many sites share (`isSharedDomain`) is 400 `bad_hosts`, for the screen and for agents.
+- `?view=site-data` in the address of Settings opens this view.
 - `ANALYTICS_ADMIN_ORIGIN` is the address of Deco Analytics' admin API. Without it, the Worker uses the public `workers.dev` address (`analyticsAdminOrigin`).
 
 ## Next phase (planned, not built)

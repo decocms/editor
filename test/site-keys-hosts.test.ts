@@ -181,6 +181,18 @@ describe("the allowed hosts", () => {
     expect((await ui("PUT", "hosts", { ...change, seen: "2026-01-05T00:00:00.000Z" })).status).toBe(200);
   });
 
+  test("a new host that is shared by many sites, or no host, is refused for the page and for agents; an older entry can stay", async () => {
+    for (const bad of ["workers.dev", "COM.BR", "*.vercel.app", "10.0.0.1", ""]) {
+      const wrong = { ...change, hosts: ["acme.com", bad] };
+      const r = await ui("PUT", "hosts", wrong);
+      expect([bad, r.status, r.body.code]).toEqual([bad, 400, "bad_hosts"]);
+      expect((await mcp("tools/call", { name: "set_data_hosts", arguments: { org: "acme-org", site: "acme", ...wrong } })).structuredContent).toMatchObject({ status: 400, body: { code: "bad_hosts" } });
+    }
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    policy.hosts = ["acme.com", "workers.dev"];
+    expect((await ui("PUT", "hosts", { ...change, hosts: ["workers.dev", "new.acme.workers.dev"] })).status).toBe(200);
+  });
+
   test("a member reads and does not write", async () => {
     failing(TOKEN, 200, { token: permissionOf(READ) });
     expect((await ui("GET", "hosts")).body.canWrite).toBe(false);

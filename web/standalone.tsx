@@ -4,6 +4,7 @@
 import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { opensSiteData, siteDataSearch } from "./editor/settings-link";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
 import { applyTheme, followSystemTheme, type Theme } from "./theme";
@@ -240,7 +241,7 @@ const host: Host = {
   },
 };
 
-const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + location.search)}`);
+const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + (opensSiteData() ? siteDataSearch(true, location.search) : location.search))}`);
 const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {

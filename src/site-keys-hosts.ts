@@ -7,6 +7,7 @@
 //
 // The private key is in one answer of Studio. `createKeyPair` hands it to the caller and to nothing else: only the
 // standalone app's route calls it (src/api.ts), never an MCP tool, and no answer or error of Studio is logged here.
+import { dataHostOf, isSharedDomain } from "./data-hosts";
 import { studioOrigin, type Env } from "./env";
 import { authHeaders, type StudioAuth } from "./studio";
 
@@ -156,6 +157,13 @@ export async function saveDataHosts(env: SiteDataEnv, org: string, site: string,
   const current = now?.status === 200 ? policyOf(now.body) : null;
   if (!current) return adminRefusal(now);
   if (current.updatedAt && (i.seen === null || current.updatedAt > i.seen)) return refuse(409, "hosts_changed", "Somebody else changed the list. Read it again.");
+  // Only what the change adds: a list with an older entry of this kind can still be changed.
+  const bad = i.hosts.find((h) => {
+    if (current.hosts.includes(h)) return false;
+    const host = dataHostOf(h);
+    return !host || isSharedDomain(host);
+  });
+  if (bad !== undefined) return refuse(400, "bad_hosts", `${JSON.stringify(bad.slice(0, 253))} is not a host of one site. Send names like www.example.com: no IP address, and no domain that many sites share (workers.dev, com.br).`);
   const saved = await admin(env, p, "", { hosts: i.hosts, enforce: i.enforce });
   const policy = saved?.status === 200 ? policyOf(saved.body) : null;
   if (!policy) return adminRefusal(saved);

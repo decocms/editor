@@ -98,10 +98,38 @@ describe("the keys", () => {
   });
 
   test("a member sees the public key and no button", async () => {
-    await show(fake().api, false);
+    await show(fake({ policy: { canWrite: false } }).api, false);
     expect(text()).toContain(pair.publicKey);
     expect(button("Create new keys")).toBeNull();
     expect(text()).toContain("Only owners and admins of the organization create keys");
+  });
+
+  test("the button follows who may write the hosts; the editor's own rule only when that read failed", async () => {
+    const no = { hosts: async () => ({ status: 502, body: { code: "studio_unreachable" } }) };
+    for (const [over, canManage, shown] of [[{}, false, true], [{ policy: { canWrite: false } }, true, false], [no, true, true], [no, false, false]] as const) {
+      await show(fake(over).api, canManage);
+      expect(!!button("Create new keys")).toBe(shown);
+      await act(async () => root!.unmount());
+      document.body.innerHTML = "";
+    }
+    await show(fake({ hosts: () => new Promise(() => {}) }).api);
+    expect(button("Create new keys")!.disabled).toBe(true);
+  });
+
+  test("the private key's box is a labelled region, not an alert, and the copy button has the focus", async () => {
+    for (const tokens of [[], [pair]]) {
+      await show(fake({ tokens }).api);
+      if (tokens.length) await click("Create new keys");
+      await click(tokens.length ? "Create new keys" : "Create the keys");
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      const box = document.querySelector("[data-testid=private-key]")!;
+      expect(box.getAttribute("role")).toBe("region");
+      expect(document.getElementById(box.getAttribute("aria-labelledby")!)!.textContent).toBe("Copy the private key now");
+      expect(box.closest("[role=alert], [aria-live]")).toBeNull();
+      expect(document.activeElement).toBe(button("Copy private key"));
+      await act(async () => root!.unmount());
+      document.body.innerHTML = "";
+    }
   });
 
   test("inside an MCP host the button opens the editor", async () => {
@@ -193,6 +221,19 @@ describe("the hosts", () => {
     await show(off.api);
     await click("Remove acme.com");
     expect(off.state.saves).toHaveLength(1);
+  });
+
+  test("removing the last host while the others are refused says that everything is refused", async () => {
+    const says = "acme.com is the last host in the list. Without it, all browser data is refused.";
+    await show(fake({ policy: { enforce: true } }).api);
+    await click("Remove acme.com");
+    expect(text()).toContain(says);
+    await act(async () => root!.unmount());
+    document.body.innerHTML = "";
+    await show(fake({ policy: { enforce: true, hosts: ["acme.com", "example.com"] } }).api);
+    await click("Remove acme.com");
+    expect(text()).toContain("Remove acme.com?");
+    expect(text()).not.toContain("all browser data is refused");
   });
 
   test("a refused host has Allow; a request with no host does not", async () => {
