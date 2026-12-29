@@ -171,7 +171,7 @@ export type StudioModuleMessage =
 
 /**
  * The DOM event HTML swap dispatches on `window` around a swap, for the other
- * modules in the page (the wireframe re-attaches its outline to the new body).
+ * modules in the page (the wireframe re-attaches its outline to the new document).
  */
 export const HTML_SWAP_EVENT = "deco-studio:html-swap";
 
