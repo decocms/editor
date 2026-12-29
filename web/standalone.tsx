@@ -46,7 +46,7 @@ import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
 import { setEditorFlowHost } from "./editor/perf";
 import { pageTitle } from "./title";
-import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
+import { FocusFrame, FocusFrameSkeleton, FocusProvider, TOPBAR_SLOT, useNarrow } from "./editor/focus";
 import { NO_RAIL_QUERY } from "./editor/focus-slots";
 import { ASSET_MAX_BYTES } from "../src/asset-limits";
 import { checkSize } from "./editor/asset-utils";
@@ -325,7 +325,7 @@ type OnCreate = (kind: CreateKind, org?: string | null) => void;
 
 function Shell({ me, route, go, onOrg }: { me: Me; route: Route; go(path: string): void; onOrg(org: Org): void }) {
   const [menuOpen, setMenuOpen] = useState(false); // the rail drawer on narrow screens
-  const [topbar, setTopbar] = useState<HTMLElement | null>(null); // the top bar's right end on phones: device, draft
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null); // the top bar's right end on phones: section, draft
   const noRail = useNarrow(NO_RAIL_QUERY); // the switcher is a drawer from the top bar, not the rail's popover
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [creating, setCreating] = useState<{ kind: CreateKind; org: string | null } | null>(null);
@@ -464,7 +464,7 @@ function PhoneBar({ onMenu, end, children }: { onMenu?(): void; end(el: HTMLElem
         <Menu01 size={18} />
       </Button>
       {children}
-      <div ref={end} className="flex shrink-0 items-center" />
+      <div ref={end} className={TOPBAR_SLOT} />
     </div>
   );
 }

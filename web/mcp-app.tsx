@@ -14,7 +14,7 @@ import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
-import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
+import { FocusFrame, FocusFrameSkeleton, FocusProvider, TOPBAR_SLOT, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
 import { checkSize } from "./editor/asset-utils";
 import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
@@ -220,6 +220,8 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   // Before the host says its name: Studio is the parent of this page (web/host-transport.ts).
   const [studio, setStudioState] = useState(() => inStudio() || studioHostOrigin() !== null);
   const [args, setArgsState] = useState(openArgs);
+  // The switcher's bar takes the section and the draft on a phone; Studio has no such bar.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // 640px or less: focus mode (a tab bar at the bottom; sections, device and draft at the top), in Studio too.
   const narrow = useNarrow();
   useEffect(() => {
@@ -263,7 +265,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
     return <Selector state={opened} onOpen={set} studio={studio} />;
   }
   return (
-    <Selector state={opened} onOpen={set} studio={studio}>
+    <Selector state={opened} onOpen={set} studio={studio} end={narrow ? <div ref={setSlot} className={TOPBAR_SLOT} /> : undefined}>
       {!studio && !narrow && (
       <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2 py-1.5" aria-label={tr("mcpApp.siteSections")}>
         {SECTIONS.map((s) => (
@@ -286,7 +288,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
         <SiteEditor access={opened.access} host={host}>
           <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
-            <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)}>
+            <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)} topbar={showsSelector(studio) ? slot : undefined}>
               <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
             </FocusFrame>
           </FocusProvider>
@@ -307,17 +309,18 @@ function setPhoneView(asked: unknown) {
 /** The app on a phone until its first result: the layout that the tool's arguments ask for (a site, or a list to pick
  * from), inert. It takes over from the static frame of web/mcp.html. */
 function PhoneSkeleton({ args, section, studio }: { args: Record<string, unknown> | null; section: Section; studio: boolean }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const text = (v: unknown) => (typeof v === "string" && v ? v : null);
   const org = text(args?.org);
   const picking = !studio && args !== null && !text(args.site) && !text(args.project);
   return (
     <div inert aria-busy className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
-      {showsSelector(studio) && <OrgSiteBar api={LOADING_SELECTOR} org={picking ? org : (org ?? "…")} site={picking ? null : "…"} compact />}
+      {showsSelector(studio) && <OrgSiteBar api={LOADING_SELECTOR} org={picking ? org : (org ?? "…")} site={picking ? null : "…"} compact>{!picking && <div ref={setSlot} className={TOPBAR_SLOT} />}</OrgSiteBar>}
       {picking ? (
         <div className="min-h-0 flex-1 overflow-hidden">{org ? <OrgSites api={LOADING_SELECTOR} org={org} compact /> : <SelectorHome api={{ ...LOADING_SELECTOR, recent: () => readRecent() }} compact />}</div>
       ) : (
         <FocusProvider on>
-          <FocusFrameSkeleton sections={SECTIONS} section={section}>
+          <FocusFrameSkeleton sections={SECTIONS} section={section} topbar={showsSelector(studio) ? slot : undefined}>
             <SectionSkeleton section={section} />
           </FocusFrameSkeleton>
         </FocusProvider>
@@ -353,7 +356,8 @@ function useOrgs(state: State | null): Org[] | undefined {
   return orgs;
 }
 
-function Selector({ state, onOpen, studio, children }: { state: Opened | Picking | PickingOrg; onOpen(s: State): void; studio: boolean; children?: ReactNode }) {
+/** `end`: the right end of its bar. */
+function Selector({ state, onOpen, studio, end, children }: { state: Opened | Picking | PickingOrg; onOpen(s: State): void; studio: boolean; end?: ReactNode; children?: ReactNode }) {
   const orgs = useOrgs(state);
   const [creating, setCreating] = useState<string | null>(null);
   const open = async (args: Record<string, unknown>, what: string) => {
@@ -408,7 +412,7 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
   }, [state.org, site]);
   return (
     <div className="flex h-dvh min-h-[520px] flex-col bg-background text-foreground">
-      {showsSelector(studio) && <OrgSiteBar api={api} org={state.org} site={site} siteTitle={title} siteIcon={icon} compact />}
+      {showsSelector(studio) && <OrgSiteBar api={api} org={state.org} site={site} siteTitle={title} siteIcon={icon} compact>{end}</OrgSiteBar>}
       {children ?? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           {state.org === null ? <SelectorHome api={api} compact /> : <OrgSites api={api} org={state.org} compact />}

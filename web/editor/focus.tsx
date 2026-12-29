@@ -86,16 +86,32 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
 const labelOf = (sections: Sections, section: string) => sections.find((s) => s.id === section)?.label ?? section;
 
-/** Where the controls of the top bar go: into the page's own bar (`topbar`), else beside the section's title. */
-function Topbar({ topbar, title, children }: { topbar?: HTMLElement | null; title: ReactNode; children: ReactNode }) {
-  if (topbar === undefined)
-    return (
-      <header className="flex h-12 shrink-0 items-center border-b border-border bg-background pr-1 pl-2">
-        {title}
-        <div className="ml-auto flex shrink-0 items-center">{children}</div>
-      </header>
-    );
+/** The section and the draft go into the page's own top bar (`topbar`, beside the org and site switcher), else into a bar
+ * of their own (deco Studio, which has its own switcher). */
+function Topbar({ topbar, children }: { topbar?: HTMLElement | null; children: ReactNode }) {
+  if (topbar === undefined) return <header className="flex h-12 shrink-0 items-center border-b border-border bg-background pr-1 pl-2">{children}</header>;
   return topbar && createPortal(children, topbar);
+}
+
+/** The place of the section and the draft in a top bar that has the switcher at its left: the switcher gives up its room first. */
+export const TOPBAR_SLOT = "flex min-w-0 shrink items-center";
+
+/** The section's name, which opens the list of sections. `roomy`: the bar has no switcher. */
+function SectionButton({ label, roomy, waiting }: { label: string; roomy: boolean; waiting?: boolean }) {
+  const f = useFocus();
+  return (
+    <button
+      type="button"
+      onClick={waiting ? undefined : () => f.setSheet("sections")}
+      aria-label={tr("focus.sectionChangeSection", { label })}
+      aria-haspopup="dialog"
+      aria-expanded={f.sheet === "sections"}
+      className={cn("flex h-11 min-w-11 items-center gap-1 rounded-lg px-1.5 font-semibold focus-ring active:bg-accent", roomy ? "mr-auto text-[17px]" : "text-sm")}
+    >
+      <span className="truncate">{label}</span>
+      <ChevronDown size={roomy ? 16 : 14} className="shrink-0 text-muted-foreground" />
+    </button>
+  );
 }
 
 /** The section's frame in focus mode: the top bar, the section, the tab bar. Off, only the section. */
@@ -109,8 +125,8 @@ export function FocusFrame({
   sections: Sections;
   section: string;
   onSection(id: string): void;
-  /** Where the page's own top bar takes the device and the draft (the standalone app; null until it is mounted). Not
-   * given: the frame draws its own bar, with the section's title (the MCP app). */
+  /** Where the page's own top bar takes the section and the draft (null until it is mounted). Not given: the frame draws
+   * its own bar (deco Studio). */
   topbar?: HTMLElement | null;
   children: ReactNode;
 }) {
@@ -119,23 +135,9 @@ export function FocusFrame({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {f.on && (
-        <Topbar
-          topbar={topbar}
-          title={
-            <button
-              type="button"
-              onClick={() => f.setSheet("sections")}
-              aria-label={tr("focus.sectionChangeSection", { label })}
-              aria-haspopup="dialog"
-              aria-expanded={f.sheet === "sections"}
-              className="flex h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-[17px] font-semibold focus-ring"
-            >
-              <span className="truncate">{label}</span>
-              <ChevronDown size={16} className="shrink-0 text-muted-foreground" />
-            </button>
-          }
-        >
-          <TopbarControls section={section} roomy={topbar === undefined} />
+        <Topbar topbar={topbar}>
+          <SectionButton label={label} roomy={topbar === undefined} />
+          <DraftButton section={section} roomy={topbar === undefined} />
         </Topbar>
       )}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
@@ -171,15 +173,16 @@ export function FocusFrameSkeleton({ sections, section, topbar, children }: { se
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy>
       {f.on && (
-        <Topbar topbar={topbar} title={<span className="truncate px-2 text-[17px] font-semibold">{labelOf(sections, section)}</span>}>
-          {slots.device && <span className="flex size-10 items-center justify-center"><Skeleton className="size-5" /></span>}
-          {slots.draft && <DraftSkeleton />}
+        <Topbar topbar={topbar}>
+          <SectionButton label={labelOf(sections, section)} roomy={topbar === undefined} waiting />
+          {slots.draft && <DraftSkeleton roomy={topbar === undefined} />}
         </Topbar>
       )}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {f.on && (
         <nav aria-hidden className={TAB_BAR}>
           <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
+          <Tab label={tr("common.mobile")} off onClick={() => {}}><Phone01 size={22} /></Tab>
           <Tab label={waiting.label} off onClick={() => {}}><waiting.icon size={22} /></Tab>
           <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
         </nav>
@@ -187,7 +190,8 @@ export function FocusFrameSkeleton({ sections, section, topbar, children }: { se
     </div>
   );
 }
-/** The middle tab until the section registers its action (`useFocusAction`), so the tab does not change its name. */
+
+/** The action's tab until the section registers its action (`useFocusAction`), so the tab does not change its name. */
 function actionOf(section: string): Pick<FocusAction, "label" | "icon"> {
   switch (section) {
     case "content":
@@ -205,7 +209,7 @@ function actionOf(section: string): Pick<FocusAction, "label" | "icon"> {
   }
 }
 
-const DraftSkeleton = () => <Skeleton className="mx-1 h-8 w-24 rounded-full" />;
+const DraftSkeleton = ({ roomy }: { roomy: boolean }) => <Skeleton className={cn("mx-1 h-8 shrink-0 rounded-full", roomy ? "w-24" : "w-[28vw] max-[374px]:w-10.5")} />;
 
 /** The store's drafts as they show, and the current one. */
 function useCurrentDraft() {
@@ -214,26 +218,15 @@ function useCurrentDraft() {
   return ed.draft ? shown.get(ed.draft.name) : undefined;
 }
 
-/** The right end of the top bar: the preview's device (tap to switch), then the current draft (opens the drafts sheet).
- * `roomy`: the bar has only a short title, so the draft's name may take more of it. */
-function TopbarControls({ section, roomy }: { section: string; roomy: boolean }) {
+/** The right end of the top bar: the current draft (opens the drafts sheet). `roomy`: the bar has no switcher, so the
+ * draft's name may take more of it. Beside the switcher, the narrowest phones show only its dot. */
+function DraftButton({ section, roomy }: { section: string; roomy: boolean }) {
   const f = useFocus();
   const ed = useEditor();
   const current = useCurrentDraft();
   const slots = focusSlots(section, { hasAction: false, canPublish: false });
-  const mobile = f.viewport === "mobile";
   return (
     <>
-      {slots.device && (
-        <button
-          type="button"
-          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
-          aria-label={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
-          className="flex size-10 shrink-0 items-center justify-center rounded-lg text-foreground focus-ring active:bg-accent"
-        >
-          {mobile ? <Phone01 size={20} /> : <Monitor01 size={20} />}
-        </button>
-      )}
       {slots.draft && current && (
         <>
           <DraftPeople phone />
@@ -244,17 +237,17 @@ function TopbarControls({ section, roomy }: { section: string; roomy: boolean })
             aria-label={tr("focus.draft2", { label: current.label })}
             aria-haspopup="dialog"
             aria-expanded={f.sheet === "drafts"}
-            className="group flex h-11 min-w-11 items-center px-1 outline-none"
+            className="group flex h-11 min-w-11 shrink-0 items-center px-1 outline-none"
           >
-            <span className={cn("flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm group-focus-visible:ring-2 group-focus-visible:ring-ring/50", roomy ? "max-w-[45vw]" : "max-w-[34vw]")}>
+            <span className={cn("flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm group-focus-visible:ring-2 group-focus-visible:ring-ring/50", roomy ? "max-w-[45vw]" : "max-w-[28vw]")}>
               <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
-              <span className="min-w-0 truncate">{current.label}</span>
+              <span className={cn("min-w-0 truncate", !roomy && "max-[374px]:hidden")}>{current.label}</span>
               <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
             </span>
           </button>
         </>
       )}
-      {slots.draft && !current && (ed.draftStatus === "loading" || ed.draftStatus === "creating") && <DraftSkeleton />}
+      {slots.draft && !current && (ed.draftStatus === "loading" || ed.draftStatus === "creating") && <DraftSkeleton roomy={roomy} />}
     </>
   );
 }
@@ -269,11 +262,20 @@ function TabBar({ section }: { section: string }) {
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
   const action = f.action ?? actionOf(section);
+  const mobile = f.viewport === "mobile";
   return (
     <>
       <nav aria-label="Editor" className={TAB_BAR}>
         <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
+        </Tab>
+        <Tab
+          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
+          off={!slots.device}
+          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
+          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
+        >
+          {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
         </Tab>
         <Tab label={action.label} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
           <action.icon size={22} />

@@ -42,15 +42,16 @@ describe("the static frame of the standalone app", () => {
     for (const s of [undefined, "preview", "nope", ...ids]) expect(frameOf(`/acme/store/${s ?? ""}`)).toBe(sectionOf(s));
   });
 
-  test("shows the device and the draft where the top bar has them", () => {
+  test("shows the section and the draft where the top bar has them, and four items in the tab bar", () => {
     const at = index.indexOf("max-[640px]:in-data-[frame=editor]:flex");
-    const [device, draft] = [index.slice(at).split("</div>")[0]!, index.slice(at).match(/<div class="hidden (max-\[640px\]:in-data-\[frame=editor\]:flex max[^"]*)"/)![1]!];
+    const [section, draft] = [...index.slice(at - 20).matchAll(/<div class="hidden (max-\[640px\]:in-data-\[frame=editor\]:flex max[^"]*)"/g)].map((m) => m[1]!) as [string, string];
     const has = (cls: string, s: string) => cls.includes(`in-data-[frame=${s}]:flex`);
     for (const s of ids) {
       const slots = focusSlots(s, { hasAction: false, canPublish: false });
-      expect([s, has(device, s)]).toEqual([s, slots.device]);
+      expect([s, has(section, s)]).toEqual([s, true]);
       expect([s, has(draft, s)]).toEqual([s, slots.draft]);
     }
+    for (const html of [index, mcp]) expect(html.split("h-[49px]").length - 1).toBe(4);
   });
 
   test("uses the width of focus mode", () => {
@@ -83,8 +84,8 @@ describe("section skeletons", () => {
     for (const s of ids) {
       const el = await skeleton(s, true);
       const tabs = [...el.querySelectorAll("nav[aria-hidden] button")].map((b) => b.textContent);
-      expect([s, tabs.length]).toEqual([s, 3]);
-      if (names[s]) expect(tabs[1]).toBe(names[s]!);
+      expect([s, tabs.length]).toEqual([s, 4]);
+      if (names[s]) expect(tabs[2]).toBe(names[s]!);
       await act(async () => root!.unmount());
     }
   });
@@ -96,6 +97,30 @@ describe("section skeletons", () => {
       expect((await skeleton(s, false)).querySelectorAll("input").length).toBe(0);
       await act(async () => root!.unmount());
     }
+  });
+});
+
+describe("one top bar", () => {
+  const frame = (topbar?: HTMLElement) =>
+    mount(
+      <FocusProvider on>
+        <FocusFrameSkeleton sections={SECTIONS} section="content" topbar={topbar}>
+          <p />
+        </FocusFrameSkeleton>
+      </FocusProvider>,
+    );
+
+  test("the section goes beside the switcher when the page has one, and there is no second bar", async () => {
+    const bar = document.createElement("div");
+    const el = await frame(bar);
+    expect(bar.querySelector("button")!.getAttribute("aria-label")).toBe("Section: Content. Change section");
+    expect(el.querySelector("header")).toBeNull();
+  });
+
+  test("with no switcher (deco Studio) the section and the draft have a bar", async () => {
+    const el = await frame();
+    expect(el.querySelectorAll("header").length).toBe(1);
+    expect(el.querySelector("header button")!.textContent).toBe("Content");
   });
 });
 
