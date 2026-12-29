@@ -103,11 +103,21 @@ async function cached(key: string, now: number, fresh: boolean, read: () => Prom
 // --- The site's analytics id -------------------------------------------------------------------------------------------
 
 type Off = "not_configured" | "not_connected" | "not_available";
+/** Why there is no analytics id. `in_doubt`: Deco Analytics cannot say which data is the site's. */
+type NotConnected = NotProven | "in_doubt";
+/** What a caller can do about each one, for agents (`monitor_call`). docs/architecture.md and the `deco` CLI say the same. */
+export const NOT_CONNECTED_ADVICE: Record<NotConnected, string> = {
+  unproven: "ask deco support",
+  in_doubt: "ask deco support",
+  no_permission: "the person or API key needs the analytics permissions on the site, and on the other site if the project reads another site's analytics",
+  app_token: "an editor app token cannot read this, use a deco Studio login or API key",
+  unknown_app: "this deco Studio has no analytics app, nothing to do and no use trying again",
+};
 /**
- * `detail`: why it is `not_connected` (`in_doubt`: deco support must say which data is the site's), or `not_enabled`: deco
+ * `detail`: why it is `not_connected`, or `not_enabled`: deco
  * has not turned slugs on in Studio or in Deco Analytics. `busy`: Studio's 429, for a caller that can wait.
  */
-type NoAnalytics = { off: Off; detail?: NotProven | "in_doubt" | "not_enabled"; busy?: AppTokenError };
+type NoAnalytics = { off: Off; detail?: NotConnected | "not_enabled"; busy?: AppTokenError };
 type Analytics = { id: string } | NoAnalytics;
 /** What Studio says of the site: its id, or its slug with the token that may ask Deco Analytics for the id. */
 type Proof = Analytics | { slug: string; token: string };

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { AppTokenError, verifyAppToken } from "../src/app-token";
 import type { Env } from "../src/env";
 import { analyticsQuery } from "../src/site-analytics";
-import { readSiteData, resetSiteDataCache, SITE_DATA_PATHS } from "../src/site-data";
+import { NOT_CONNECTED_ADVICE, readSiteData, resetSiteDataCache, SITE_DATA_PATHS } from "../src/site-data";
 import { ALL_PERMS, claims, fakeStudio, memoryKv, mint, resetTokenCaches, STUDIO, type Claims } from "./app-token-helpers";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html></html>" }));
@@ -500,10 +500,12 @@ describe("the MCP tool", () => {
   it("monitor_call says what to do for each detail, not deco support for all", async () => {
     const res = await handleMcp(new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), world().env, { bearer: "oauth-1" });
     const { tools } = ((await res.json()) as { result: { tools: Array<{ name: string; description: string }> } }).result;
-    const advice = tools.find((t) => t.name === "monitor_call")!.description.split(";").map((s) => s.trim());
-    const of = (detail: string) => advice.filter((s) => s.includes(detail));
-    for (const detail of ["in_doubt", "unproven"]) expect(of(detail)).toEqual([expect.stringContaining("deco support")]);
-    for (const detail of ["no_permission", "app_token", "unknown_app"]) expect(of(detail)).toEqual([expect.not.stringContaining("deco support")]);
+    const { description } = tools.find((t) => t.name === "monitor_call")!;
+    // The type of the map makes a new detail need its advice.
+    for (const [detail, advice] of Object.entries(NOT_CONNECTED_ADVICE)) {
+      expect(description).toContain(`${detail}, ${advice}`);
+      expect([detail, advice.includes("deco support")]).toEqual([detail, ["unproven", "in_doubt"].includes(detail)]);
+    }
   });
   it("monitor_call reads the same layer, with the same refusal", async () => {
     const w = world({ ids: { acme: "s1" } });
