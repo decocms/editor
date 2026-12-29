@@ -63,6 +63,7 @@ function fakeClient(rows: ReturnType<typeof row>[]) {
     indexAndChanges: async () => [{ notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, { revision: "r", changes: {} }],
     blocks: async () => ({ blocks: {}, versions: {} }),
     changes: async () => ({ revision: "r", changes: {} }),
+    deleteDraft: async (name: string) => void log.push(`delete ${name}`),
   } as unknown as CmsClient;
   const list = (i: number) => (lists[i] ??= deferred());
   return { client, log, labelled, state, list, release: () => list(0).ok(), fail: (e: Error) => list(0).fail(e) };
@@ -290,6 +291,27 @@ describe("the drafts list landing after the draft opened (review fixes)", () => 
     await act(async () => ed().loadDrafts());
     await tick();
     expect(f.log.filter((l) => l === "list")).toHaveLength(3);
+  });
+
+  test("deleting the open draft before the list lands reads the list first: nothing is deleted while it cannot", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "bia-theirs1");
+    const f = fakeClient([row("ana-a", "2026-02-01T00:00:00Z", "Draft 1"), row("bia-theirs1", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    f.fail(new Error("proxy down"));
+    let err: unknown = null;
+    await quiet(async () => {
+      await act(async () => ed().deleteDraft("bia-theirs1").catch((e) => void (err = e)));
+    });
+    expect(String(err)).toContain("proxy down");
+    expect(f.log.some((l) => l.startsWith("delete"))).toBe(false);
+    // The next read answers: the delete goes, and the person's own draft opens (no new "Draft 1").
+    f.list(1).ok();
+    await act(async () => ed().deleteDraft("bia-theirs1"));
+    await tick();
+    expect(f.log).toContain("delete bia-theirs1");
+    expect(ed().draft?.name).toBe("ana-a");
+    expect(f.log.some((l) => l.startsWith("create"))).toBe(false);
+    expect(ed().drafts?.map((d) => d.name)).toEqual(["ana-a"]);
   });
 
   test("the pill: the draft's own label, else a neutral name with no number until the list lands", async () => {
