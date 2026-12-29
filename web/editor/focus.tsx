@@ -1,49 +1,98 @@
-// Focus mode: the editor at 640px or less (a phone, a narrow chat panel), in both entry points. The top bar has the
-// section, which opens the list of sections, and at its right end the draft. An iOS-style tab bar at the bottom has
-// four fixed items (Page · the section's action · Publish · the preview's device). Where the page has a bar of its own
-// with the site switcher, the section and the draft are portalled into it; in deco Studio the frame draws the bar.
-// Every sheet opens an existing part of the editor: the drafts of the store, the page list and block form of
-// ContentView, the publish dialog. Wide widths do not use it.
+// The editor on a phone: 640px or less (also a narrow panel in a chat), in both entry points. The screen is the page, or a
+// screen of the editor, with one pill over it (web/editor/pill.tsx). At rest the pill says what is open, and it grows into
+// a panel: the menu, the pages, a section's form, the review. Every panel shows an existing part of the editor: the drafts
+// of the store, the page list and the forms of ContentView, the publish logic of PublishDialog. Wide widths do not use it.
 import { tr, trn } from "@/i18n/use-t.ts";
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
-import { Input } from "@decocms/ui/components/input.tsx";
+import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, Save01, SearchMd } from "@untitledui/icons";
-import { createPortal } from "react-dom";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { toast } from "sonner";
+import { SiteMark } from "../avatars.tsx";
 import { displayDrafts, draftMatches } from "./draft-names";
-import { pillView } from "./draft-pill";
-import { draftLine } from "./draft-bar";
+import { draftLine, useSaveErrorToast } from "./draft-bar";
+import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
-import { FOCUS_QUERY, focusSlots } from "./focus-slots";
+import { PhoneReview } from "./phone-review";
+import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField } from "./pill";
+import { nextNav, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { DraftPeople, RowPeople } from "./presence-ui";
-import { PublishDialog } from "./publish-dialog";
 import { editCycleRunning, useEditor } from "./store";
 
-type Icon = ComponentType<{ size?: number; className?: string }>;
-export type FocusSheet = "drafts" | "pages" | "edit" | "review" | "sections" | null;
+type Icon = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
 export type FocusViewport = "desktop" | "mobile";
-/** A section's primary action (New, Upload, Save…), shown as the tab bar's second item. */
-export interface FocusAction {
+
+/** The page of the site that is open, or was open last: the way back from another screen. */
+export interface PhonePage {
+  name: string | null;
+  /** The address the preview shows, when it is not the page's own. */
+  visited: { page: string | null; path: string } | null;
   label: string;
-  icon: Icon;
-  run(): void;
-  disabled?: boolean;
 }
+/** A change that can be undone for a few seconds: the block as it was before it and after it. */
+export interface PhoneNotice {
+  text: string;
+  undo: { block: string; before: unknown; after: unknown };
+}
+/** How long the pill offers to undo. */
+export const NOTICE_MS = 6_000;
 
 interface FocusState {
   on: boolean;
-  sheet: FocusSheet;
-  setSheet(s: FocusSheet): void;
+  nav: PillNav;
+  send(e: PillEvent): void;
+  open(p: Panel): void;
   viewport: FocusViewport;
   setViewport(v: FocusViewport): void;
-  action: FocusAction | null;
-  setAction(a: FocusAction | null): void;
+  page: PhonePage | null;
+  setPage(p: PhonePage): void;
+  /** The page's screen is there and draws its panels (pages, sections, forms). */
+  pageHere: boolean;
+  setPageHere(v: boolean): void;
+  notice: PhoneNotice | null;
+  notify(n: PhoneNotice | null): void;
+  /** The number of changes that a running publish sends; null: none runs. At every width: one publish at a time. */
+  publishing: number | null;
+  /** Starts a publish of `count` changes. False: one runs already. */
+  beginPublish(count: number): boolean;
+  /** Ends it. `seen`: the screen that started it is still there and shows how it ended. */
+  endPublish(end: PublishEnd, seen: boolean): void;
+  /** How the last publish ended, for the pill's result; null: nothing to show. */
+  outcome: PublishOutcome | null;
 }
 
-const Ctx = createContext<FocusState>({ on: false, sheet: null, setSheet: () => {}, viewport: "desktop", setViewport: () => {}, action: null, setAction: () => {} });
+export interface PublishOutcome {
+  kind: "done" | "failed" | "unsure";
+  message: string;
+  /** The release note, for another try of the same changes (`of`: the draft and its changes). */
+  note: string;
+  of: string;
+}
+/** `conflict`: the conflict dialog asks about each block. */
+export type PublishEnd = PublishOutcome | { kind: "conflict" };
+export const outcomeTitle = (kind: PublishOutcome["kind"]) => (kind === "done" ? tr("common.published") : kind === "unsure" ? tr("pill.publishUnsure") : tr("pill.couldNotPublish"));
+
+const nothing = () => {};
+const Ctx = createContext<FocusState>({
+  on: false,
+  nav: PILL_START,
+  send: nothing,
+  open: nothing,
+  viewport: "desktop",
+  setViewport: nothing,
+  page: null,
+  setPage: nothing,
+  pageHere: false,
+  setPageHere: nothing,
+  notice: null,
+  notify: nothing,
+  publishing: null,
+  beginPublish: () => true,
+  endPublish: nothing,
+  outcome: null,
+});
 export const useFocus = () => useContext(Ctx);
 
 /** Whether the app is narrow enough for focus mode (or matches another media query). */
@@ -59,269 +108,451 @@ export function useNarrow(query: string = FOCUS_QUERY): boolean {
   return useSyncExternalStore(subscribe, () => !!globalThis.matchMedia?.(query).matches, () => false);
 }
 
-/** The section's primary action while focus mode is on. `null`: the section has none (the item is dimmed). */
-export function useFocusAction(a: FocusAction | null) {
-  const { on, setAction } = useFocus();
-  const latest = useRef(a);
-  latest.current = a;
-  const label = a?.label;
-  const icon = a?.icon;
-  const disabled = !!a?.disabled;
-  useEffect(() => {
-    if (!on || !label || !icon) return;
-    setAction({ label, icon, disabled, run: () => latest.current?.run() });
-    return () => setAction(null);
-  }, [on, label, icon, disabled, setAction]);
-}
-
 /** The state of focus mode for the section inside. Always rendered, so turning it on or off keeps the section's state. */
 export function FocusProvider({ on, children }: { on: boolean; children: ReactNode }) {
-  const [sheet, setSheet] = useState<FocusSheet>(null);
+  const [nav, setNav] = useState<PillNav>(PILL_START);
   const [viewport, setViewport] = useState<FocusViewport>("desktop");
-  const [action, setAction] = useState<FocusAction | null>(null);
-  const value = useMemo(() => ({ on, sheet: on ? sheet : null, setSheet, viewport, setViewport, action: on ? action : null, setAction }), [on, sheet, viewport, action]);
+  const [page, setPage] = useState<PhonePage | null>(null);
+  const [pageHere, setPageHere] = useState(false);
+  const [notice, notify] = useState<PhoneNotice | null>(null);
+  const [publishing, setPublishing] = useState<number | null>(null);
+  const [outcome, setOutcome] = useState<PublishOutcome | null>(null);
+  const locked = useRef(false);
+  const phone = useRef(on);
+  phone.current = on;
+  const send = useCallback((e: PillEvent) => {
+    const now = locked.current;
+    setNav((s) => nextNav(s, e, now));
+  }, []);
+  // Here and not in the panel that starts it: the panel goes away when the phone turns, and the publish goes on.
+  const beginPublish = useCallback((count: number) => {
+    if (locked.current) return false;
+    locked.current = true;
+    setPublishing(count);
+    setOutcome(null);
+    setNav((s) => nextNav(s, { type: "close" }));
+    return true;
+  }, []);
+  const endPublish = useCallback((end: PublishEnd, seen: boolean) => {
+    locked.current = false;
+    setPublishing(null);
+    if (phone.current) {
+      if (end.kind !== "conflict") setOutcome(end);
+      // Blocks that live changed: the dialog asks about each one, over the list to publish again from.
+      return setNav((s) => nextNav(s, { type: "open", panel: end.kind === "conflict" ? "review" : "result" }));
+    }
+    if (seen || end.kind === "conflict") return;
+    (end.kind === "done" ? toast.success : end.kind === "unsure" ? toast.warning : toast.error)(outcomeTitle(end.kind), { description: end.message, duration: 15_000 });
+  }, []);
+  const open = useCallback((panel: Panel) => send({ type: "open", panel }), [send]);
+  const value = useMemo(
+    () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, notice, notify, publishing, beginPublish, endPublish, outcome }),
+    [on, nav, send, open, viewport, page, pageHere, notice, publishing, beginPublish, endPublish, outcome],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
-const labelOf = (sections: Sections, section: string) => sections.find((s) => s.id === section)?.label ?? section;
+/** On a phone the screen of the site's pages is "Page": the pill shows one page at a time. */
+const labelOf = (sections: Sections, id: string) => (id === "editor" ? tr("common.page") : id === "monitoring" ? tr("pill.monitor") : (sections.find((s) => s.id === id)?.label ?? id));
 
-/** The section and the draft go into the page's own top bar (`topbar`, beside the org and site switcher), else into a bar
- * of their own (deco Studio, which has its own switcher). */
-function Topbar({ topbar, children }: { topbar?: HTMLElement | null; children: ReactNode }) {
-  if (topbar === undefined) return <header className="flex h-12 shrink-0 items-center border-b border-border bg-background pr-1 pl-2">{children}</header>;
-  return topbar && createPortal(children, topbar);
+export interface PhoneSite {
+  title: string;
+  org?: string;
+  icon?: string | null;
 }
 
-/** The place of the section and the draft in a top bar that has the switcher at its left: the switcher gives up its room first. */
-export const TOPBAR_SLOT = "flex min-w-0 shrink items-center";
-
-/** The section's name, which opens the list of sections. `roomy`: the bar has no switcher. */
-function SectionButton({ label, roomy, waiting }: { label: string; roomy: boolean; waiting?: boolean }) {
-  const f = useFocus();
-  return (
-    <button
-      type="button"
-      onClick={waiting ? undefined : () => f.setSheet("sections")}
-      aria-label={tr("focus.sectionChangeSection", { label })}
-      aria-haspopup="dialog"
-      aria-expanded={f.sheet === "sections"}
-      className={cn("flex h-11 min-w-11 items-center gap-1 rounded-lg px-1.5 font-semibold focus-ring active:bg-accent", roomy ? "mr-auto text-[17px]" : "text-sm")}
-    >
-      <span className="truncate">{label}</span>
-      <ChevronDown size={roomy ? 16 : 14} className="shrink-0 text-muted-foreground" />
-    </button>
-  );
-}
-
-/** The section's frame in focus mode: the top bar, the section, the tab bar. Off, only the section. */
+/** The section's frame. On a phone: the screen and the pill with its panels. Off, only the section. */
 export function FocusFrame({
   sections,
   section,
   onSection,
-  topbar,
+  site,
+  sites,
+  account,
   children,
 }: {
   sections: Sections;
   section: string;
   onSection(id: string): void;
-  /** Where the page's own top bar takes the section and the draft (null until it is mounted). Not given: the frame draws
-   * its own bar (deco Studio). */
-  topbar?: HTMLElement | null;
+  /** What the menu says is open. */
+  site: PhoneSite;
+  /** The list of organizations and sites; not given: the host picks the site (deco Studio). `close` closes the pill. */
+  sites?: (close: () => void) => ReactNode;
+  /** The person's settings; not given: they are the host's. */
+  account?: ReactNode;
   children: ReactNode;
 }) {
   const f = useFocus();
-  const label = labelOf(sections, section);
+  const { nav, send } = f;
+  const was = useRef(section);
+  useEffect(() => {
+    if (was.current !== section) send({ type: "screen" });
+    was.current = section;
+  }, [section, send]);
+  const go = (id: string) => {
+    send({ type: "screen" });
+    if (id !== section) onSection(id);
+  };
+  const panels = f.on && (
+    <PhonePanels sections={sections} section={section} go={go} site={site} sites={sites} account={account} />
+  );
+  const name = section === "editor" ? (f.page?.label ?? site.title) : labelOf(sections, section);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {f.on && (
-        <Topbar topbar={topbar}>
-          <SectionButton label={label} roomy={topbar === undefined} />
-          <DraftButton section={section} roomy={topbar === undefined} />
-        </Topbar>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      {f.on && <TabBar section={section} />}
-      {f.on && (
-        <FocusSheetFrame open={f.sheet === "sections"} title={tr("common.sections")}>
-          <Group>
-            {sections.map((s) => (
-              <Row
-                key={s.id}
-                onClick={() => {
-                  f.setSheet(null);
-                  onSection(s.id);
-                }}
-                selected={s.id === section}
-              >
-                <s.icon size={18} className="shrink-0 text-muted-foreground" />
-                <span className="flex-1">{s.label}</span>
-              </Row>
-            ))}
-          </Group>
-        </FocusSheetFrame>
-      )}
-    </div>
+    <PillFrame
+      on={f.on}
+      nav={nav}
+      send={send}
+      locked={f.publishing !== null}
+      over={section === "editor"}
+      bar={<Bar section={section} name={name} site={site.title} onPage={() => go("editor")} />}
+      chip={
+        <button type="button" onClick={() => send({ type: "grow" })} aria-label={tr("pill.showBar", { name })} className="flex h-11 w-full items-center justify-center gap-1.5 px-4 text-[15px] font-semibold focus-ring">
+          <ChevronUp size={18} className="shrink-0" />
+          <span className="truncate">{name}</span>
+        </button>
+      }
+      panels={panels}
+    >
+      {children}
+    </PillFrame>
   );
 }
 
-/** FocusFrame while the site opens (its access is read first): the same bars, with nothing to tap yet. */
-export function FocusFrameSkeleton({ sections, section, topbar, children }: { sections: Sections; section: string; topbar?: HTMLElement | null; children: ReactNode }) {
+/** FocusFrame while the site opens (its access is read first): the same pill, with nothing to tap yet. */
+export function FocusFrameSkeleton({ section, children }: { section: string; children: ReactNode }) {
   const f = useFocus();
-  const slots = focusSlots(section, { hasAction: false, canPublish: false });
-  const waiting = actionOf(section);
   return (
-    <div className="flex min-h-0 flex-1 flex-col" aria-busy>
-      {f.on && (
-        <Topbar topbar={topbar}>
-          <SectionButton label={labelOf(sections, section)} roomy={topbar === undefined} waiting />
-          {slots.draft && <DraftSkeleton roomy={topbar === undefined} />}
-        </Topbar>
-      )}
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      {f.on && (
-        <nav aria-hidden className={TAB_BAR}>
-          <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
-          <Tab label={waiting.label} off onClick={() => {}}><waiting.icon size={22} /></Tab>
-          <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
-          <Tab label={tr("common.desktop")} off onClick={() => {}}><Monitor01 size={22} /></Tab>
-        </nav>
-      )}
+    <PillFrame on={f.on} nav={PILL_START} send={nothing} locked over={section === "editor"} chip={null} panels={null} bar={<BarSkeleton editor={section === "editor"} />}>
+      <div className="flex min-h-0 flex-1 flex-col" aria-busy>
+        {children}
+      </div>
+    </PillFrame>
+  );
+}
+
+const BAR = "grid h-15 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 px-2 max-[359px]:px-1.5";
+const MIDDLE = "flex h-12 w-full min-w-0 flex-col items-center justify-center rounded-2xl";
+
+function SideButton({ icon: Icon, label, rest, onClick, disabled }: { icon: Icon; label: string; rest?: string; onClick?(): void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      data-rest={rest}
+      onClick={onClick}
+      disabled={disabled}
+      aria-haspopup="dialog"
+      className="flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-3xl text-[11px] leading-[14px] font-semibold active:bg-foreground/6 focus-ring max-[359px]:w-14"
+    >
+      <Icon size={22} />
+      {label}
+    </button>
+  );
+}
+
+function MainButton({ children, onClick, disabled }: { children: ReactNode; onClick?(): void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      data-rest="right"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex h-11 min-w-19 items-center justify-center rounded-full bg-foreground px-4 text-base font-semibold whitespace-nowrap text-background transition-opacity active:opacity-80 disabled:opacity-35 focus-ring max-[359px]:min-w-17 max-[359px]:px-3 max-[359px]:text-[15px]"
+    >
+      {children}
+    </button>
+  );
+}
+
+function BarSkeleton({ editor }: { editor: boolean }) {
+  return (
+    <div className={BAR} aria-busy>
+      <SideButton icon={Menu02} label={tr("pill.menu")} disabled />
+      <div className={cn(MIDDLE, "gap-2")}>
+        <Skeleton className="h-3.5 w-21" />
+        <Skeleton className="h-2.5 w-28 max-w-full" />
+      </div>
+      <MainButton disabled>{editor ? tr("common.edit") : tr("common.page")}</MainButton>
     </div>
   );
 }
 
-/** The action's tab until the section registers its action (`useFocusAction`), so the tab does not change its name. */
-function actionOf(section: string): Pick<FocusAction, "label" | "icon"> {
-  switch (section) {
-    case "content":
-      return { label: tr("common.new"), icon: Plus };
-    case "experiments":
-      return { label: tr("rules.newTest"), icon: Plus };
-    case "calendar":
-      return { label: tr("rules.campaign"), icon: Plus };
-    case "blog":
-      return { label: tr("blog.newPost"), icon: Plus };
-    case "settings":
-      return { label: tr("common.save"), icon: Save01 };
-    default:
-      return { label: tr("common.edit"), icon: Edit05 };
-  }
+/** The changes of the open draft: its number, and what to say about the draft in a line. */
+function useDraftState() {
+  const ed = useEditor();
+  const count = ed.changes ? Object.keys(ed.changes).length : 0;
+  const saving = editCycleRunning(ed.save, ed.previewCycle);
+  const loading = ed.draftStatus === "loading" || ed.draftStatus === "creating" || (!!ed.draft && !ed.changes);
+  const line =
+    ed.save.kind === "error"
+      ? tr("draftBar.notSaved")
+      : saving
+        ? tr("common.saving")
+        : !ed.canWrite
+          ? tr("draftBar.viewOnly")
+          : count
+            ? trn("pill.changes", count)
+            : ed.draft && !loading
+              ? tr("publishDialog.everythingIsPublished")
+              : null;
+  return { ed, count, saving, loading, line };
 }
 
-const DraftSkeleton = ({ roomy }: { roomy: boolean }) => <Skeleton className={cn("mx-1 h-8 shrink-0 rounded-full", roomy ? "w-24" : "w-[28vw] max-[374px]:w-10.5")} />;
+/** The pill at rest. Left: where to go. Middle: what is open. Right: the page (edit it, or go back to it). */
+function Bar({ section, name, site, onPage }: { section: string; name: string; site: string; onPage(): void }) {
+  const f = useFocus();
+  const { ed, saving, loading, line } = useDraftState();
+  const { nav, send } = f;
+  if (f.publishing !== null)
+    return (
+      <div className={cn(BAR, "grid-cols-[44px_minmax(0,1fr)_44px]")} role="status">
+        <Spinner className="mx-auto size-5 motion-reduce:animate-none" />
+        <Middle title={tr("publishDialog.publishing")} line={trn("pill.changes", f.publishing)} />
+      </div>
+    );
+  if (f.notice && !nav.panel) return <Notice bar />;
+  if (nav.editing)
+    return (
+      <div className={BAR}>
+        <SideButton icon={List} label={tr("common.sections")} rest="left" onClick={() => f.open("edit")} />
+        <Middle title={tr("pill.tapASection")} line={ed.save.kind === "error" || saving ? line : ed.canWrite ? tr("pill.savedAsYouGo") : tr("draftBar.viewOnly")} />
+        <MainButton onClick={() => send({ type: "done" })}>{tr("common.done")}</MainButton>
+      </div>
+    );
+  const menu = <SideButton icon={Menu02} label={tr("pill.menu")} rest="left" onClick={() => f.open("menu")} />;
+  if (section !== "editor")
+    return (
+      <div className={BAR}>
+        {menu}
+        <Middle title={name} line={DRAFT_SECTIONS.has(section) ? (line ?? site) : site} />
+        <MainButton onClick={onPage}>{tr("common.page")}</MainButton>
+      </div>
+    );
+  return (
+    <div className={BAR}>
+      {menu}
+      {f.pageHere ? (
+        <Middle title={name} line={[f.viewport === "mobile" && tr("common.mobile"), line].filter(Boolean).join(" · ")} onClick={() => f.open("pages")} aria={tr("pill.pageChangePage", { name })} />
+      ) : loading || !ed.index ? (
+        <div className={cn(MIDDLE, "gap-2")} aria-busy>
+          <Skeleton className="h-3.5 w-21" />
+          <Skeleton className="h-2.5 w-28 max-w-full" />
+        </div>
+      ) : (
+        <Middle title={site} line={line} />
+      )}
+      <MainButton disabled={!f.pageHere || !f.page} onClick={() => send({ type: "edit" })}>
+        {tr("common.edit")}
+      </MainButton>
+    </div>
+  );
+}
 
-/** The store's drafts as they show, and the current one. */
-function useCurrentDraft() {
+function Middle({ title, line, onClick, aria }: { title: string; line?: string | null; onClick?(): void; aria?: string }) {
+  const inside = (
+    <>
+      <span className="flex max-w-full items-center gap-0.5 text-[17px] leading-[22px] font-semibold max-[359px]:text-[15px]">
+        <span className="truncate">{title}</span>
+        {onClick && <ChevronDown size={15} className="shrink-0 text-muted-foreground" />}
+      </span>
+      {line && <span className="max-w-full truncate text-[13px] leading-[17px] text-foreground/75 max-[359px]:text-xs">{line}</span>}
+    </>
+  );
+  return onClick ? (
+    <button type="button" data-rest="middle" onClick={onClick} aria-label={line ? `${aria}. ${line}` : aria} aria-haspopup="dialog" className={cn(MIDDLE, "active:bg-foreground/6 focus-ring")}>
+      {inside}
+    </button>
+  ) : (
+    <div className={MIDDLE}>{inside}</div>
+  );
+}
+
+/** "Hero removed · Undo", for a few seconds: in the bar, or at the foot of the sections. It goes away when the block
+ * changes again: an undo would take that change back too. */
+export function Notice({ bar }: { bar?: boolean }) {
+  const f = useFocus();
+  const ed = useEditor();
+  const { notice, notify } = f;
+  if (!notice) return null;
+  const undo = () => {
+    notify(null);
+    if (JSON.stringify(ed.blocks[notice.undo.block]?.body) === JSON.stringify(notice.undo.after)) ed.edit(notice.undo.block, notice.undo.before);
+  };
+  return bar ? (
+    <div className={cn(BAR, "grid-cols-[minmax(0,1fr)_auto] pl-6")} role="status">
+      <span className="truncate text-base font-semibold">{notice.text}</span>
+      <MainButton onClick={undo}>{tr("content.undo")}</MainButton>
+    </div>
+  ) : (
+    <div role="status" className="mt-2 flex items-center rounded-[14px] bg-foreground py-0.5 pr-1 pl-4 text-[15px] text-background">
+      <span className="min-w-0 flex-1 truncate">{notice.text}</span>
+      <button type="button" onClick={undo} className="h-11 shrink-0 rounded-xl px-3 font-semibold focus-ring">
+        {tr("content.undo")}
+      </button>
+    </div>
+  );
+}
+
+/** Ends the notice: after its time, or when its block is not as the change left it. */
+function useNoticeEnd() {
+  const { notice, notify } = useFocus();
+  const { blocks } = useEditor();
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => notify(null), NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [notice, notify]);
+  const body = notice ? blocks[notice.undo.block]?.body : undefined;
+  useEffect(() => {
+    if (notice && body !== notice.undo.after && JSON.stringify(body) !== JSON.stringify(notice.undo.after)) notify(null);
+  }, [notice, body, notify]);
+}
+
+function PhonePanels({ sections, section, go, site, sites, account }: { sections: Sections; section: string; go(id: string): void; site: PhoneSite; sites?: (close: () => void) => ReactNode; account?: ReactNode }) {
+  const f = useFocus();
+  const { nav, send } = f;
+  const p = { nav, send };
+  const menu = { label: tr("pill.menu"), go: () => send({ type: "back" }) };
+  useSaveErrorToast();
+  useNoticeEnd();
+  const inMenu = MENU_SECTIONS.flatMap((id) => sections.find((s) => s.id === id) ?? []);
+  const more = sections.filter((s) => !MENU_SECTIONS.includes(s.id));
+  const reviewing = trailOf(nav.panel).includes("review") || nav.panel === "result" || f.publishing !== null;
+  return (
+    <>
+      <PillPanel id="menu" {...p} title={tr("pill.menu")} end={null}>
+        <div className="flex min-h-12 items-center gap-3 pt-1">
+          <SiteMark icon={site.icon} title={site.title} size="base" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <b className="truncate text-[17px] leading-[22px] font-semibold">{site.title}</b>
+            {site.org && <span className="truncate text-[13px] leading-[17px] text-muted-foreground">{site.org}</span>}
+          </span>
+          {DRAFT_SECTIONS.has(section) && <DraftPeople phone />}
+          {sites && (
+            <button type="button" onClick={() => f.open("sites")} aria-label={tr("pill.switchSite")} className="-mr-2 h-11 shrink-0 rounded-xl px-3 text-base font-semibold active:bg-foreground/6 focus-ring">
+              {tr("pill.switch")}
+            </button>
+          )}
+        </div>
+        <div className="my-3 flex gap-2">
+          <Tile icon={GitBranch01} label={tr("common.drafts")} onClick={() => f.open("drafts")} />
+          {section === "editor" && f.pageHere && (
+            <Tile
+              icon={f.viewport === "mobile" ? Monitor01 : Phone01}
+              label={f.viewport === "mobile" ? tr("pill.seeDesktop") : tr("pill.seeMobile")}
+              onClick={() => {
+                f.setViewport(f.viewport === "mobile" ? "desktop" : "mobile");
+                send({ type: "close" });
+              }}
+            />
+          )}
+          {account && <Tile icon={User01} label={tr("standalone.account")} onClick={() => f.open("account")} />}
+        </div>
+        <ReviewButton onClick={() => f.open("review")} />
+        <nav aria-label={tr("pill.screens")} className="mt-3.5 flex border-t border-foreground/10 pt-2">
+          {inMenu.map((s) => (
+            <NavItem key={s.id} icon={s.icon} label={labelOf(sections, s.id)} on={s.id === section} onClick={() => go(s.id)} />
+          ))}
+          {more.length > 0 && <NavItem icon={DotsHorizontal} label={tr("pill.more")} on={more.some((s) => s.id === section)} onClick={() => f.open("more")} />}
+        </nav>
+      </PillPanel>
+      <PillPanel id="more" {...p} title={tr("pill.more")} back={menu}>
+        <Group>
+          {more.map((s) => (
+            <Row key={s.id} onClick={() => go(s.id)} selected={s.id === section} lead={<s.icon size={22} className="shrink-0" />} end={s.id !== section && <ChevronRight size={18} className="shrink-0 text-muted-foreground" />}>
+              {s.label}
+            </Row>
+          ))}
+        </Group>
+      </PillPanel>
+      <DraftsPanel back={menu} />
+      {sites && (
+        <PillPanel id="sites" {...p} title={tr("pill.switchSite")} back={menu} size="tall" bare>
+          {sites(() => send({ type: "close" }))}
+        </PillPanel>
+      )}
+      {account && (
+        <PillPanel id="account" {...p} title={tr("standalone.account")} back={menu}>
+          {account}
+        </PillPanel>
+      )}
+      {reviewing && <PhoneReview onReleases={() => go("releases")} />}
+    </>
+  );
+}
+
+function Tile({ icon: Icon, label, onClick }: { icon: Icon; label: string; onClick(): void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex h-18 min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-[18px] bg-foreground/6 px-1 text-[13px] leading-4 font-medium active:bg-foreground/12 focus-ring">
+      <Icon size={22} />
+      <span className="line-clamp-2 max-w-full text-center">{label}</span>
+    </button>
+  );
+}
+
+function NavItem({ icon: Icon, label, on, onClick }: { icon: Icon; label: string; on: boolean; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={on ? "page" : undefined}
+      className={cn("flex h-13 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-[14px] text-[11px] leading-[14px] active:bg-foreground/6 focus-ring max-[359px]:text-[10px]", on ? "font-bold" : "font-medium text-foreground/70")}
+    >
+      <Icon size={24} strokeWidth={on ? 2.4 : 1.8} />
+      <span className="max-w-full truncate">{label}</span>
+    </button>
+  );
+}
+
+/** The menu's one black button. Nothing to publish: it says so, and there is nothing to tap. */
+function ReviewButton({ onClick }: { onClick(): void }) {
+  const { ed, count, saving, loading } = useDraftState();
+  const draft = useCurrentDraft();
+  if (!ed.canWrite) return <Quiet>{tr("draftBar.viewOnly")}</Quiet>;
+  if (count)
+    return (
+      <BigButton onClick={onClick} className="justify-between text-left">
+        <span className="flex min-w-0 flex-col">
+          {tr("focus.reviewAndPublish")}
+          {draft && <span className="truncate text-[13px] leading-[17px] font-normal opacity-80">{tr("focus.draft2", { label: draft.label })}</span>}
+        </span>
+        <span className="shrink-0 font-normal tabular-nums opacity-80">{count}</span>
+      </BigButton>
+    );
+  if (ed.save.kind === "error")
+    return (
+      <Quiet>
+        <AlertTriangle size={20} className="shrink-0" /> {tr("draftBar.notSaved")}
+      </Quiet>
+    );
+  if (saving) return <Quiet>{tr("common.saving")}</Quiet>;
+  if (loading) return <Skeleton className="h-13.5 w-full rounded-[18px]" />;
+  if (!ed.draft) return null;
+  return (
+    <Quiet>
+      <Check size={20} className="shrink-0" /> {tr("publishDialog.everythingIsPublished")}
+    </Quiet>
+  );
+}
+const Quiet = ({ children }: { children: ReactNode }) => <p className="flex min-h-13.5 items-center justify-center gap-2 rounded-[18px] bg-foreground/6 px-4 text-[17px] font-medium">{children}</p>;
+
+/** The current draft, as it shows. */
+export function useCurrentDraft() {
   const ed = useEditor();
   const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
   return ed.draft ? shown.get(ed.draft.name) : undefined;
 }
 
-/** The right end of the top bar: the current draft (opens the drafts sheet). `roomy`: the bar has no switcher, so the
- * draft's name may take more of it. Beside the switcher, the narrowest phones show only its dot. */
-function DraftButton({ section, roomy }: { section: string; roomy: boolean }) {
-  const f = useFocus();
-  const ed = useEditor();
-  const current = useCurrentDraft();
-  const slots = focusSlots(section, { hasAction: false, canPublish: false });
-  return (
-    <>
-      {slots.draft && current && (
-        <>
-          <DraftPeople phone />
-          {/* A 44px target around a 32px pill, the height of the bar's other pills. */}
-          <button
-            type="button"
-            onClick={() => f.setSheet("drafts")}
-            aria-label={tr("focus.draft2", { label: current.label })}
-            aria-haspopup="dialog"
-            aria-expanded={f.sheet === "drafts"}
-            className="group flex h-11 min-w-11 shrink-0 items-center px-1 outline-none"
-          >
-            <span className={cn("flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm group-focus-visible:ring-2 group-focus-visible:ring-ring/50", roomy ? "max-w-[45vw]" : "max-w-[28vw]")}>
-              <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
-              <span className={cn("min-w-0 truncate", !roomy && "max-[374px]:hidden")}>{current.label}</span>
-              <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
-            </span>
-          </button>
-        </>
-      )}
-      {slots.draft && !current && (ed.draftStatus === "loading" || ed.draftStatus === "creating") && <DraftSkeleton roomy={roomy} />}
-    </>
-  );
-}
-
-const TAB_BAR = "flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]";
-
-function TabBar({ section }: { section: string }) {
-  const f = useFocus();
-  const ed = useEditor();
-  const count = ed.changes ? Object.keys(ed.changes).length : 0;
-  const current = useCurrentDraft();
-  const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
-  const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
-  const action = f.action ?? actionOf(section);
-  // Outside Preview the device tab is dimmed and always says Desktop (the default), in its text, icon and label alike.
-  const mobile = slots.device && f.viewport === "mobile";
-  return (
-    <>
-      <nav aria-label="Editor" className={TAB_BAR}>
-        <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
-          <File06 size={22} />
-        </Tab>
-        <Tab label={action.label} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
-          <action.icon size={22} />
-        </Tab>
-        <Tab label={tr("common.publish")} on={f.sheet === "review"} off={!slots.review} aria={count ? trn("focus.reviewAndPublishChanges", count) : tr("focus.reviewAndPublish")} onClick={() => f.setSheet("review")}>
-          <span className="relative">
-            <Rocket01 size={22} />
-            {slots.draft && count > 0 && (
-              <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-white tabular-nums">{count}</span>
-            )}
-          </span>
-        </Tab>
-        <Tab
-          label={mobile ? tr("common.mobile") : tr("common.desktop")}
-          off={!slots.device}
-          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
-          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
-        >
-          {mobile ? <Phone01 size={22} /> : <Monitor01 size={22} />}
-        </Tab>
-      </nav>
-      <DraftSheet />
-      <PublishDialog open={f.sheet === "review"} onOpenChange={(v) => f.setSheet(v ? "review" : null)} sheet />
-    </>
-  );
-}
-
-function Tab({ label, on, off, aria, onClick, children }: { label: string; on?: boolean; off?: boolean; aria?: string; onClick(): void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      disabled={off}
-      aria-label={aria ?? label}
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        "flex h-[49px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-muted-foreground transition-colors [-webkit-tap-highlight-color:transparent] active:text-primary disabled:opacity-35",
-        on && "text-primary",
-      )}
-    >
-      <span className="flex h-6 items-center">{children}</span>
-      <span className="max-w-full truncate px-0.5 text-[10px] leading-none font-medium">{label}</span>
-    </button>
-  );
-}
-
-/** The current draft and the others, with New draft: the drafts menu of DraftBar, as a sheet from the top (its button is there). */
-function DraftSheet() {
-  const f = useFocus();
+/** The current draft and the others, with New draft: the drafts menu of DraftBar. */
+function DraftsPanel({ back }: { back: { label: string; go(): void } }) {
+  const { nav, send } = useFocus();
   const ed = useEditor();
   const [q, setQ] = useState("");
-  const open = f.sheet === "drafts";
-  // Who made each draft: the org's members, read only while the sheet is open.
+  const open = nav.panel === "drafts";
+  useEffect(() => {
+    if (!open) setQ("");
+  }, [open]);
+  // Who made each draft: the org's members, read only while the panel is open.
   const monitor = useMonitorTransport();
   const people = usePeople(open ? monitor : null);
   const list = ed.drafts ?? [];
@@ -333,12 +564,6 @@ function DraftSheet() {
   const others = all.filter((d) => d.name !== ed.draft?.name && match(d)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
   const live = ed.draft?.previewUrl ? `${new URL(ed.draft.previewUrl).origin}/?__draft=off` : null;
-  const close = () => {
-    setQ("");
-    f.setSheet(null);
-  };
-  // The desktop menu's line: who made it · how · when · preview host.
-  const sub = (d: (typeof all)[number]) => draftLine(d, people);
   const row = (d: (typeof all)[number], chip?: number) => {
     const s = shown.get(d.name);
     return (
@@ -347,100 +572,54 @@ function DraftSheet() {
         selected={d.name === ed.draft?.name}
         onClick={() => {
           if (d.name !== ed.draft?.name) ed.selectDraft(d.name);
-          close();
+          send({ type: "close" });
         }}
+        lead={<span className={cn("size-2.5 shrink-0 rounded-full", s?.dot)} />}
+        // The desktop menu's line: who made it · how · when · preview host.
+        sub={draftLine(d, people)}
+        end={
+          <>
+            <RowPeople draft={d.name} />
+            {!!chip && <span className="shrink-0 rounded-full bg-muted px-2 text-[13px] text-muted-foreground tabular-nums">{chip}</span>}
+          </>
+        }
       >
-        <span className={cn("size-2.5 shrink-0 rounded-full", s?.dot)} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate">{s?.label ?? d.name}</span>
-          <span className="truncate text-xs text-muted-foreground">{sub(d)}</span>
-        </span>
-        <RowPeople draft={d.name} />
-        {!!chip && <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums">{chip}</span>}
+        {s?.label ?? d.name}
       </Row>
     );
   };
   return (
-    <FocusSheetFrame open={open} title={tr("common.drafts")} onClose={close} from="top">
+    <PillPanel
+      id="drafts"
+      nav={nav}
+      send={send}
+      title={tr("common.drafts")}
+      back={back}
+      footer={
+        ed.canWrite && (
+          <BigButton
+            quiet
+            onClick={() => {
+              send({ type: "close" });
+              void ed.newDraft();
+            }}
+          >
+            <Plus size={20} /> {tr("common.newDraft")}
+          </BigButton>
+        )
+      }
+    >
       {all.length > 8 && <SearchField value={q} onChange={setQ} placeholder={tr("common.searchDrafts")} />}
+      {current && <Group>{row(current, count)}</Group>}
+      {(others.length > 0 || !current) && <Label>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</Label>}
+      {others.length > 0 ? <Group>{others.map((d) => row(d))}</Group> : !current && <p className="px-1 text-[15px] text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
       {live && !needle && (
         <Group>
-          <a href={live} target="_blank" rel="noreferrer" className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-[15px] active:bg-accent">
-            <span className="size-2.5 shrink-0 rounded-full bg-success" />
-            <span className="flex-1">
-              {tr("common.production")} <span className="ml-1 text-xs text-muted-foreground">{tr("draftBar.live")}</span>
-            </span>
-            <LinkExternal01 size={16} className="shrink-0 text-muted-foreground" />
-          </a>
+          <Row href={live} lead={<span className="size-2.5 shrink-0 rounded-full bg-success" />} sub={tr("draftBar.live")} end={<LinkExternal01 size={18} className="shrink-0 text-muted-foreground" />}>
+            {tr("common.production")}
+          </Row>
         </Group>
       )}
-      {current && <SheetLabel>{tr("draftBar.currentDraft2")}</SheetLabel>}
-      {current && <Group>{row(current, count)}</Group>}
-      <SheetLabel>{current ? tr("draftBar.otherDrafts") : tr("common.drafts")}</SheetLabel>
-      <Group>
-        {others.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
-        {others.map((d) => row(d))}
-      </Group>
-      <Group>
-        <Row
-          onClick={() => {
-            close();
-            void ed.newDraft();
-          }}
-        >
-          <Plus size={18} className="shrink-0 text-primary" />
-          <span className="flex-1 text-primary">{tr("common.newDraft")}</span>
-        </Row>
-      </Group>
-    </FocusSheetFrame>
-  );
-}
-
-/** A small caption over a group (iOS). */
-function SheetLabel({ children }: { children: ReactNode }) {
-  return <p className="-mb-2 px-4 text-xs text-muted-foreground uppercase">{children}</p>;
-}
-
-/** A bottom sheet of focus mode: grabber, title, Done, a scrolling body. Closing it clears the open sheet. `bare`: the
- * body is the caller's (the block form), tall, and only the grabber drags, so the form's own gestures work. `tall`: the
- * body is the caller's (the site switcher) at a fixed height, so its search stays in place over the keyboard. */
-export function FocusSheetFrame({ open, title, onClose, bare, tall, from = "bottom", children }: { open: boolean; title: string; onClose?(): void; bare?: boolean; tall?: boolean; from?: "top" | "bottom"; children: ReactNode }) {
-  const f = useFocus();
-  const close = () => (onClose ? onClose() : f.setSheet(null));
-  return (
-    <Drawer open={open} onOpenChange={(v) => !v && close()} handleOnly={bare} repositionInputs={false} direction={from}>
-      <DrawerContent className={cn(from === "top" ? "pt-[env(safe-area-inset-top)]" : "pb-[env(safe-area-inset-bottom)]", bare || tall ? "h-[88dvh] bg-background" : "bg-muted")}>
-        <DrawerHeader className="relative py-3">
-          <DrawerTitle className="truncate px-14 text-center text-[17px]">{title}</DrawerTitle>
-          <button type="button" onClick={close} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
-            {tr("common.done")}
-          </button>
-        </DrawerHeader>
-        {bare || tall ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">{children}</div>}
-      </DrawerContent>
-    </Drawer>
-  );
-}
-
-/** An inset grouped list (iOS). */
-export function Group({ children }: { children: ReactNode }) {
-  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-xl bg-background">{children}</div>;
-}
-
-export function Row({ onClick, selected, children }: { onClick(): void; selected?: boolean; children: ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} aria-current={selected || undefined} className="flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-[15px] active:bg-accent">
-      {children}
-      {selected && <Check size={18} className="shrink-0 text-primary" />}
-    </button>
-  );
-}
-
-export function SearchField({ value, onChange, placeholder }: { value: string; onChange(v: string): void; placeholder: string }) {
-  return (
-    <div className="relative">
-      <SearchMd size={14} className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
-      <Input className="h-9 rounded-xl bg-background pl-8" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
+    </PillPanel>
   );
 }

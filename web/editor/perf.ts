@@ -588,7 +588,8 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
       page_age_ms: Math.round(startedAt),
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
-      final_ms: mark(finalAt),
+      // On the first load it is that load: one time, not a second reading of the clock a moment before the duration's.
+      final_ms: mark(finalStep === "first_load" ? (loadedAt ?? finalAt) : finalAt),
       final_step: finalAt === null ? null : finalStep,
       ...extra,
     }, at);

@@ -1,0 +1,717 @@
+// The phone's one control: a pill over the page that grows into a panel and shrinks back. This file is the pill's body:
+// its size (one spring for each side), the drag, the keyboard, the focus. What it shows is in web/editor/focus.tsx (the
+// bar, the menu, the drafts) and in the parts of the editor that own a panel (`PillPanel`, `PillOver`).
+import { tr } from "@/i18n/use-t.ts";
+import { cn } from "@decocms/ui/lib/utils.ts";
+import { Check, ChevronLeft, SearchMd } from "@untitledui/icons";
+import { createPortal, flushSync } from "react-dom";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
+import { dragHeight, letGoCloses, panelHeights, restDrag, side, stepSide } from "./pill-motion";
+
+/** The pill at rest, and as a chip. */
+export const REST_HEIGHT = 60;
+const CHIP_HEIGHT = 44;
+/** Between the pill and the edges of the page. */
+const MARGIN = 16;
+const MAX_WIDTH = 480;
+/** The old content fades under the new one, or while the pill shrinks. */
+const LINGER_MS = 160;
+
+export const calm = () => !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** The pill's height, width and distance from its lowest place, written to the element frame by frame. */
+class Motion {
+  el: HTMLElement | null = null;
+  h = side(REST_HEIGHT);
+  w = side(0);
+  b = side(0);
+  /** A finger holds the height. */
+  held = false;
+  private frame = 0;
+  private last = 0;
+  private placed = false;
+
+  paint() {
+    if (!this.el) return;
+    const { style } = this.el;
+    const h = Math.max(36, this.h.x);
+    style.height = `${h}px`;
+    style.width = `${this.w.x}px`;
+    style.left = `calc(50% - ${this.w.x / 2}px)`;
+    style.bottom = `${this.b.x}px`;
+    style.borderRadius = `${Math.min(30, h / 2)}px`;
+  }
+  aim(h: number, w: number, b: number) {
+    // The first place, and a page that was not measured yet: no motion from nothing.
+    const now = !this.placed || calm();
+    this.placed = w > 0;
+    this.h.to = h;
+    this.w.to = w;
+    this.b.to = b;
+    if (now) {
+      for (const s of [this.h, this.w, this.b]) Object.assign(s, side(s.to));
+      return this.paint();
+    }
+    if (!this.frame) {
+      this.last = performance.now();
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  }
+  private tick = (t: number) => {
+    const seconds = Math.max(0, (t - this.last) / 1000) || 0.016;
+    this.last = t;
+    let moving = false;
+    for (const s of [this.h, this.w, this.b]) if (!(this.held && s === this.h) && stepSide(s, seconds)) moving = true;
+    this.paint();
+    this.frame = moving ? requestAnimationFrame(this.tick) : 0;
+  };
+  stop() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+  }
+}
+
+interface PillState {
+  slot: HTMLElement | null;
+  /** The width of a panel. */
+  width: number;
+  sizes: { form: number; tall: number; fit: number };
+  /** The panel on top: a `Panel`, or the id of a `PillOver`. */
+  front: string | null;
+  /** 1: the front panel is deeper than the one before it. -1: it is the way back. 0: from or to the bar. */
+  dir: -1 | 0 | 1;
+  report(id: string, height: number | null): void;
+  over(id: string, close: (() => void) | null): void;
+}
+const Ctx = createContext<PillState | null>(null);
+/** The pill, on a phone; null: this part of the editor shows its dialogs. */
+export const usePill = () => useContext(Ctx);
+
+const editable = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+/** Leaves the open panel. A field that is saved when it is left (a page's path) is left first; when it then asks or
+ * complains, the panel stays, or the answer would go nowhere. */
+function leave(run: () => void) {
+  const el = document.activeElement as HTMLElement | null;
+  const panel = el?.closest("[data-layer]");
+  if (!panel || !editable(el)) return run();
+  const said = panel.querySelectorAll("[role=alert]").length;
+  flushSync(() => el!.blur());
+  if (!document.querySelector("[role=alertdialog]") && panel.querySelectorAll("[role=alert]").length <= said) run();
+}
+
+const scrollerOf = (el: Element | null, within: Element): HTMLElement | null => {
+  for (let at = el as HTMLElement | null; at && within.contains(at); at = at.parentElement) if (at.scrollHeight > at.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  return null;
+};
+
+/** How much of the frame's foot the keyboard covers. It counts only while a field has the focus: a page zoomed by its
+ * person also has a smaller visual viewport. */
+function useKeyboard(frame: RefObject<HTMLElement | null>): number {
+  const [covered, setCovered] = useState(0);
+  useEffect(() => {
+    const vv = globalThis.visualViewport;
+    if (!vv) return;
+    const read = () => {
+      const foot = frame.current?.getBoundingClientRect().bottom ?? 0;
+      const hidden = Math.round(foot - vv.offsetTop - vv.height);
+      setCovered(hidden > 90 && vv.scale < 1.02 && editable(document.activeElement) ? hidden : 0);
+    };
+    vv.addEventListener("resize", read);
+    vv.addEventListener("scroll", read);
+    return () => {
+      vv.removeEventListener("resize", read);
+      vv.removeEventListener("scroll", read);
+    };
+  }, [frame]);
+  return covered;
+}
+
+/** How long a keyboard takes to show in the visual viewport. */
+export const KEYBOARD_WAIT_MS = 400;
+/** In a frame of another site the visual viewport may stay as it is while the keyboard covers the frame's foot. Then the
+ * field goes to the top of its panel, with room under the last one, and the browser is asked to show it. */
+function useUnseenKeyboard(on: boolean, box: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let roomy: HTMLElement | null = null;
+    const height = () => globalThis.visualViewport?.height ?? innerHeight;
+    const typing = () => editable(document.activeElement);
+    // The height with no keyboard. Not the one at the focus: the keyboard of the field before it can still be there.
+    let full = Math.max(height(), typing() ? innerHeight : 0);
+    let width = innerWidth;
+    const onSize = () => {
+      if (innerWidth !== width) full = Math.max(height(), typing() ? innerHeight : 0);
+      else full = typing() ? Math.max(full, height()) : height();
+      width = innerWidth;
+    };
+    const undo = () => {
+      clearTimeout(timer);
+      if (roomy) roomy.style.paddingBottom = "";
+      roomy = null;
+    };
+    const onIn = (e: FocusEvent) => {
+      const field = e.target as HTMLElement;
+      if (roomy?.contains(field) && editable(field)) clearTimeout(timer);
+      else undo();
+      if (!editable(field) || !globalThis.matchMedia?.("(pointer: coarse)").matches) return;
+      timer = setTimeout(() => {
+        // It did shrink (`useKeyboard`), or the whole frame did.
+        if (document.activeElement !== field || full - height() > 90) return;
+        const scroller = scrollerOf(field.parentElement, el) ?? field.closest("[data-layer]")?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+        if (scroller?.contains(field)) {
+          roomy = scroller;
+          scroller.style.paddingBottom = `${Math.round(scroller.clientHeight * 0.7)}px`;
+          const top = field.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+          // The next field of the form, already in the upper part: nothing jumps.
+          if (top < 0 || top > scroller.clientHeight * 0.4) scroller.scrollTop += top - 44;
+        }
+        field.scrollIntoView?.({ block: "nearest" });
+      }, KEYBOARD_WAIT_MS);
+    };
+    // To the next field of the same form, the room stays: `onIn` decides.
+    const onOut = (e: FocusEvent) => {
+      if (!(roomy?.contains(e.relatedTarget as Node | null) && editable(e.relatedTarget as Element))) undo();
+    };
+    const vv = globalThis.visualViewport;
+    vv?.addEventListener("resize", onSize);
+    addEventListener("resize", onSize);
+    el.addEventListener("focusin", onIn);
+    el.addEventListener("focusout", onOut);
+    return () => {
+      undo();
+      vv?.removeEventListener("resize", onSize);
+      removeEventListener("resize", onSize);
+      el.removeEventListener("focusin", onIn);
+      el.removeEventListener("focusout", onOut);
+    };
+  }, [on, box]);
+}
+
+/** The page (`children`) with the pill over it. The same elements with the pill off, so that turning the phone, or a
+ * wider panel, keeps the page's state. */
+export function PillFrame({
+  on,
+  nav,
+  send,
+  locked,
+  over: fullBleed,
+  bar,
+  chip,
+  panels,
+  children,
+}: {
+  on: boolean;
+  nav: PillNav;
+  send(e: PillEvent): void;
+  /** A publish is running: the pill stays as it is. */
+  locked: boolean;
+  /** The screen goes under the pill (the page of the site); else it ends above it. */
+  over: boolean;
+  bar: ReactNode;
+  chip: ReactNode;
+  /** The frame's own panels (`PillPanel`s). */
+  panels: ReactNode;
+  children: ReactNode;
+}) {
+  const frame = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const chipRef = useRef<HTMLDivElement>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [room, setRoom] = useState({ w: 0, h: 0, foot: 0, chip: 0 });
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const [overs, setOvers] = useState<string[]>([]);
+  const closers = useRef(new Map<string, () => void>());
+  const [motion] = useState(() => new Motion());
+  const keyboard = useKeyboard(frame);
+
+  const report = useCallback((id: string, h: number | null) => {
+    setHeights((all) => {
+      if (h === null) return id in all ? Object.fromEntries(Object.entries(all).filter(([k]) => k !== id)) : all;
+      return all[id] === h ? all : { ...all, [id]: h };
+    });
+  }, []);
+  const over = useCallback((id: string, close: (() => void) | null) => {
+    if (close) closers.current.set(id, close);
+    else closers.current.delete(id);
+    setOvers((all) => (close ? (all.includes(id) ? all : [...all, id]) : all.includes(id) ? all.filter((x) => x !== id) : all));
+  }, []);
+
+  // Measured before the first paint, and with each change of the page's size.
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!on || !el) return;
+    const read = () => {
+      const pads = getComputedStyle(el);
+      const safe = Number.parseFloat(pads.paddingBottom) || 0;
+      const next = { w: el.clientWidth, h: el.clientHeight - (Number.parseFloat(pads.paddingTop) || 0), foot: Math.max(12, safe - 6), chip: chipRef.current?.offsetWidth ?? 0 };
+      setRoom((r) => (r.w === next.w && r.h === next.h && r.foot === next.foot && r.chip === next.chip ? r : next));
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    if (chipRef.current) ro.observe(chipRef.current);
+    return () => ro.disconnect();
+  }, [on]);
+
+  // A panel counts once its part of the editor has drawn it: a panel that nothing draws (a page that is gone) is the bar.
+  const topOver = overs.filter((id) => id in heights).at(-1) ?? null;
+  const front = topOver ?? (nav.panel && nav.panel in heights ? nav.panel : null);
+  const depth = topOver ? 10 + overs.indexOf(topOver) : trailOf(nav.panel).length;
+  const before = useRef<{ front: string | null; depth: number; dir: -1 | 0 | 1 }>({ front: null, depth: 0, dir: 0 });
+  if (before.current.front !== front) before.current = { front, depth, dir: front && before.current.front ? (depth >= before.current.depth ? 1 : -1) : 0 };
+  const dir = before.current.dir;
+
+  const width = Math.max(0, Math.min(MAX_WIDTH, room.w - MARGIN * 2));
+  const sizes = useMemo(() => panelHeights(room.h - keyboard, keyboard > 0), [room.h, keyboard]);
+  const mini = nav.mini && !front && !locked;
+  const height = front ? heights[front]! : mini ? CHIP_HEIGHT : REST_HEIGHT;
+  const foot = keyboard ? keyboard + 8 : mini ? Math.max(4, room.foot - 12) : room.foot;
+  useLayoutEffect(() => {
+    if (!on) return;
+    motion.el = box.current;
+    motion.aim(height, mini ? Math.min(width, room.chip) : width, foot);
+  }, [on, motion, height, width, mini, room.chip, foot]);
+  useEffect(() => () => motion.stop(), [motion]);
+
+  // The field that has the focus stays in sight when the keyboard makes the panel smaller.
+  useEffect(() => {
+    const el = document.activeElement;
+    if (!keyboard || !box.current?.contains(el) || !editable(el)) return;
+    const t = setTimeout(() => {
+      const scroller = scrollerOf(el!.parentElement, box.current!);
+      if (!scroller) return;
+      const a = el!.getBoundingClientRect();
+      const b = scroller.getBoundingClientRect();
+      if (a.bottom > b.bottom - 12) scroller.scrollTop += a.bottom - b.bottom + 12;
+      else if (a.top < b.top + 12) scroller.scrollTop -= b.top + 12 - a.top;
+    }, 260);
+    return () => clearTimeout(t);
+  }, [keyboard, height]);
+
+  const shut = () => leave(() => (topOver ? closers.current.get(topOver)?.() : send({ type: "close" })));
+  const live = useRef({ front, height, mini, locked, nav, send, shut });
+  live.current = { front, height, mini, locked, nav, send, shut };
+
+  useEffect(() => {
+    if (!on) return;
+    // A menu or a dialog over the panel takes the key first (Radix marks the event).
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && live.current.front && !live.current.locked) live.current.shut();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [on]);
+
+  // Back in the bar: the focus goes to the button that the panel came from, unless something else took it.
+  const lastPanel = useRef<Panel | null>(null);
+  if (nav.panel) lastPanel.current = nav.panel;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (!front && wasOpen.current) {
+      const now = document.activeElement;
+      if (!now || now === document.body || box.current?.contains(now)) box.current?.querySelector<HTMLElement>(`[data-rest="${lastPanel.current ? openerOf(lastPanel.current) : "left"}"]`)?.focus({ preventScroll: true });
+    }
+    wasOpen.current = !!front;
+  }, [front]);
+
+  useUnseenKeyboard(on, box);
+  usePillDrag(on, box, motion, live);
+
+  const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, report, over }), [slot, width, sizes, front, dir, report, over]);
+  const modal = !!front && !(topOver === null && keepsPage(nav.panel));
+  return (
+    <Ctx.Provider value={on ? state : null}>
+      <div
+        ref={frame}
+        data-phone-frame={on || undefined}
+        className={cn("flex min-h-0 flex-1 flex-col", on && "relative overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]")}
+      >
+        <div
+          inert={modal || undefined}
+          className={cn("flex min-h-0 flex-1 flex-col", on && fullBleed && "-mb-[env(safe-area-inset-bottom)]")}
+          // Under a screen with lists and forms, the room of the pill: its last row can be read and tapped.
+          style={on && !fullBleed ? { paddingBottom: mini ? CHIP_HEIGHT + 12 : REST_HEIGHT + 20 } : undefined}
+        >
+          {children}
+        </div>
+        {on && (
+          <>
+            <div aria-hidden onClick={() => !locked && shut()} className={cn("absolute inset-0 z-20 bg-scrim transition-opacity duration-200 motion-reduce:transition-none", modal ? "opacity-100" : "pointer-events-none opacity-0")} />
+            <div
+              ref={box}
+              data-pill={front ?? (mini ? "chip" : "bar")}
+              // A panel is opaque: its texts are not read over the page.
+              className={cn("absolute z-30 touch-manipulation overflow-clip text-foreground shadow-[0_10px_34px_rgb(20_40_40/0.22),0_0_0_0.5px_rgb(20_40_40/0.24)] backdrop-blur-xl backdrop-saturate-150 [-webkit-tap-highlight-color:transparent] dark:shadow-[0_10px_34px_rgb(0_0_0/0.5),0_0_0_0.5px_rgb(255_255_255/0.22)]", front ? "bg-background" : "bg-background/93")}
+            >
+              <div ref={setSlot} className="contents" />
+              <Low shown={!front && !mini} style={{ width, height: REST_HEIGHT }} label={tr("pill.bar")}>
+                {bar}
+              </Low>
+              <Low shown={mini} boxRef={chipRef} style={{ height: CHIP_HEIGHT }} className="w-max max-w-60">
+                {chip}
+              </Low>
+            </div>
+          </>
+        )}
+      </div>
+      {on && panels}
+    </Ctx.Provider>
+  );
+}
+
+/** The bar and the chip: at the pill's foot, always there, so the pill has something to shrink to. */
+function Low({ shown, style, className, label, boxRef, children }: { shown: boolean; style: CSSProperties; className?: string; label?: string; boxRef?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  return (
+    <div
+      ref={boxRef}
+      role={label ? "group" : undefined}
+      aria-label={label}
+      inert={!shown || undefined}
+      style={style}
+      className={cn("pill-scale absolute bottom-0 left-1/2 -translate-x-1/2 select-none transition-[opacity,visibility] motion-reduce:transition-none", shown ? "visible opacity-100 delay-50 duration-150" : "invisible opacity-0 duration-100", className)}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The finger on the pill. Down on a panel: the pill follows it, and closes or springs back. On the bar: down shrinks it
+ * to a chip, up opens the menu. */
+function usePillDrag(
+  on: boolean,
+  box: RefObject<HTMLDivElement | null>,
+  motion: Motion,
+  live: RefObject<{ front: string | null; height: number; mini: boolean; locked: boolean; nav: PillNav; send(e: PillEvent): void; shut(): void }>,
+) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    let g: { x: number; y: number; t: number; d: number; v: number; from: number; open: boolean; dragging: boolean } | null = null;
+    // The tap that ends a drag is not a tap on the button under the finger.
+    let quietUntil = 0;
+    const quiet = () => (quietUntil = Date.now() + 350);
+
+    const down = (x: number, y: number, t: number, target: Element): boolean => {
+      const { front, locked } = live.current!;
+      if (locked || target.closest("input,textarea,select,[contenteditable=true],[role=slider],iframe")) return false;
+      if (front && !target.closest("[data-grip]")) {
+        // A form has its own gestures (lists to reorder, sliders): only its header moves the pill.
+        const layer = target.closest("[data-layer]");
+        if (layer?.getAttribute("data-layer") !== "fit" || (scrollerOf(target, el)?.scrollTop ?? 0) > 0) return false;
+      }
+      g = { x, y, t, d: 0, v: 0, from: motion.h.x, open: !!front, dragging: false };
+      return true;
+    };
+    /** Whether the drag is the pill's (the page must not scroll). */
+    const move = (x: number, y: number, t: number): boolean => {
+      if (!g) return false;
+      const dy = y - g.y;
+      if (!g.dragging) {
+        const across = Math.abs(x - g.x) > 12 && Math.abs(dy) < 8;
+        if (across || (g.open && dy < -7)) {
+          g = null;
+          return false;
+        }
+        if (!g.open) {
+          const meant = restDrag(dy);
+          if (!meant) return true;
+          const { mini, nav, send } = live.current!;
+          g = null;
+          quiet();
+          if (meant === "shrink") send({ type: "shrink" });
+          else if (mini) send({ type: "grow" });
+          else if (!nav.editing) send({ type: "open", panel: "menu" });
+          return true;
+        }
+        if (dy < 7) return dy > 0;
+        g.dragging = true;
+        motion.held = true;
+      }
+      g.v = (dy - g.d) / Math.max(1, t - g.t);
+      g.d = dy;
+      g.t = t;
+      motion.h.x = dragHeight(g.from, dy, REST_HEIGHT);
+      motion.h.v = 0;
+      motion.paint();
+      return true;
+    };
+    const up = () => {
+      const was = g;
+      g = null;
+      if (!was?.dragging) return;
+      motion.held = false;
+      quiet();
+      motion.h.v = Math.max(-2600, Math.min(2600, -was.v * 1000));
+      if (letGoCloses(was.from, motion.h.x, was.v)) live.current!.shut();
+      // Back to the height it had, or a start for the way down: the spring goes on from the finger's place and speed.
+      motion.aim(motion.h.to, motion.w.to, motion.b.to);
+    };
+
+    const onTouch = (e: TouchEvent) => {
+      const target = e.target as Element;
+      const at = e.touches[0]!;
+      if (e.touches.length !== 1 || !down(at.clientX, at.clientY, e.timeStamp, target)) return;
+      // On the touched node: it keeps the touch when it leaves the document, and over the page's frame.
+      const onMove = (m: TouchEvent) => {
+        const p = m.touches[0];
+        if (p && move(p.clientX, p.clientY, m.timeStamp) && m.cancelable) m.preventDefault();
+      };
+      const onEnd = () => {
+        target.removeEventListener("touchmove", onMove as EventListener);
+        target.removeEventListener("touchend", onEnd);
+        target.removeEventListener("touchcancel", onEnd);
+        up();
+      };
+      target.addEventListener("touchmove", onMove as EventListener, { passive: false });
+      target.addEventListener("touchend", onEnd);
+      target.addEventListener("touchcancel", onEnd);
+    };
+    // A mouse in a narrow panel. The capture keeps the drag over the page's frame, which would take the pointer.
+    const onPointerDown = (e: PointerEvent) => void (e.pointerType === "mouse" && e.button === 0 && down(e.clientX, e.clientY, e.timeStamp, e.target as Element));
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || !g) return;
+      const was = g.dragging;
+      move(e.clientX, e.clientY, e.timeStamp);
+      if (!was && g?.dragging) el.setPointerCapture(e.pointerId);
+    };
+    const onPointerUp = (e: PointerEvent) => void (e.pointerType === "mouse" && up());
+    const onClick = (e: MouseEvent) => {
+      if (Date.now() > quietUntil) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    el.addEventListener("touchstart", onTouch, { passive: true });
+    el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("pointermove", onPointerMove);
+    el.addEventListener("pointerup", onPointerUp);
+    el.addEventListener("pointercancel", onPointerUp);
+    el.addEventListener("click", onClick, true);
+    return () => {
+      motion.held = false;
+      el.removeEventListener("touchstart", onTouch);
+      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointermove", onPointerMove);
+      el.removeEventListener("pointerup", onPointerUp);
+      el.removeEventListener("pointercancel", onPointerUp);
+      el.removeEventListener("click", onClick, true);
+    };
+  }, [on, box, motion, live]);
+}
+
+export interface PanelProps {
+  title: string;
+  /** Under the title, small. */
+  subtitle?: ReactNode;
+  /** The way back, with the name of where it goes. */
+  back?: { label: string; go(): void } | null;
+  /** The right end of the header: `Close` by default, `Done` where the work is saved as it is made; null: nothing. */
+  end?: { label: string; go(): void } | null;
+  /** `form`: about half the page, which stays in sight. `tall`: almost all of it. `fit`: its content's height. */
+  size?: "form" | "tall" | "fit";
+  /** Stays at the panel's foot. */
+  footer?: ReactNode;
+  /** The body lays itself out and scrolls by itself. */
+  bare?: boolean;
+  /** What the panel shows: when it changes and the focus went with the old content, the panel takes it. */
+  view?: string;
+  children: ReactNode;
+}
+
+/** A panel of the pill, drawn while `nav` is at it or at one under it. `close` is its default way out. */
+export function PillPanel({ id, nav, send, ...p }: PanelProps & { id: Panel; nav: PillNav; send(e: PillEvent): void }) {
+  const trail = trailOf(nav.panel);
+  return <Layer id={id} shown={trail.includes(id)} {...p} end={p.end === undefined ? { label: tr("common.close"), go: () => send({ type: "close" }) } : p.end} />;
+}
+
+/** A panel over the open one, held open by the part of the editor that asks for it. `onClose` is its only way out. */
+export function PillOver({ open, onClose, ...p }: Omit<PanelProps, "end"> & { open: boolean; onClose(): void; end?: PanelProps["end"] }) {
+  const id = useId();
+  const pill = usePill();
+  const close = useRef(onClose);
+  close.current = onClose;
+  const over = pill?.over;
+  useLayoutEffect(() => {
+    if (!open || !over) return;
+    over(id, () => close.current());
+    return () => over(id, null);
+  }, [open, id, over]);
+  return <Layer id={id} shown={open} {...p} end={p.end === undefined ? (p.back ? null : { label: tr("common.close"), go: onClose }) : p.end} />;
+}
+
+function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, bare, view, children }: PanelProps & { id: string; shown: boolean }) {
+  const pill = usePill();
+  const el = useRef<HTMLDivElement>(null);
+  // What a closing panel showed stays, and answers nothing, until the pill is small again.
+  const [mounted, setMounted] = useState(shown);
+  if (shown && !mounted) setMounted(true);
+  useEffect(() => {
+    if (shown || !mounted) return;
+    const t = setTimeout(() => setMounted(false), calm() ? 0 : LINGER_MS);
+    return () => clearTimeout(t);
+  }, [shown, mounted]);
+  const last = useRef({ title, subtitle, back, end, footer, children });
+  if (shown) last.current = { title, subtitle, back, end, footer, children };
+  const c = last.current;
+
+  const report = pill?.report;
+  const drawn = shown && mounted && !!pill?.slot;
+  useLayoutEffect(() => {
+    const node = el.current;
+    if (!drawn || !node || !report) return;
+    const read = () => report(id, node.offsetHeight);
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(node);
+    return () => {
+      ro.disconnect();
+      report(id, null);
+    };
+  }, [drawn, id, report]);
+
+  const front = pill?.front === id && shown;
+  useEffect(() => {
+    const node = el.current;
+    if (front && node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
+  }, [front]);
+  useEffect(() => {
+    if (front && (!document.activeElement || document.activeElement === document.body)) el.current?.focus({ preventScroll: true });
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!pill?.slot || !mounted) return null;
+  const { width, sizes, dir } = pill;
+  return createPortal(
+    <div
+      ref={el}
+      role="dialog"
+      aria-label={c.title}
+      aria-modal={front && size !== "form" ? true : undefined}
+      tabIndex={-1}
+      data-layer={size}
+      data-front={front || undefined}
+      inert={!front || undefined}
+      style={{ width, ...(size === "fit" ? { maxHeight: sizes.fit } : { height: sizes[size] }) }}
+      className={cn(
+        "absolute top-0 left-1/2 flex -translate-x-1/2 flex-col outline-none duration-200 ease-out motion-reduce:transition-none",
+        // In front it is visible at once: a hidden element cannot take the focus.
+        front ? "transition-[opacity,transform]" : "transition-[opacity,visibility,transform]",
+        front ? "visible opacity-100 starting:opacity-0" : "invisible opacity-0 duration-100",
+        front && dir > 0 && "starting:translate-x-[calc(-50%+28px)]",
+        // Under a deeper panel, and on the way out to the one under it.
+        !front && shown && "translate-x-[calc(-50%-28px)]",
+        !front && !shown && pill.front && "translate-x-[calc(-50%+28px)]",
+      )}
+    >
+      <div data-grip className="pill-scale shrink-0 cursor-grab touch-none select-none active:cursor-grabbing">
+        <div aria-hidden className="mx-auto mt-[7px] h-[5px] w-9 rounded-full bg-foreground/20" />
+        {c.back ? (
+          <div className="grid min-h-12 grid-cols-[minmax(76px,auto)_minmax(0,1fr)_minmax(76px,auto)] items-center px-2 max-[359px]:grid-cols-[auto_minmax(0,1fr)_auto]">
+            <HeaderButton onClick={() => leave(c.back!.go)} aria={tr("pill.backTo", { name: c.back.label })} className="justify-self-start pl-1">
+              <ChevronLeft size={20} className="shrink-0" />
+              <span className="max-w-24 truncate">{c.back.label}</span>
+            </HeaderButton>
+            <div className="min-w-0 text-center">
+              <h2 className="truncate text-[17px] leading-[21px] font-semibold">{c.title}</h2>
+              {c.subtitle && <p className="truncate text-[13px] leading-4 text-muted-foreground">{c.subtitle}</p>}
+            </div>
+            {c.end && <HeaderButton onClick={() => leave(c.end!.go)} strong className="justify-self-end">{c.end.label}</HeaderButton>}
+          </div>
+        ) : c.title && c.end !== null ? (
+          <div className="flex min-h-12 items-center pr-2 pl-5">
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-xl leading-[26px] font-bold tracking-[-0.015em]">{c.title}</h2>
+              {c.subtitle && <p className="truncate text-[13px] leading-4 text-muted-foreground">{c.subtitle}</p>}
+            </div>
+            {c.end && <HeaderButton onClick={() => leave(c.end!.go)} strong>{c.end.label}</HeaderButton>}
+          </div>
+        ) : null}
+      </div>
+      {bare ? c.children : <div className="pill-scale min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4 [scrollbar-width:none]">{c.children}</div>}
+      {c.footer && <div className="pill-scale shrink-0 px-4 pt-2 pb-4">{c.footer}</div>}
+    </div>,
+    pill.slot,
+  );
+}
+
+function HeaderButton({ onClick, strong, aria, className, children }: { onClick(): void; strong?: boolean; aria?: string; className?: string; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={aria} className={cn("inline-flex h-11 min-w-11 items-center justify-center gap-0.5 rounded-xl px-3 text-base active:bg-foreground/6 focus-ring", strong && "font-semibold", className)}>
+      {children}
+    </button>
+  );
+}
+
+// ---- What the panels are made of ----
+
+/** A small caption over a group. */
+export function Label({ children }: { children: ReactNode }) {
+  return <p className="px-1 pt-4 pb-2 text-[13px] leading-[18px] text-muted-foreground first:pt-1">{children}</p>;
+}
+
+export function Group({ children }: { children: ReactNode }) {
+  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0">{children}</div>;
+}
+
+const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+export function Row({ onClick, href, selected, lead, sub, end, children }: { onClick?(): void; href?: string; selected?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; children: ReactNode }) {
+  const inside = (
+    <>
+      {lead}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{children}</span>
+        {sub && <span className="truncate text-[13px] leading-[17px] text-muted-foreground">{sub}</span>}
+      </span>
+      {end}
+      {selected && <Check size={20} className="shrink-0" />}
+    </>
+  );
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className={ROW}>
+      {inside}
+    </a>
+  ) : (
+    <button type="button" onClick={onClick} aria-current={selected || undefined} className={ROW}>
+      {inside}
+    </button>
+  );
+}
+
+/** The one action of a panel. `quiet`: a second one, or one that is not the panel's purpose. */
+export function BigButton({ quiet, type = "button", disabled, onClick, href, className, children }: { quiet?: boolean; type?: "button" | "submit"; disabled?: boolean; onClick?(): void; href?: string; className?: string; children: ReactNode }) {
+  const style = cn(
+    "flex min-h-13.5 w-full items-center justify-center gap-2 rounded-[18px] px-3 py-1.5 text-[17px] leading-snug font-semibold transition-opacity active:opacity-80 disabled:opacity-40 focus-ring max-[359px]:text-base",
+    quiet ? "bg-foreground/6 text-foreground" : "bg-foreground text-background",
+    className,
+  );
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className={style}>
+      {children}
+    </a>
+  ) : (
+    <button type={type} disabled={disabled} onClick={onClick} className={style}>
+      {children}
+    </button>
+  );
+}
+
+/** 16px text: iOS zooms the page into a smaller field. */
+export function SearchField({ value, onChange, placeholder }: { value: string; onChange(v: string): void; placeholder: string }) {
+  return (
+    <label className="mb-3 flex h-11 items-center gap-2 rounded-[14px] bg-foreground/6 px-3 text-muted-foreground focus-within:shadow-[0_0_0_2px_var(--foreground)]">
+      <SearchMd size={20} className="shrink-0" />
+      <input
+        type="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-11 min-w-0 flex-1 appearance-none bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground"
+      />
+    </label>
+  );
+}
+

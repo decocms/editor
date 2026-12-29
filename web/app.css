@@ -55,3 +55,24 @@
     0%, 100% { width: 96%; }
   }
 }
+
+/* The phone's pill (web/editor/pill.tsx) is drawn in px: its height is a number of the spring, and its texts are iOS's
+   sizes. The rest of the phone's app is scaled by the larger root font above. */
+.pill-scale {
+  --spacing: 4px;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+}
+/* iOS zooms the page into a field whose text is under 16px. */
+.pill-scale :is(input, textarea, select) {
+  font-size: 16px;
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  :is(input, textarea, select):is(.text-xs, .text-2xs) {
+    font-size: 16px;
+  }
+}

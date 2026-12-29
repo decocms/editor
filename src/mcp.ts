@@ -230,6 +230,8 @@ export const readText = (h: Handoff) =>
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
 const TOO_LARGE = "At most 20 MB through this tool; upload larger files in editor.decocms.com.";
 
+/** A tool call that was refused before the tool ran. `status` tells the editor that this is the server's answer. */
+const refusal = (status: number, error: string) => ({ content: [{ type: "text", text: error }], structuredContent: { status, error }, isError: true });
 const rpcError = (id: unknown, code: number, message: string, status = 200) => Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { status });
 
 /** The claims of Studio's x-studio-token, unverified (Studio verifies the token when we forward it). */
@@ -535,13 +537,13 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
     }
     if (e instanceof AppTokenError && body.method === "tools/call") {
       const text = e.status === 404 ? "Site not found in this organization." : e.status === 403 ? "You do not have access to this site." : e.message;
-      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: refusal(e.status, text) });
     }
     if (e instanceof StudioError && body.method === "tools/call") {
       // The create tools name no site: Studio's own refusal says what went wrong.
       const creating = ["create_org", "create_site"].includes(String(p.name));
       const text = creating && e.status === 403 ? `deco Studio refused: ${e.message}` : e.status === 401 || e.status === 400 || creating ? e.message : e.status === 403 ? "You do not have access to this site." : e.status === 404 ? "Site not found in this organization." : e.message;
-      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }], isError: true } });
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: refusal(e.status, text) });
     }
     return rpcError(body.id, -32603, e instanceof Error ? e.message : String(e));
   }
