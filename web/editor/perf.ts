@@ -10,7 +10,8 @@
 //   blocks its form had to load first are loaded and drawn (`waited_blocks`).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended; `page_block`, `page_path` and `sections`: which page
-//   it rendered, read at the ask (previewRenderPageProps).
+//   it rendered, read at the ask (previewRenderPageProps); `start_ms`, `ttfb_ms`, `body_ms`, `css_ms`, `apply_ms` and
+//   the rest: where its time went (swapEndProps).
 // - `save`: one autosave's write, conflict reads and saves again included.
 // - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
@@ -310,6 +311,44 @@ export type SwapStage = "not_asked" | "asked" | "started" | "ended_elsewhere";
 export function swapStageProps(progress: { startMs: number | null; endedElsewhere: boolean } | null): EditorFlowProps {
   const stage: SwapStage = !progress ? "not_asked" : progress.endedElsewhere ? "ended_elsewhere" : progress.startMs !== null ? "started" : "asked";
   return { swap_stage: stage, start_ms: progress?.startMs == null ? null : Math.round(progress.startMs) };
+}
+
+/** The page's parts of an ended swap (studio-modules/messages.ts HtmlSwapTiming), as the host checked them. */
+export interface SwapEndParts {
+  startMs: number | null;
+  timing?: {
+    mode?: "html" | "router";
+    ttfb_ms?: number;
+    body_ms?: number;
+    html_kb?: number;
+    site_server_ms?: number;
+    css_ms?: number;
+    css_n?: number;
+    apply_ms?: number;
+  };
+}
+
+/** The page's numeric parts that `preview_render` sends as they are. */
+const SWAP_PARTS = ["ttfb_ms", "body_ms", "html_kb", "site_server_ms", "css_ms", "css_n", "apply_ms"] as const;
+
+/**
+ * Where the time of a swap that ended (`ok` or `error`) went: `start_ms` the ask until the page said `html-swap:start`
+ * (null: never), then the page's own parts (HtmlSwapTiming): `swap_mode`, `ttfb_ms` (its fetch until the headers: the
+ * site's render and the network), `body_ms` and `html_kb`, `site_server_ms` (the site's Server-Timing `total`),
+ * `css_ms` and `css_n`, `apply_ms` (the DOM swap, or the router's refresh). A part the page did not send (a module of
+ * an older build, a part it never reached) is left out. What is left of the duration is the messages between the
+ * editor and the page.
+ */
+export function swapEndProps(info: SwapEndParts | null | undefined): EditorFlowProps {
+  const out: EditorFlowProps = { start_ms: info?.startMs == null ? null : Math.round(info.startMs) };
+  const t = info?.timing;
+  if (!t) return out;
+  if (t.mode) out.swap_mode = t.mode;
+  for (const key of SWAP_PARTS) {
+    const v = t[key];
+    if (typeof v === "number" && Number.isFinite(v)) out[key] = Math.round(v);
+  }
+  return out;
 }
 
 /** How long a `no_start` error of `preview_render` waits for the page's late `start` (`late_start_ms`) before it is sent. */

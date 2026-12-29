@@ -73,7 +73,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1643,13 +1643,13 @@ export function DraftPreview({
         if (m.type === "wireframe:link" && (m.sectionIndex === null || m.sectionIndex === open)) follow?.(m.href);
         else if (m.sectionIndex !== null) pick?.(m.sectionIndex);
       },
-      onSwapEnd: () => {
-        render.ended("ok");
+      onSwapEnd: (info) => {
+        render.ended("ok", swapEndProps(info));
         setSwapping(false);
         showing(swapTo.current, "swap");
       },
-      onSwapFailed: (reason) => {
-        render.ended("error", { error_kind: reason, frame_loading: !!framesNow.current.incoming });
+      onSwapFailed: (reason, info) => {
+        render.ended("error", { ...swapEndProps(info), error_kind: reason, frame_loading: !!framesNow.current.incoming });
         setSwapping(false);
         setFrameSrc(live.current.src);
         setReloads((n) => n + 1);

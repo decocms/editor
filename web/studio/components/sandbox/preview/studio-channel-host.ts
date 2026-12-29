@@ -29,10 +29,12 @@ import {
   type PageChannelMessage,
 } from "@/studio-modules/channel";
 import {
+  HTML_SWAP_TIMING_FIELDS,
   STUDIO_MODULE_NAMES,
   studioModuleUrl,
   type HtmlSwapIn,
   type HtmlSwapOut,
+  type HtmlSwapTiming,
   type StudioModuleName,
   type WireframeIn,
   type WireframeOut,
@@ -60,9 +62,9 @@ export interface StudioChannelHostOptions {
   onModulesChange?: () => void;
   onWireframe?: (message: WireframeOut) => void;
   /** The swap asked for last is in the page. */
-  onSwapEnd?: () => void;
+  onSwapEnd?: (info: SwapEndInfo) => void;
   /** The swap asked for last failed or never started: reload instead. */
-  onSwapFailed?: (reason: SwapFailure) => void;
+  onSwapFailed?: (reason: SwapFailure, info: SwapEndInfo) => void;
   /**
    * The `start` of a swap that had failed as `no_start` came after all, from
    * the document it was asked of, `ms` after the ask: the page was busy (its
@@ -80,6 +82,41 @@ export interface StudioChannelHostOptions {
 export interface SwapProgress {
   startMs: number | null;
   endedElsewhere: boolean;
+}
+
+/**
+ * Where an ended swap's time went (only measured): `startMs` when the page
+ * said `html-swap:start` (ms after the ask, null if it never did), and
+ * `timing`, the page's own parts (`html-swap:end` / `error`), checked by
+ * {@link swapTimingOf}. No `timing` when the page sent none (a module of an
+ * older build, a swap ended by a new document or a timeout).
+ */
+export interface SwapEndInfo {
+  startMs: number | null;
+  timing?: HtmlSwapTiming;
+}
+
+/** The longest part a page may report, ms; a longer one (a sleeping tab) is dropped. */
+const SWAP_TIMING_MAX_MS = 60 * 60 * 1000;
+
+/**
+ * The page's `timing` (untrusted: the site's page sends it) reduced to what
+ * {@link HtmlSwapTiming} allows: `mode` one of its values, and each known
+ * field a finite number from 0 to an hour, rounded. Anything else is dropped;
+ * undefined when nothing is left.
+ */
+export function swapTimingOf(raw: unknown): HtmlSwapTiming | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const given = raw as Record<string, unknown>;
+  const out: HtmlSwapTiming = {};
+  if (given.mode === "html" || given.mode === "router") out.mode = given.mode;
+  for (const key of HTML_SWAP_TIMING_FIELDS) {
+    const v = given[key];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= SWAP_TIMING_MAX_MS) {
+      out[key] = Math.round(v);
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -176,14 +213,16 @@ export class StudioChannelHost {
           this.clearStartTimer();
         }
         return true;
-      case "html-swap:end":
-        if (this.pendingSwap?.id !== message.id) return true;
+      case "html-swap:end": {
+        const pending = this.pendingSwap;
+        if (pending?.id !== message.id) return true;
         this.pendingSwap = null;
         this.clearStartTimer();
-        this.options.onSwapEnd?.();
+        this.options.onSwapEnd?.(endInfo(pending, message.timing));
         return true;
+      }
       case "html-swap:error":
-        if (this.pendingSwap?.id === message.id) this.failSwap("page");
+        if (this.pendingSwap?.id === message.id) this.failSwap("page", message.timing);
         return true;
       default:
         return false;
@@ -253,10 +292,11 @@ export class StudioChannelHost {
       this.loaded.clear();
       this.options.onModulesChange?.();
     }
-    if (this.pendingSwap) {
+    const pending = this.pendingSwap;
+    if (pending) {
       this.pendingSwap = null;
       this.clearStartTimer();
-      this.options.onSwapEnd?.();
+      this.options.onSwapEnd?.(endInfo(pending, undefined));
     }
     const frame = this.options.frame();
     for (const name of STUDIO_MODULE_NAMES) {
@@ -293,11 +333,12 @@ export class StudioChannelHost {
     return STUDIO_MODULE_NAMES.find((name) => this.urls[name] === url) ?? null;
   }
 
-  private failSwap(reason: SwapFailure) {
+  private failSwap(reason: SwapFailure, timing?: unknown) {
     this.clearStartTimer();
-    if (!this.pendingSwap) return;
+    const pending = this.pendingSwap;
+    if (!pending) return;
     this.pendingSwap = null;
-    this.options.onSwapFailed?.(reason);
+    this.options.onSwapFailed?.(reason, endInfo(pending, timing));
   }
 
   /**
@@ -330,6 +371,12 @@ export class StudioChannelHost {
     if (this.startTimer) clearTimeout(this.startTimer);
     this.startTimer = null;
   }
+}
+
+/** The {@link SwapEndInfo} of the swap `pending`, ending now with the page's `timing` (if any). */
+function endInfo(pending: { at: number; startedAt: number | null }, timing: unknown): SwapEndInfo {
+  const parts = swapTimingOf(timing);
+  return { startMs: pending.startedAt === null ? null : pending.startedAt - pending.at, ...(parts ? { timing: parts } : {}) };
 }
 
 /** Whether `origin` is a real origin a `postMessage` can target (not `null`). */
