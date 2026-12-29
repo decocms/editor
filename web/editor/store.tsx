@@ -8,7 +8,7 @@
 import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
+import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, mergeDraftList, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
 import { mergeBlocks, type Side } from "./block-merge";
@@ -22,6 +22,8 @@ import type { Change as ChannelChange } from "../../src/cms/watch-messages";
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
 export const AUTOSAVE_MS = 300;
+/** A drafts list that failed after the draft opened is read again once, after this pause. */
+export const LIST_RETRY_MS = 1000;
 /** The JSON-RPC codes of a refused save (someone changed the block) and of a save that wrote only some blocks. */
 const CONFLICT = -32002;
 const UNAVAILABLE = -32008;
@@ -113,7 +115,10 @@ export interface EditorState {
   selectDraft(name: string): void;
   /** Create the first draft of the site when it has none. */
   ensureDraft(): Promise<void>;
+  /** Create a draft and open it. With the drafts list not loaded yet, it is read first: the new draft's "Draft N" counts every draft. */
   newDraft(): Promise<void>;
+  /** Read the drafts list again when it is not loaded (its first read failed): the draft menu calls it when it opens. */
+  loadDrafts(): void;
   /** The drafts' stored display names and colors (the drafts rows' `label` and `color`); empty until read. */
   labels: DraftLabel[];
   /** Give a draft a new display name (its own name never changes). */
@@ -259,11 +264,48 @@ export function EditorProvider({
   // The flow timings (perf.ts) of this editor are this site's (rum.ts).
   useEffect(() => setRumSite(org, site), [org, site]);
   const [labels, setLabels] = useState<DraftLabel[]>([]);
+  /**
+   * Drafts this tab created, renamed or deleted on this site. The drafts list can land after the draft opened (it does
+   * not wait for it): these keep this tab's state over the list's older one (mergeDraftList).
+   */
+  const touched = useRef({ rows: new Set<string>(), labels: new Set<string>(), gone: new Set<string>() });
   /** One draft's label, as its row now has it. */
   const takeLabel = useCallback((row: DraftRow) => {
+    touched.current.labels.add(row.name);
     setLabels((ls) => [...ls.filter((l) => l.branch !== row.name), ...labelsOfRows([row])]);
   }, []);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
+  /** The drafts list read in flight, while `drafts` is null; `listGen` moves when the site changes (an old answer is dropped). */
+  const listing = useRef<Promise<{ rows: DraftRow[]; labels: DraftLabel[] }> | null>(null);
+  const listGen = useRef(0);
+  /** Put a drafts list read in state, merged with what this tab changed meanwhile; resolves to the merged rows and labels. */
+  const takeList = useCallback((read: Promise<DraftRow[]>) => {
+    const gen = listGen.current;
+    const run = read
+      .then((list) => {
+        if (gen !== listGen.current) throw new Error("drafts list of another site");
+        const merged = mergeDraftList(list, draftsRef.current, labelsRef.current, touched.current);
+        draftsRef.current = merged.rows;
+        labelsRef.current = merged.labels;
+        setDrafts(merged.rows);
+        setLabels(merged.labels);
+        return merged;
+      })
+      .finally(() => {
+        if (listing.current === run) listing.current = null;
+      });
+    listing.current = run;
+    return run;
+  }, []);
+  /** The drafts list: in state already, the read in flight, or a new read. */
+  const loadList = useCallback(
+    () => (draftsRef.current ? Promise.resolve({ rows: draftsRef.current, labels: labelsRef.current }) : (listing.current ?? takeList(client.listDrafts()))),
+    [client, takeList],
+  );
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
   /** The schema was read at least once (with the first draft boot). */
@@ -337,6 +379,9 @@ export function EditorProvider({
     (async () => {
       try {
         setPicked(false);
+        listGen.current++;
+        listing.current = null;
+        touched.current = { rows: new Set(), labels: new Set(), gone: new Set() };
         // The draft used last on this site is the likely pick: read it (the draft and its schema, index and changes)
         // while the drafts list loads, instead of after it.
         const stored = storedDraft(org, site);
@@ -352,16 +397,18 @@ export function EditorProvider({
         if (!live) return;
         if (early) {
           setDraft(early);
-          setLabels(labelsOfRows([early]));
+          labelsRef.current = labelsOfRows([early]);
+          setLabels(labelsRef.current);
           setPicked(true);
-          const list = await listed.catch((e: unknown) => {
-            // The draft is open: a failed list leaves the menu without the other drafts, not the editor on an error.
-            console.warn("list_drafts failed", e);
-            return null;
-          });
-          if (!live || !list) return;
-          setDrafts(list);
-          setLabels(labelsOfRows(list));
+          // The list fills the menu, merged with what the person did meanwhile (a rename, a new draft). The draft is
+          // open: a failed list is read again once after a pause, then when the draft menu opens (loadDrafts), not the
+          // editor's error screen.
+          await takeList(listed)
+            .catch(async () => {
+              await new Promise((r) => setTimeout(r, LIST_RETRY_MS));
+              if (live) await loadList();
+            })
+            .catch((e: unknown) => live && console.warn("list_drafts failed", e));
           return;
         }
         const list = await listed;
@@ -384,7 +431,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, prefix, canWrite]);
+  }, [client, org, site, prefix, canWrite, takeList, loadList]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -908,13 +955,15 @@ export function EditorProvider({
 
   /** Name a new draft "Draft N" (one above the highest shown) with the next color, as Studio does. Best effort. */
   const nameNew = useCallback(
-    (name: string, before: DraftRow[]) => {
-      const shown = [...displayDrafts(before, labels).values()].map((d) => d.label);
+    (name: string, before: DraftRow[], beforeLabels: DraftLabel[]) => {
+      const shown = [...displayDrafts(before, beforeLabels).values()].map((d) => d.label);
       const label = { branch: name, name: nextDraftLabel(shown), color: nextDraftColor(before.length) };
+      touched.current.rows.add(name);
+      touched.current.labels.add(name);
       setLabels((ls) => [...ls.filter((l) => l.branch !== name), label]);
       client.labelDraft(name, { label: label.name, color: label.color }).then(takeLabel, () => {});
     },
-    [client, labels, takeLabel],
+    [client, takeLabel],
   );
 
   /** The stale blocks, as one object while nothing in it changes. */
@@ -985,24 +1034,30 @@ export function EditorProvider({
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
           setDraft(res);
-          nameNew(res.name, list);
+          nameNew(res.name, list, labels);
         });
       },
       async newDraft() {
         await settle();
-        const list = drafts ?? [];
         await creatingDraft(async () => {
+          // "Draft N" is one above the highest shown: with the list not loaded yet, it is read first (the read in
+          // flight, when there is one). If it fails, no draft is made: a "Draft 1" saved to the server would repeat a name.
+          const { rows: list, labels: before } = await loadList();
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list.filter((d) => d.name !== res.name), res]);
           setDraft(res);
-          nameNew(res.name, list);
+          nameNew(res.name, list, before);
         });
+      },
+      loadDrafts() {
+        if (!draftsRef.current) loadList().catch((e: unknown) => console.warn("list_drafts failed", e));
       },
       labels,
       async renameDraft(name, label) {
         const next = label.trim();
         if (!next) return;
         const before = labels;
+        touched.current.labels.add(name);
         setLabels((ls) => (ls.some((l) => l.branch === name) ? ls.map((l) => (l.branch === name ? { ...l, name: next } : l)) : [...ls, { branch: name, name: next, color: "" }]));
         try {
           const shown = displayDrafts(drafts ?? [], before).get(name);
@@ -1024,6 +1079,7 @@ export function EditorProvider({
           clearJournal(org, site, name);
         }
         await client.deleteDraft(name);
+        touched.current.gone.add(name);
         const list = (drafts ?? []).filter((d) => d.name !== name);
         setDrafts(list);
         // The label goes with the row.
@@ -1038,7 +1094,7 @@ export function EditorProvider({
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
           setDraft(res);
-          nameNew(res.name, list);
+          nameNew(res.name, list, labels);
         });
       },
       load,
@@ -1282,7 +1338,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, loadList, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

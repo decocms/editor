@@ -91,6 +91,54 @@ export function displayDrafts(drafts: readonly DraftRow[], labels: readonly Draf
   return out;
 }
 
+/**
+ * The drafts as they show, with the open draft among them when the list does not have it yet. Before the list has
+ * loaded (`drafts` null), "Draft N" would count against a partial list: a draft without a stored label shows the
+ * neutral "Draft" until it lands.
+ */
+export function shownDrafts(drafts: readonly DraftRow[] | null, open: DraftRow | null, labels: readonly DraftLabel[]): Map<string, DraftDisplay> {
+  const rows = drafts ?? [];
+  const all = open && !rows.some((d) => d.name === open.name) ? [...rows, open] : rows;
+  if (drafts !== null) return displayDrafts(all, labels);
+  const byBranch = new Map(labels.map((l) => [l.branch, l]));
+  return new Map(
+    all.map((d) => {
+      const l = byBranch.get(d.name);
+      return [d.name, l ? { label: l.name, dot: dotClass(l.color, d.name), stored: true } : { label: tr("draftNames.draft"), dot: dotClass(undefined, d.name), stored: false }];
+    }),
+  );
+}
+
+/** Names this tab changed since the drafts list was requested: its own state of them wins over the list. */
+export interface LocalDraftChanges {
+  /** Rows this tab created. */
+  rows: ReadonlySet<string>;
+  /** Labels this tab set (a rename, a new draft's name). */
+  labels: ReadonlySet<string>;
+  /** Drafts this tab deleted. */
+  gone: ReadonlySet<string>;
+}
+
+/**
+ * The drafts list that landed, merged with what this tab changed while it was on its way: a row this tab created
+ * stays, a draft it deleted stays gone, and a label it set is kept over the list's (older) one.
+ */
+export function mergeDraftList(
+  list: readonly DraftRow[],
+  local: readonly DraftRow[] | null,
+  localLabels: readonly DraftLabel[],
+  touched: LocalDraftChanges,
+): { rows: DraftRow[]; labels: DraftLabel[] } {
+  const mine = new Map((local ?? []).filter((r) => touched.rows.has(r.name)).map((r) => [r.name, r]));
+  const rows = list.filter((r) => !touched.gone.has(r.name)).map((r) => mine.get(r.name) ?? r);
+  for (const r of mine.values()) if (!rows.some((x) => x.name === r.name)) rows.push(r);
+  const labels = [
+    ...labelsOfRows(rows).filter((l) => !touched.labels.has(l.branch)),
+    ...localLabels.filter((l) => touched.labels.has(l.branch) && !touched.gone.has(l.branch)),
+  ];
+  return { rows, labels };
+}
+
 /** Does a search find the draft that these texts name (its display name, its own name, who made it)? Case and accents don't count. */
 export function draftMatches(q: string, ...texts: (string | null | undefined)[]): boolean {
   return foldText(texts.filter(Boolean).join(" ")).includes(foldText(q.trim()));

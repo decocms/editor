@@ -31,7 +31,7 @@ import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { displayDrafts, dotClass, draftMatches } from "./draft-names";
+import { dotClass, draftMatches, shownDrafts } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
@@ -108,7 +108,7 @@ function WritableDraftBar() {
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
   const save = ed.save;
   const list = ed.drafts ?? [];
-  const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
+  const shown = useMemo(() => shownDrafts(ed.drafts, ed.draft, ed.labels), [ed.drafts, ed.draft, ed.labels]);
   const show = (name: string) => shown.get(name) ?? { label: name, dot: dotClass(undefined, name), stored: false };
   const isMine = (d: DraftRow) => d.name.startsWith(`${ed.prefix}-`);
   const needle = q.trim();
@@ -250,6 +250,8 @@ function WritableDraftBar() {
       <DropdownMenu
         onOpenChange={(v) => {
           setMenuOpen(v);
+          // The list failed to load: opening the menu reads it again.
+          if (v) ed.loadDrafts();
           if (!v) {
             setQ("");
             setEditing(null);
