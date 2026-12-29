@@ -48,6 +48,7 @@ async function appShell(): Promise<string> {
   try {
     return (shell = (await import("../dist-mcp/app.html")).default as unknown as string);
   } catch {
+    console.warn("app-page: dist-mcp/app.html did not load; /app serves the self-contained bundle (not cached)");
     return bundledHtml as unknown as string;
   }
 }

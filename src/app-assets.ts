@@ -17,10 +17,25 @@ function fill(template: string, slot: string, value: string): string {
   return template.replace(slot, () => value);
 }
 
+/** sessionStorage key of the shell's one reload when its code does not load (value: the time of that reload). */
+export const APP_RETRY_KEY = `deco-app-retry:${APP_JS_PATH}`;
+/** A reload older than this is forgotten: a later failure in the same tab reloads once more. */
+const APP_RETRY_MS = 60_000;
+
+/**
+ * The shell's code may not load (a network error, a deploy between the shell and its file). The script's onerror
+ * reloads the page once; if it already did (or sessionStorage is not available, so no loop), it writes one line into
+ * #root instead of a blank frame. Inline: the page's CSP allows 'unsafe-inline'. A failed CSS does not block the app,
+ * so the stylesheet has no handler.
+ */
+const APP_ONERROR =
+  `try{var k='${APP_RETRY_KEY}',t=+sessionStorage.getItem(k)||0;if(Date.now()-t>${APP_RETRY_MS}){sessionStorage.setItem(k,String(Date.now()));location.reload();return}}catch(_){}` +
+  `var r=document.getElementById('root');if(r)r.textContent=/^pt/i.test(navigator.language)?'Não foi possível carregar o editor. Recarregue a página.':'Could not load the editor. Reload the page.'`;
+
 /** `js` must already escape `</script` (it goes inline in the bundle). */
 export function mcpAppPages(template: string, js: string, css: string): { bundle: string; shell: string } {
   return {
     bundle: fill(fill(template, CSS_SLOT, `<style>${css}</style>`), APP_SLOT, `<script type="module">${js}</script>`),
-    shell: fill(fill(template, CSS_SLOT, `<link rel="stylesheet" href="${APP_CSS_PATH}">`), APP_SLOT, `<script type="module" src="${APP_JS_PATH}"></script>`),
+    shell: fill(fill(template, CSS_SLOT, `<link rel="stylesheet" href="${APP_CSS_PATH}">`), APP_SLOT, `<script type="module" src="${APP_JS_PATH}" onerror="${APP_ONERROR}"></script>`),
   };
 }
