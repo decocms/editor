@@ -19,7 +19,6 @@ const base = {
   STUDIO_ORIGIN: STUDIO,
   SESSION_SECRET: SECRET,
   OAUTH_KV: kv,
-  CMS_EDITOR_SITES: "*",
   DELIVERY: {},
   CMS_SITE: {
     idFromName: (n: string) => n,
@@ -102,8 +101,7 @@ describe("the ticket", () => {
     expect(await ask()).not.toHaveProperty("ticket");
   });
 
-  test("a site still on Studio's routes, and a preview with no storage, have no channel", async () => {
-    expect(await ask({ ...base, CMS_EDITOR_SITES: "another" })).toMatchObject({ code: "site_not_on_editor" });
+  test("a preview with no storage has no channel", async () => {
     expect(await ask({ ...base, CMS_SITE: undefined })).toMatchObject({ code: "storage_unconfigured" });
   });
 

@@ -18,15 +18,11 @@
 // Open tabs watch the site through WebSockets that this object holds with the hibernation API (./watch.ts): after a save,
 // a publish or a rollback, each one is told what changed. A tab says where its person is, and the others are told. With no
 // tab open, nothing is done.
-//
-// While a site is held on Studio's routes (CMS_EDITOR_SITES, see direct.ts) the Worker still sends its checked saves
-// here as a job on `/rpc` (./legacy.ts).
 import { Hono } from "hono";
 import type { SeedSettings } from "../app-token";
 import type { Env } from "../env";
 import { draftsTable, migrate, parseLabelPatch, type DraftsTable, type SiteSettingsRecord } from "./drafts-table";
 import { draftReadsOnce } from "./draft-reads";
-import { runRpcJob, type RpcJob } from "./legacy";
 import { type HostsSync, syncPreviewHosts, withDraftHosts } from "./preview-trust";
 import { createR2DeliveryStore } from "./r2-store";
 import { effectivePreviewAddresses, parseSettingsPatch, settingsHosts } from "./settings";
@@ -53,10 +49,8 @@ export interface EditorContext {
 }
 
 export const CTX_HEADER = "x-editor-ctx";
-/** Marks the Worker's internal save job of a site on hold (`/rpc`, ./legacy.ts); with it, `x-editor-ctx` is required too. */
 /** Set only by the Worker (src/cms/studio-drafts.ts): the internal routes of Studio's drafts (list with `dismissed`, `adopt`). */
 export const STUDIO_DRAFTS_HEADER = "x-editor-studio-drafts";
-export const RPC_JOB_HEADER = "x-editor-rpc-job";
 
 /** Is the edge purge configured? Without it, publish and rollback are refused before they write. */
 export const purgeConfigured = (env: Pick<Env, "CF_PURGE_API_TOKEN" | "CF_DELIVERY_ZONE_ID">) => !!(env.CF_PURGE_API_TOKEN && env.CF_DELIVERY_ZONE_ID);
@@ -140,10 +134,6 @@ export class CmsSite {
     const method = request.method;
     const ctx = parseContext(request.headers.get(CTX_HEADER));
     if (!ctx) return Response.json({ error: "no context", code: "bad_request" }, { status: 400 });
-    if (url.pathname === "/rpc") {
-      if (method !== "POST" || request.headers.get(RPC_JOB_HEADER) !== "1") return Response.json({ error: "not found", code: "not_found" }, { status: 404 });
-      return this.legacyRpc(request, ctx, entry);
-    }
     // The object serves one site: the first request records its name, and a path that names another site (whatever
     // the Worker let through) is refused.
     let site: string;
@@ -468,29 +458,6 @@ export class CmsSite {
     for (const h of settingsHosts(before)) if (!now.has(h)) retired.add(h);
     for (const h of now) retired.delete(h);
     this.table.saveRetiredHosts([...retired]);
-  }
-
-  /** The save job of a site on hold (./legacy.ts), after the Worker's checks: only for this object's site and user. */
-  private async legacyRpc(request: Request, ctx: EditorContext, entry: Entry): Promise<Response> {
-    const arriving = performance.now();
-    const text = await request.text().catch(() => "");
-    entry.body = performance.now() - arriving;
-    entry.sent = text.length;
-    let job: RpcJob | null;
-    try {
-      job = JSON.parse(text) as RpcJob | null;
-    } catch {
-      job = null;
-    }
-    if (!job || typeof job.site !== "string" || !this.table.checkSite(job.site) || job.userId !== ctx.userId) {
-      return Response.json({ error: "bad job", code: "bad_request" }, { status: 400 });
-    }
-    const timing = this.timing();
-    const store = createR2DeliveryStore(this.env.DELIVERY!, timing.store);
-    const res = await runRpcJob(store, job);
-    const out = new Response(res.body, res);
-    out.headers.set("x-do-timing", timing.header());
-    return out;
   }
 }
 

@@ -12,7 +12,6 @@ const env = {
   OAUTH_KV: memoryKv(),
   SESSION_SECRET: "x",
   ASSETS: {},
-  CMS_EDITOR_SITES: "*",
   DELIVERY: {},
   CMS_SITE: {
     idFromName: (n: string) => n,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { applyDraftLabel } from "../src/cms/legacy";
 import { displayDrafts, draftAuthor, draftMatches, nextDraftColor, nextDraftName } from "../web/editor/draft-names";
 
 const row = (name: string, createdAt: string) => ({ name, slug: name, createdBy: "u", via: "studio", createdAt });
@@ -32,16 +31,5 @@ describe("draft names", () => {
     expect(draftAuthor("ana-aaaaaaaa", true)).toBe("You");
     expect(draftAuthor("rui-bbbbbbbb", false)).toBe("rui");
     expect(draftAuthor("release-2026", false)).toBe("release-2026");
-  });
-
-  test("label changes of a site on hold (metadata.releases): rename keeps the entry's other fields, a new entry is added, remove drops it", () => {
-    const releases = [{ branch: "a-11111111", name: "Draft 1", color: "orange", runtime: "cms" }];
-    expect(applyDraftLabel(releases, { branch: "a-11111111", name: "Hero" }, null)).toEqual([{ branch: "a-11111111", name: "Hero", color: "orange", runtime: "cms" }]);
-    expect(applyDraftLabel(releases, { branch: "b-22222222", name: "Draft 2", color: "violet" }, "u1", "T")).toEqual([
-      releases[0],
-      { branch: "b-22222222", name: "Draft 2", color: "violet", createdAt: "T", createdBy: "u1" },
-    ]);
-    expect(applyDraftLabel(releases, { branch: "a-11111111", remove: true }, null)).toEqual([]);
-    expect(applyDraftLabel(null, { branch: "a-11111111", remove: true }, null)).toEqual([]);
   });
 });

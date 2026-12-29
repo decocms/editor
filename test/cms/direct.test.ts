@@ -3,7 +3,7 @@
 // goes to Studio per request (publish and rollback included). Plus the Bearer entry of `/api/:org/:site/cms/*`.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { bearerOf, isBearerCmsCall } from "../../src/api";
-import { directCmsCall, ownsSite, permOf } from "../../src/cms/direct";
+import { directCmsCall, permOf } from "../../src/cms/direct";
 import { cmsCall } from "../../src/studio";
 import { ALL_PERMS, claims, fakeStudio, memoryKv, mint, resetTokenCaches, STUDIO, type FakeStudio } from "../app-token-helpers";
 
@@ -23,7 +23,6 @@ function harness() {
   const env = {
     STUDIO_ORIGIN: STUDIO,
     OAUTH_KV: memoryKv(),
-    CMS_EDITOR_SITES: "*",
     DELIVERY: {} as R2Bucket,
     CMS_SITE: {
       idFromName: (n: string) => n,
@@ -198,16 +197,6 @@ describe("an interrupted publish (the object threw)", () => {
     const res = await directCmsCall(env, "acme", ctx, "POST", "drafts/d1/publish", "", "{}");
     expect(res.status).toBe(502);
     expect(await res.json()).toMatchObject({ code: "publish_unknown", live: null });
-  });
-});
-
-describe("which sites the editor owns", () => {
-  test("a comma list, or * for all", () => {
-    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "demo-storefront")).toBe(true);
-    expect(ownsSite({ CMS_EDITOR_SITES: "demo-storefront" }, "acme-store")).toBe(false);
-    expect(ownsSite({ CMS_EDITOR_SITES: " a , b " }, "b")).toBe(true);
-    expect(ownsSite({ CMS_EDITOR_SITES: "*" }, "x")).toBe(true);
-    expect(ownsSite({}, "x")).toBe(false);
   });
 });
 

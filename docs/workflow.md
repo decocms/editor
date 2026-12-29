@@ -37,15 +37,6 @@ Use only the site `demo-storefront` (org `demo-storefront`) for every manual or 
 | `CF_PURGE_API_TOKEN` | A Cloudflare API token with only **Zone › Cache Purge › Purge** on the zone **decocms.com** (`CF_DELIVERY_ZONE_ID` in `wrangler.jsonc`). A human makes it in the Cloudflare dashboard (My Profile › API Tokens › Create Token › Custom token), then runs `bunx wrangler secret put CF_PURGE_API_TOKEN`. Not in previews: previews have no delivery bucket and must not purge production (delete it there with `bunx wrangler preview base-config secret delete CF_PURGE_API_TOKEN`). Without it, publish and rollback of the owned sites answer 503 `hosted_delivery_unconfigured` before they write. |
 | `SITE_ANALYTICS_DB_ADDRESS`, `SITE_ANALYTICS_DB_PASSWORD` | The HTTPS address of Deco Analytics' ClickHouse, with its port, and the password of its user `editor_reader`. A human sets both with `bunx wrangler secret put`. The user must have the role `tenant_scoped`. The user must not have `readonly = 1`, or it must have permission to change `max_execution_time`: each query sends this setting, and if ClickHouse refuses it (code 164), visitor data is not available. Do not use the credentials of `CLICKHOUSE_ANALYTICS_*`: that is the telemetry warehouse. Without these two, visitor data is not available. |
 
-## The CMS hold
-
-The editor owns the drafts, publish, rollback and releases only of the sites in `CMS_EDITOR_SITES` (`wrangler.jsonc`, in `vars` and in `previews.vars`). To give it every site:
-
-1. Set `CF_PURGE_API_TOKEN` (see "Secrets").
-2. On `demo-storefront`: publish, check that `curl -sI https://delivery.decocms.com/sites/demo-storefront/latest.json` shows the new revision at once, roll back, publish again.
-3. Tell the teams: drafts that are not published stay in Studio's Postgres and leave the editor (their files stay in R2). They publish or discard them first.
-4. Set `CMS_EDITOR_SITES` to `*` in both blocks, deploy, then delete `src/cms/legacy.ts` and its branches in a later change.
-
 ## Previews have no CMS
 
 The `previews` block of `wrangler.jsonc` binds no `DELIVERY` bucket, no `CF_DELIVERY_ZONE_ID` and no `CMS_SITE` namespace (a preview is a version of the production Worker, so a `CMS_SITE` binding there would reach the production site objects), so a branch cannot write production drafts or releases or purge the CDN: the CMS routes answer 503 there. Test CMS changes with `bun test` (and `wrangler dev` on `demo-storefront`), not on a preview.

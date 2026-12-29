@@ -3,8 +3,7 @@
 // the sign-in, the org and site pickers, assets, hosting, monitoring and the list of site tokens.
 import * as z from "zod/mini";
 import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
-import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
-import { legacyCmsCall } from "./cms/legacy";
+import { directCmsCall, editorContext, fail, permOf, pushSchema } from "./cms/direct";
 import { withStudioDrafts } from "./cms/studio-drafts";
 import { watchTicket } from "./cms/watch";
 import { effectivePreviewAddresses, previewOriginOf, type SiteSettings, type SiteSettingsPatch } from "./cms/settings";
@@ -158,7 +157,7 @@ export interface Project {
   icon: string | null;
   /** The v8 site slug (`metadata.siteSlug`), or null when the project is not a site. */
   site: string | null;
-  /** The settings in the Studio project's metadata. Only the sites on hold (src/cms/legacy.ts) still read them. */
+  /** The settings in the Studio project's metadata (the site's object imports them once, from the app token). */
   settings: SiteSettings;
   /** `metadata.assetStorageConfigId`: an explicit asset storage, else the site's managed one is matched by slug. */
   assetStorageConfigId: string | null;
@@ -262,10 +261,9 @@ export const SCHEMA_MAX_BYTES = 16 * 1024 * 1024;
 /**
  * The CMS gate: one call to the hosted CMS (`cms/<path>`), as the person. Only the CMS tools (src/cms/tools.ts), which
  * build `path` from validated identifiers, and `siteSettingsCall` call it; no caller passes a path through. The app token (`cred`) is verified here and
- * must name the URL's org and the site with the route's permission (`permOf`); then a site this editor owns
- * (`ownsSite`) is served by its Durable Object (src/cms/direct.ts), with no call to Studio. A site on hold keeps
- * Studio's routes (src/cms/legacy.ts) and needs a Studio credential (`studio`). The list of site tokens is Studio's
- * (it needs `studio` too). `path` is the part after `cms/`, URL-encoded per segment; `search` keeps the query.
+ * must name the URL's org and the site with the route's permission (`permOf`); then the site's Durable Object serves it
+ * (src/cms/direct.ts), with no call to Studio's CMS routes. The list of site tokens is Studio's (it needs a Studio
+ * credential, `studio`). `path` is the part after `cms/`, URL-encoded per segment; `search` keeps the query.
  */
 export async function cmsCall(
   env: Env,
@@ -300,15 +298,10 @@ export async function cmsCall(
   if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), { exp: access.claims.exp, writes: access.grant.perms.has(PERMS.draft) });
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
-  if (ownsSite(env, site)) {
-    // With a Studio sign-in, the drafts that Studio's table still lists are this site's too (src/cms/studio-drafts.ts).
-    if (studio) return withStudioDrafts(env, org, site, access, editorContext(access, session), studio, method, path, search, body);
-    return directCmsCall(env, site, editorContext(access, session), method, path, search, body);
-  }
-  // The hold: only a Studio sign-in reaches Studio's routes (the CLI's Bearer path never does: its drafts would land in
-  // Postgres otherwise).
-  if (!studio || path === "settings") return fail(409, "site_not_on_editor", "This site's drafts are still Studio's: use Studio's API.");
-  return legacyCmsCall(env, org, site, studio, method, path, search, body, editorContext(access, session));
+  // With a Studio sign-in, the drafts that Studio's table still lists are this site's too (src/cms/studio-drafts.ts,
+  // deprecated: scheduled for removal).
+  if (studio) return withStudioDrafts(env, org, site, access, editorContext(access, session), studio, method, path, search, body);
+  return directCmsCall(env, site, editorContext(access, session), method, path, search, body);
 }
 
 /** One release of a v8 site, as `GET cms/releases` lists it. */
@@ -387,12 +380,10 @@ export async function siteAccess(env: Env, org: string, site: string, cred: AppC
   const t2 = performance.now();
   const live = previewUrl(env, site);
   live.catch(() => {});
-  const settings = ownsSite(env, site)
-    ? await siteSettingsCall(env, org, site, cred).catch((e: unknown) => {
-        console.warn(JSON.stringify({ event: "site.settings_unreadable", site, error: e instanceof Error ? e.message : String(e) }));
-        return null;
-      })
-    : access.grant.settings;
+  const settings = await siteSettingsCall(env, org, site, cred).catch((e: unknown) => {
+    console.warn(JSON.stringify({ event: "site.settings_unreadable", site, error: e instanceof Error ? e.message : String(e) }));
+    return null;
+  });
   timing.push(`settings;dur=${Math.round(performance.now() - t2)}`);
   const projectId = access.grant.projectId;
   return {
