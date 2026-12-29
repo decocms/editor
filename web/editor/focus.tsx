@@ -1,20 +1,23 @@
-// Focus mode: the MCP app at 640px or less (a phone, a narrow chat panel). One iOS-style tab bar at the bottom with
-// five fixed items (Draft · Page · Device · the section's action · Publish) and the section's name as a title at the
-// top that opens the list of sections. Every sheet opens an existing part of the editor: the drafts of the store, the
-// page list and block form of ContentView, the publish dialog. Wide widths and the standalone app do not use it.
+// Focus mode: the editor at 640px or less (a phone, a narrow chat panel), in both entry points. The top bar has the
+// preview's device and, at its right end, the draft. An iOS-style tab bar at the bottom has three fixed items (Page ·
+// the section's action · Publish). In the MCP app the top bar is the section's name, which opens the list of sections;
+// in the standalone app it is the page's own bar (the menu and the site switcher), and the controls are portalled into
+// it. Every sheet opens an existing part of the editor: the drafts of the store, the page list and block form of
+// ContentView, the publish dialog. Wide widths do not use it.
 import { tr, trn } from "@/i18n/use-t.ts";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@decocms/ui/components/drawer.tsx";
+import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { displayDrafts, draftMatches } from "./draft-names";
 import { pillView } from "./draft-pill";
 import { draftLine } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
-import { FOCUS_QUERY, focusSlots, shortDraftName } from "./focus-slots";
+import { FOCUS_QUERY, focusSlots } from "./focus-slots";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { PublishDialog } from "./publish-dialog";
 import { editCycleRunning, useEditor } from "./store";
@@ -22,7 +25,7 @@ import { editCycleRunning, useEditor } from "./store";
 type Icon = ComponentType<{ size?: number; className?: string }>;
 export type FocusSheet = "drafts" | "pages" | "edit" | "review" | "sections" | null;
 export type FocusViewport = "desktop" | "mobile";
-/** A section's primary action (New, Upload, Save…), shown as the tab bar's fourth item. */
+/** A section's primary action (New, Upload, Save…), shown as the tab bar's middle item. */
 export interface FocusAction {
   label: string;
   icon: Icon;
@@ -43,14 +46,17 @@ interface FocusState {
 const Ctx = createContext<FocusState>({ on: false, sheet: null, setSheet: () => {}, viewport: "mobile", setViewport: () => {}, action: null, setAction: () => {} });
 export const useFocus = () => useContext(Ctx);
 
-const subscribe = (cb: () => void) => {
-  const q = globalThis.matchMedia?.(FOCUS_QUERY);
-  q?.addEventListener("change", cb);
-  return () => q?.removeEventListener("change", cb);
-};
-/** Whether the app is narrow enough for focus mode. */
-export function useNarrow(): boolean {
-  return useSyncExternalStore(subscribe, () => !!globalThis.matchMedia?.(FOCUS_QUERY).matches, () => false);
+/** Whether the app is narrow enough for focus mode (or matches another media query). */
+export function useNarrow(query: string = FOCUS_QUERY): boolean {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const q = globalThis.matchMedia?.(query);
+      q?.addEventListener("change", cb);
+      return () => q?.removeEventListener("change", cb);
+    },
+    [query],
+  );
+  return useSyncExternalStore(subscribe, () => !!globalThis.matchMedia?.(query).matches, () => false);
 }
 
 /** The section's primary action while focus mode is on. `null`: the section has none (the item is dimmed). */
@@ -77,42 +83,63 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** The section's frame in focus mode: the title at the top, the section, the tab bar. Off, only the section. */
+type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
+const labelOf = (sections: Sections, section: string) => sections.find((s) => s.id === section)?.label ?? section;
+
+/** Where the controls of the top bar go: into the page's own bar (`topbar`), else beside the section's title. */
+function Topbar({ topbar, title, children }: { topbar?: HTMLElement | null; title: ReactNode; children: ReactNode }) {
+  if (topbar === undefined)
+    return (
+      <header className="flex h-12 shrink-0 items-center border-b border-border bg-background pr-1 pl-2">
+        {title}
+        <div className="ml-auto flex shrink-0 items-center">{children}</div>
+      </header>
+    );
+  return topbar && createPortal(children, topbar);
+}
+
+/** The section's frame in focus mode: the top bar, the section, the tab bar. Off, only the section. */
 export function FocusFrame({
   sections,
   section,
   onSection,
-  title = true,
-  draftSlot,
+  topbar,
   children,
 }: {
-  sections: ReadonlyArray<{ id: string; label: string; icon: Icon }>;
+  sections: Sections;
   section: string;
   onSection(id: string): void;
-  /** The section's title row; off where the page already has a header that switches sections (the standalone app). */
-  title?: boolean;
-  /** Where the page's top bar takes the draft picker (the standalone app); the tab bar then drops its Draft item. */
-  draftSlot?: HTMLElement | null;
+  /** Where the page's own top bar takes the device and the draft (the standalone app; null until it is mounted). Not
+   * given: the frame draws its own bar, with the section's title (the MCP app). */
+  topbar?: HTMLElement | null;
   children: ReactNode;
 }) {
   const f = useFocus();
-  const label = sections.find((s) => s.id === section)?.label ?? section;
+  const label = labelOf(sections, section);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {f.on && title && (
-        <button
-          type="button"
-          onClick={() => f.setSheet("sections")}
-          aria-label={tr("focus.sectionChangeSection", { label })}
-          className="flex h-11 shrink-0 items-center justify-center gap-1 border-b border-border text-[17px] font-semibold"
+      {f.on && (
+        <Topbar
+          topbar={topbar}
+          title={
+            <button
+              type="button"
+              onClick={() => f.setSheet("sections")}
+              aria-label={tr("focus.sectionChangeSection", { label })}
+              aria-haspopup="dialog"
+              aria-expanded={f.sheet === "sections"}
+              className="flex h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-[17px] font-semibold focus-ring"
+            >
+              <span className="truncate">{label}</span>
+              <ChevronDown size={16} className="shrink-0 text-muted-foreground" />
+            </button>
+          }
         >
-          {label}
-          <ChevronDown size={16} className="text-muted-foreground" />
-        </button>
+          <TopbarControls section={section} roomy={topbar === undefined} />
+        </Topbar>
       )}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      {f.on && <TabBar section={section} draftTab={!draftSlot} />}
-      {f.on && draftSlot && createPortal(<TopbarDraft section={section} />, draftSlot)}
+      {f.on && <TabBar section={section} />}
       {f.on && (
         <FocusSheetFrame open={f.sheet === "sections"} title={tr("common.sections")}>
           <Group>
@@ -136,60 +163,98 @@ export function FocusFrame({
   );
 }
 
-/** The draft picker in the page's top bar: the current draft's dot and name; opens the same drafts sheet as the tab. */
-function TopbarDraft({ section }: { section: string }) {
+/** FocusFrame while the site opens (its access is read first): the same bars, with nothing to tap yet. */
+export function FocusFrameSkeleton({ sections, section, topbar, children }: { sections: Sections; section: string; topbar?: HTMLElement | null; children: ReactNode }) {
   const f = useFocus();
+  const slots = focusSlots(section, { hasAction: false, canPublish: false });
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" aria-busy>
+      {f.on && (
+        <Topbar topbar={topbar} title={<span className="truncate px-2 text-[17px] font-semibold">{labelOf(sections, section)}</span>}>
+          {slots.device && <span className="flex size-10 items-center justify-center"><Skeleton className="size-5" /></span>}
+          {slots.draft && <DraftSkeleton />}
+        </Topbar>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      {f.on && (
+        <nav aria-hidden className={TAB_BAR}>
+          <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
+          <Tab label={tr("common.edit")} off onClick={() => {}}><Edit05 size={22} /></Tab>
+          <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
+        </nav>
+      )}
+    </div>
+  );
+}
+const DraftSkeleton = () => <Skeleton className="mx-1 h-8 w-24 rounded-full" />;
+
+/** The store's drafts as they show, and the current one. */
+function useCurrentDraft() {
   const ed = useEditor();
   const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
-  const current = ed.draft ? shown.get(ed.draft.name) : undefined;
-  if (!focusSlots(section, { hasAction: false, canPublish: false }).draft || !current) return null;
+  return ed.draft ? shown.get(ed.draft.name) : undefined;
+}
+
+/** The right end of the top bar: the preview's device (tap to switch), then the current draft (opens the drafts sheet).
+ * `roomy`: the bar has only a short title, so the draft's name may take more of it. */
+function TopbarControls({ section, roomy }: { section: string; roomy: boolean }) {
+  const f = useFocus();
+  const ed = useEditor();
+  const current = useCurrentDraft();
+  const slots = focusSlots(section, { hasAction: false, canPublish: false });
+  const mobile = f.viewport === "mobile";
   return (
-    <span className="flex min-w-0 items-center gap-1">
-      <DraftPeople />
-      <button
-        type="button"
-        onClick={() => f.setSheet("drafts")}
-        aria-label={tr("focus.draft2", { label: current.label })}
-        aria-expanded={f.sheet === "drafts"}
-        className="inline-flex h-8 max-w-[45vw] min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm focus-ring"
-      >
-        <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
-        <span className="min-w-0 truncate">{current.label}</span>
-        <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
-      </button>
-    </span>
+    <>
+      {slots.device && (
+        <button
+          type="button"
+          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
+          aria-label={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
+          className="flex size-10 shrink-0 items-center justify-center rounded-lg text-foreground focus-ring active:bg-accent"
+        >
+          {mobile ? <Phone01 size={20} /> : <Monitor01 size={20} />}
+        </button>
+      )}
+      {slots.draft && current && (
+        <>
+          <DraftPeople phone />
+          {/* A 44px target around a 32px pill, the height of the bar's other pills. */}
+          <button
+            type="button"
+            onClick={() => f.setSheet("drafts")}
+            aria-label={tr("focus.draft2", { label: current.label })}
+            aria-haspopup="dialog"
+            aria-expanded={f.sheet === "drafts"}
+            className="group flex h-11 min-w-11 items-center px-1 outline-none"
+          >
+            <span className={cn("flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border bg-background pr-2 pl-2.5 text-sm group-focus-visible:ring-2 group-focus-visible:ring-ring/50", roomy ? "max-w-[45vw]" : "max-w-[34vw]")}>
+              <span className={cn("size-2 shrink-0 rounded-full", current.dot)} />
+              <span className="min-w-0 truncate">{current.label}</span>
+              <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+            </span>
+          </button>
+        </>
+      )}
+      {slots.draft && !current && (ed.draftStatus === "loading" || ed.draftStatus === "creating") && <DraftSkeleton />}
+    </>
   );
 }
 
-function TabBar({ section, draftTab = true }: { section: string; draftTab?: boolean }) {
+const TAB_BAR = "flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]";
+
+function TabBar({ section }: { section: string }) {
   const f = useFocus();
   const ed = useEditor();
   const count = ed.changes ? Object.keys(ed.changes).length : 0;
-  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
-  const current = ed.draft ? shown.get(ed.draft.name) : undefined;
+  const current = useCurrentDraft();
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
-  const mobile = f.viewport === "mobile";
   const ActionIcon = f.action?.icon ?? Edit05;
   return (
     <>
-      <nav
-        aria-label="Editor"
-        className="flex shrink-0 bg-background pb-[env(safe-area-inset-bottom)] shadow-[inset_0_0.5px_0_var(--border)]"
-      >
-        {draftTab && <Tab label={slots.draft && current ? shortDraftName(current.label) : tr("focus.draft")} on={f.sheet === "drafts"} off={!slots.draft || !ed.draft} aria={current ? tr("focus.draft2", { label: current.label }) : tr("focus.draft")} onClick={() => f.setSheet("drafts")}>
-          <span className={cn("size-3 rounded-full", slots.draft && current ? current.dot : "bg-muted-foreground")} />
-        </Tab>}
+      <nav aria-label="Editor" className={TAB_BAR}>
         <Tab label={tr("common.page")} on={f.sheet === "pages"} off={!slots.page} onClick={() => f.setSheet("pages")}>
           <File06 size={22} />
-        </Tab>
-        <Tab
-          label={slots.device && !mobile ? tr("common.desktop") : tr("common.mobile")}
-          off={!slots.device}
-          aria={tr("focus.device", { device: mobile ? tr("common.mobile") : tr("common.desktop") })}
-          onClick={() => f.setViewport(mobile ? "desktop" : "mobile")}
-        >
-          {slots.device && !mobile ? <Monitor01 size={22} /> : <Phone01 size={22} />}
         </Tab>
         <Tab label={f.action?.label ?? tr("common.edit")} on={f.sheet === "edit"} off={!slots.action} onClick={() => f.action?.run()}>
           <ActionIcon size={22} />
@@ -203,7 +268,7 @@ function TabBar({ section, draftTab = true }: { section: string; draftTab?: bool
           </span>
         </Tab>
       </nav>
-      <DraftSheet from={draftTab ? "bottom" : "top"} />
+      <DraftSheet />
       <PublishDialog open={f.sheet === "review"} onOpenChange={(v) => f.setSheet(v ? "review" : null)} sheet />
     </>
   );
@@ -228,8 +293,8 @@ function Tab({ label, on, off, aria, onClick, children }: { label: string; on?: 
   );
 }
 
-/** The current draft and the others, with New draft: the drafts menu of DraftBar, as a sheet. */
-function DraftSheet({ from }: { from: "top" | "bottom" }) {
+/** The current draft and the others, with New draft: the drafts menu of DraftBar, as a sheet from the top (its button is there). */
+function DraftSheet() {
   const f = useFocus();
   const ed = useEditor();
   const [q, setQ] = useState("");
@@ -274,7 +339,7 @@ function DraftSheet({ from }: { from: "top" | "bottom" }) {
     );
   };
   return (
-    <FocusSheetFrame open={open} title={tr("common.drafts")} onClose={close} from={from}>
+    <FocusSheetFrame open={open} title={tr("common.drafts")} onClose={close} from="top">
       {all.length > 8 && <SearchField value={q} onChange={setQ} placeholder={tr("common.searchDrafts")} />}
       {live && !needle && (
         <Group>
@@ -315,20 +380,21 @@ function SheetLabel({ children }: { children: ReactNode }) {
 }
 
 /** A bottom sheet of focus mode: grabber, title, Done, a scrolling body. Closing it clears the open sheet. `bare`: the
- * body is the caller's (the block form), tall, and only the grabber drags, so the form's own gestures work. */
-export function FocusSheetFrame({ open, title, onClose, bare, from = "bottom", children }: { open: boolean; title: string; onClose?(): void; bare?: boolean; from?: "top" | "bottom"; children: ReactNode }) {
+ * body is the caller's (the block form), tall, and only the grabber drags, so the form's own gestures work. `tall`: the
+ * body is the caller's (the site switcher) at a fixed height, so its search stays in place over the keyboard. */
+export function FocusSheetFrame({ open, title, onClose, bare, tall, from = "bottom", children }: { open: boolean; title: string; onClose?(): void; bare?: boolean; tall?: boolean; from?: "top" | "bottom"; children: ReactNode }) {
   const f = useFocus();
   const close = () => (onClose ? onClose() : f.setSheet(null));
   return (
     <Drawer open={open} onOpenChange={(v) => !v && close()} handleOnly={bare} repositionInputs={false} direction={from}>
-      <DrawerContent className={cn(from === "top" ? "pt-[env(safe-area-inset-top)]" : "pb-[env(safe-area-inset-bottom)]", bare ? "h-[88dvh] bg-background" : "bg-muted")}>
+      <DrawerContent className={cn(from === "top" ? "pt-[env(safe-area-inset-top)]" : "pb-[env(safe-area-inset-bottom)]", bare || tall ? "h-[88dvh] bg-background" : "bg-muted")}>
         <DrawerHeader className="relative py-3">
           <DrawerTitle className="truncate px-14 text-center text-[17px]">{title}</DrawerTitle>
           <button type="button" onClick={close} className="absolute top-1/2 right-4 -translate-y-1/2 text-[17px] font-semibold text-primary">
             {tr("common.done")}
           </button>
         </DrawerHeader>
-        {bare ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">{children}</div>}
+        {bare || tall ? children : <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">{children}</div>}
       </DrawerContent>
     </Drawer>
   );

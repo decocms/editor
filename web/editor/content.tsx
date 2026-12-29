@@ -111,7 +111,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [wideViewport, setViewport] = useState<Viewport>("desktop");
-  // Focus mode (narrow MCP app): the tab bar picks the device, and the page list and the form open as sheets.
+  // Focus mode (narrow MCP app): the top bar picks the device, and the page list and the form open as sheets.
   const focus = useFocus();
   const focused = focus.on && mode === "editor";
   const viewport = focused ? focus.viewport : wideViewport;
@@ -643,6 +643,15 @@ export function SectionListSkeleton() {
 /** The loading state of the Editor (`editor`) and Content (`content`) views, also shown while the site opens: the same
  * frame as the loaded Editor (pane, top bar with the address bar, viewport toggle and draft pill, preview). */
 export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
+  const focused = useFocus().on;
+  // Focus mode: only the preview, a phone with its caption (as DraftPreview); the bars are FocusFrame's.
+  if (mode === "editor" && focused)
+    return (
+      <div className={cn(PREVIEW_AREA, "flex-col gap-1.5")} aria-busy>
+        <Skeleton className="aspect-[426/898] min-h-0 max-w-full flex-1 rounded-[44px]" />
+        <Skeleton className="h-3 w-32" />
+      </div>
+    );
   if (mode === "editor")
     return (
       <div className="flex min-h-0 flex-1" aria-busy>

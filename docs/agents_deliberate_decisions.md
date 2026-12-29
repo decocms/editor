@@ -1148,3 +1148,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Each handoff takes up to 120 ms more. A block the person did not touch here follows their own save elsewhere, the same as a press on "Update page"; a block with an edit here keeps the guard and the question.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-29 · feat/mobile-topbar · Phone top bar: one switcher, device, draft
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked for three changes on phones: the org select and the project switcher become one control that opens a drawer from the bottom with a search; the preview moves to the top bar; the draft selector moves to the top right. The details below were the agent's.
+- Decision:
+  - "The preview" is the Device item of the tab bar (mobile or desktop). It is now an icon in the top bar, only in Preview. The tab bar keeps three items: Page, the section's action, Publish.
+  - The switcher button shows the site over its org. The section's name leaves the top bar of the standalone app: the menu shows it, and most sections have their own title.
+  - The drawer has a fixed height. On a touch screen its search does not take the focus, so the keyboard does not cover the list.
+  - The MCP app outside Studio keeps two rows on a phone: the switcher, then the section's title with the device and the draft. The title is now at the left.
+  - The drafts sheet opens from the top in both entry points, because its button is there.
+  - On a phone, the people in the draft show as one face and a count, and not at all below 375px. The drafts sheet shows them there.
+- Other options: One row in the MCP app (the section's title has no room at 320px); the site's name on one line without the org; open the keyboard at once.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { focusSlots, shortDraftName } from "../web/editor/focus-slots";
+import { focusSlots } from "../web/editor/focus-slots";
 
-describe("focus tab bar slots", () => {
+describe("focus mode controls", () => {
   test("Preview: every item applies when the draft has changes", () => {
     expect(focusSlots("editor", { hasAction: true, canPublish: true })).toEqual({ draft: true, page: true, device: true, action: true, review: true });
   });
@@ -14,13 +14,5 @@ describe("focus tab bar slots", () => {
   });
   test("draft sections other than Preview have no page or device", () => {
     expect(focusSlots("blog", { hasAction: true, canPublish: true })).toEqual({ draft: true, page: false, device: false, action: true, review: true });
-  });
-});
-
-describe("short draft name", () => {
-  test("first word, cut to fit", () => {
-    expect(shortDraftName("Vitrine tênis de corrida")).toBe("Vitrine");
-    expect(shortDraftName("Draft 2")).toBe("Draft 2");
-    expect(shortDraftName("Supercalifragilistic")).toBe("Supercal…");
   });
 });

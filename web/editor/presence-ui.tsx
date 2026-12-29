@@ -23,12 +23,12 @@ function Face({ other, people, size = "xs", className }: { other: Other; people:
   return <PersonAvatar image={person.image} name={nameOf(other, people)} size={size} className={className} />;
 }
 
-/** Up to three faces, then "+2". */
-export function Faces({ others, people, size = "xs", className }: { others: Other[]; people: Map<string, Person>; size?: "2xs" | "xs"; className?: string }) {
-  const more = others.length - SHOWN;
+/** Up to `shown` faces, then "+2". */
+export function Faces({ others, people, size = "xs", shown = SHOWN, className }: { others: Other[]; people: Map<string, Person>; size?: "2xs" | "xs"; shown?: number; className?: string }) {
+  const more = others.length - shown;
   return (
     <span className={cn("flex shrink-0 items-center", size === "2xs" ? "-space-x-0.5" : "-space-x-1", className)} aria-hidden>
-      {others.slice(0, SHOWN).map((o) => (
+      {others.slice(0, shown).map((o) => (
         <Face key={o.user} other={o} people={people} size={size} className="ring-2 ring-background" />
       ))}
       {more > 0 && <span className={cn("grid place-items-center rounded-full bg-muted font-medium text-muted-foreground ring-2 ring-background", size === "2xs" ? "size-4 text-[9px]" : "size-6 text-[10px]")}>+{more}</span>}
@@ -43,21 +43,22 @@ function placeOf(o: Other, body: unknown): string {
   return o.section ? tr(o.writes ? "presence.editing" : "presence.viewing", { page, section: o.section.name }) : page;
 }
 
-/** The other people in the open draft, beside its button; nothing when there is nobody. */
-export function DraftPeople() {
+/** The other people in the open draft, beside its button; nothing when there is nobody. `phone`: one face and the count
+ * in a 44px target, and nothing on the narrowest phones, where the site's name needs the room (the drafts drawer has them). */
+export function DraftPeople({ phone }: { phone?: boolean }) {
   const ed = useEditor();
   const others = useRoom(ed.room).inDraft(ed.draft?.name ?? null);
-  return others.length ? <PeoplePopover others={others} /> : null;
+  return others.length ? <PeoplePopover others={others} phone={phone} /> : null;
 }
 
-function PeoplePopover({ others }: { others: Other[] }) {
+function PeoplePopover({ others, phone }: { others: Other[]; phone?: boolean }) {
   const ed = useEditor();
   const people = usePeople(useMonitorTransport());
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="draft-people" className="flex h-8 shrink-0 cursor-pointer items-center rounded-full px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50" aria-label={tr("presence.alsoHere", { names: others.map((o) => nameOf(o, people)).join(", ") })}>
-          <Faces others={others} people={people} />
+        <button type="button" data-testid="draft-people" className={cn("flex h-8 shrink-0 cursor-pointer items-center rounded-full px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring/50", phone && "h-11 max-[374px]:hidden")} aria-label={tr("presence.alsoHere", { names: others.map((o) => nameOf(o, people)).join(", ") })}>
+          <Faces others={others} people={people} shown={phone ? 1 : undefined} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={8} className="w-72 p-1.5" data-testid="draft-people-list">

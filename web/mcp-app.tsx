@@ -13,7 +13,7 @@ import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { SECTIONS, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 import { ContentSkeleton } from "./editor/content";
-import { FocusFrame, FocusProvider, useNarrow } from "./editor/focus";
+import { FocusFrame, FocusFrameSkeleton, FocusProvider, useNarrow } from "./editor/focus";
 import { toolAnswer } from "./editor/cms";
 import { checkSize } from "./editor/asset-utils";
 import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
@@ -214,7 +214,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   const [opened, set] = useState<State | null>(pending);
   const [section, setSection] = useState<Section>(pendingView ?? "editor");
   const [studio, setStudioState] = useState(inStudio);
-  // 640px or less: focus mode (a tab bar at the bottom, sections in the title), in Studio too.
+  // 640px or less: focus mode (a tab bar at the bottom; sections, device and draft at the top), in Studio too.
   const narrow = useNarrow();
   useEffect(() => {
     setOpened = set;
@@ -226,7 +226,11 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   if (!opened)
     return section === "editor" ? (
       <div className="flex h-dvh min-h-[520px] flex-col bg-background">
-        <ContentSkeleton mode="editor" />
+        <FocusProvider on={narrow}>
+          <FocusFrameSkeleton sections={SECTIONS} section={section}>
+            <ContentSkeleton mode="editor" />
+          </FocusFrameSkeleton>
+        </FocusProvider>
       </div>
     ) : (
       <p className="p-6 text-sm text-muted-foreground">{tr("mcpApp.openingTheSite")}</p>

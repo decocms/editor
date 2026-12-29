@@ -1,14 +1,16 @@
 // The org / site selector, shared by the standalone app and the MCP app: the breadcrumb bar on top (org ▾ / site ▾)
 // with its popover (search, recent sites, the org's sites, the orgs; ↑/↓, Enter, Esc; ⌘K opens it), the home with no
 // org (recent sites and orgs as cards) and the org page (its sites as cards, the projects with no site slug behind
-// "Show more"). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
+// "Show more"). On a phone the org and the site are one button that opens the same list as a drawer from the bottom
+// (`SiteSwitcher`). Navigation and data come from a `SelectorApi`: fetch and the router in standalone, MCP calls in the app.
 import { tr, trn } from "@/i18n/use-t.ts";
 import { OrgAvatar, SiteMark } from "./avatars.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "@decocms/ui/components/popover.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronDown, ChevronSelectorVertical, Plus, SearchSm } from "@untitledui/icons";
+import { Building02, Check, ChevronDown, ChevronSelectorVertical, Plus, SearchSm } from "@untitledui/icons";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { FocusSheetFrame, useNarrow } from "./editor/focus";
 import { splitSites, switcherOptions, type RecentSite, type SwitcherOption } from "./landing/logic";
 
 export interface SelectorOrg {
@@ -72,7 +74,8 @@ export function useSiteList(api: SelectorApi, org: string | null): { items?: Sel
 
 /**
  * The breadcrumb bar: the org and the site, each a button that opens the switcher. `leading`
- * goes first (e.g. a menu button), `children` on the right. `compact` fits a narrow panel (the MCP app).
+ * goes first (e.g. a menu button), `children` on the right. `compact` fits a narrow panel (the MCP app). On a phone both
+ * are one button (`SiteSwitcher`).
  */
 export function OrgSiteBar({
   api,
@@ -107,8 +110,17 @@ export function OrgSiteBar({
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, []);
+  const narrow = useNarrow();
   const o = api.orgs?.find((x) => x.slug === org);
   const orgName = o?.name ?? org ?? tr("common.organization");
+  if (narrow)
+    return (
+      <header className={cn("flex h-12 shrink-0 items-center border-b border-border bg-background px-2", className)}>
+        {leading}
+        <SiteSwitcher api={api} org={org} site={site} siteTitle={siteTitle} siteIcon={siteIcon} open={open !== null} onOpenChange={(v) => setOpen(v ? "site" : null)} />
+        {children}
+      </header>
+    );
   const crumb = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition-colors hover:bg-accent focus-ring";
   return (
     <Popover open={open !== null} onOpenChange={(v) => !v && setOpen(null)}>
@@ -160,10 +172,63 @@ const GROUP_LABEL: Record<SwitcherOption<SelectorOrg, SelectorSite>["kind"], str
     } };
 
 /**
- * The switcher: one list with a search. From the org crumb (`scope` "org") only the orgs; else the recent sites, the
- * current org's sites, then the orgs. Keys: ↑/↓ move, Enter opens, Esc closes.
+ * The org and the site as one button, for a phone's top bar: the site over its org. It opens the switcher as a drawer
+ * from the bottom. It fills the room the bar leaves, and long names are cut.
  */
-export function SwitcherPopover({ api, org, site, scope, close }: { api: SelectorApi; org: string | null; site: string | null; scope: "org" | "site"; close(): void }) {
+export function SiteSwitcher({
+  api,
+  org,
+  site,
+  siteTitle,
+  siteIcon,
+  open,
+  onOpenChange,
+}: {
+  api: SelectorApi;
+  org: string | null;
+  site: string | null;
+  siteTitle?: string;
+  siteIcon?: string | null;
+  open: boolean;
+  onOpenChange(open: boolean): void;
+}) {
+  const o = api.orgs?.find((x) => x.slug === org);
+  const orgName = o?.name ?? org;
+  const siteName = site ? (siteTitle ?? site) : null;
+  const label = orgName ? `${orgName} / ${siteName ?? tr("common.selectASite")}` : tr("common.organizationsAndSites");
+  return (
+    <div className="flex min-w-0 flex-1">
+      <button
+        type="button"
+        onClick={() => onOpenChange(true)}
+        aria-label={tr("standalone.switchOrganizationOrSite", { label })}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg px-1.5 text-left focus-ring active:bg-accent"
+      >
+        {/* The narrowest phones keep the room for the name. */}
+        <span className="flex shrink-0 max-[374px]:hidden">
+          {siteName ? <SiteMark icon={siteIcon} title={siteName} size="xs" /> : orgName ? <OrgAvatar logo={o?.logo} name={orgName} size="xs" /> : <Building02 size={18} className="text-muted-foreground" />}
+        </span>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-sm leading-tight font-medium">{siteName ?? orgName ?? tr("common.organizationsAndSites")}</span>
+          {siteName && <span className="truncate text-xs leading-tight text-muted-foreground">{orgName}</span>}
+        </span>
+        <ChevronSelectorVertical size={12} className="shrink-0 text-muted-foreground" />
+      </button>
+      <FocusSheetFrame open={open} title={tr("common.organizationsAndSites")} onClose={() => onOpenChange(false)} tall>
+        {open && <SwitcherPopover api={api} org={org} site={site} scope="site" close={() => onOpenChange(false)} sheet />}
+      </FocusSheetFrame>
+    </div>
+  );
+}
+
+/**
+ * The switcher: one list with a search. From the org crumb (`scope` "org") only the orgs; else the recent sites, the
+ * current org's sites, then the orgs. Keys: ↑/↓ move, Enter opens, Esc closes. `sheet`: in a drawer, with rows for a
+ * finger, no key hints, and the search focused only where that does not open an on-screen keyboard over the list.
+ */
+export function SwitcherPopover({ api, org, site, scope, close, sheet }: { api: SelectorApi; org: string | null; site: string | null; scope: "org" | "site"; close(): void; sheet?: boolean }) {
   const [query, setQuery] = useState("");
   const [hl, setHl] = useState(0);
   const sites = useSiteList(api, scope === "site" ? org : null);
@@ -195,13 +260,15 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
       if (all[hl]) pick(all[hl]!);
     }
   };
+  const row = sheet ? "h-11 gap-3 rounded-lg px-2 text-[15px]" : "h-8 gap-2 rounded-md px-2 text-sm";
+  const [focusSearch] = useState(() => !sheet || !globalThis.matchMedia?.("(pointer: coarse)").matches);
   const loadingSites = scope === "site" && !!org && !sites.items && !sites.error;
   return (
-    <div className="flex flex-col" onKeyDown={onKey}>
-      <div className="flex items-center gap-2 border-b border-border px-3">
+    <div className={cn("flex flex-col", sheet && "min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]")} onKeyDown={onKey}>
+      <div className={cn("flex shrink-0 items-center gap-2", sheet ? "mx-4 mb-2 rounded-xl bg-muted px-3" : "border-b border-border px-3")}>
         <SearchSm size={16} className="shrink-0 text-muted-foreground" />
         <input
-          autoFocus
+          autoFocus={focusSearch}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={scope === "org" ? tr("selector.findAnOrganization") : tr("selector.findASiteOrOrganization")}
@@ -210,10 +277,12 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
           aria-expanded
           aria-controls="switcher-list"
           aria-activedescendant={all[hl] ? `switcher-${hl}` : undefined}
-          className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          enterKeyHint="go"
+          // 16px in the drawer: iOS zooms the page into a smaller field.
+          className={cn("min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground", sheet ? "h-11 text-base" : "h-10 text-sm")}
         />
       </div>
-      <div ref={listRef} id="switcher-list" role="listbox" aria-label={tr("common.organizationsAndSites")} className="flex max-h-[min(360px,60dvh)] flex-col overflow-y-auto p-1.5">
+      <div ref={listRef} id="switcher-list" role="listbox" aria-label={tr("common.organizationsAndSites")} className={cn("flex flex-col overflow-y-auto", sheet ? "min-h-0 flex-1 overscroll-contain px-3 pb-3" : "max-h-[min(360px,60dvh)] p-1.5")}>
         {all.map((x, i) => {
           const head = i === 0 || all[i - 1]!.kind !== x.kind;
           const current = x.kind === "org" ? x.org.slug === org : x.kind === "site" ? x.org === org && !!site && x.site.site === site : false;
@@ -231,7 +300,7 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
                 aria-selected={i === hl}
                 onMouseMove={() => setHl(i)}
                 onClick={() => pick(x)}
-                className={cn("flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm", i === hl ? "bg-accent text-accent-foreground" : "text-foreground", current && "font-medium")}
+                className={cn("flex w-full shrink-0 items-center text-left", row, i === hl ? "bg-accent text-accent-foreground" : "text-foreground", current && "font-medium")}
               >
                 {x.kind === "org" ? (
                   <OrgAvatar logo={x.org.logo} name={x.org.name} size="xs" className="shrink-0" />
@@ -248,28 +317,30 @@ export function SwitcherPopover({ api, org, site, scope, close }: { api: Selecto
             </Fragment>
           );
         })}
-        {loadingSites && [0, 1].map((i) => <Skeleton key={i} className="mx-2 my-1.5 h-5" />)}
-        {!api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className="mx-2 my-1.5 h-5" />)}
+        {loadingSites && [0, 1].map((i) => <Skeleton key={i} className={cn("mx-2 shrink-0", sheet ? "my-3 h-5" : "my-1.5 h-5")} />)}
+        {!api.orgs && [0, 1].map((i) => <Skeleton key={`o${i}`} className={cn("mx-2 shrink-0", sheet ? "my-3 h-5" : "my-1.5 h-5")} />)}
         {sites.error && <p className="px-2 py-1.5 text-sm text-muted-foreground">{sites.error}</p>}
         {!loadingSites && api.orgs && all.length === 0 && <p className="px-2 py-6 text-center text-sm text-muted-foreground">{tr("selector.nothingMatches", { query })}</p>}
       </div>
       {api.onCreate && (
-        <div className="flex gap-1 border-t border-border p-1.5">
+        <div className={cn("flex shrink-0 gap-1 border-t border-border", sheet ? "flex-wrap px-3 py-1.5" : "p-1.5")}>
           {scope === "site" && org && (
-            <button type="button" onClick={() => (close(), api.onCreate!("site", org))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
+            <button type="button" onClick={() => (close(), api.onCreate!("site", org))} className={cn("flex flex-1 items-center whitespace-nowrap text-muted-foreground hover:bg-accent", row)}>
               <Plus size={14} /> {tr("common.newSite")}
             </button>
           )}
-          <button type="button" onClick={() => (close(), api.onCreate!("org"))} className="flex h-8 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent">
+          <button type="button" onClick={() => (close(), api.onCreate!("org"))} className={cn("flex flex-1 items-center whitespace-nowrap text-muted-foreground hover:bg-accent", row)}>
             <Plus size={14} /> {tr("common.newOrganization")}
           </button>
         </div>
       )}
-      <div className="flex gap-3 border-t border-border bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
-        <span>{tr("selector.move")}</span>
-        <span>{tr("selector.enterOpen")}</span>
-        <span>{tr("selector.escClose")}</span>
-      </div>
+      {!sheet && (
+        <div className="flex gap-3 border-t border-border bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
+          <span>{tr("selector.move")}</span>
+          <span>{tr("selector.enterOpen")}</span>
+          <span>{tr("selector.escClose")}</span>
+        </div>
+      )}
     </div>
   );
 }
