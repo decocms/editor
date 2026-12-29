@@ -11,7 +11,8 @@ import { ContentView } from "../web/editor/content";
 import { ContentBrowser } from "../web/editor/content-browser";
 import { FocusFrame, FocusProvider, useFocus } from "../web/editor/focus";
 import { KEYBOARD_WAIT_MS } from "../web/editor/pill";
-import { EditorProvider } from "../web/editor/store";
+import { EditorProvider, useEditor } from "../web/editor/store";
+import { toast } from "@decocms/ui/components/sonner.tsx";
 
 useDom();
 let root: Root | null = null;
@@ -58,7 +59,8 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     publish: publish ?? (async () => ({ result: "published", revision: "r9" })),
   } as unknown as CmsClient;
   let focus!: ReturnType<typeof useFocus>;
-  const Grab = () => ((focus = useFocus()), null);
+  let edit!: ReturnType<typeof useEditor>["edit"];
+  const Grab = () => ((focus = useFocus()), (edit = useEditor().edit), null);
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   let shown = at;
@@ -84,7 +86,7 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     await render(shown, on);
     await tick(30);
   };
-  return { cms, broken, focus: () => focus, render, turn };
+  return { cms, broken, edit: (...a: Parameters<typeof edit>) => edit(...a), focus: () => focus, render, turn };
 }
 const pill = () => document.querySelector("[data-pill]")!;
 const open = () => pill().getAttribute("data-pill");
@@ -648,6 +650,42 @@ describe("Content on a phone", () => {
     await click(buttonNamed("Back to Content"));
     expect(at()).toBe("0");
   });
+  test("the focus goes to the title when the tapped row is gone, from each column", async () => {
+    await phone({ section: "content" });
+    for (const name of ["Pages", "About"]) {
+      await act(async () => row(name).focus());
+      await click(row(name));
+      expect(document.activeElement).toBe(document.querySelector("h1"));
+    }
+  });
+  test("Back leaves the field first: one that asks when it is left keeps the entry open", async () => {
+    await phone({ section: "content" });
+    await click(row("Pages"));
+    await click(row("Home"));
+    const field = document.querySelector("[data-content-column]:last-child")!.appendChild(document.createElement("input"));
+    const asked = document.createElement("div");
+    asked.setAttribute("role", "alertdialog");
+    field.addEventListener("blur", () => document.body.append(asked), { once: true });
+    field.focus();
+    await click(buttonNamed("Back to Pages"));
+    expect([document.activeElement === field, at()]).toEqual([false, "2"]);
+    asked.remove();
+    await click(buttonNamed("Back to Pages"));
+    expect(at()).toBe("1");
+    field.remove();
+  });
+  test("the Undo of one page is not offered in another", async () => {
+    const p = await phone({ section: "content" });
+    await click(row("Pages"));
+    await click(row("Home"));
+    await click(document.querySelector("[data-section-row] button[aria-expanded]"));
+    await click(document.querySelector("[data-move=down]"));
+    expect(p.focus().notice).not.toBeNull();
+    await click(buttonNamed("Back to Pages"));
+    await click(row("About"));
+    await tick(30);
+    expect(p.focus().notice).toBeNull();
+  });
   test("turned, the open entry stays, with its three columns", async () => {
     const p = await phone({ section: "content" });
     await click(row("Pages"));
@@ -681,4 +719,22 @@ test("a change that was not saved shows in the open panel and over the bar, with
   await click(buttonNamed("Retry"));
   await tick(1500);
   expect(problem()).toBeNull();
+});
+
+test("on a wide screen, \"Not saved\" stays in a section with no draft bar, and a narrow one says it in the pill", async () => {
+  const toasted = () => toast.getToasts().some((t) => t.id === "draft-save-error");
+  const p = await phone();
+  await p.turn(false);
+  p.broken.save = new CmsError("The storage is down.", 503);
+  const page = p.cms.blocks["pages-Home"] as Record<string, unknown>;
+  await act(async () => p.edit("pages-Home", { ...page, name: "Start" }));
+  await tick(1500);
+  expect(toasted()).toBe(true);
+  await p.render("releases", false);
+  await tick(30);
+  expect(toasted()).toBe(true);
+  await p.turn(true);
+  expect([toasted(), !!document.querySelector("[data-save-problem]")]).toEqual([false, true]);
+  await p.turn(false);
+  expect(toasted()).toBe(true);
 });

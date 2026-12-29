@@ -132,6 +132,7 @@ export function ContentTypesSidebar({
   return (
     <nav
       aria-label={t("sandbox.collectionsSidebar.content")}
+      data-content-column
       className={cn(
         "w-[232px] shrink-0 border-r flex flex-col min-h-0",
         touch &&

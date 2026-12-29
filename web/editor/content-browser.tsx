@@ -28,6 +28,7 @@ import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
+import { leave } from "./pill";
 import { useEditor } from "./store";
 
 /** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
@@ -73,7 +74,9 @@ export function ContentBrowser() {
   const heading = useRef<HTMLHeadingElement>(null);
   const wasAt = useRef(at);
   useEffect(() => {
-    if (phone && wasAt.current !== at && document.activeElement?.closest("[data-content-column]")) heading.current?.focus({ preventScroll: true });
+    // iOS gives no focus to a tapped button: then it is on the body.
+    const now = document.activeElement;
+    if (phone && wasAt.current !== at && (!now || now === document.body || now.closest("[data-content-column]"))) heading.current?.focus({ preventScroll: true });
     wasAt.current = at;
   }, [phone, at]);
   const [creating, setCreating] = useState<"page" | "block" | null>(null);
@@ -216,7 +219,7 @@ export function ContentBrowser() {
         {phone ? (
           <div className="flex min-w-0 flex-1 items-center">
             {up && (
-              <button type="button" onClick={up.go} aria-label={tr("pill.backTo", { name: up.label })} className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl active:bg-accent focus-ring">
+              <button type="button" onClick={() => leave(up.go)} aria-label={tr("pill.backTo", { name: up.label })} className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl active:bg-accent focus-ring">
                 <ChevronLeft size={20} />
               </button>
             )}

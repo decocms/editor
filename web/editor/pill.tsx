@@ -90,11 +90,11 @@ const Ctx = createContext<PillState | null>(null);
 export const usePill = () => useContext(Ctx);
 
 const editable = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
-/** Leaves the open panel. A field that is saved when it is left (a page's path) is left first; when it then asks or
+/** Leaves the open panel, or a column of Content. A field that is saved when it is left (a page's path) is left first; when it then asks or
  * complains, the panel stays, or the answer would go nowhere. */
-function leave(run: () => void) {
+export function leave(run: () => void) {
   const el = document.activeElement as HTMLElement | null;
-  const panel = el?.closest("[data-layer]");
+  const panel = el?.closest("[data-layer],[data-content-column]");
   if (!panel || !editable(el)) return run();
   const said = panel.querySelectorAll("[role=alert]").length;
   flushSync(() => el!.blur());
@@ -128,9 +128,9 @@ function useKeyboard(frame: RefObject<HTMLElement | null>): number {
   return covered;
 }
 
-/** How long a keyboard takes to show in the visual viewport. */
 /** The room of `problem` over the bar: two lines of text, and the gap. */
 const PROBLEM_ROOM = 72;
+/** How long a keyboard takes to show in the visual viewport. */
 export const KEYBOARD_WAIT_MS = 400;
 /** In a frame of another site the visual viewport may stay as it is while the keyboard covers the frame's foot. Then the
  * field goes to the top of its panel, with room under the last one, and the browser is asked to show it. */

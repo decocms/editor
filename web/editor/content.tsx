@@ -914,8 +914,9 @@ function BlockPanel({
   const { on: phone, notify, notice } = useFocus();
   // An open form is a new piece of work: the change before it is not offered to undo over it.
   useEffect(() => {
-    if (phone && screen.kind !== "list") notify(null);
-  }, [phone, screen, notify]);
+    // Nor in the sections of another page: it is about a section that is not there.
+    if (phone && (screen.kind !== "list" || (notice && notice.undo.block !== name))) notify(null);
+  }, [phone, screen, name, notify]); // eslint-disable-line react-hooks/exhaustive-deps
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;

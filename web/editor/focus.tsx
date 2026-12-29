@@ -11,7 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { displayDrafts, draftMatches } from "./draft-names";
-import { draftLine, errText } from "./draft-bar";
+import { draftLine, errText, useSaveErrorToast } from "./draft-bar";
 import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
@@ -198,6 +198,7 @@ export function FocusFrame({
     <PhonePanels sections={sections} section={section} go={go} site={site} sites={sites} account={account} />
   );
   const { save } = useEditor();
+  useSaveErrorToast(!f.on);
   const failed = save.kind === "error" ? save : null;
   const problem = useMemo(() => failed && <SaveProblem message={failed.message} conflict={!!failed.conflict} />, [failed?.message, failed?.conflict]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = section === "editor" ? (f.page?.label ?? site.title) : labelOf(sections, section);
