@@ -118,7 +118,7 @@ export function OrgSiteBar({
   const orgName = o?.name ?? org ?? tr("common.organization");
   if (narrow)
     return (
-      <header className={cn("flex h-12 shrink-0 items-center border-b border-border bg-background px-2", className)}>
+      <header className={cn("flex h-12 shrink-0 items-center border-b border-border bg-background px-1", className)}>
         {leading}
         <SiteSwitcher api={api} org={org} site={site} siteTitle={siteTitle} siteIcon={siteIcon} open={open !== null} onOpenChange={(v) => setOpen(v ? "site" : null)} />
         {children}
@@ -208,14 +208,14 @@ export function SiteSwitcher({
   );
   const label = orgName ? `${orgName} / ${siteName ?? tr("common.selectASite")}` : tr("common.organizationsAndSites");
   return (
-    <div className="flex min-w-0 flex-1">
+    <div className="flex min-w-19 flex-1">
       <button
         type="button"
         onClick={() => onOpenChange(true)}
         aria-label={tr("standalone.switchOrganizationOrSite", { label })}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex h-11 min-w-11 items-center gap-1.5 rounded-lg px-1.5 text-left focus-ring active:bg-accent"
+        className="flex h-11 max-w-full min-w-11 items-center gap-1.5 rounded-lg px-1.5 text-left focus-ring active:bg-accent"
       >
         {/* The narrowest phones keep the room for the name. */}
         <span className="flex shrink-0 max-[374px]:hidden">

@@ -1181,3 +1181,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The static frames are written by hand, so they can become different from the app.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-29 · feat/mobile-one-topbar · Phone: one top bar, device in the bottom bar
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked to put the section selector and the draft in the top bar, beside the org and site switcher, and to move the device (mobile or desktop) to the bottom bar. This changes parts of "2026-12-29 · feat/mobile-topbar". The details below were the agent's.
+- Decision:
+  - The section is a button in the top bar of both entry points. The menu of the standalone app keeps its list of sections too.
+  - The switcher is the first to lose room. Its names are cut, and it never goes below 87px.
+  - Below 375px the draft button shows only its color and an arrow. The full name is in its label for screen readers and in the sheet. In deco Studio, which has no switcher there, the name stays.
+  - Below 390px the people in the draft do not show in the bar. The drafts sheet shows them.
+  - The bottom bar has four items: Page, the device, the section's action, Publish. The device is dimmed outside Preview.
+- Other options: Hide the org's name at 390px; show the section as an icon.
+- Risk: low
+- Undo: Revert this change.
+- Status: open

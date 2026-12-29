@@ -1,6 +1,6 @@
-// Which controls of focus mode apply in a section (web/editor/focus.tsx). The top bar has the preview's device and the
-// draft: one that does not apply is not there, so the site's name takes its place. The tab bar has Page, the section's
-// action and Publish: those never move or disappear, and one that does not apply is dimmed.
+// Which controls of focus mode apply in a section (web/editor/focus.tsx). The top bar has the section and
+// the draft: a draft that does not apply is not there, so the site's name takes its place. The tab bar has Page, the
+// preview's device, the section's action and Publish: those never move or disappear, and one that does not apply is dimmed.
 
 /** The app is in focus mode at this width or less (a phone, or a narrow chat panel). */
 export const FOCUS_MAX_WIDTH = 640;
