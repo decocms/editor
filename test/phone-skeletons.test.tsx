@@ -85,7 +85,8 @@ describe("section skeletons", () => {
       const el = await skeleton(s, true);
       const tabs = [...el.querySelectorAll("nav[aria-hidden] button")].map((b) => b.textContent);
       expect([s, tabs.length]).toEqual([s, 4]);
-      if (names[s]) expect(tabs[2]).toBe(names[s]!);
+      if (names[s]) expect(tabs[1]).toBe(names[s]!);
+      expect(tabs.slice(2)).toEqual(["Publish", "Mobile"]);
       await act(async () => root!.unmount());
     }
   });

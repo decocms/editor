@@ -1197,6 +1197,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert this change.
 - Status: open
 
+### 2026-12-29 · feat/mobile-device-last · Phone: the device is the last item of the bottom bar
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked for the viewport switcher to be the rightmost button of the bottom bar. This changes the order in "2026-12-29 · feat/mobile-one-topbar".
+- Decision: The bottom bar has Page, the section's action, Publish, the device.
+- Other options: None; it was asked for.
+- Risk: low
+- Undo: Revert this change.
+- Status: open
+
 ### 2026-12-29 · feat/site-data-api · One read layer for a site's data
 
 - Agent: claude-opus-5-6
