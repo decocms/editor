@@ -251,9 +251,10 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       return sql.exec<{ slug: string }>(`SELECT slug FROM dismissed`).toArray().map((r) => r.slug);
     },
     setLabel(site, name, patch) {
-      // `previewServerUrl` null clears the draft's address: only a key that is present changes it. `trust_host`: a new
-      // address takes `trustHost` (true when absent); null sets it back to 1; `trustHost` alone changes it only on a draft
-      // that has an address.
+      // `previewServerUrl` null clears the draft's address: only a key that is present changes it. `trust_host`: an
+      // address takes `trustHost` when it is sent; without it, the same address keeps the flag (sending it again must not
+      // list an untrusted host) and a different one takes the default, 1; null sets it back to 1; `trustHost` alone
+      // changes it only on a draft that has an address.
       const setPreview = patch.previewServerUrl !== undefined ? 1 : 0;
       const url = patch.previewServerUrl ?? null;
       const trust = patch.trustHost === false ? 0 : 1;
@@ -261,14 +262,17 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       const [r] = sql
         .exec<Row>(
           `UPDATE drafts SET label = COALESCE(?, label), color = COALESCE(?, color),
-             trust_host = CASE WHEN ? = 1 THEN (CASE WHEN ? IS NULL THEN 1 ELSE ? END) WHEN ? = 1 AND preview_url IS NOT NULL THEN ? ELSE trust_host END,
+             trust_host = CASE WHEN ? = 1 THEN (CASE WHEN ? IS NULL THEN 1 WHEN ? = 1 THEN ? WHEN preview_url = ? THEN trust_host ELSE 1 END)
+               WHEN ? = 1 AND preview_url IS NOT NULL THEN ? ELSE trust_host END,
              preview_url = CASE WHEN ? = 1 THEN ? ELSE preview_url END
            WHERE name = ? RETURNING *`,
           patch.label ?? null,
           patch.color ?? null,
           setPreview,
           url,
+          setTrust,
           trust,
+          url,
           setTrust,
           trust,
           setPreview,

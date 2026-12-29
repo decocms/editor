@@ -858,10 +858,13 @@ describe("drafts' preview hosts in latest.json", () => {
     const res = await t.call("PATCH", "drafts/pr", { trustHost: false });
     expect(res.body).toMatchObject({ previewServerUrl: `https://${PR}`, trustHost: false, previewHosts: { ok: true, state: "written" } });
     expect(hosts(t)).toEqual(before);
-    // Same address, the flag in the same call: also removed.
-    await point(t, "pr", PR);
+    // Same address, the flag in the same call: also removed. Trusting it again takes trustHost true.
+    await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost: true });
     expect(hosts(t)).toContain(PR);
     await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}`, trustHost: false });
+    expect(hosts(t)).toEqual(before);
+    // The same address sent again without trustHost keeps it untrusted (also with a path, which is cleaned away).
+    expect((await t.call("PATCH", "drafts/pr", { previewServerUrl: `https://${PR}/any/path` })).body).toMatchObject({ trustHost: false });
     expect(hosts(t)).toEqual(before);
     // A new address without trustHost: the default (true) again.
     expect((await point(t, "pr", "pr-2.acme.vercel.app")).body).toMatchObject({ trustHost: true, previewHosts: { state: "written" } });

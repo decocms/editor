@@ -98,7 +98,7 @@ export const CMS_TOOLS = {
   }),
   update_draft: tool({
     title: "Rename, recolor or repoint a draft",
-    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The site accepts drafts on that address without a publish, in about a minute; \`previewHosts.ok: false\` means that it does not yet (set it again to retry). \`trustHost: false\` keeps that address's host out of the public latest.json (a private dev server, whose site trusts the host in its own code) and removes it if it is there for this draft; a new address without \`trustHost\`, or null, sets it back to true. The draft's own name never changes.`,
+    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The site accepts drafts on that address without a publish, in about a minute; \`previewHosts.ok: false\` means that it does not yet (set it again to retry). \`trustHost: false\` keeps that address's host out of the public latest.json (a private dev server, whose site trusts the host in its own code) and removes it if it is there for this draft; the same address sent again without \`trustHost\` keeps the flag; a different address without it, or null, sets it back to true. The draft's own name never changes.`,
     perm: PERMS.draft,
     annotations: write(false, true),
     input: z
