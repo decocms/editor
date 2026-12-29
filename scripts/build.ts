@@ -39,14 +39,30 @@ for (const name of ["wireframe", "html-swap"]) {
 const encoder = await Bun.build({ ...opts, entrypoints: [`${root}web/media-encoder.ts`], format: "esm", splitting: false });
 if (!encoder.success) throw new AggregateError(encoder.logs, "media encoder build failed");
 await Bun.write(`${root}dist/studio-modules/v1/media-encoder.js`, await encoder.outputs[0]!.text());
-await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n");
+// The MCP app's code and CSS for the /app page (src/app-page.ts) keep the assets' default caching (max-age=0,
+// must-revalidate, ETag), like /app.js: a 304 when unchanged. CORS too, so a host's iframe without allow-same-origin
+// (opaque origin) can still import the module.
+await Bun.write(`${root}dist/_headers`, "/studio-modules/*\n  Access-Control-Allow-Origin: *\n  Cache-Control: no-cache\n/app-assets/*\n  Access-Control-Allow-Origin: *\n");
 
 const mcp = await Bun.build({ ...opts, entrypoints: [`${root}web/mcp-app.tsx`] });
 if (!mcp.success) throw new AggregateError(mcp.logs, "mcp app build failed");
 const js = (await mcp.outputs[0]!.text()).replace(/<\/script/gi, "<\\/script");
 // The MCP app is one file: fonts fall back to the system font there (no font files in the sandboxed iframe).
-const html = (await Bun.file(`${root}web/mcp.html`).text())
-  .replace("<!-- CSS -->", () => css.replace(/@font-face\{[^}]*\}/g, ""))
-  .replace("<!-- APP -->", () => `<script type="module">${js}</script>`);
+const mcpCss = css.replace(/@font-face\{[^}]*\}/g, "");
+const template = await Bun.file(`${root}web/mcp.html`).text();
+// The resource (ui://sites/editor, a srcdoc page with no origin) stays one self-contained file.
+const html = template.replace("<style><!-- CSS --></style>", () => `<style>${mcpCss}</style>`).replace("<!-- APP -->", () => `<script type="module">${js}</script>`);
 await Bun.write(`${root}dist-mcp/index.html`, html);
-console.log(`dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB`);
+// GET /app (src/app-page.ts) serves the same page with the CSS and the code as files: cached by the browser and, for
+// the script, by V8's code cache, which an inline script never gets. The same js and css as the resource.
+// Fixed names, not content hashes: a name missing from a deploy would get the SPA fallback (index.html), and during a
+// rollout a shell from one version may reach the files of the other; with fixed names it still gets working code.
+const jsPath = "/app-assets/mcp-app.js";
+const cssPath = "/app-assets/mcp-app.css";
+await Bun.write(`${root}dist${jsPath}`, js);
+await Bun.write(`${root}dist${cssPath}`, mcpCss);
+const shell = template.replace("<style><!-- CSS --></style>", () => `<link rel="stylesheet" href="${cssPath}">`).replace("<!-- APP -->", () => `<script type="module" src="${jsPath}"></script>`);
+await Bun.write(`${root}dist-mcp/app.html`, shell);
+console.log(
+  `dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${jsPath} ${(js.length / 1024).toFixed(0)} KB + ${cssPath} ${(mcpCss.length / 1024).toFixed(0)} KB`,
+);
