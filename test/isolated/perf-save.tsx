@@ -307,6 +307,27 @@ describe("the first save after this tab's publish", () => {
     cms.hooks.beforeLatestWrite = undefined;
     await tick(50);
   }
+  /** Holds this tab's refreshes (reads with `changes.list`, no write) until `release`; `onIndex` runs on a bare `cms.index`. */
+  function hold(cms: Awaited<ReturnType<typeof realCms>>, onIndex?: () => void) {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let holding = true;
+    const saves: Array<{ ifMatch?: Obj; ifLive?: Obj }> = [];
+    cms.hooks.beforeAnswer = (calls) => {
+      for (const c of calls) if (c.method === "blocks.apply") saves.push(c.params as { ifMatch?: Obj; ifLive?: Obj });
+      if (calls.length === 1 && calls[0]!.method === "cms.index") onIndex?.();
+      return holding && calls.some((c) => c.method === "changes.list") && !calls.some((c) => c.method === "blocks.apply") ? gate : undefined;
+    };
+    return {
+      /** The guards of each save sent meanwhile (anyone's: empty it before the one to look at). */
+      saves,
+      release: () => {
+        holding = false;
+        release();
+        cms.hooks.beforeAnswer = undefined;
+      },
+    };
+  }
   async function editAndSave(ed: () => EditorState, title: string) {
     sent = [];
     setEditorFlowSink((d) => sent.push(d));
@@ -388,28 +409,63 @@ describe("the first save after this tab's publish", () => {
     expect(ed().conflicts).toEqual([]);
   });
 
-  test("someone saves a block into the draft while the publish runs, and this tab edits it after: asked, not overwritten", async () => {
+  test("someone saves a block into the draft while the publish runs: the read after the publish leaves its guard, and this tab's edit is asked, not overwritten", async () => {
     const cms = await realCms({ home: home([hero("Hello")]) });
     const ed = await open(cms);
     await edit(ed, "Published");
     await settled(ed);
     await tick(50);
-    // Held while this tab edits: the guard is still the published version when the save goes.
-    let release = () => {};
-    const held = new Promise<void>((r) => (release = r));
-    let holding = true;
-    await publishWith(cms, ed, async () => {
-      await cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
-      // This tab's reads after the publish (no write in them) are held: its view is still the one before.
-      cms.hooks.beforeAnswer = (calls) => (holding && calls.some((c) => c.method === "cms.index") && !calls.some((c) => c.method === "blocks.apply") ? held : undefined);
-    });
-    const e = await editAndSave(ed, "Mine");
-    holding = false;
-    release();
-    cms.hooks.beforeAnswer = undefined;
+    // The publish cannot empty the draft (their copy stays): the guard is decided by the draft's index read after it
+    // (`cms.index` alone), and that read answers before the edit. The refresh (with `changes.list`) is held until the
+    // save went, so the form keeps the body this tab edits, as a person typing meanwhile would.
+    let indexRead = () => {};
+    const afterRead = new Promise<void>((r) => (indexRead = r));
+    const refresh = hold(cms, indexRead);
+    await publishWith(cms, ed, () => cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] })));
+    expect(cms.hooks.lastPublish?.draftEmptied).toBe(false);
+    await afterRead;
     await tick(50);
+    refresh.saves.length = 0;
+    const e = await editAndSave(ed, "Mine");
+    refresh.release();
+    await tick(50);
+    // The guard it left: the draft's version this tab saved (still in the draft), not moved to live's.
+    expect(typeof refresh.saves[0]?.ifMatch?.home).toBe("string");
+    expect(refresh.saves).toHaveLength(1);
+    expect(refresh.saves[0]?.ifLive).toBeUndefined();
     expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
-    expect(e).toMatchObject({ outcome: "needs_input" });
+    expect(e).toMatchObject({ outcome: "needs_input", rebase_reason: "other_writer" });
+    expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Theirs" }] });
+  });
+
+  test("someone saves the block between this tab's last save and the publish: theirs goes live, this tab's next save is asked, not overwritten", async () => {
+    const cms = await realCms({ home: home([hero("Hello")]) });
+    const ed = await open(cms);
+    await edit(ed, "Published");
+    await settled(ed);
+    await tick(50);
+    cms.hooks.beforePublish = () => cms.saveAsOther("home", (b) => ({ ...b, sections: [hero("Theirs")] }));
+    // The refresh after the publish is held until the save went: the form keeps the body this tab edits.
+    const refresh = hold(cms);
+    await act(async () => void (await ed().publish("")));
+    cms.hooks.beforePublish = undefined;
+    await tick(50);
+    // The publish read the draft after their save: their version went live and the whole draft was emptied, so this
+    // tab's guard moved at once to "not in the draft, live is the version I saved".
+    expect(cms.hooks.lastPublish?.draftEmptied).toBe(true);
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Theirs"]);
+    // Live moved since that version: the save is refused and asked.
+    refresh.saves.length = 0;
+    const e = await editAndSave(ed, "Mine");
+    refresh.release();
+    await tick(50);
+    expect(refresh.saves).toHaveLength(1);
+    expect(refresh.saves[0]).toMatchObject({ ifMatch: { home: null } });
+    expect(typeof refresh.saves[0]?.ifLive?.home).toBe("string");
+    expect(ed().conflicts.map((c) => c.name)).toEqual(["home"]);
+    expect(e).toMatchObject({ outcome: "needs_input", rebase_reason: "live_moved" });
+    expect(((await cms.live("home")) as { sections: Obj[] }).sections.map((s) => s.title)).toEqual(["Theirs"]);
+    // Nothing of this tab was written: the block reads as live's (theirs).
     expect(await cms.body("home")).toMatchObject({ sections: [{ title: "Theirs" }] });
   });
 

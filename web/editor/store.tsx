@@ -1382,8 +1382,9 @@ export function EditorProvider({
         // The publish took this tab's copies out of the draft: their guards follow, so the next save is not refused.
         // Every draft file emptied (`draftEmptied`): at once. Else (a save landed during the publish, or a server that
         // does not say), the draft's index after it says block by block.
-        if (r.draftEmptied === true) afterPublish(before, () => true);
-        else if (copiesOf(before).length)
+        if (r.draftEmptied === true) {
+          if (draftRef.current === d) afterPublish(before, () => true);
+        } else if (copiesOf(before).length)
           // Never fails the publish that went live: a read that fails leaves the guards as they were.
           void Promise.resolve()
             .then(() => client.index(d))

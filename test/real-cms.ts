@@ -36,6 +36,10 @@ export async function realCms(blocks: Record<string, unknown>) {
     beforeLatestWrite?: (attempt: number) => Promise<void>;
     /** The next publish fails with this status, nothing published. */
     publishFails?: number;
+    /** Runs as a publish arrives, before it reads the draft (someone saving between the editor's last save and it). */
+    beforePublish?: () => Promise<void>;
+    /** The answer of the last publish that went through. */
+    lastPublish?: Awaited<ReturnType<typeof publishCmsDraft>>;
   } = {};
   const transport = (who: string): CmsTransport => async (tool, args) => {
     await new Promise((r) => setTimeout(r, 1));
@@ -49,9 +53,11 @@ export async function realCms(blocks: Record<string, unknown>) {
         hooks.publishFails = undefined;
         return { status, body: { error: "publish failed" } };
       }
+      await hooks.beforePublish?.();
       const deps = { store: delivery.store, purge: delivery.purge, site: SITE, previewHosts: [], author: who, via: "editor" as const, beforeLatestWrite: (attempt: number) => hooks.beforeLatestWrite?.(attempt) ?? Promise.resolve() };
       try {
-        return { status: 200, body: await publishCmsDraft(deps, { name, slug: slugs[name]! }, ""), timing: hooks.timing ?? null };
+        hooks.lastPublish = await publishCmsDraft(deps, { name, slug: slugs[name]! }, "");
+        return { status: 200, body: hooks.lastPublish, timing: hooks.timing ?? null };
       } catch (e) {
         const conflicts = (e as { conflicts?: unknown }).conflicts;
         if (conflicts) return { status: 409, body: { error: (e as Error).message, code: "publish_conflict", data: { conflicts } } };
