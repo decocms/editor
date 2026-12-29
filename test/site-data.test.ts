@@ -187,8 +187,8 @@ describe("a database that cannot be read", () => {
       expect(w.calls).toHaveLength(0);
     }
   });
-  it("without the database user, visitor data is not available and no other credential is tried", async () => {
-    for (const code of ["516", "192", "497"]) {
+  it("without a database user that works, visitor data is not available and no other credential is tried", async () => {
+    for (const code of ["516", "192", "497", "164"]) {
       resetSiteDataCache();
       const w = world({ ids: { acme: "s1" }, db: down(403, code) });
       expect(await (await w.read("acme", "visitors", { view: "events" })).json()).toEqual({ available: false, reason: "not_available", source: "analytics" });

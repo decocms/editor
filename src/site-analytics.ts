@@ -33,8 +33,9 @@ export class AnalyticsError extends Error {
   }
 }
 
-/** ClickHouse's codes for an unknown user, a wrong or missing password, missing grants, and a failed sign-in. */
-const SETUP_CODES = new Set(["192", "193", "194", "497", "516"]);
+/** ClickHouse's codes for an unknown user, a wrong or missing password, missing grants, and a failed sign-in, and for a user that
+ * may not change a setting we send (`readonly = 1`). */
+const SETUP_CODES = new Set(["164", "192", "193", "194", "497", "516"]);
 
 type Params = Record<string, string | number>;
 type Row = Record<string, string | number | null>;
