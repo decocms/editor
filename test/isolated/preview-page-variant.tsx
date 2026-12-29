@@ -7,6 +7,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
 import { CmsClient, PAGE_VARIANT_HINTS } from "../../web/editor/cms";
 import { ContentView } from "../../web/editor/content";
+import { setEditorFlowSink, type EditorFlowProps } from "../../web/editor/perf";
 import { EditorProvider } from "../../web/editor/store";
 import { createRoot, FakeCms, longMeta, tick } from "../editor-harness";
 
@@ -45,6 +46,7 @@ let cleanup: (() => Promise<void>) | null = null;
 afterEach(async () => {
   await cleanup?.();
   cleanup = null;
+  setEditorFlowSink(null);
 });
 
 /** The Editor (pages + preview) over `cms`, with the page's body read held until `release` is called. */
@@ -149,5 +151,48 @@ describe("CmsClient.hasPageVariants", () => {
     expect(c.hasPageVariants("v0")).toBe(false);
     expect(c.hasPageVariants("v1")).toBe(true);
     expect(c.hasPageVariants(`v${PAGE_VARIANT_HINTS}`)).toBe(true);
+  });
+});
+
+// H-PV1: `final_ms - ready_ms` read as the second step's cost, but on a first load `final_ms` is the load itself (the
+// frame's wait for images and tags after deco:ready). `final_step` says which loads had a second step at all.
+describe("preview_load's final_step", () => {
+  /** The frame at `src` says deco:ready, then loads. */
+  const loadFrame = (src: string) =>
+    act(async () => {
+      const f = [...document.querySelectorAll("iframe")].find((x) => x.src === src)!;
+      // The test DOM loads no page in a frame: a stand-in window says deco:ready.
+      const win = {} as Window;
+      Object.defineProperty(f, "contentWindow", { value: win, configurable: true });
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "deco:ready" }, source: win as never }));
+      f.dispatchEvent(new Event("load"));
+    });
+  async function measured(blocks: Record<string, unknown>) {
+    const sent: EditorFlowProps[] = [];
+    setEditorFlowSink((e) => sent.push(e));
+    const p = await open(new FakeCms(blocks, longMeta(1)));
+    return { p, loads: () => sent.filter((e) => e.flow === "preview_load") };
+  }
+
+  test("a page without variants: the first load is the page asked for, final_ms is its duration", async () => {
+    const { p, loads } = await measured({ "pages-home": plain });
+    await loadFrame(p.seen[0]!);
+    await p.release();
+    expect(loads()).toHaveLength(1);
+    expect(loads()[0]).toMatchObject({ outcome: "ok", final_step: "first_load" });
+    expect(loads()[0]!.final_ms).toBe(loads()[0]!.duration_ms);
+  });
+
+  test("a page variant never read here: the variant's frame load is a second step, after the first load", async () => {
+    const { p, loads } = await measured({ "pages-home": withVariants });
+    await loadFrame(p.seen[0]!);
+    expect(loads()).toHaveLength(0);
+    await p.release();
+    expect(p.seen).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 5));
+    await loadFrame(p.seen[1]!);
+    expect(loads()).toHaveLength(1);
+    expect(loads()[0]).toMatchObject({ outcome: "ok", final_step: "reload" });
+    expect(loads()[0]!.final_ms as number).toBeGreaterThan(loads()[0]!.duration_ms as number);
   });
 });

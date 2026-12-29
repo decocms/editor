@@ -489,6 +489,28 @@ describe("previewLoadTracker", () => {
     t.loaded(true);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.final_ms).toBe(sent[0]!.duration_ms);
+    expect(sent[0]!.final_step).toBeNull();
+  });
+
+  test("final_step says how the page asked for came on screen; null when it never did", async () => {
+    capture();
+    const a = make();
+    a.requested();
+    a.ready();
+    a.final(undefined, "first_load");
+    a.loaded(true);
+    const b = make();
+    b.requested();
+    b.ready();
+    b.loaded(true);
+    b.final(undefined, "swap");
+    b.final(undefined, "reload");
+    const c = make();
+    c.requested();
+    c.ready();
+    c.loaded(true);
+    await wait(40);
+    expect(sent.map((e) => e.final_step)).toEqual(["first_load", "swap", null]);
   });
 
   test("a page variant loads after the first load: ok at the first load, final_ms at the variant, sent then", async () => {
