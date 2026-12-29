@@ -236,6 +236,17 @@ export function newestDraft<T extends Pick<DraftRow, "createdAt" | "previewServe
   return sorted.find((d) => !d.previewServerUrl) ?? sorted[0];
 }
 
+/**
+ * The draft the editor opens by itself: the one used last on the site, else the person's newest (`newestDraft`), else,
+ * for a person who may only read, the newest of anyone. Never someone else's for a person who may write.
+ */
+export function usualDraft<T extends Pick<DraftRow, "name" | "createdAt" | "previewServerUrl">>(
+  list: readonly T[],
+  { stored, prefix, canWrite }: { stored: string | null; prefix: string; canWrite: boolean },
+): T | undefined {
+  return list.find((d) => d.name === stored) ?? newestDraft(list.filter((d) => d.name.startsWith(`${prefix}-`))) ?? (canWrite ? undefined : newestDraft(list));
+}
+
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
 function nextDraftName(prefix: string): string {
   const rand = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
@@ -348,13 +359,27 @@ export function EditorProvider({
 
   const hostDraftRef = useRef(hostDraft);
   hostDraftRef.current = hostDraft;
-  /** The host's draft that the editor last took (opened, tried, or saw go away): a change of `hostDraft` is news. */
+  /**
+   * The value of `hostDraft` that the editor took: opened, tried, gone away, or overtaken by a pick of the person. Only
+   * a value different from it is a change. A switch that the edits stop (`settle`) does not set it, so it runs again.
+   */
   const followed = useRef<string | null>(null);
+  /** The value of `hostDraft` whose switch is under way. */
+  const switching = useRef<string | null | undefined>(undefined);
   /**
    * The open draft when the host opened it: it is not kept as the draft used last, because its preview server (a coding
-   * session's sandbox) stops with the session. A pick in the selector keeps it.
+   * session's sandbox) stops with the session. A pick in the selector clears it.
    */
   const hostOpened = useRef<string | null>(null);
+  /** The draft that was open before the host's draft took over: the editor opens it again when the host's goes away. */
+  const beforeHost = useRef<string | null>(null);
+  /** The site of the last boot: a boot again on the same site keeps the open draft. */
+  const bootedSite = useRef<string | null>(null);
+  /**
+   * Moves with each request to open a draft (boot, the selector, a new draft, a delete, the host). A request that
+   * answers after a newer one does not open its draft: the newest wins.
+   */
+  const intent = useRef(0);
   /**
    * The host's draft when the drafts list does not have it: read it, else create it (`create_draft` returns a draft
    * that exists). Null when neither works: the editor keeps its usual pick, and the boot does not fail.
@@ -385,12 +410,24 @@ export function EditorProvider({
     (async () => {
       try {
         setPicked(false);
-        const wanted = hostDraftRef.current;
-        followed.current = wanted;
-        // The likely pick (the host's draft, else the one used last on this site): read it (the draft and its schema,
-        // index and changes) while the drafts list loads, instead of after it.
+        ++intent.current;
+        // A boot again on the same site (a new client, a change of canWrite) keeps the open draft, and opens the host's
+        // only if it is a new value. Another site starts again.
+        const sameSite = bootedSite.current === `${org}/${site}`;
+        bootedSite.current = `${org}/${site}`;
+        if (!sameSite) {
+          followed.current = null;
+          switching.current = undefined;
+          hostOpened.current = null;
+          beforeHost.current = null;
+        }
+        const keep = sameSite ? draftRef.current : null;
+        const wanted = hostDraftRef.current !== followed.current ? hostDraftRef.current : null;
+        if (wanted) followed.current = wanted;
+        // The likely pick (the host's draft, else the open one, else the one used last on this site): read it (the draft
+        // and its schema, index and changes) while the drafts list loads, instead of after it.
         const stored = storedDraft(org, site);
-        const first = wanted ?? stored;
+        const first = wanted ?? keep ?? stored;
         const ahead = first ? client.getDraft(first) : null;
         ahead?.catch(() => {});
         if (first) client.prefetchBoot(first);
@@ -400,12 +437,12 @@ export function EditorProvider({
         const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
         if (!live) return;
         if (added) list = [...list, added];
-        const mine = newestDraft(list.filter((d) => d.name.startsWith(`${prefix}-`)));
-        // Someone who may only read opens the newest draft of anyone: they cannot start one of their own.
-        const newest = canWrite ? undefined : newestDraft(list);
         const fromHost = wanted ? list.find((d) => d.name === wanted) : undefined;
-        hostOpened.current = fromHost?.name ?? null;
-        const pick = fromHost ?? list.find((d) => d.name === stored) ?? mine ?? newest;
+        if (fromHost) {
+          if (hostOpened.current !== keep) beforeHost.current = keep;
+          hostOpened.current = fromHost.name;
+        }
+        const pick = fromHost ?? (keep ? list.find((d) => d.name === keep) : undefined) ?? usualDraft(list, { stored, prefix, canWrite });
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
@@ -932,28 +969,79 @@ export function EditorProvider({
   }, [flush]);
 
   // The host names another draft while the editor is open (a coding session starts): open it as a pick in the selector
-  // does, after the edits that wait are saved. When the host's draft goes away (the session ends), the open draft stays.
+  // does, after the edits that wait are saved. When the host's draft goes away (the session ends), open again the draft
+  // that was open before it (else the usual one), unless the person picked the host's draft in the selector since.
+  // Edits that stop the switch (a conflict, a save that failed) leave `followed` as it was: the switch runs again when
+  // they change. A newer request to open a draft wins (`intent`).
+  const conflictCount = Object.keys(conflicts).length;
   useEffect(() => {
-    if (!picked || hostDraft === followed.current) return;
-    followed.current = hostDraft;
-    if (!hostDraft || draftRef.current === hostDraft) return;
-    const name = hostDraft;
+    const want = hostDraft;
+    if (!picked || want === followed.current || switching.current === want) return;
+    const open = draftRef.current;
+    let name: string;
+    if (want) {
+      name = want;
+    } else {
+      // Gone: only a draft that the host opened goes back, and only to a draft that still exists.
+      const back =
+        open && open === hostOpened.current
+          ? ((beforeHost.current && drafts?.find((d) => d.name === beforeHost.current)) ||
+            usualDraft((drafts ?? []).filter((d) => d.name !== open), { stored: storedDraft(org, site), prefix, canWrite }))
+          : undefined;
+      if (!back) {
+        followed.current = want;
+        return;
+      }
+      name = back.name;
+    }
+    if (open === name) {
+      followed.current = want;
+      return;
+    }
+    const my = ++intent.current;
+    switching.current = want;
     const listed = !!drafts?.some((d) => d.name === name);
     void settle().then(
-      () =>
-        fetchHostDraft(name).then((d) => {
-          // A newer name from the host wins.
-          if (!d || followed.current !== name) return;
+      async () => {
+        const d = want ? await fetchHostDraft(name) : await client.getDraft(name).catch(() => null);
+        if (switching.current === want) switching.current = undefined;
+        // A pick of the person since: the host's value is taken, and the person's draft stays.
+        if (my !== intent.current) {
+          if (hostDraftRef.current === want) followed.current = want;
+          return;
+        }
+        followed.current = want;
+        if (!d) return;
+        if (want) {
+          if (hostOpened.current !== open) beforeHost.current = open;
           hostOpened.current = name;
-          if (!listed) {
-            setDrafts((ds) => (ds && !ds.some((r) => r.name === name) ? [...ds, d] : ds));
-            takeLabel(d);
-          }
-          setDraft(d);
-        }),
-      (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+        } else {
+          hostOpened.current = null;
+          beforeHost.current = null;
+        }
+        if (!listed) {
+          setDrafts((ds) => (ds && !ds.some((r) => r.name === name) ? [...ds, d] : ds));
+          takeLabel(d);
+        }
+        setDraft(d);
+      },
+      (e) => {
+        if (switching.current === want) switching.current = undefined;
+        setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+      },
     );
-  }, [picked, hostDraft, drafts, settle, fetchHostDraft, takeLabel]);
+  }, [picked, hostDraft, drafts, unsaved, conflictCount, settle, fetchHostDraft, takeLabel, client, org, site, prefix, canWrite]);
+
+  /**
+   * Opens a draft that the person asked for (`my`: their `intent`), unless a newer request came since. The host's value
+   * is then taken: a switch to it that waits does not run over this pick.
+   */
+  const personOpens = useCallback((my: number, d: DraftResource) => {
+    if (my !== intent.current) return false;
+    followed.current = hostDraftRef.current;
+    setDraft(d);
+    return true;
+  }, []);
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
   const creatingDraft = useCallback(async (run: () => Promise<void>) => {
@@ -1030,14 +1118,15 @@ export function EditorProvider({
       setPreviewCycle,
       error,
       selectDraft(name) {
+        const my = ++intent.current;
         // Another draft only once this one's edits are saved: they would be lost, or saved into the other draft.
         void settle().then(
           () =>
             client.getDraft(name).then((d) => {
+              if (!personOpens(my, d)) return;
               // The person's pick is the draft used last, also the host's draft (already open: no new draft name).
               hostOpened.current = null;
               writeStored(storeKey(org, site), name);
-              setDraft(d);
             }, (e) => setError(String(e))),
           (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
         );
@@ -1047,20 +1136,22 @@ export function EditorProvider({
         if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
         if (!picked || draft || drafts === null) return;
         const list = drafts;
+        const my = ++intent.current;
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
-          setDraft(res);
+          personOpens(my, res);
           nameNew(res.name, list);
         });
       },
       async newDraft() {
+        const my = ++intent.current;
         await settle();
         const list = drafts ?? [];
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list.filter((d) => d.name !== res.name), res]);
-          setDraft(res);
+          personOpens(my, res);
           nameNew(res.name, list);
         });
       },
@@ -1095,15 +1186,16 @@ export function EditorProvider({
         // The label goes with the row.
         setLabels((ls) => ls.filter((l) => l.branch !== name));
         if (!open) return;
+        const my = ++intent.current;
         const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (mine[0]) {
-          setDraft(await client.getDraft(mine[0].name));
+          personOpens(my, await client.getDraft(mine[0].name));
           return;
         }
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
-          setDraft(res);
+          personOpens(my, res);
           nameNew(res.name, list);
         });
       },
@@ -1348,7 +1440,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

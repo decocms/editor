@@ -1,13 +1,14 @@
 // The draft that the MCP host names in its context (`project.draft`, a coding session's): the editor opens it at boot
-// and when it changes, ignores a name it does not accept, and keeps its own pick when the host names none. It does not
-// keep the host's draft as the draft used last, and its own pick prefers a draft on the site's address.
+// and when it changes, only on the site the host names, ignores a name it does not accept, and keeps its own pick when
+// the host names none. It does not keep the host's draft as the draft used last, goes back to the draft before it when
+// the field goes away, and its own pick prefers a draft on the site's address. The newest request to open a draft wins.
 import { createRoot, useDom } from "./dom";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { CmsClient } from "../web/editor/cms";
 import { EditorProvider, newestDraft, storedDraft, useEditor, type EditorState } from "../web/editor/store";
-import { followHostDraft, getHostDraft, hostDraftOf } from "../web/host-draft";
+import { followHostDraft, getHostDraft, hostDraftFor, hostDraftOf } from "../web/host-draft";
 
 useDom();
 
@@ -26,15 +27,22 @@ const row = (name: string, createdBy: string, createdAt: string, previewServerUr
 const SANDBOX = "https://acme-sandbox.example.com";
 const ALL = [row("ana-old", "ana", "2026-01-01T00:00:00Z"), row("ana-new", "ana", "2026-02-01T00:00:00Z"), row("ana-coding", "ana", "2026-03-01T00:00:00Z", SANDBOX)];
 
+/** What a test changes in the fake CMS while it runs: reads of a draft held until a promise settles, failed saves. */
+interface Control {
+  hold: Map<string, Promise<void>>;
+  saveFails: boolean;
+}
+
 /** A CMS with ana's drafts; the newest, `ana-coding`, previews on a sandbox. `missing`: drafts that exist but that the
  * list does not show yet. `only`: the drafts that exist (default: all three). */
-function fakeClient(log: string[], missing: string[] = [], only?: string[]) {
+function fakeClient(log: string[], ctl: Control, missing: string[] = [], only?: string[]) {
   const rows = only ? ALL.filter((r) => only.includes(r.name)) : ALL;
   const listed = rows.filter((r) => !missing.includes(r.name));
   return {
     listDrafts: async () => listed,
     getDraft: async (name: string) => {
       log.push(`get ${name}`);
+      await ctl.hold.get(name);
       const r = listed.find((x) => x.name === name);
       if (!r) throw new Error("no such draft");
       return r;
@@ -46,7 +54,11 @@ function fakeClient(log: string[], missing: string[] = [], only?: string[]) {
     boot: async () => ({ schema: null, index: { notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, changes: { revision: "r", changes: {} } }),
     indexAndChanges: async () => [{ notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, { revision: "r", changes: {} }],
     blocks: async () => ({ blocks: {}, versions: {} }),
-    save: async () => ({ revision: "r", versions: {}, changes: {} }),
+    save: async (_: string, { set }: { set: Record<string, unknown> }) => {
+      if (ctl.saveFails) throw new Error("offline");
+      return { revision: "r", versions: Object.fromEntries(Object.keys(set).map((k) => [k, "v1"])), changes: {} };
+    },
+    deleteDraft: async (name: string) => (log.push(`delete ${name}`), { discarded: true }),
   } as unknown as CmsClient;
 }
 
@@ -61,26 +73,43 @@ afterEach(async () => {
 
 async function mount(hostDraft: string | null, { missing = [] as string[], canWrite = true, only = undefined as string[] | undefined } = {}) {
   const log: string[] = [];
+  const ctl: Control = { hold: new Map(), saveFails: false };
   const ref: { ed: EditorState | null } = { ed: null };
   const Grab = () => ((ref.ed = useEditor()), null);
-  const client = fakeClient(log, missing, only);
+  const client = fakeClient(log, ctl, missing, only);
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const render = (h: string | null) =>
+  let props = { hostDraft, canWrite };
+  const render = () =>
     act(async () =>
       root!.render(
-        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={canWrite} hostDraft={h}>
+        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={props.canWrite} hostDraft={props.hostDraft}>
           <Grab />
         </EditorProvider>,
       ),
     );
-  await render(hostDraft);
+  await render();
   await tick();
-  return { log, ed: () => ref.ed!, rerender: async (h: string | null) => (await render(h), await tick()) };
+  const rerender = async (h: string | null, change: { canWrite?: boolean } = {}) => {
+    props = { ...props, hostDraft: h, ...change };
+    await render();
+    await tick();
+  };
+  return { log, ctl, ed: () => ref.ed!, rerender };
+}
+
+/** A read of `name` that waits until `release` is called. */
+function holdRead(ctl: Control, name: string) {
+  let release = () => {};
+  ctl.hold.set(name, new Promise<void>((r) => (release = r)));
+  return () => {
+    ctl.hold.delete(name);
+    release();
+  };
 }
 
 describe("hostDraftOf", () => {
-  test("reads project.draft; a change without project keeps the draft; a project without draft clears it", () => {
-    expect(hostDraftOf({ project: { org: "acme", site: "shop", draft: "ana-coding" } })).toBe("ana-coding");
+  test("reads project.draft with its org and site; a change without project keeps the draft; a project without draft clears it", () => {
+    expect(hostDraftOf({ project: { org: "acme", site: "shop", draft: "ana-coding" } })).toEqual({ org: "acme", site: "shop", draft: "ana-coding" });
     expect(hostDraftOf({ theme: "dark" })).toBeUndefined();
     expect(hostDraftOf(undefined)).toBeUndefined();
     expect(hostDraftOf({ project: { org: "acme", site: "shop" } })).toBeNull();
@@ -89,8 +118,10 @@ describe("hostDraftOf", () => {
   test("an invalid name is ignored, with a log", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      for (const bad of ["../x", "a//b", "-x", "", 42, "x".repeat(256)]) expect(hostDraftOf({ project: { draft: bad } })).toBeNull();
-      expect(warn).toHaveBeenCalledTimes(6);
+      for (const bad of ["../x", "a//b", "-x", "", 42, "x".repeat(256)]) expect(hostDraftOf({ project: { org: "acme", site: "shop", draft: bad } })).toBeNull();
+      // A draft without the site it belongs to.
+      expect(hostDraftOf({ project: { draft: "ana-coding" } })).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(7);
     } finally {
       warn.mockRestore();
     }
@@ -100,14 +131,24 @@ describe("hostDraftOf", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       followHostDraft({ project: { org: "acme", site: "shop", draft: "ana-coding" } });
-      expect(getHostDraft()).toBe("ana-coding");
+      expect(getHostDraft()?.draft).toBe("ana-coding");
       followHostDraft({ locale: "pt-BR" });
-      expect(getHostDraft()).toBe("ana-coding");
+      expect(getHostDraft()?.draft).toBe("ana-coding");
       followHostDraft({ project: { org: "acme", site: "shop", draft: "../etc" } });
       expect(getHostDraft()).toBeNull();
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("hostDraftFor", () => {
+  test("the host's draft only on the site that the host names", () => {
+    const host = { org: "acme", site: "shop", draft: "ana-coding" };
+    expect(hostDraftFor(host, "acme", "shop")).toBe("ana-coding");
+    expect(hostDraftFor(host, "acme", "other")).toBeNull();
+    expect(hostDraftFor(host, "other", "shop")).toBeNull();
+    expect(hostDraftFor(null, "acme", "shop")).toBeNull();
   });
 });
 
@@ -171,7 +212,7 @@ describe("the editor and the host's draft", () => {
     }
   });
 
-  test("a new host draft while open switches to it; when the field goes away, the draft stays", async () => {
+  test("a new host draft while open switches to it; when the field goes away, the draft before it opens again", async () => {
     localStorage.setItem("sites:draft:acme/shop", "ana-old");
     const { ed, rerender } = await mount(null);
     expect(ed().draft?.name).toBe("ana-old");
@@ -179,7 +220,82 @@ describe("the editor and the host's draft", () => {
     expect(ed().draft?.name).toBe("ana-coding");
     expect(storedDraft("acme", "shop")).toBe("ana-old");
     await rerender(null);
+    expect(ed().draft?.name).toBe("ana-old");
+  });
+
+  test("the field goes away after a boot on the host's draft: the usual draft opens", async () => {
+    const { ed, rerender } = await mount("ana-coding");
     expect(ed().draft?.name).toBe("ana-coding");
+    await rerender(null);
+    expect(ed().draft?.name).toBe("ana-new");
+  });
+
+  test("the field goes away after the person picked the host's draft in the selector: it stays", async () => {
+    const { ed, rerender } = await mount(null);
+    await rerender("ana-coding");
+    await act(async () => ed().selectDraft("ana-coding"));
+    await tick();
+    await rerender(null);
+    expect(ed().draft?.name).toBe("ana-coding");
+  });
+
+  test("the field goes away after the person moved to another draft: that draft stays", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const { ed, rerender } = await mount("ana-coding");
+    await act(async () => ed().selectDraft("ana-new"));
+    await tick();
+    await rerender(null);
+    expect(ed().draft?.name).toBe("ana-new");
+  });
+
+  test("a switch that unsaved edits stop runs again once they are saved", async () => {
+    const { ed, ctl, rerender } = await mount(null);
+    expect(ed().draft?.name).toBe("ana-new");
+    ctl.saveFails = true;
+    await act(async () => ed().edit("pages-home", { __resolveType: "page", name: "x" }));
+    await rerender("ana-coding");
+    await tick(400);
+    expect(ed().draft?.name).toBe("ana-new");
+    expect(ed().unsaved).toBe(true);
+    ctl.saveFails = false;
+    await act(async () => ed().retrySave());
+    await tick(50);
+    expect(ed().unsaved).toBe(false);
+    expect(ed().draft?.name).toBe("ana-coding");
+  });
+
+  test("a pick in the selector after a host switch started wins over it", async () => {
+    const { ed, ctl, rerender } = await mount(null);
+    const release = holdRead(ctl, "ana-coding");
+    await rerender("ana-coding");
+    await act(async () => ed().selectDraft("ana-old"));
+    await tick();
+    expect(ed().draft?.name).toBe("ana-old");
+    release();
+    await tick();
+    expect(ed().draft?.name).toBe("ana-old");
+  });
+
+  test("a host switch after a pick in the selector started wins over it", async () => {
+    const { ed, ctl, rerender } = await mount(null);
+    const release = holdRead(ctl, "ana-old");
+    await act(async () => ed().selectDraft("ana-old"));
+    await rerender("ana-coding");
+    expect(ed().draft?.name).toBe("ana-coding");
+    release();
+    await tick();
+    expect(ed().draft?.name).toBe("ana-coding");
+  });
+
+  test("a boot again on the same site (canWrite changes) keeps a pick of the person over the host's draft", async () => {
+    const { ed, rerender } = await mount("ana-coding");
+    await act(async () => ed().selectDraft("ana-old"));
+    await tick();
+    expect(ed().draft?.name).toBe("ana-old");
+    await rerender("ana-coding", { canWrite: false });
+    expect(ed().draft?.name).toBe("ana-old");
+    await rerender("ana-coding", { canWrite: true });
+    expect(ed().draft?.name).toBe("ana-old");
   });
 
   test("a new host draft that the list does not show is created, added to the list and opened", async () => {
