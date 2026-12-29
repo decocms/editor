@@ -12,7 +12,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronDown, LinkExternal01, Edit05, File06, Monitor01, Phone01, Plus, Rocket01, Save01, SearchMd } from "@untitledui/icons";
 import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { displayDrafts, draftMatches } from "./draft-names";
+import { draftMatches, shownDrafts } from "./draft-names";
 import { pillView } from "./draft-pill";
 import { draftLine } from "./draft-bar";
 import { useMonitorTransport } from "./monitor";
@@ -214,7 +214,7 @@ const DraftSkeleton = ({ roomy }: { roomy: boolean }) => <Skeleton className={cn
 /** The store's drafts as they show, and the current one. */
 function useCurrentDraft() {
   const ed = useEditor();
-  const shown = useMemo(() => displayDrafts(ed.drafts ?? (ed.draft ? [ed.draft] : []), ed.labels), [ed.drafts, ed.draft, ed.labels]);
+  const shown = useMemo(() => shownDrafts(ed.drafts, ed.draft, ed.labels), [ed.drafts, ed.draft, ed.labels]);
   return ed.draft ? shown.get(ed.draft.name) : undefined;
 }
 
@@ -326,7 +326,12 @@ function DraftSheet() {
   const people = usePeople(open ? monitor : null);
   const list = ed.drafts ?? [];
   const all = ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list;
-  const shown = useMemo(() => displayDrafts(all, ed.labels), [all, ed.labels]);
+  const shown = useMemo(() => shownDrafts(ed.drafts, ed.draft, ed.labels), [ed.drafts, ed.draft, ed.labels]);
+  // The list failed to load: opening the sheet reads it again.
+  const loadDrafts = ed.loadDrafts;
+  useEffect(() => {
+    if (open) loadDrafts();
+  }, [open, loadDrafts]);
   const needle = q.trim();
   const match = (d: (typeof all)[number]) => draftMatches(needle, shown.get(d.name)?.label, d.name, authorLabel(d.createdBy, people));
   const current = ed.draft && match(ed.draft) ? all.find((d) => d.name === ed.draft!.name) : undefined;

@@ -5,34 +5,78 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { CmsClient, DraftRow } from "../web/editor/cms";
-import { EditorProvider, useEditor, type EditorState } from "../web/editor/store";
+import { mergeDraftList, shownDrafts } from "../web/editor/draft-names";
+import { EditorProvider, LIST_RETRY_MS, useEditor, type EditorState } from "../web/editor/store";
 
 useDom();
 
 const row = (name: string, createdAt: string, label: string | null = null) => ({ name, slug: name, createdBy: "ana", via: "web", createdAt, label, previewUrl: `https://p.example/?__draft=${name}`, etag: "e", pointer: name });
 
-/** A client whose drafts list answers only when `release` is called (or fails with `fail`). */
-function fakeClient(rows: ReturnType<typeof row>[]) {
-  let release!: () => void;
+type Deferred = { promise: Promise<void>; ok(): void; fail(e: Error): void };
+function deferred(): Deferred {
+  let ok!: () => void;
   let fail!: (e: Error) => void;
-  const listGate = new Promise<void>((res, rej) => ((release = res), (fail = rej)));
-  listGate.catch(() => {});
+  const promise = new Promise<void>((res, rej) => ((ok = res), (fail = rej)));
+  promise.catch(() => {});
+  return { promise, ok: () => ok(), fail: (e) => fail(e) };
+}
+
+/**
+ * A client whose drafts list reads answer only when the test says so: `lists[i]` is the i-th read (`release` and
+ * `fail` answer the first). `labelGate`, when set, holds update_draft until it is released.
+ */
+function fakeClient(rows: ReturnType<typeof row>[]) {
+  const lists: Deferred[] = [deferred()];
+  let reads = 0;
   const log: string[] = [];
+  const labelled: { name: string; label?: string; color?: string }[] = [];
+  let made = 0;
+  const state = { labelGate: null as Deferred | null };
   const client = {
-    listDrafts: async () => (log.push("list"), await listGate, rows as DraftRow[]),
+    listDrafts: async () => {
+      log.push("list");
+      const i = reads++;
+      lists[i] ??= deferred();
+      await lists[i]!.promise;
+      return rows.map((r) => ({ ...r })) as DraftRow[];
+    },
     getDraft: async (name: string) => {
       log.push(`get ${name}`);
       const r = rows.find((x) => x.name === name);
       if (!r) throw new Error("draft not found");
       return r;
     },
+    createDraft: async () => {
+      const r = row(`ana-made${++made}`, "2026-06-01T00:00:00Z");
+      log.push(`create ${r.name}`);
+      return { ...r, created: true };
+    },
+    labelDraft: async (name: string, patch: { label?: string; color?: string }) => {
+      labelled.push({ name, ...patch });
+      if (state.labelGate) await state.labelGate.promise;
+      const r = rows.find((x) => x.name === name) ?? row(name, "2026-06-01T00:00:00Z");
+      return { ...r, label: patch.label ?? r.label, color: patch.color };
+    },
     prefetchBoot: () => {},
     hasPageVariants: () => false,
     boot: async () => ({ schema: null, index: { notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, changes: { revision: "r", changes: {} } }),
     indexAndChanges: async () => [{ notModified: false, revision: "r", resolvedRef: null, entries: {}, draft: {} }, { revision: "r", changes: {} }],
     blocks: async () => ({ blocks: {}, versions: {} }),
+    changes: async () => ({ revision: "r", changes: {} }),
   } as unknown as CmsClient;
-  return { client, log, release: () => release(), fail: (e: Error) => fail(e) };
+  const list = (i: number) => (lists[i] ??= deferred());
+  return { client, log, labelled, state, list, release: () => list(0).ok(), fail: (e: Error) => list(0).fail(e) };
+}
+
+/** Run with console.warn silenced (the expected list_drafts warnings). */
+async function quiet<T>(run: () => Promise<T>): Promise<T> {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    return await run();
+  } finally {
+    console.warn = warn;
+  }
 }
 
 const tick = (ms = 20) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
@@ -133,5 +177,167 @@ describe("the draft used last opens before the drafts list answers", () => {
     f.fail(new Error("proxy down"));
     await tick();
     expect(ed().error).toBe("proxy down");
+  });
+});
+
+const pill = (ed: EditorState) => shownDrafts(ed.drafts, ed.draft, ed.labels).get(ed.draft!.name)!.label;
+
+describe("the drafts list landing after the draft opened (review fixes)", () => {
+  test("a rename before the list lands keeps the new name (the list's older label does not come back)", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-new", "2026-03-01T00:00:00Z"), row("ana-old", "2026-01-01T00:00:00Z", "Summer")]);
+    const ed = await mount(f.client);
+    await act(async () => ed().renameDraft("ana-old", "Winter"));
+    f.release();
+    await tick();
+    expect(ed().drafts?.map((d) => d.name)).toEqual(["ana-new", "ana-old"]);
+    expect(pill(ed())).toBe("Winter");
+  });
+
+  test("a rename still in flight when the list lands keeps the new name too", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-old", "2026-01-01T00:00:00Z", "Summer")]);
+    f.state.labelGate = deferred();
+    const ed = await mount(f.client);
+    let renamed!: Promise<void>;
+    await act(async () => void (renamed = ed().renameDraft("ana-old", "Winter")));
+    f.release();
+    await tick();
+    expect(pill(ed())).toBe("Winter");
+    f.state.labelGate.ok();
+    await act(async () => renamed);
+    expect(pill(ed())).toBe("Winter");
+  });
+
+  test("New draft before the list lands waits for it, then names the draft against every draft", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-a", "2026-02-01T00:00:00Z", "Draft 1"), row("ana-b", "2026-02-02T00:00:00Z", "Draft 2"), row("ana-old", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    let made!: Promise<void>;
+    await act(async () => void (made = ed().newDraft()));
+    await tick();
+    // Held: nothing created while the list is on its way; the open draft stays open.
+    expect(f.log.some((l) => l.startsWith("create"))).toBe(false);
+    expect(ed().draft?.name).toBe("ana-old");
+    f.release();
+    await act(async () => made);
+    await tick();
+    expect(f.log.filter((l) => l === "list")).toHaveLength(1); // the read in flight, not a second one
+    expect(ed().draft?.name).toBe("ana-made1");
+    // Draft 1 and Draft 2 are stored; the unlabeled ana-old shows Draft 3: the new one is Draft 4.
+    expect(f.labelled).toEqual([{ name: "ana-made1", label: "Draft 4", color: expect.any(String) }]);
+    expect(ed().drafts?.map((d) => d.name).sort()).toEqual(["ana-a", "ana-b", "ana-made1", "ana-old"]);
+    expect(pill(ed())).toBe("Draft 4");
+  });
+
+  test("the list failed (and its retry): New draft reads it again, and makes nothing while it cannot", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-a", "2026-02-01T00:00:00Z", "Draft 1"), row("ana-old", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    await quiet(async () => {
+      f.fail(new Error("proxy down"));
+      await tick();
+      f.list(1).fail(new Error("proxy down"));
+      await tick(LIST_RETRY_MS + 100);
+    });
+    expect(f.log.filter((l) => l === "list")).toHaveLength(2);
+    expect(ed().drafts).toBeNull();
+    // The third read fails too: no draft is created, so no wrong "Draft 1" is saved.
+    f.list(2).fail(new Error("proxy down"));
+    let err: unknown = null;
+    await act(async () => ed().newDraft().catch((e) => void (err = e)));
+    expect(String(err)).toContain("proxy down");
+    expect(f.log.some((l) => l.startsWith("create"))).toBe(false);
+    expect(f.labelled).toEqual([]);
+    expect(ed().draft?.name).toBe("ana-old");
+    expect(ed().draftStatus).toBe("ready");
+    // The fourth answers: the new draft is named against the whole list.
+    f.list(3).ok();
+    await act(async () => ed().newDraft());
+    expect(f.labelled.map((l) => l.label)).toEqual(["Draft 3"]);
+  });
+
+  test("a failed list is read again once after a pause", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-new", "2026-03-01T00:00:00Z"), row("ana-old", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    f.list(1).ok();
+    await quiet(async () => {
+      f.fail(new Error("proxy down"));
+      await tick();
+      expect(ed().drafts).toBeNull();
+      await tick(LIST_RETRY_MS + 100);
+    });
+    expect(f.log.filter((l) => l === "list")).toHaveLength(2);
+    expect(ed().drafts?.map((d) => d.name)).toEqual(["ana-new", "ana-old"]);
+    expect(ed().error).toBeNull();
+  });
+
+  test("both reads failed: opening the draft menu (loadDrafts) reads it again; once loaded it does not", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-new", "2026-03-01T00:00:00Z"), row("ana-old", "2026-01-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    await quiet(async () => {
+      f.fail(new Error("proxy down"));
+      f.list(1).fail(new Error("proxy down"));
+      await tick(LIST_RETRY_MS + 100);
+    });
+    expect(ed().drafts).toBeNull();
+    f.list(2).ok();
+    await act(async () => ed().loadDrafts());
+    await tick();
+    expect(ed().drafts?.map((d) => d.name)).toEqual(["ana-new", "ana-old"]);
+    await act(async () => ed().loadDrafts());
+    await tick();
+    expect(f.log.filter((l) => l === "list")).toHaveLength(3);
+  });
+
+  test("the pill: the draft's own label, else a neutral name with no number until the list lands", async () => {
+    localStorage.setItem("sites:draft:acme/shop", "ana-old");
+    const f = fakeClient([row("ana-a", "2026-02-01T00:00:00Z", "Draft 1"), row("ana-old", "2026-03-01T00:00:00Z")]);
+    const ed = await mount(f.client);
+    expect(ed().drafts).toBeNull();
+    expect(pill(ed())).toBe("Draft");
+    f.release();
+    await tick();
+    expect(pill(ed())).toBe("Draft 2");
+  });
+});
+
+describe("mergeDraftList and shownDrafts", () => {
+  const none = { rows: new Set<string>(), labels: new Set<string>(), gone: new Set<string>() };
+  test("nothing changed here: the list as it is", () => {
+    const list = [row("a", "1", "A"), row("b", "2")];
+    expect(mergeDraftList(list, null, [], none)).toEqual({ rows: list, labels: [{ branch: "a", name: "A", color: "" }] });
+  });
+
+  test("a row created here stays, with its label; a deleted one stays gone; a renamed label wins", () => {
+    const list = [row("a", "1", "A"), row("b", "2", "B"), row("gone", "3")];
+    const made = row("new", "4");
+    const merged = mergeDraftList(list, [made], [{ branch: "new", name: "Draft 2", color: "teal" }, { branch: "a", name: "Renamed", color: "blue" }, { branch: "b", name: "Local old", color: "" }], {
+      rows: new Set(["new"]),
+      labels: new Set(["new", "a"]),
+      gone: new Set(["gone"]),
+    });
+    expect(merged.rows.map((r) => r.name)).toEqual(["a", "b", "new"]);
+    expect(merged.labels).toEqual([
+      { branch: "b", name: "B", color: "" },
+      { branch: "new", name: "Draft 2", color: "teal" },
+      { branch: "a", name: "Renamed", color: "blue" },
+    ]);
+  });
+
+  test("a row created here that the list already has: this tab's copy", () => {
+    const mine = { ...row("new", "4"), previewUrl: "https://mine.example/" };
+    const merged = mergeDraftList([row("new", "4")], [mine], [], { ...none, rows: new Set(["new"]) });
+    expect(merged.rows).toEqual([mine]);
+  });
+
+  test("shownDrafts: before the list, stored labels or the neutral name; after, Draft N with the open draft included", () => {
+    const open = row("o", "5");
+    expect(shownDrafts(null, open, []).get("o")?.label).toBe("Draft");
+    expect(shownDrafts(null, open, []).get("o")?.stored).toBe(false);
+    expect(shownDrafts(null, open, [{ branch: "o", name: "Promo", color: "" }]).get("o")?.label).toBe("Promo");
+    expect(shownDrafts([row("x", "1")], open, []).get("o")?.label).toBe("Draft 2");
   });
 });

@@ -305,6 +305,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "draftBar.viewOnlyNoDraftDetail": "Este site ainda não tem rascunho, e todo o conteúdo é visto por um. Quem só tem leitura não pode criar um: quando alguém que edita abrir um rascunho, as páginas aparecem aqui.",
 
   // draftNames
+  "draftNames.draft": "Rascunho",
   "draftNames.you": "Você",
 
   // draftPill

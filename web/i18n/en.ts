@@ -304,6 +304,7 @@ export const editorEn = {
   "draftBar.viewOnlyNoDraftDetail": "This site has no draft yet, and every view of its content goes through one. View-only access cannot start one: once someone who can edit opens a draft, its pages show here.",
 
   // draftNames
+  "draftNames.draft": "Draft",
   "draftNames.you": "You",
 
   // draftPill
