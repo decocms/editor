@@ -137,34 +137,55 @@ function useUnseenKeyboard(on: boolean, box: RefObject<HTMLElement | null>) {
     if (!on || !el) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let roomy: HTMLElement | null = null;
+    const height = () => globalThis.visualViewport?.height ?? innerHeight;
+    const typing = () => editable(document.activeElement);
+    // The height with no keyboard. Not the one at the focus: the keyboard of the field before it can still be there.
+    let full = Math.max(height(), typing() ? innerHeight : 0);
+    let width = innerWidth;
+    const onSize = () => {
+      if (innerWidth !== width) full = Math.max(height(), typing() ? innerHeight : 0);
+      else full = typing() ? Math.max(full, height()) : height();
+      width = innerWidth;
+    };
     const undo = () => {
       clearTimeout(timer);
       if (roomy) roomy.style.paddingBottom = "";
       roomy = null;
     };
     const onIn = (e: FocusEvent) => {
-      undo();
       const field = e.target as HTMLElement;
+      if (roomy?.contains(field) && editable(field)) clearTimeout(timer);
+      else undo();
       if (!editable(field) || !globalThis.matchMedia?.("(pointer: coarse)").matches) return;
-      const before = globalThis.visualViewport?.height ?? innerHeight;
       timer = setTimeout(() => {
         // It did shrink (`useKeyboard`), or the whole frame did.
-        if (document.activeElement !== field || before - (globalThis.visualViewport?.height ?? innerHeight) > 90) return;
+        if (document.activeElement !== field || full - height() > 90) return;
         const scroller = scrollerOf(field.parentElement, el) ?? field.closest("[data-layer]")?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
         if (scroller?.contains(field)) {
           roomy = scroller;
           scroller.style.paddingBottom = `${Math.round(scroller.clientHeight * 0.7)}px`;
-          scroller.scrollTop += field.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 44;
+          const top = field.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+          // The next field of the form, already in the upper part: nothing jumps.
+          if (top < 0 || top > scroller.clientHeight * 0.4) scroller.scrollTop += top - 44;
         }
         field.scrollIntoView?.({ block: "nearest" });
       }, KEYBOARD_WAIT_MS);
     };
+    // To the next field of the same form, the room stays: `onIn` decides.
+    const onOut = (e: FocusEvent) => {
+      if (!(roomy?.contains(e.relatedTarget as Node | null) && editable(e.relatedTarget as Element))) undo();
+    };
+    const vv = globalThis.visualViewport;
+    vv?.addEventListener("resize", onSize);
+    addEventListener("resize", onSize);
     el.addEventListener("focusin", onIn);
-    el.addEventListener("focusout", undo);
+    el.addEventListener("focusout", onOut);
     return () => {
       undo();
+      vv?.removeEventListener("resize", onSize);
+      removeEventListener("resize", onSize);
       el.removeEventListener("focusin", onIn);
-      el.removeEventListener("focusout", undo);
+      el.removeEventListener("focusout", onOut);
     };
   }, [on, box]);
 }

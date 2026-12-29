@@ -3,7 +3,7 @@
 // panel. URL: /:org/:site/:section.
 import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
-import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { cmsClient, httpAnswer, type CmsToolName } from "./editor/cms";
 import { opensSiteData, siteDataSearch } from "./editor/settings-link";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
@@ -181,7 +181,7 @@ const host: Host = {
   cms: (org, site) => async (tool, args) => {
     const r = await toolOnce(org, site, tool, args);
     if (r.status === 401) login();
-    const answer = toolAnswer((await r.json().catch(() => null)) ?? { isError: true, structuredContent: { status: r.status, error: `HTTP ${r.status}` } });
+    const answer = httpAnswer(r.status, await r.json().catch(() => null));
     return { ...answer, timing: r.headers.get("server-timing") ?? answer.timing };
   },
   monitor: (org, site) => async (path, query) => {

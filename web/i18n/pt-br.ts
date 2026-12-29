@@ -183,6 +183,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // cms
   "cms.noAnswer": "Sem resposta",
+  "cms.releaseUnknown": "A resposta não chegou. Veja em Releases o que está no ar antes de tentar de novo.",
   "cms.theCallFailed": "A chamada falhou.",
 
   // cmsSettings

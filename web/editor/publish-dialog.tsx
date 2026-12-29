@@ -165,16 +165,19 @@ export function usePublish(lock: RefObject<boolean>) {
   const count = changes.length;
   const [sidesPending, setSidesPending] = useState(true);
   const [discarding, setDiscarding] = useState(false);
-  // Another try after a failure keeps the note, also when the phone was turned meanwhile.
-  const [editedNote, setEditedNote] = useState<string | null>(shared.outcome?.note ?? null);
   const [own, setPublishing] = useState(false);
   const publishing = own || shared.publishing !== null;
   const [failure, setFailure] = useState<{ message: string } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [lastPublished, setLastPublished] = useState<{ when: string; author: string } | null>(null);
   const people = usePeople(useMonitorTransport());
-  const note = editedNote ?? autoNote(summary);
   const namesKey = changes.map((c) => `${c.name}@${ed.changes?.[c.name]?.version}`).join("|");
+  // Another try after a failure keeps the note, also when the phone was turned meanwhile; other changes, or another
+  // draft, start with their own.
+  const of = `${draftName}#${namesKey}`;
+  const tried = shared.outcome?.kind !== "done" && shared.outcome?.of === of ? shared.outcome.note : null;
+  const [editedNote, setEditedNote] = useState<string | null>(null);
+  const note = editedNote ?? tried ?? autoNote(summary);
   // The changes as the draft has them now (also other people's): nothing reads them on a timer.
   useEffect(() => {
     void ed.refresh().catch(() => {});
@@ -225,7 +228,7 @@ export function usePublish(lock: RefObject<boolean>) {
     // One at a time, whichever layout started it (web/editor/focus.tsx).
     if (lock.current || !shared.beginPublish(count)) return;
     const sent = note.trim();
-    let end: PublishEnd = { kind: "failed", message: "", note: sent };
+    let end: PublishEnd = { kind: "failed", message: "", note: sent, of };
     // The `publish` flow (perf.ts): the click until it settled.
     const startedAt = performance.now();
     const flowProps = { mode: "hosted", backend: EDITOR_BACKEND };
@@ -237,15 +240,15 @@ export function usePublish(lock: RefObject<boolean>) {
       reportEditorFlow("publish", "ok", startedAt, { ...flowProps, ...timing, published: !!revision });
       const message = `${revision ? tr("publishDialog.publishedRelease", { revision: revision.slice(0, 10) }) : tr("publishDialog.nothingNewToPublish")}${purgeFailed ? ` ${tr("store.purgeWarning")}` : ""}`;
       setDone(message);
-      end = { kind: "done", message, note: "" };
+      end = { kind: "done", message, note: "", of };
     } catch (e) {
       // A publish refused over blocks live changed asks the person about each one (the conflict dialog).
       const asks = e instanceof CmsError && e.code === "publish_conflict";
       reportEditorFlow("publish", asks ? "needs_input" : "error", startedAt, { ...flowProps, ...(asks ? {} : editorFlowError(e)) });
       const message = e instanceof Error ? e.message : String(e);
       setFailure({ message });
-      // Cut off (publish_unknown): it may be live.
-      end = asks ? { kind: "conflict" } : { kind: e instanceof CmsError && e.code === "publish_unknown" ? "unsure" : "failed", message, note: sent };
+      // Cut off, or the answer never arrived (publish_unknown): it may be live.
+      end = asks ? { kind: "conflict" } : { kind: e instanceof CmsError && e.code === "publish_unknown" ? "unsure" : "failed", message, note: sent, of };
     } finally {
       lock.current = false;
       setPublishing(false);

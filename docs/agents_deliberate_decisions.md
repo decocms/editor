@@ -1393,3 +1393,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The whole phone layout changes at once. The keyboard of a real iPhone inside the frame of a chat was not tested.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-29 · phone-pill-fixes · A publish with no answer from the server is "may be published"
+
+- Agent: claude-opus-5-6
+- Context: A review of the phone's pill found that a publish whose answer is lost (the network, a host's time limit, a proxy's error page) showed as a failure. The publish could be live.
+- Decision:
+  - The CMS client gives `publish_unknown` to a publish or a rollback that has no answer from the server. An answer is the server's when it has a status in `structuredContent`, or when the tools route refused the call (`{ error, status }`, or a 4xx).
+  - Our MCP server now gives a status with its access refusals, so that they stay a clear "no".
+  - A host's own error text counts as no answer, also when the host stopped the call before it reached us. "Check Releases" is then one tap too many, but it is never false.
+- Other options: Read Releases after a lost answer and compare (the release can still be on its way).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

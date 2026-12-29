@@ -16,20 +16,32 @@ export type { CmsToolName };
  * is the CMS's status and `body` has `error` and `code`. `timing`: the answer's Server-Timing (standalone: the header;
  * MCP: the result's `_meta`, SERVER_TIMING_META), null when it has none.
  */
-export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null }>;
+export type CmsTransport = (tool: CmsToolName, args: Record<string, unknown>) => Promise<{ status: number; body: unknown; timing?: string | null; lost?: boolean }>;
 
 /** A tool result (MCP's `CallToolResult`) as `{ status, body }`, with its Server-Timing when its `_meta` has one. */
 export function toolAnswer(r: { isError?: boolean; structuredContent?: unknown; content?: Array<{ type: string; text?: string }>; _meta?: Record<string, unknown> }): {
   status: number;
   body: unknown;
   timing: string | null;
+  /** The answer is not the server's (a host's own error, a cut-off call): what the call did is not known. */
+  lost?: boolean;
 } {
   const meta = r._meta?.[SERVER_TIMING_META];
   const timing = typeof meta === "string" ? meta : null;
   const body = (r.structuredContent ?? null) as { status?: unknown; error?: unknown } | null;
   if (!r.isError) return { status: 200, body, timing };
   const text = r.content?.find((c) => c.type === "text")?.text;
-  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) }, timing };
+  return { status: typeof body?.status === "number" ? body.status : 502, body: body && typeof body.error === "string" ? body : { error: text ?? tr("cms.theCallFailed"), ...(body ?? {}) }, timing, ...(typeof body?.status === "number" ? {} : { lost: true }) };
+}
+
+/** An HTTP answer of the tools route. `body`: its JSON, null when it had none (a proxy's error page, a cut-off answer). */
+export function httpAnswer(status: number, body: unknown): ReturnType<typeof toolAnswer> {
+  const r = body as (Parameters<typeof toolAnswer>[0] & { error?: unknown; message?: unknown }) | null;
+  if (r && (r.structuredContent !== undefined || r.isError !== undefined)) return toolAnswer(r);
+  // Refused before the tool ran (no access, deco Studio did not answer): `{ error, status }`.
+  if (r && status >= 400) return { status, body: { status, error: typeof r.message === "string" ? r.message : `HTTP ${status}` }, timing: null };
+  const failed = { status: status >= 400 ? status : 502, body: { error: `HTTP ${status}` }, timing: null };
+  return status >= 400 && status < 500 ? failed : { ...failed, lost: true };
 }
 
 export interface DraftRow {
@@ -199,7 +211,13 @@ export class CmsClient {
       const done = () => this.writing.delete(sent);
       sent.then(done, done);
     }
-    const r = await sent;
+    // A publish or a rollback with no answer from the server may have gone live: it is not a failure (`publish_unknown`).
+    const release = tool === "publish" || tool === "rollback";
+    const unknown = () => new CmsError(tr("cms.releaseUnknown"), 502, "publish_unknown");
+    const r = await sent.catch((e: unknown) => {
+      throw release ? unknown() : e;
+    });
+    if (release && (r.lost || (r.status < 400 && typeof (r.body as { result?: unknown } | null)?.result !== "string"))) throw unknown();
     if (seen) seen.timing = r.timing ?? null;
     if (r.status >= 400) {
       const b = (r.body ?? {}) as { error?: string; code?: string; data?: unknown };
