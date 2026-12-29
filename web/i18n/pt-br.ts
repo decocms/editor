@@ -182,6 +182,15 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "calendar.previousMonth": "Mês anterior",
 
   // cms
+  "cms.error.changed": "Alguém mudou isto enquanto você editava.",
+  "cms.error.draftGone": "Este rascunho não existe mais.",
+  "cms.error.forbidden": "Você não tem permissão para fazer isso.",
+  "cms.error.notPublished": "O site ainda não tem uma release. Publique um rascunho primeiro.",
+  "cms.error.productionMoved": "Alguém publicou ao mesmo tempo. Tente de novo.",
+  "cms.error.releaseGone": "Esta release não foi encontrada.",
+  "cms.error.server": "O servidor não conseguiu fazer isso. Tente de novo em instantes.",
+  "cms.error.tooLarge": "Há conteúdo demais para uma só publicação.",
+  "cms.error.unavailable": "O armazenamento está indisponível. Tente de novo em instantes.",
   "cms.noAnswer": "Sem resposta",
   "cms.releaseUnknown": "A resposta não chegou. Veja em Releases o que está no ar antes de tentar de novo.",
   "cms.theCallFailed": "A chamada falhou.",
@@ -638,6 +647,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "pill.pageChangePage": "Página: {name}. Trocar de página",
   "pill.remove": "Remover",
   "pill.removed": "{name}: removida",
+  "pill.retry": "Tentar",
   "pill.savedAsYouGo": "Já fica salvo",
   "pill.savedInTheDraft": "Salvo no rascunho",
   "pill.screens": "Telas",
@@ -708,6 +718,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
 
   // releases
   "releases.couldNotRollBack": "Não foi possível reverter",
+  "releases.mayBeLive": "Pode estar no ar",
   "releases.couldntLoadMoreReleases": "Não foi possível carregar mais releases",
   "releases.couldntLoadReleases": "Não foi possível carregar as releases",
   "releases.description": "Versões publicadas do site. Volte para qualquer uma delas.",

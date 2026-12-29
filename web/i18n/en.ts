@@ -181,6 +181,15 @@ export const editorEn = {
   "calendar.previousMonth": "Previous month",
 
   // cms
+  "cms.error.changed": "Someone changed this while you edited it.",
+  "cms.error.draftGone": "This draft does not exist any more.",
+  "cms.error.forbidden": "You do not have permission to do this.",
+  "cms.error.notPublished": "The site has no release yet. Publish a draft first.",
+  "cms.error.productionMoved": "Someone published at the same time. Try again.",
+  "cms.error.releaseGone": "This release was not found.",
+  "cms.error.server": "The server could not do this. Try again in a moment.",
+  "cms.error.tooLarge": "There is too much content for one release.",
+  "cms.error.unavailable": "The storage is unavailable. Try again in a moment.",
   "cms.noAnswer": "No answer",
   "cms.releaseUnknown": "The answer did not arrive. Check Releases to see what is live before you try again.",
   "cms.theCallFailed": "The call failed.",
@@ -637,6 +646,7 @@ export const editorEn = {
   "pill.pageChangePage": "Page: {name}. Change page",
   "pill.remove": "Remove",
   "pill.removed": "{name} removed",
+  "pill.retry": "Retry",
   "pill.savedAsYouGo": "Saves as you go",
   "pill.savedInTheDraft": "Saved in the draft",
   "pill.screens": "Screens",
@@ -707,6 +717,7 @@ export const editorEn = {
 
   // releases
   "releases.couldNotRollBack": "Could not roll back",
+  "releases.mayBeLive": "It may be live",
   "releases.couldntLoadMoreReleases": "Couldn't load more releases",
   "releases.couldntLoadReleases": "Couldn't load releases",
   "releases.description": "Published versions of the site. Roll back to any of them.",

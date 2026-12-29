@@ -81,6 +81,7 @@ interface PillState {
   front: string | null;
   /** 1: the front panel is deeper than the one before it. -1: it is the way back. 0: from or to the bar. */
   dir: -1 | 0 | 1;
+  problem: ReactNode;
   report(id: string, height: number | null): void;
   over(id: string, close: (() => void) | null): void;
 }
@@ -89,11 +90,11 @@ const Ctx = createContext<PillState | null>(null);
 export const usePill = () => useContext(Ctx);
 
 const editable = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
-/** Leaves the open panel. A field that is saved when it is left (a page's path) is left first; when it then asks or
+/** Leaves the open panel, or a column of Content. A field that is saved when it is left (a page's path) is left first; when it then asks or
  * complains, the panel stays, or the answer would go nowhere. */
-function leave(run: () => void) {
+export function leave(run: () => void) {
   const el = document.activeElement as HTMLElement | null;
-  const panel = el?.closest("[data-layer]");
+  const panel = el?.closest("[data-layer],[data-content-column]");
   if (!panel || !editable(el)) return run();
   const said = panel.querySelectorAll("[role=alert]").length;
   flushSync(() => el!.blur());
@@ -127,6 +128,8 @@ function useKeyboard(frame: RefObject<HTMLElement | null>): number {
   return covered;
 }
 
+/** The room of `problem` over the bar: two lines of text, and the gap. */
+const PROBLEM_ROOM = 72;
 /** How long a keyboard takes to show in the visual viewport. */
 export const KEYBOARD_WAIT_MS = 400;
 /** In a frame of another site the visual viewport may stay as it is while the keyboard covers the frame's foot. Then the
@@ -200,6 +203,7 @@ export function PillFrame({
   over: fullBleed,
   bar,
   chip,
+  problem,
   panels,
   children,
 }: {
@@ -212,6 +216,8 @@ export function PillFrame({
   over: boolean;
   bar: ReactNode;
   chip: ReactNode;
+  /** What must be seen now (a change that was not saved): over the bar, or in the panel that is open. */
+  problem?: ReactNode;
   /** The frame's own panels (`PillPanel`s). */
   panels: ReactNode;
   children: ReactNode;
@@ -320,7 +326,7 @@ export function PillFrame({
   useUnseenKeyboard(on, box);
   usePillDrag(on, box, motion, live);
 
-  const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, report, over }), [slot, width, sizes, front, dir, report, over]);
+  const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, problem, report, over }), [slot, width, sizes, front, dir, problem, report, over]);
   const modal = !!front && !(topOver === null && keepsPage(nav.panel));
   return (
     <Ctx.Provider value={on ? state : null}>
@@ -333,13 +339,18 @@ export function PillFrame({
           inert={modal || undefined}
           className={cn("flex min-h-0 flex-1 flex-col", on && fullBleed && "-mb-[env(safe-area-inset-bottom)]")}
           // Under a screen with lists and forms, the room of the pill: its last row can be read and tapped.
-          style={on && !fullBleed ? { paddingBottom: mini ? CHIP_HEIGHT + 12 : REST_HEIGHT + 20 } : undefined}
+          style={on && !fullBleed ? { paddingBottom: (mini ? CHIP_HEIGHT + 12 : REST_HEIGHT + 20) + (problem ? PROBLEM_ROOM : 0) } : undefined}
         >
           {children}
         </div>
         {on && (
           <>
             <div aria-hidden onClick={() => !locked && shut()} className={cn("absolute inset-0 z-20 bg-scrim transition-opacity duration-200 motion-reduce:transition-none", modal ? "opacity-100" : "pointer-events-none opacity-0")} />
+            {problem && !front && !locked && (
+              <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ width, bottom: foot + height + 8 }}>
+                {problem}
+              </div>
+            )}
             <div
               ref={box}
               data-pill={front ?? (mini ? "chip" : "bar")}
@@ -628,6 +639,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
           </div>
         ) : null}
       </div>
+      {front && pill.problem && <div className="shrink-0 px-3 pt-1 pb-2">{pill.problem}</div>}
       {bare ? c.children : <div className="pill-scale min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4 [scrollbar-width:none]">{c.children}</div>}
       {c.footer && <div className="pill-scale shrink-0 px-4 pt-2 pb-4">{c.footer}</div>}
     </div>,

@@ -1124,8 +1124,8 @@ exports[`a failure at each step: live unchanged before the commit, whole after i
 exports[`a failure at each step: live unchanged before the commit, whole after it write latest.json 1`] = `
 {
   "answer": {
-    "code": "unavailable",
-    "error": "The CMS storage is unavailable; try again",
+    "code": "publish_unknown",
+    "error": "The publish was interrupted. Check Releases to see what is live.",
   },
   "draft": {
     "b0": {
@@ -1176,7 +1176,7 @@ exports[`a failure at each step: live unchanged before the commit, whole after i
     "revision": "<release 1>",
     "sequence": 1,
   },
-  "status": 503,
+  "status": 502,
 }
 `;
 
