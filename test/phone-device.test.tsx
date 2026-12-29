@@ -13,7 +13,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-test("the device tab says the same in its text and in its label, also when it is dimmed", async () => {
+test("the preview starts in desktop, a choice stays, and the device tab says the same in its text and in its label, also when it is dimmed", async () => {
   const el = document.body.appendChild(document.createElement("div"));
   root = createRoot(el);
   const client = new FakeCms({}, longMeta(1)).client();
@@ -32,11 +32,11 @@ test("the device tab says the same in its text and in its label, also when it is
   const tab = () => [...el.querySelectorAll<HTMLButtonElement>('nav[aria-label="Editor"] button')].at(-1)!;
   const says = () => [tab().textContent, /Desktop|Mobile/.exec(tab().getAttribute("aria-label")!)![0], tab().disabled];
   await show("editor");
-  expect(says()).toEqual(["Mobile", "Mobile", false]);
+  expect(says()).toEqual(["Desktop", "Desktop", false]);
   await act(async () => tab().click());
-  expect(says()).toEqual(["Desktop", "Desktop", false]);
+  expect(says()).toEqual(["Mobile", "Mobile", false]);
   await show("monitoring");
-  expect(says()).toEqual(["Mobile", "Mobile", true]);
+  expect(says()).toEqual(["Desktop", "Desktop", true]);
   await show("editor");
-  expect(says()).toEqual(["Desktop", "Desktop", false]);
+  expect(says()).toEqual(["Mobile", "Mobile", false]);
 });

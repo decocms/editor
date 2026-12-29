@@ -644,12 +644,11 @@ export function SectionListSkeleton() {
  * frame as the loaded Editor (pane, top bar with the address bar, viewport toggle and draft pill, preview). */
 export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
   const focused = useFocus().on;
-  // Focus mode: only the preview, a phone with its caption (as DraftPreview); the bars are FocusFrame's.
+  // Focus mode: only the preview, in desktop (the default), which fills the panel; the bars are FocusFrame's.
   if (mode === "editor" && focused)
     return (
-      <div className={cn(PREVIEW_AREA, "flex-col gap-1.5")} aria-busy>
-        <Skeleton className="aspect-[426/898] min-h-0 max-w-full flex-1 rounded-[44px]" />
-        <Skeleton className="h-3 w-32" />
+      <div className={PREVIEW_AREA} aria-busy>
+        <Skeleton className="size-full rounded-lg" />
       </div>
     );
   if (mode === "editor")

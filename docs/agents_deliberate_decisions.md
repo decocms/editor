@@ -1298,3 +1298,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. Refusing other hosts loses their data; the screen says so before it is on.
 - Undo: Revert this change. Keys that exist keep working, and the saved lists stay in Deco Analytics.
 - Status: open
+
+### 2026-12-29 · feat/desktop-viewport-default · The preview opens in desktop on phones too
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked that the default viewport is always desktop, never mobile, on every screen and in every place where the editor opens. Only the phone layout (640px or less) opened in mobile. This replaces "The device starts as Mobile in focus mode" in "2026-12-15 · feat/focus-tabbar · Focus mode with a tab bar in the narrow MCP app". The details below were the agent's.
+- Decision:
+  - Outside Preview, the dimmed device item of the bottom bar says Desktop. It said Mobile.
+  - The choice of a person stays while the site is open, as before. It is not saved, so a reload opens in desktop.
+  - On a phone, the desktop preview is the same as on a narrow panel: the page is 1280px wide, scaled to the width of the panel.
+- Other options: Save the choice in the browser (a person who picks mobile once does not get the desktop default again).
+- Risk: low. On a phone the text of the page is small: at 390px the scale is about 29%.
+- Undo: Set the first value of `viewport` in `FocusProvider` (`web/editor/focus.tsx`) to `mobile`, and restore the skeletons.
+- Status: open
