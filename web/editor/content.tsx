@@ -14,7 +14,7 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, Edit05, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
+import { ChevronLeft, ChevronRight, Code01, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
@@ -84,13 +84,18 @@ import { usePreviewEdit, type PreviewEditState } from "./preview-edit";
 import type { EditFrame } from "./preview-edit-protocol";
 import { BlockForm, FormCrumbs } from "./schema-form";
 import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form-breadcrumb";
-import { type SaveState, useEditor } from "./store";
+import { editCycleRunning, type SaveState, useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
-import { FocusSheetFrame, Group, Row, SearchField, useFocus, useFocusAction } from "./focus";
+import { Notice, useFocus } from "./focus";
+import { BigButton, Group, PillOver, PillPanel, REST_HEIGHT, Row, SearchField as PillSearch, usePill } from "./pill";
+import { PhoneSectionList } from "./phone-sections";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** What the pill at rest covers of the page, with some air: the page can scroll that much more. */
+const PILL_FOOT = REST_HEIGHT + 32;
 
 /** `editor`: pages, their sections and form, and the draft preview (Studio's page editor). `content`: every page and saved
  * block as forms only, with no preview (bulk content). */
@@ -99,11 +104,20 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const openLink = useOpenLink();
   // The page the person picked; until then, the home page (derived, not set in an effect, so the first render with the
   // index already shows it instead of "Pick a page").
-  const [chosen, setSelected] = useState<string | null>(null);
   const pages = useMemo(() => (ed.index ? pagesOf(ed.index, ed.meta) : []), [ed.index, ed.meta]);
+  // Focus mode (a phone, a narrow panel): the page under the pill, and the page list and the form in its panels.
+  const focus = useFocus();
+  const pill = usePill();
+  const focused = focus.on && mode === "editor";
+  // The way back from another screen: the page that was open, if it is still there.
+  const [kept] = useState(() => {
+    const p = focused ? focus.page : null;
+    return p && (p.name === null || pages.some((x) => x.name === p.name)) ? p : null;
+  });
+  const [chosen, setSelected] = useState<string | null>(kept?.name ?? null);
   // The address the preview shows after a link: its page (a real product for `/:slug/p`, or a search's query), or no page
   // (`page: null`) for an address the store answers by itself, without one in the CMS.
-  const [visited, setVisited] = useState<{ page: string | null; path: string } | null>(null);
+  const [visited, setVisited] = useState<{ page: string | null; path: string } | null>(kept?.visited ?? null);
   const offCms = visited?.page === null ? visited.path : null;
   const selected = offCms ? null : chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");
@@ -111,12 +125,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [wideViewport, setViewport] = useState<Viewport>("desktop");
-  // Focus mode (narrow MCP app): the top bar picks the device, and the page list and the form open as sheets.
-  const focus = useFocus();
-  const focused = focus.on && mode === "editor";
   const viewport = focused ? focus.viewport : wideViewport;
   const [pageQuery, setPageQuery] = useState("");
-  useFocusAction(mode === "editor" ? { label: tr("common.edit"), icon: Edit05, run: () => focus.setSheet("edit") } : null);
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -135,7 +145,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const decofile = useDecofile(blockNames, selected, false);
   const pageBody = selected ? ed.blocks[selected]?.body : undefined;
   const pageVariant = selected && isObj(pageBody) ? selectedPageVariant(variantSel, selected, pageBody.sections) : 0;
-  const active = useMemo<{ wire: WireSections; raw: RawSection[]; parsed: ParsedSection[] } | null>(() => {
+  const active = useMemo<{ wire: WireSections; raw: RawSection[]; parsed: ParsedSection[]; names: string[] } | null>(() => {
     const raw = isObj(pageBody) ? pageSectionsAt(pageBody.sections, pageVariant) : null;
     if (!raw || !ed.index) return null;
     const parsed = parseSections(raw, decofile, true, ed.meta);
@@ -144,7 +154,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       kinds: parsed.map((p): WireframeSectionKind => (p.isSavedBlock ? "global" : p.isMultivariate ? "variant" : "normal")),
       keys: raw.map((r) => resolveSectionCandidates(r as Obj, decofile, true)),
     };
-    return { wire, raw, parsed };
+    // The names of the section list, for the outlines on a phone.
+    const names = parsed.map((p, i) => sectionDisplayLabel({ ...p, label: sectionListLabel(p, raw[i]!) }, raw[i], ed.meta));
+    return { wire, raw, parsed, names };
   }, [pageBody, pageVariant, !ed.index, decofile, ed.meta]);
   const open = (n: string, path: string | null = null) => {
     setSelected(n);
@@ -161,7 +173,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [ed.index, pages, withPreview]);
   // The selected section for the page's own editor in the preview: while the pane shows its form (not JSON).
-  const editIndex = withPreview && (focused || dock) && !json && screen.kind === "section" ? screen.index : null;
+  const inEdit = focus.nav.panel === "edit";
+  const editIndex = withPreview && (focused ? inEdit : dock) && !json && screen.kind === "section" ? screen.index : null;
   const draftNow = useRef<string | null>(null);
   draftNow.current = ed.draft?.name ?? null;
   const previewEdit = useMemo<PreviewEditState>(() => {
@@ -195,10 +208,39 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     void ed.ensureDraft().catch(() => {});
   }, [ed.ensureDraft]);
 
-  // Focus mode's pages sheet.
+  // Focus mode's page list.
+  const inPages = focused && focus.nav.panel === "pages";
+  useEffect(() => {
+    if (!inPages) setPageQuery("");
+  }, [inPages]);
   const pq = pageQuery.trim().toLowerCase();
-  const sheetPages = focused && focus.sheet === "pages" ? pickerPages.filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq)) : [];
-  const sheetRows = useGrowingRows(sheetPages.length, pq);
+  const phonePages = inPages ? pickerPages.filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq)) : [];
+  const phoneRows = useGrowingRows(phonePages.length, pq);
+  // What the pill says is open, also from another screen.
+  const { setPage, setPageHere, notify } = focus;
+  const pageLabel = selected ? openName : offCms ? tr("content.notInTheCms") : null;
+  useEffect(() => {
+    if (focused && pageLabel !== null) setPage({ name: selected, visited, label: pageLabel });
+  }, [focused, selected, visited, pageLabel, setPage]);
+  const here = focused && !!ed.index && !ed.error;
+  useEffect(() => {
+    if (!here) return;
+    setPageHere(true);
+    return () => setPageHere(false);
+  }, [here, setPageHere]);
+  // The form that was open is not where the next "Sections" starts. After the panel has faded, so that it does not change on its way out.
+  useEffect(() => {
+    if (!focused || inEdit) return;
+    const t = setTimeout(() => {
+      setScreen({ kind: "list" });
+      setJson(false);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [focused, inEdit]);
+  // An open form is a new piece of work: the change before it is not offered to undo over it.
+  useEffect(() => {
+    if (focused && screen.kind !== "list") notify(null);
+  }, [focused, screen, notify]);
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
@@ -242,6 +284,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     setCreating(false);
     toast.success(tr("content.pageCreated", { name }));
     open(key);
+    // On a phone: ready for its first section.
+    if (focused) focus.open("edit");
   };
   const pagePicker = (
     <PagePicker
@@ -372,7 +416,14 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       }}
     />
     <section className={focused ? "flex min-h-0 min-w-0 flex-1 flex-col" : withPreview ? PANE : "flex min-w-0 flex-1 flex-col"}>
-      {paneHeader}
+      {focused ? (
+        <div className="pill-scale hidden shrink-0 items-center justify-end gap-2 px-4 pb-2 has-[button]:flex [&_button]:min-h-11">
+          {!json && <HeaderSlotTarget />}
+          {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} className={cn(PILL_ICON_OUTLINE, "size-11")} />}
+        </div>
+      ) : (
+        paneHeader
+      )}
       <FormCrumbs.Provider value={formCrumbs}>
       <div className={cn("flex min-h-0 flex-1 flex-col", !withPreview && "mx-auto w-full max-w-3xl")}>
         {offCms ? (
@@ -402,14 +453,14 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </section>
     </HeaderSlotProvider>
   );
-  const closePages = () => {
-    setPageQuery("");
-    focus.setSheet(null);
-  };
-  if (focused)
+  if (focused) {
+    const inForm = screen.kind !== "list" || crumbs.length > 0;
+    const parent = screen.kind === "section" && screen.manage && !crumbs.length ? tr("common.back") : path.length > 2 ? path.at(-2)!.label : tr("common.sections");
+    const saved = ed.save.kind === "error" ? tr("draftBar.notSaved") : editCycleRunning(ed.save, false) ? tr("common.saving") : ed.canWrite ? tr("pill.savedInTheDraft") : tr("draftBar.viewOnly");
+    const closePanel = () => focus.send({ type: "close" });
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selected && focus.sheet !== "edit" && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} />}
+        {selected && !inEdit && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} />}
         <DraftPreview
           path={previewPath}
           page={selected}
@@ -418,60 +469,70 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           variants={forced}
           variantsPending={!!selected && pageBody === undefined}
           sections={active?.wire ?? null}
-          editing
-          focus={screen.kind === "section" ? screen.index : null}
+          editing={focus.nav.editing}
+          focus={inEdit && screen.kind === "section" ? screen.index : null}
           edit={previewEdit}
+          phone={{ names: active?.names ?? null, foot: focus.nav.mini ? 64 : inEdit && pill ? pill.sizes.form + 32 : PILL_FOOT }}
           onPick={(index) => {
             reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
             setJson(false);
             setScreen({ kind: "section", index });
-            focus.setSheet("edit");
+            focus.open("edit");
           }}
-          onLink={followLink}
+          // While editing, a tap on a link picks its section, and a link outside the sections does nothing.
+          onLink={focus.nav.editing ? undefined : followLink}
         />
-        <FocusSheetFrame open={focus.sheet === "edit"} title={title ?? tr("common.edit")} bare>
+        <PillPanel
+          id="edit"
+          nav={focus.nav}
+          send={focus.send}
+          size="form"
+          bare
+          title={(inForm && current?.label) || tr("common.sections")}
+          subtitle={inForm ? saved : (title ?? undefined)}
+          back={inForm && back ? { label: parent, go: back } : null}
+          end={{ label: tr("common.done"), go: closePanel }}
+          view={`${selected} ${JSON.stringify(screen)} ${crumbs.length}`}
+        >
           {pane}
-        </FocusSheetFrame>
-        <FocusSheetFrame open={focus.sheet === "pages"} title={tr("common.page")} onClose={closePages}>
-          {pickerPages.length > 8 && <SearchField value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />}
+        </PillPanel>
+        <PillPanel
+          id="pages"
+          nav={focus.nav}
+          send={focus.send}
+          title={tr("publishDialog.pages")}
+          footer={
+            ed.canWrite && (
+              <BigButton quiet onClick={() => setCreating(true)}>
+                <Plus size={20} /> {tr("common.newPage")}
+              </BigButton>
+            )
+          }
+        >
+          {pickerPages.length > 8 && <PillSearch value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />}
+          {phonePages.length === 0 && <p className="px-1 py-2 text-[15px] text-muted-foreground">{tr("common.noneMatch")}</p>}
           <Group>
-            {sheetPages.slice(0, sheetRows.count).map((p) => (
+            {phonePages.slice(0, phoneRows.count).map((p) => (
               <Row
                 key={p.name}
                 selected={p.name === page?.name}
                 onClick={() => {
                   open(p.name);
-                  closePages();
+                  closePanel();
                 }}
+                sub={p.path}
+                end={p.changed && <span role="img" aria-label={tr("common.changedInThisDraft")} className="size-2 shrink-0 rounded-full bg-warning" />}
               >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{p.label}</span>
-                  <span className="truncate text-xs text-muted-foreground">{p.path}</span>
-                </span>
-                {p.changed && <span className="size-1.5 shrink-0 rounded-full bg-warning" title={tr("common.changedInThisDraft")} />}
+                {p.label}
               </Row>
             ))}
-            {sheetRows.count < sheetPages.length && (
-              <Row onClick={sheetRows.more}>
-                <span className="flex-1 text-center text-primary">{tr("content.showMore", { count: sheetPages.length - sheetRows.count })}</span>
-              </Row>
-            )}
+            {phoneRows.count < phonePages.length && <Row onClick={phoneRows.more}>{tr("content.showMore", { count: phonePages.length - phoneRows.count })}</Row>}
           </Group>
-          <Group>
-            <Row
-              onClick={() => {
-                closePages();
-                setCreating(true);
-              }}
-            >
-              <Plus size={18} className="shrink-0 text-primary" />
-              <span className="flex-1 text-primary">{tr("common.newPage")}</span>
-            </Row>
-          </Group>
-        </FocusSheetFrame>
-        <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} />
+        </PillPanel>
+        <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} back={focus.nav.panel === "pages" ? tr("publishDialog.pages") : tr("common.back")} />
       </div>
     );
+  }
   if (withPreview)
     return (
       <div className="flex min-h-0 flex-1">
@@ -644,11 +705,11 @@ export function SectionListSkeleton() {
  * frame as the loaded Editor (pane, top bar with the address bar, viewport toggle and draft pill, preview). */
 export function ContentSkeleton({ mode = "content" }: { mode?: "editor" | "content" }) {
   const focused = useFocus().on;
-  // Focus mode: only the preview, in desktop (the default), which fills the panel; the bars are FocusFrame's.
+  // Focus mode: only the page, which fills the screen; the pill is FocusFrame's.
   if (mode === "editor" && focused)
     return (
-      <div className={PREVIEW_AREA} aria-busy>
-        <Skeleton className="size-full rounded-lg" />
+      <div className={cn(PREVIEW_AREA, "p-0")} aria-busy>
+        <Skeleton className="size-full rounded-none" />
       </div>
     );
   if (mode === "editor")
@@ -755,7 +816,7 @@ export function BlockEditor(props: BlockEditorProps) {
   );
 }
 
-/** The stale notice over the preview, on a phone: the page's panel is a closed sheet there. Loads the page, so that this
+/** The stale notice over the preview, on a phone: the page's panel is closed there. Loads the page, so that this
  * tab knows which version it has. */
 function PreviewNotice({ name, isPage, variants }: { name: string; isPage: boolean; variants: BlockEditorProps["variants"] }) {
   const body = useHeldBlock(name).block?.body;
@@ -849,6 +910,7 @@ function BlockPanel({
   const seoTitle = isPage ? effectiveSeoTitle(body.seo, inherited) : undefined;
   const linkOf = useContentLink();
   const copyLink = useCopyContentLink();
+  const { on: phone, notify, notice } = useFocus();
   // No hook below: the returns that follow depend on what has loaded.
 
   if (!ed.meta) return <NoSchema />;
@@ -857,7 +919,14 @@ function BlockPanel({
   const assetBase = ed.draft?.previewUrl ? new URL(ed.draft.previewUrl).origin : null;
   // The header's controls are outside the panel: they can still ask for a change while the block is read again.
   const save = (next: Obj) => !reading && ed.edit(name, next);
-  const saveSections = (next: RawSection[]) => save({ ...body, sections: withPageSectionsAt(body.sections, pv, next) });
+  const withSections = (next: RawSection[]): Obj => ({ ...body, sections: withPageSectionsAt(body.sections, pv, next) });
+  const saveSections = (next: RawSection[]) => save(withSections(next));
+  // A change of the list on a phone, where a tap can miss: it can be taken back for some seconds (web/editor/focus.tsx).
+  const undoing = (text: string, next: Obj) => {
+    save(next);
+    if (phone && !reading) notify({ text, undo: { block: name, before: body, after: next } });
+  };
+  const nameAt = (i: number) => (listed[i] ? sectionDisplayLabel(listed[i]!, raw?.[i], meta) : "");
   const at = (i: number) => (raw && parsed[i] ? { r: raw[i]!, p: parsed[i]! } : null);
   const replace = (i: number, next: RawSection) => raw && save(withSectionAt(body, pv, raw, i, next));
   const writeSection = (i: number, next: RawSection | null) => (next ? replace(i, next) : void toast.error(tr("content.thisChangeCantBeSaved")));
@@ -1071,13 +1140,14 @@ function BlockPanel({
     );
   }
 
+  const Sections = phone ? PhoneSectionList : SectionList;
   return (
     <>
       {slot}
       <div className="flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
-          <div key={reads} className="py-2">
-            <div className="px-2">
+          <div key={reads} className={phone ? "px-[16px] pt-1 pb-3" : "py-2"}>
+            <div className={phone ? undefined : "px-2"}>
               {!ed.canWrite && <ViewOnlyNotice className="mx-2 mb-2" />}
               {/* A page's settings are in its "⋯" menu; a block that is not a page keeps the row. */}
               {!isPage && (
@@ -1089,7 +1159,7 @@ function BlockPanel({
               )}
               {/* A page lists its sections with no label, as Studio's page editor does; another block keeps the label. */}
               {!isPage && <p className="px-2 pt-4 pb-1.5 text-xs text-muted-foreground">{tr("common.sections")}</p>}
-              <SectionList
+              <Sections
                 listKey={name}
                 rawSections={raw}
                 sections={listed}
@@ -1100,8 +1170,8 @@ function BlockPanel({
                   reportSectionOpen({ source: "list", backend: EDITOR_BACKEND });
                   setScreen({ kind: "section", index });
                 }}
-                onReorder={(from, to) => saveSections(arrayMove([...raw], from, to))}
-                onDelete={(index) => saveSections(raw.filter((_, j) => j !== index))}
+                onReorder={(from, to) => undoing(tr("pill.moved", { name: nameAt(from) }), withSections(arrayMove([...raw], from, to)))}
+                onDelete={(index) => undoing(tr("pill.removed", { name: nameAt(index) }), withSections(raw.filter((_, j) => j !== index)))}
                 onDuplicate={(index) => {
                   const next = [...raw];
                   next.splice(index + 1, 0, cloneSection(raw[index]!));
@@ -1111,7 +1181,7 @@ function BlockPanel({
                 onToggleHidden={(index) => {
                   const x = at(index);
                   const next = x && (x.p.isHidden ? showSection(x.r, true) : hideSection(x.r, meta));
-                  if (next) replace(index, next);
+                  if (next) undoing(tr(x.p.isHidden ? "pill.shown" : "pill.hid", { name: nameAt(index) }), withSectionAt(body, pv, raw, index, next));
                 }}
                 onAddVariant={(index) => {
                   const x = at(index);
@@ -1139,7 +1209,18 @@ function BlockPanel({
             </div>
           </div>
         </ScrollArea>
-        {ed.canWrite && <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
+        {phone && ed.canWrite && (
+          <div className="pill-scale shrink-0 px-4 pt-2 pb-4">
+            {notice ? (
+              <Notice />
+            ) : (
+              <BigButton quiet onClick={() => setAdding(true)}>
+                <Plus size={20} /> {tr("sectionsEditor.sectionList.addSectionButton")}
+              </BigButton>
+            )}
+          </div>
+        )}
+        {!phone && ed.canWrite && <div className="flex shrink-0 items-center gap-1.5 border-t p-2">
           <AddSectionButton canAddSection onAddSection={() => setAdding(true)} className="flex-1" />
         </div>}
       </div>
@@ -1149,6 +1230,16 @@ function BlockPanel({
         meta={meta}
         decofile={decofile}
         previewBaseUrl={null}
+        frame={
+          phone
+            ? ({ search, grid }) => (
+                <PillOver open={adding && !reading} onClose={() => setAdding(false)} title={tr("sectionsEditor.addSectionModal.title")} back={{ label: tr("common.sections"), go: () => setAdding(false) }} size="form" bare>
+                  <div className="shrink-0 px-4">{search}</div>
+                  {grid}
+                </PillOver>
+              )
+            : undefined
+        }
         onSelect={(entry) => {
           const at = newSectionIndex(parsed);
           saveSections([...raw.slice(0, at), { __resolveType: entry.resolveType } as RawSection, ...raw.slice(at)]);
@@ -1257,11 +1348,12 @@ export function desktopFit(room: { w: number; h: number }, width = DESKTOP_WIDTH
 
 /** The desktop preview, scaled by `fit` or at the panel's natural size (scale 1) without one. The same elements either
  * way: a different tree would remount the iframe, and a remounted iframe loads its page again (on open, when the panel
- * is first measured, and whenever the panel crosses DESKTOP_WIDTH: the editor hidden or shown, a window resize). */
-export function DesktopFrame({ fit, children }: { fit: ReturnType<typeof desktopFit>; children: ReactNode }) {
+ * is first measured, and whenever the panel crosses DESKTOP_WIDTH: the editor hidden or shown, a window resize).
+ * `full`: on a phone, from edge to edge; there `mobile` is the page at the phone's own width, with no drawing of a phone. */
+export function DesktopFrame({ fit, full, children }: { fit: ReturnType<typeof desktopFit>; full?: "desktop" | "mobile"; children: ReactNode }) {
   return (
     // The wireframe runs inside the frame, in its own coordinates, so its outlines and clicks scale with the page.
-    <div className={fit ? "absolute inset-2 overflow-hidden" : "size-full"} data-testid={fit ? "preview-desktop-fit" : undefined}>
+    <div className={fit ? cn("absolute overflow-hidden", full ? "inset-0" : "inset-2") : cn("size-full", full === "mobile" && "max-w-[430px]")} data-testid={fit ? "preview-desktop-fit" : undefined}>
       <div className="origin-top-left" style={fit ? { width: fit.w, height: fit.h, transform: `scale(${fit.scale})` } : { width: "100%", height: "100%" }}>
         {children}
       </div>
@@ -1557,6 +1649,7 @@ export function DraftPreview({
   onLink,
   edit = null,
   variantsPending = false,
+  phone = null,
 }: {
   path: string;
   /** The open page's block name (RUM's `preview_load` and `preview_render` say which page); null: none. */
@@ -1575,6 +1668,9 @@ export function DraftPreview({
   onPick?(index: number): void;
   /** A link clicked in the page, to follow: the page itself stayed where it was. */
   onLink?(href: string): void;
+  /** Focus mode: the page fills the screen under the pill. While editing, every section has an outline with its name
+   * (`names`). `foot`: how much of the page's foot is covered, so its last section can scroll above it. */
+  phone?: { names: string[] | null; foot: number } | null;
 }) {
   const ed = useEditor();
   const src = withForcedVariants(ed.previewOf(path), variants);
@@ -1587,6 +1683,16 @@ export function DraftPreview({
   const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page });
   live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page };
   const hostRef = useRef<StudioChannelHost | null>(null);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = box;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => e && setRoom({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [box]);
+  const fit = viewport === "desktop" ? desktopFit(room) : null;
   /** The section that the page's own editor edits now (preview-edit.tsx). */
   const editingRef = useRef<() => number | null>(() => null);
   // An HTML swap asked for and not yet ended (or failed: the reload that follows takes over).
@@ -1621,6 +1727,7 @@ export function DraftPreview({
     const { sections: wire, editing: on } = live.current;
     if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
+    syncPhone.current();
   };
   useEffect(() => {
     // Inside Studio's sandboxed app iframe location.origin is "null": new URL() on it threw here and React unmounted
@@ -1667,6 +1774,17 @@ export function DraftPreview({
     };
   }, []);
   useEffect(sync, [sections, editing]);
+  // Before the scroll to the section: the room under the page must be there first.
+  const names = editing && sections && phone?.names ? phone.names : null;
+  const outlined = names ? names.join("\n") : null;
+  const foot = phone ? Math.round(phone.foot / (fit?.scale ?? 1)) : null;
+  const syncPhone = useRef(() => {});
+  syncPhone.current = () => {
+    if (foot === null) return;
+    hostRef.current?.wireframe({ type: "wireframe:inset", bottom: foot });
+    hostRef.current?.wireframe({ type: "wireframe:outlines", names, selected: focus, scale: fit?.scale ?? 1 });
+  };
+  useEffect(() => syncPhone.current(), [foot, outlined, focus, fit?.scale]);
   useEffect(() => {
     if (focus !== null) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
   }, [focus]);
@@ -1788,25 +1906,15 @@ export function DraftPreview({
   const editCycle = cycle && fromSave.current;
   useEffect(() => ed.setPreviewCycle(editCycle), [editCycle]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => ed.setPreviewCycle(false), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState({ w: 0, h: 0 });
-  useEffect(() => {
-    const el = box;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => e && setRoom({ w: e.contentRect.width, h: e.contentRect.height }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [box]);
   if (!ed.previewFromSettings) return <NoPreviewUrl />;
   if (!src && ed.draft)
     return <EmptyWithPrompt title={tr("content.noPreviewServer")} body={tr("content.setOneInSettingsToSee")} docs={[DOCS.drafts]} task="Set up draft previews (a preview server) for {site}" />;
-  const size = VIEWPORTS[viewport].size;
+  const size = phone ? undefined : VIEWPORTS[viewport].size;
   // The phone's bezel around the page.
   const bezel = 12;
   const label = 24;
   const scale = size && room.w && room.h ? Math.min(1, room.w / (size.w + bezel * 2), (room.h - label) / (size.h + bezel * 2)) : 1;
-  const fit = viewport === "desktop" ? desktopFit(room) : null;
-  const frameClass = cn("size-full bg-white", size ? "" : "rounded-lg border border-border");
+  const frameClass = cn("size-full bg-white", size || phone ? "" : "rounded-lg border border-border");
   const frame = (
     src && frames.shown ? (
       <div className="relative size-full">
@@ -1855,18 +1963,18 @@ export function DraftPreview({
         )}
       </div>
     ) : (
-      <Skeleton className="size-full rounded-lg" />
+      <Skeleton className={cn("size-full", phone ? "rounded-none" : "rounded-lg")} />
     )
   );
   return (
-    <div ref={setBox} className={PREVIEW_AREA}>
+    <div ref={setBox} className={cn(PREVIEW_AREA, phone && "p-0")}>
       {pageEdit.picker}
       {cycle && <PreviewProgressBar />}
       {noChannel && <PreviewNoChannel onRetry={retry} onDismiss={dismissNoChannel} />}
       {!size ? (
         <>
-          <DesktopFrame fit={fit}>{frame}</DesktopFrame>
-          {noResponse && <PreviewNoResponse onRetry={retry} className="inset-2 rounded-lg border border-border" />}
+          <DesktopFrame fit={fit} full={phone ? viewport : undefined}>{frame}</DesktopFrame>
+          {noResponse && <PreviewNoResponse onRetry={retry} className={phone ? "inset-0" : "inset-2 rounded-lg border border-border"} />}
         </>
       ) : (
         <div className="flex flex-col items-center" style={{ width: (size.w + bezel * 2) * scale }}>

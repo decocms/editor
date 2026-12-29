@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
-import { useFocus, useFocusAction } from "./focus";
+import { useFocus } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -22,7 +22,7 @@ import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
@@ -63,6 +63,7 @@ export function ContentBrowser() {
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
+  const phone = useFocus().on;
   const [creating, setCreating] = useState<"page" | "block" | null>(null);
   const [deleting, setDeleting] = useState<PageToDelete | null>(null);
 
@@ -122,9 +123,6 @@ export function ContentBrowser() {
   }, [rows, ed.blocks]);
   const deferredQuery = useDeferredValue(query);
   const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
-  // Focus mode's action item: the list's "New …" (set below, once the type is known).
-  const createNow = useRef<(() => void) | null>(null);
-  useFocusAction({ label: tr("common.new"), icon: Plus, run: () => createNow.current?.(), disabled: view.kind !== "type" || !type });
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
   if (!tree) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton />;
@@ -186,8 +184,8 @@ export function ContentBrowser() {
     }
   };
   const listTitle = view.kind === "changes" ? tr("content.changesInDraft") : view.kind === "seo" ? tr("content.seo") : type ? label(type) : "";
+  const create = () => void (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")));
   const newLabel = createKind === "page" ? tr("common.newPage") : listTitle ? tr("content.newIn", { type: listTitle }) : tr("content.newEntry");
-  createNow.current = createKind ? () => (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen"))) : null;
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
@@ -237,6 +235,12 @@ export function ContentBrowser() {
             <TooltipContent side="bottom">{tr("contentLink.copyLink")}</TooltipContent>
           </Tooltip>
         )}
+        {/* On a phone the list's own button is outside the screen. */}
+        {phone && createKind && ed.canWrite && (
+          <Button type="button" size="sm" aria-label={newLabel} onClick={create} className="h-10 shrink-0">
+            <Plus size={16} /> {tr("common.new")}
+          </Button>
+        )}
         <DraftBar />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -268,7 +272,7 @@ export function ContentBrowser() {
                     variant="outline"
                     size="icon"
                     aria-label={newLabel}
-                    onClick={() => (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")))}
+                    onClick={create}
                     className="shrink-0"
                   >
                     <Plus size={16} />

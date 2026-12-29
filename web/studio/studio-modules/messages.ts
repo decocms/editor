@@ -72,7 +72,24 @@ export type WireframeIn =
    * the frame, its start aligned with the frame's. Indexed like
    * `wireframe:sections`; a section the page doesn't render is ignored.
    */
-  | { type: "wireframe:scroll-to"; sectionIndex: number };
+  | { type: "wireframe:scroll-to"; sectionIndex: number }
+  /**
+   * deco Editor on a phone, where nothing hovers: while the page is edited,
+   * every section has an outline with its name (indexed like
+   * `wireframe:sections`), and `selected` a solid one. `null`: none. `scale`:
+   * how much the editor shrinks the frame, so that names stay readable.
+   */
+  | {
+      type: "wireframe:outlines";
+      names: string[] | null;
+      selected: number | null;
+      scale: number;
+    }
+  /**
+   * deco Editor on a phone: something covers the foot of the frame. The page
+   * can scroll `bottom` px (its own) more, so its last section can be seen.
+   */
+  | { type: "wireframe:inset"; bottom: number };
 
 /** Wireframe → Studio. */
 export type WireframeOut =

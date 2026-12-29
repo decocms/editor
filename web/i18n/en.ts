@@ -347,12 +347,8 @@ export const editorEn = {
   "empty.thisSiteHasNoSchemaYet": "This site has no schema yet",
 
   // focus
-  "focus.device": "Device: {device} (tap to switch)",
   "focus.draft2": "Draft: {label}",
   "focus.reviewAndPublish": "Review and publish",
-  "focus.reviewAndPublishChanges.one": "Review and publish {count} change",
-  "focus.reviewAndPublishChanges.other": "Review and publish {count} changes",
-  "focus.sectionChangeSection": "Section: {label}. Change section",
 
   // form
   "form.blockNotLoaded": "This block could not be loaded.",
@@ -614,6 +610,46 @@ export const editorEn = {
 
   // pathParams
   "pathParams.pagesFor": "Pages for {address}",
+
+  // pill
+  "pill.backTo": "Back to {name}",
+  "pill.bar": "Editor",
+  "pill.changes.one": "{count} change",
+  "pill.changes.other": "{count} changes",
+  "pill.changesStayInTheDraft": "Your changes are still in the draft.",
+  "pill.couldNotPublish": "Couldn't publish",
+  "pill.discardChange": "Discard the change in {name}",
+  "pill.down": "Down",
+  "pill.hid": "{name} hidden",
+  "pill.hidden": "Hidden",
+  "pill.hide": "Hide",
+  "pill.keep": "Keep",
+  "pill.less": "Less",
+  "pill.menu": "Menu",
+  "pill.monitor": "Monitor",
+  "pill.more": "More",
+  "pill.moved": "{name} moved",
+  "pill.notNow": "Not now",
+  "pill.options": "Options",
+  "pill.optionsOf": "Options of {name}",
+  "pill.pageChangePage": "Page: {name}. Change page",
+  "pill.remove": "Remove",
+  "pill.removed": "{name} removed",
+  "pill.savedAsYouGo": "Saves as you go",
+  "pill.savedInTheDraft": "Saved in the draft",
+  "pill.screens": "Screens",
+  "pill.seeDesktop": "See on desktop",
+  "pill.seeMobile": "See on mobile",
+  "pill.seeTheSite": "See the site",
+  "pill.show": "Show",
+  "pill.showBar": "Show the bar. {name}",
+  "pill.shown": "{name} shown",
+  "pill.switch": "Switch",
+  "pill.switchSite": "Switch site",
+  "pill.tapASection": "Tap a section",
+  "pill.tryAgain": "Try again",
+  "pill.up": "Up",
+  "pill.withVariants": "With variants",
 
   // publishDialog
   "publishDialog.1FieldChanged": "1 field changed",

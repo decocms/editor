@@ -18,6 +18,7 @@ import { defaultPageSeoResolveType } from "@/components/sections-editor/seo-sche
 import { GROW_ROWS, useGrowingRows } from "./growing-rows";
 import { AddressMatches, looksLikeAddress } from "./path-params";
 import type { SchemaStatus } from "./store";
+import { BigButton, PillOver, usePill } from "./pill";
 
 export interface PickerPage {
   name: string;
@@ -204,6 +205,7 @@ export function CreatePageDialog({
   templates,
   initialPath,
   onSubmit,
+  back,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -212,7 +214,10 @@ export function CreatePageDialog({
   initialPath?: string;
   /** Resolves when created; rejects with the message to show. */
   onSubmit(values: { name: string; path: string; templateKey: string | null }): Promise<void>;
+  /** On a phone it is a panel of the pill: the name of where its back button goes. */
+  back?: string;
 }) {
+  const phone = usePill() !== null;
   const [name, setName] = useState(tr("pagePicker.myNewPage"));
   const [path, setPath] = useState("/example-path");
   const [templateKey, setTemplateKey] = useState(BLANK_TEMPLATE);
@@ -244,6 +249,43 @@ export function CreatePageDialog({
     }
   };
 
+  const fields = (
+    <>
+      <div className="space-y-1.5">
+        <label htmlFor="new-page-name" className="text-xs font-medium text-muted-foreground">
+          {tr("common.name")}
+        </label>
+        <Input id="new-page-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("pagePicker.myNewPage")} autoFocus disabled={pending} />
+      </div>
+      <div className="space-y-1.5">
+        <label htmlFor="new-page-path" className="text-xs font-medium text-muted-foreground">
+          {tr("pagePicker.path")}
+        </label>
+        <Input id="new-page-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/example-path" disabled={pending} />
+      </div>
+      {templates.length > 0 && (
+        <div className="space-y-1.5">
+          <label htmlFor="new-page-template" className="text-xs font-medium text-muted-foreground">
+            {tr("pagePicker.template")}
+          </label>
+          <TemplateSelect id="new-page-template" value={templateKey} onChange={setTemplateKey} templates={templates} disabled={pending} />
+        </div>
+      )}
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </>
+  );
+  if (phone)
+    return (
+      <PillOver open={open} onClose={() => !pending && onOpenChange(false)} title={tr("common.newPage")} back={{ label: back ?? tr("common.back"), go: () => !pending && onOpenChange(false) }}>
+        <form onSubmit={submit} className="space-y-4 pt-1 **:data-[slot=input]:h-11 [&_button]:min-h-11">
+          {fields}
+          <BigButton type="submit" disabled={!name.trim() || !path.trim() || pending}>
+            {pending && <Spinner className="size-4" />}
+            {pending ? tr("common.creating") : tr("common.create")}
+          </BigButton>
+        </form>
+      </PillOver>
+    );
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !pending && onOpenChange(false)}>
       <DialogContent className="sm:max-w-md">
@@ -251,29 +293,7 @@ export function CreatePageDialog({
           <DialogHeader>
             <DialogTitle>{tr("pagePicker.createNewPage")}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-1.5">
-              <label htmlFor="new-page-name" className="text-xs font-medium text-muted-foreground">
-                {tr("common.name")}
-              </label>
-              <Input id="new-page-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("pagePicker.myNewPage")} autoFocus disabled={pending} />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="new-page-path" className="text-xs font-medium text-muted-foreground">
-                {tr("pagePicker.path")}
-              </label>
-              <Input id="new-page-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/example-path" disabled={pending} />
-            </div>
-            {templates.length > 0 && (
-              <div className="space-y-1.5">
-                <label htmlFor="new-page-template" className="text-xs font-medium text-muted-foreground">
-                  {tr("pagePicker.template")}
-                </label>
-                <TemplateSelect id="new-page-template" value={templateKey} onChange={setTemplateKey} templates={templates} disabled={pending} />
-              </div>
-            )}
-            {error && <p className="text-xs text-destructive">{error}</p>}
-          </div>
+          <div className="space-y-4 py-4">{fields}</div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
               {tr("common.cancel")}
