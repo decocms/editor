@@ -18,7 +18,9 @@
  *     is ready for the site (`analyticsOf`), else the source each had before (`monitorCall`). The choice is made before the
  *     read: a read of Deco Analytics that fails is an error, and is never asked again somewhere else. When the choice
  *     itself fails, the site keeps the source it has: most sites are not in Deco Analytics.
+ *     `source` tells them apart: `deco-analytics` is Deco Analytics; `customer-lake` and `onedollar` are the older ones.
  */
+import { resolveAnalyticsSlug, type NotResolved } from "./analytics-slug";
 import { appAccess, AppTokenError, provenAnalyticsSiteId, sha256hex, type AppAccess, type AppCredential, type NotProven } from "./app-token";
 import type { Env } from "./env";
 import { analyticsSiteOf, AUDIENCE_REPORTS, AUDIENCE_ROUTE } from "./monitor-audience";
@@ -51,6 +53,8 @@ const TTL_MS = 55_000;
 const FRESH_FLOOR_MS = 10_000;
 /** A site that has data in Deco Analytics keeps it, so an outage there is shown as one and not as another source. */
 const READY_TTL_MS = 6 * 3600_000;
+/** A slug's warehouse id. Deco Analytics allows five minutes, and only for a good answer: an operator can correct the map. */
+const RESOLVED_TTL_MS = 5 * 60_000;
 const MAX_ENTRIES = 200;
 const MAX_ENTRY_CHARS = 200_000;
 
@@ -70,13 +74,15 @@ function ttlCache<T>() {
   };
 }
 const answers = ttlCache<string>();
-const ids = ttlCache<Analytics>();
+const proofs = ttlCache<Proof>();
+const resolved = ttlCache<string>();
 const seen = ttlCache<boolean>();
 
 /** For tests. */
 export function resetSiteDataCache() {
   answers.clear();
-  ids.clear();
+  proofs.clear();
+  resolved.clear();
   seen.clear();
 }
 
@@ -97,37 +103,67 @@ async function cached(key: string, now: number, fresh: boolean, read: () => Prom
 // --- The site's analytics id -------------------------------------------------------------------------------------------
 
 type Off = "not_configured" | "not_connected" | "not_available";
-/** `detail`: why it is `not_connected`. `busy`: Studio's 429, for a caller that can wait. */
-type Analytics = { id: string } | { off: Off; detail?: NotProven; busy?: AppTokenError };
+/**
+ * `detail`: why it is `not_connected` (`in_doubt`: deco support must say which data is the site's), or `not_enabled`: deco
+ * has not turned slugs on in Studio or in Deco Analytics. `busy`: Studio's 429, for a caller that can wait.
+ */
+type NoAnalytics = { off: Off; detail?: NotProven | "in_doubt" | "not_enabled"; busy?: AppTokenError };
+type Analytics = { id: string } | NoAnalytics;
+/** What Studio says of the site: its id, or its slug with the token that may ask Deco Analytics for the id. */
+type Proof = Analytics | { slug: string; token: string };
+
+const NOT_ENABLED: NoAnalytics = { off: "not_configured", detail: "not_enabled" };
+const UNRESOLVED: Record<NotResolved, NoAnalytics> = {
+  not_loaded: NOT_ENABLED,
+  in_doubt: { off: "not_connected", detail: "in_doubt" },
+  no_permission: { off: "not_connected", detail: "no_permission" },
+  no_answer: { off: "not_available" },
+};
 
 /**
- * The analytics id that the person may read as this site's, or why there is none:
- * `not_configured` (this Worker has no address or password), `not_connected` (nobody proved an id for the site),
- * `not_available` (Studio did not answer). Kept per credential, org and site, except a 429: it ends by itself.
+ * The analytics id that the person may read as this site's, or why there is none: `not_configured` (not set up in this
+ * Worker, or not enabled yet), `not_connected` (nobody proved an id for the site), `not_available` (Studio or Deco
+ * Analytics did not answer). Every read of Deco Analytics takes its id from here.
+ */
+async function analyticsOf(env: Env, who: SiteDataCaller, access: AppAccess, org: string, site: string, now: number, f: typeof fetch): Promise<Analytics> {
+  const proof = await proofOf(env, who, access, org, site, now, f);
+  if (!("slug" in proof)) return proof;
+  const { slug, token } = proof;
+  const known = resolved.get(slug, now);
+  if (known) return { id: known };
+  const answer = await resolveAnalyticsSlug(env, slug, token, f);
+  if (!("id" in answer)) return UNRESOLVED[answer.why];
+  resolved.set(slug, answer.id, now, RESOLVED_TTL_MS);
+  return answer;
+}
+
+/**
+ * What Studio proves about the site's analytics, as this person. Kept per credential, org and site, except a 429: it ends by itself.
  *
  * A project may name another site whose analytics it reads (`analyticsSiteSlug`, a migrated site). Anyone who edits the
  * project can write that name, so the person must have access to that site too, and its id must be proven the same way.
  */
-async function analyticsOf(env: Env, who: SiteDataCaller, access: AppAccess, org: string, site: string, now: number, f: typeof fetch): Promise<Analytics> {
+async function proofOf(env: Env, who: SiteDataCaller, access: AppAccess, org: string, site: string, now: number, f: typeof fetch): Promise<Proof> {
   if (!analyticsConfigured(env)) return { off: "not_configured" };
   const key = JSON.stringify([await sha256hex("appToken" in who.cred ? who.cred.appToken : who.cred.studioBearer), org, site]);
-  const hit = ids.get(key, now);
+  const hit = proofs.get(key, now);
   if (hit) return hit;
-  let out: Analytics;
+  let out: Proof;
   try {
     const auth = studioOf(who);
     const own = auth ? (await projects(env, org, auth, f)).find((p) => p.site?.toLowerCase() === site) : null;
     const traffic = analyticsSiteOf(own, site);
     const a = traffic === site ? access : await appAccess(env, who.cred, org, traffic, { fetch: f });
     const proof = await provenAnalyticsSiteId(env, who.cred, a, org, traffic, { fetch: f });
-    out = "id" in proof ? proof : { off: "not_connected", detail: proof.why };
+    out = "why" in proof ? { off: "not_connected", detail: proof.why } : proof;
   } catch (e) {
     if (e instanceof AppTokenError && e.status === 429) return { off: "not_available", busy: e };
     if (!(e instanceof AppTokenError || e instanceof StudioError)) console.warn(JSON.stringify({ event: "site_data.analytics_id_failed", site, error: e instanceof Error ? e.name : "unknown" }));
     // Refused below 500: the person cannot open the other site that the project names.
-    out = e instanceof AppTokenError && e.status < 500 ? { off: "not_connected", detail: "no_permission" } : { off: "not_available" };
+    if (e instanceof AppTokenError && e.status < 500) out = { off: "not_connected", detail: "no_permission" };
+    else out = e instanceof AppTokenError && e.code === "key_pairs_disabled" ? NOT_ENABLED : { off: "not_available" };
   }
-  ids.set(key, out, now);
+  proofs.set(key, out, now);
   return out;
 }
 
@@ -146,6 +182,17 @@ async function ready(env: Env, id: string, now: number, f: typeof fetch): Promis
   });
   seen.set(id, yes, now, yes ? READY_TTL_MS : TTL_MS);
   return yes;
+}
+
+/**
+ * An older source's answer, under its own name: Studio and `siteAudience` call the organization's customer lake
+ * `deco-analytics` too, or give no name.
+ */
+async function older(res: Response): Promise<Response> {
+  if (res.status !== 200) return res;
+  const body = (await res.clone().json().catch(() => null)) as { source?: unknown; available?: unknown; registered?: unknown } | null;
+  if (!body || typeof body !== "object" || Array.isArray(body) || body.available === false || body.registered === false) return res;
+  return body.source === undefined || body.source === "deco-analytics" ? json({ ...body, source: "customer-lake" }) : res;
 }
 
 // --- The read ----------------------------------------------------------------------------------------------------------
@@ -191,7 +238,7 @@ export async function readSiteData(env: Env, who: SiteDataCaller, org: string, s
       const { id } = analytics;
       try {
         if (strict || (await ready(env, id, now, f))) {
-          if (!query || typeof query === "string") return json({ registered: true });
+          if (!query || typeof query === "string") return json({ registered: true, source: "deco-analytics" });
           return await cached(keyOf(id), now, fresh, async () => json({ available: true, source: "deco-analytics", range: query.range, window: query.window, data: await visitorsData(env, id, query, f) }));
         }
       } catch (e) {
@@ -208,5 +255,5 @@ export async function readSiteData(env: Env, who: SiteDataCaller, org: string, s
   // Only the warehouse can answer a caller that has nothing for Studio's routes.
   if (!auth && !fromWarehouse) return json({ available: false, reason: "not_available", source: "editor" });
   const read = () => monitorCall(env, org, site, auth ?? { studioToken: "" }, path, `?${q}`, who.cred);
-  return fromWarehouse ? cached(keyOf(null), now, fresh, read) : read();
+  return fromWarehouse ? cached(keyOf(null), now, fresh, read) : path.startsWith("site/") ? read() : older(await read());
 }
