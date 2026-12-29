@@ -1,0 +1,885 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the save batch's answers, bucket operations and rounds a one-block draft, the block edited again (the usual autosave) 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+      },
+      "notModified": false,
+      "revision": "20c07368a2b951c653280aebc5500bafeb5aa337ddeda461d3d9f1659f7a1d8b",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "daf45e1bd163ccebdda682f8417d84aa",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@keanntQVErKakHivLHe-jt",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40keanntQVErKakHivLHe-jt",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a three-block draft, one edited 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "59d05f13b3b790c29401c99393e3a3aa6dfedee009c376e0b3cda9e7f5245a17",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "2804bdd71355aa4e578f2458deb22d62",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@HNp47KTrDMsarTL6LKrjbc",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40HNp47KTrDMsarTL6LKrjbc",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a six-block draft, one edited 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b3": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b4": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b5": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "cf5fe2e99252b7021120efe1e4cd50ac41d1f0ca471dd9a927b7be69395124de",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "30d663e33a7d57721f457913d4b6bacd",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@B931xCH-5Iem9cz2L21LM8",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40B931xCH-5Iem9cz2L21LM8",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a six-block draft, two edited 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+        "b3": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b3": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b4": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b5": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "9a665dc9a8cc9382c8d47ed0e010ad49abf1f5f557bdc3a688cc1e2e738db3ef",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "30d663e33a7d57721f457913d4b6bacd",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@Y2a-0dXnPuUqqfsyolco6-",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40Y2a-0dXnPuUqqfsyolco6-",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a name new to the draft (its index is written) 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-677f8686b0a13afae96990bb86dfcd42",
+      "versions": {
+        "fresh": "IirOpuqkcQlqG4SZPVWG0w",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "mwjzZusNshonbmjLiHacrQ",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "fresh": {
+          "baseVersion": null,
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "ae8f4c46bd6f4af950ff3499bfc03ef246c1983ee8adb0e9dbfc2b197de0264c",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "93503152111460613d7cb43b5d51df04",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@RwK_B6CNuJZVhy33F0gSuu",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40RwK_B6CNuJZVhy33F0gSuu",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a live block saved into the draft for the first time, with ifLive 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-810b7b9a42ecd640174271b60201f9e2",
+      "versions": {
+        "lv": "Nj0bd7xhMz5u4wtqc8EsCg",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "mwjzZusNshonbmjLiHacrQ",
+        },
+        "lv": {
+          "baseVersion": "xTLuNtvCThSrgWYktHYvJw",
+          "kind": "set",
+          "version": "Nj0bd7xhMz5u4wtqc8EsCg",
+        },
+      },
+      "notModified": false,
+      "revision": "26cbf28670f29706e61158b88ababc4077d7e7acfa3f7eb84bd717e527bf6840",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "cbb2e0a1c7335fb8905b2b80934ee1ca",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@XpkuMR5ev0egFfY9PaBkE1",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40XpkuMR5ev0egFfY9PaBkE1",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds ifLive moved (Conflict with live's copy) 1`] = `
+[
+  {
+    "error": {
+      "code": -32002,
+      "data": {
+        "entries": {
+          "lv": {
+            "actual": null,
+            "expected": null,
+          },
+        },
+        "live": {
+          "lv": {
+            "block": {
+              "__resolveType": "x",
+              "v": "live",
+            },
+            "version": "xTLuNtvCThSrgWYktHYvJw",
+          },
+        },
+      },
+      "message": "live changed since this copy was read",
+    },
+    "id": 1,
+    "jsonrpc": "2.0",
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "mwjzZusNshonbmjLiHacrQ",
+        },
+      },
+      "notModified": false,
+      "revision": "1479b1c1b05b6f91fc6795cc706e2efc325bcae90ce3c3c6f96e092af7bff73e",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "daf45e1bd163ccebdda682f8417d84aa",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@GNwEwLh0BpXtfHX9lUMEeT",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40GNwEwLh0BpXtfHX9lUMEeT",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a delete (tombstone) 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-9a351d86d911dd4fecc0e937a582679c",
+      "versions": {
+        "b2": "tombstone",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "mwjzZusNshonbmjLiHacrQ",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "delete",
+          "version": "tombstone",
+        },
+      },
+      "notModified": false,
+      "revision": "636cb840e34c0ca22b54d13dc347c00e42c437c7bbe9ac4f60dab3f22a6464a7",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "2804bdd71355aa4e578f2458deb22d62",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@FQr3nPYD9KReHUDtYFpHYQ",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40FQr3nPYD9KReHUDtYFpHYQ",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a stale guard (Conflict): changes.list and cms.draft still answer 1`] = `
+[
+  {
+    "error": {
+      "code": -32002,
+      "data": {
+        "draft": {
+          "b0": {
+            "block": {
+              "__resolveType": "x",
+              "v": 1.5,
+            },
+            "editor": {
+              "at": 1798545600,
+              "userId": "usr_ana",
+            },
+            "version": "mwjzZusNshonbmjLiHacrQ",
+          },
+        },
+        "entries": {
+          "b0": {
+            "actual": "mwjzZusNshonbmjLiHacrQ",
+            "expected": "stale-version",
+          },
+        },
+      },
+      "message": "a precondition failed",
+    },
+    "id": 1,
+    "jsonrpc": "2.0",
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "mwjzZusNshonbmjLiHacrQ",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "baa9c4185b2f937de9b0f1bb52a3779d531665689abd941c3c4f04b48ddb049f",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "6a4e8345122ec6c9e1ce3f5d5dae23fe",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@eUXFEwBqKFwd3qRB8G8n8K",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40eUXFEwBqKFwd3qRB8G8n8K",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds another writer changes a draft file right after the save's write 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "CVvZg8O0OsC9KB2bPKAv6w",
+        },
+      },
+      "notModified": false,
+      "revision": "b08db5f9e6f86fc460a014c33d838f58de953c844a063b229142073822242fa3",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "6a4e8345122ec6c9e1ce3f5d5dae23fe",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@YN9EDAXlxw-ne8MPk7UPyU",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40YN9EDAXlxw-ne8MPk7UPyU",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds another writer adds a name to the draft right after the save's write (read after the index) 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "theirs": {
+          "baseVersion": null,
+          "kind": "set",
+          "version": "un7r-S57xj_FQkwKkOhRUA",
+        },
+      },
+      "notModified": false,
+      "revision": "3ac757fd6a6a07449c778b23e060879fc82222e940ff27abe845c88afba838e4",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "0e9476b76ab72fd6b03cc2eb044ca6c2",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@46NooZiDQxMr-SEvY86u3T",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%4046NooZiDQxMr-SEvY86u3T",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds another writer drops a name from the draft right after the save's write 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "6e9b52f18a6bf56ff5ea9cd509b7b7efc32c79dedb9762d29267183c97a4f05b",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "6a4e8345122ec6c9e1ce3f5d5dae23fe",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@zuVgopvWURlZh8Ecc5RQUI",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40zuVgopvWURlZh8Ecc5RQUI",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a publish lands right after the save's write: changes.list and cms.draft both see it 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "revision": "s-89650b9c1d81d3aeaf94988dc24717b4",
+      "versions": {
+        "b0": "8eGOMzpZIL1esAWDHuLzcw",
+      },
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97fe-0193a1f2-6801-7c3e-9d2a-4b8e1f0c7a56",
+        "revision": "fe6c5e0d97fe-0193a1f2-6801-7c3e-9d2a-4b8e1f0c7a56",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "Z-taEkzybxosRNdqec8WrA",
+          "kind": "set",
+          "version": "8eGOMzpZIL1esAWDHuLzcw",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "f7d339b50479de77b0c3feb3bce3cb60d45ca4be7661524ac28af70888b2befe",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "6a4e8345122ec6c9e1ce3f5d5dae23fe",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@BmN0CivUxFAb70r7R2G3BU",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40BmN0CivUxFAb70r7R2G3BU",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;
+
+exports[`the save batch's answers, bucket operations and rounds a batch with no write (the page's first read): no read skipped 1`] = `
+[
+  {
+    "id": 1,
+    "jsonrpc": "2.0",
+    "result": {
+      "draft": {
+        "b0": {
+          "editor": {
+            "at": 1798545600,
+            "userId": "usr_ana",
+          },
+          "operation": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b1": {
+          "editor": {
+            "at": 1798545600,
+            "userId": "usr_ana",
+          },
+          "operation": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "editor": {
+            "at": 1798545600,
+            "userId": "usr_ana",
+          },
+          "operation": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "entries": {
+        "b0": {
+          "meta": {
+            "type": "x",
+          },
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b1": {
+          "meta": {
+            "type": "x",
+          },
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "meta": {
+            "type": "x",
+          },
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "lv": {
+          "meta": {
+            "type": "x",
+          },
+          "version": "xTLuNtvCThSrgWYktHYvJw",
+        },
+      },
+      "notModified": false,
+      "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      "revision": "J2Jh06fGq0Dq6aJDGpmg4C",
+      "sequence": 1,
+    },
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "base": {
+        "resolvedRef": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+        "revision": "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55",
+      },
+      "changes": {
+        "b0": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b1": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+        "b2": {
+          "baseVersion": "GlCNm9zsnCk5mtRDQMXkCA",
+          "kind": "set",
+          "version": "IirOpuqkcQlqG4SZPVWG0w",
+        },
+      },
+      "notModified": false,
+      "revision": "750abfe6213524c30c72b96b8b7a01a1651bc5fc4d5b3b8f62173fdea6f19766",
+    },
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "createdAt": "<t>",
+      "createdBy": "usr_ana",
+      "etag": "2804bdd71355aa4e578f2458deb22d62",
+      "name": "d",
+      "pointer": "delivery.decocms.com/sites/acme/drafts/<slug>/index.json@J2Jh06fGq0Dq6aJDGpmg4C",
+      "previewUrl": "https://preview.acme.com/?__draft=delivery.decocms.com%2Fsites%2Facme%2Fdrafts%2F<slug>%2Findex.json%40J2Jh06fGq0Dq6aJDGpmg4C",
+      "slug": "<slug>",
+      "via": "cli",
+    },
+  },
+]
+`;

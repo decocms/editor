@@ -323,22 +323,61 @@ export function createCmsStorage(options: {
   /** Reads by the revision they were reported with. */
   const snaps = new Map<string, ReadState | ApplyRead>();
 
+  /**
+   * deco Editor addition: this request's clock of reads and writes. `wroteAt`
+   * is when the last `commit()` of the request ended (-1 before any), and
+   * `committing` is true while one runs. A read stamped after `wroteAt`
+   * began after every write of the request.
+   */
+  let clock = 0;
+  let wroteAt = -1;
+  let committing = false;
+  /** deco Editor addition: the names the draft index listed at this request's last read or write of it. */
+  let knownNames: readonly string[] | null = null;
+  /**
+   * deco Editor addition: the draft read `base()` started next to latest.json
+   * (`changes.*` take `base()` and then the snapshot, one after the other);
+   * the next `readAll()` takes it. A commit drops it.
+   */
+  let stateAhead: Promise<DraftState> | null = null;
+
   /** latest.json, read once per request (a discard reads it again). */
   let latestRead: Promise<Latest | null> | null = null;
+  /** deco Editor addition: the clock when `latestRead` began. */
+  let latestAt = -1;
   const readLive = (fresh = false): Promise<Latest | null> => {
     if (!latestRead || fresh) {
       const read = readLatest(store, site).then((r) => r?.latest ?? null);
       latestRead = read;
+      latestAt = ++clock;
       read.catch(() => {
         if (latestRead === read) latestRead = null;
       });
     }
     return latestRead.catch(unavailableFrom);
   };
+  /**
+   * deco Editor addition: latest.json for `cms.draft`, fresh unless this
+   * request wrote and latest.json was read after its last write (then that
+   * read, as `draftReadsOnce` does for the draft's own objects).
+   */
+  const readLiveSinceWrite = (): Promise<Latest | null> =>
+    readLive(!(wroteAt >= 0 && !committing && latestRead && latestAt > wroteAt));
+  /** The draft index and its files; `likely` from what this request last saw of the index. */
+  const readState = (): Promise<DraftState> =>
+    readDraftState(store, site, slug, knownNames).then((state) => {
+      knownNames = state.index.names;
+      return state;
+    });
+  const takeStateAhead = (): Promise<DraftState> | null => {
+    const ahead = stateAhead;
+    stateAhead = null;
+    return ahead;
+  };
   const readAll = async (): Promise<ReadState> => {
     const [latest, state] = await Promise.all([
       readLive(),
-      readDraftState(store, site, slug).catch(unavailableFrom),
+      (takeStateAhead() ?? readState()).catch(unavailableFrom),
     ]);
     return { latest, state, overlay: overlayIndex(latest, state.files) };
   };
@@ -414,9 +453,11 @@ export function createCmsStorage(options: {
       }
     }
     const drop = new Set(dropped);
-    await updateDraftIndex(store, site, slug, (listed) =>
-      listed.filter((n) => !drop.has(n)),
-    ).catch(unavailableFrom);
+    knownNames = (
+      await updateDraftIndex(store, site, slug, (listed) =>
+        listed.filter((n) => !drop.has(n)),
+      ).catch(unavailableFrom)
+    ).names;
     return {
       status: "committed",
       revision: `s-${bareEtag(last) ?? NO_REVISION}`,
@@ -447,13 +488,15 @@ export function createCmsStorage(options: {
     const added = [...sets.keys(), ...deletes].filter((n) => !listed.has(n));
     try {
       if (added.length > 0) {
-        await updateDraftIndex(
-          store,
-          site,
-          slug,
-          (names) => [...names, ...added],
-          read.index,
-        );
+        knownNames = (
+          await updateDraftIndex(
+            store,
+            site,
+            slug,
+            (names) => [...names, ...added],
+            read.index,
+          )
+        ).names;
       }
     } catch (error) {
       partial = { ...landed };
@@ -544,9 +587,7 @@ export function createCmsStorage(options: {
   /** The draft as a save sees it: only the names the save touches or guards. */
   const takeApplyRead = async (): Promise<ApplyRead> => {
     if (!options.applyNames) {
-      const state = await readDraftState(store, site, slug).catch(
-        unavailableFrom,
-      );
+      const state = await readState().catch(unavailableFrom);
       return { index: state.index, files: state.files };
     }
     // The names are the request's own, not the index's: the two reads go
@@ -556,6 +597,7 @@ export function createCmsStorage(options: {
       readDraftIndex(store, site, slug),
       readDraftFiles(store, site, slug, names),
     ]).catch(unavailableFrom);
+    knownNames = index.names;
     return { index, files };
   };
 
@@ -662,7 +704,17 @@ export function createCmsStorage(options: {
     },
 
     async base() {
-      const latest = await readLive();
+      // deco Editor addition: the draft read the snapshot after this takes
+      // goes out now, with latest.json (one round trip, not two in a row).
+      if (!stateAhead) {
+        const ahead = readState();
+        ahead.catch(() => {});
+        stateAhead = ahead;
+      }
+      const latest = await readLive().catch((error) => {
+        stateAhead = null;
+        throw error;
+      });
       return {
         revision: latest?.revision ?? NO_REVISION,
         resolvedRef: latest?.revision ?? null,
@@ -675,7 +727,7 @@ export function createCmsStorage(options: {
       const state =
         known && "overlay" in known
           ? known.state
-          : await readDraftState(store, site, slug).catch(unavailableFrom);
+          : await readState().catch(unavailableFrom);
       const files: string[] = [];
       const tombstones: StorageFile[] = [];
       const baseFiles: StorageFile[] = [];
@@ -716,7 +768,16 @@ export function createCmsStorage(options: {
     },
 
     async commit(attempt): Promise<CommitResult> {
-      return attempt.reason === "discard" ? discard(attempt) : apply(attempt);
+      stateAhead = null;
+      committing = true;
+      try {
+        return await (attempt.reason === "discard"
+          ? discard(attempt)
+          : apply(attempt));
+      } finally {
+        committing = false;
+        wroteAt = ++clock;
+      }
     },
 
     async index(ifNoneMatch) {
@@ -755,10 +816,12 @@ export function createCmsStorage(options: {
 
     async pointerState() {
       // latest.json fresh: this request's earlier calls may have read it
-      // before a publish, and the pointer names the live revision.
+      // before a publish, and the pointer names the live revision. deco
+      // Editor: a read begun after the request's last write is taken as is
+      // (`readLiveSinceWrite`).
       const [latest, state] = await Promise.all([
-        readLive(true),
-        readDraftState(store, site, slug).catch(unavailableFrom),
+        readLiveSinceWrite(),
+        readState().catch(unavailableFrom),
       ]);
       return {
         etag: state.index.etag,
