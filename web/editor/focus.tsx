@@ -43,7 +43,7 @@ interface FocusState {
   setAction(a: FocusAction | null): void;
 }
 
-const Ctx = createContext<FocusState>({ on: false, sheet: null, setSheet: () => {}, viewport: "mobile", setViewport: () => {}, action: null, setAction: () => {} });
+const Ctx = createContext<FocusState>({ on: false, sheet: null, setSheet: () => {}, viewport: "desktop", setViewport: () => {}, action: null, setAction: () => {} });
 export const useFocus = () => useContext(Ctx);
 
 /** Whether the app is narrow enough for focus mode (or matches another media query). */
@@ -77,7 +77,7 @@ export function useFocusAction(a: FocusAction | null) {
 /** The state of focus mode for the section inside. Always rendered, so turning it on or off keeps the section's state. */
 export function FocusProvider({ on, children }: { on: boolean; children: ReactNode }) {
   const [sheet, setSheet] = useState<FocusSheet>(null);
-  const [viewport, setViewport] = useState<FocusViewport>("mobile");
+  const [viewport, setViewport] = useState<FocusViewport>("desktop");
   const [action, setAction] = useState<FocusAction | null>(null);
   const value = useMemo(() => ({ on, sheet: on ? sheet : null, setSheet, viewport, setViewport, action: on ? action : null, setAction }), [on, sheet, viewport, action]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -184,7 +184,7 @@ export function FocusFrameSkeleton({ sections, section, topbar, children }: { se
           <Tab label={tr("common.page")} off onClick={() => {}}><File06 size={22} /></Tab>
           <Tab label={waiting.label} off onClick={() => {}}><waiting.icon size={22} /></Tab>
           <Tab label={tr("common.publish")} off onClick={() => {}}><Rocket01 size={22} /></Tab>
-          <Tab label={tr("common.mobile")} off onClick={() => {}}><Phone01 size={22} /></Tab>
+          <Tab label={tr("common.desktop")} off onClick={() => {}}><Monitor01 size={22} /></Tab>
         </nav>
       )}
     </div>
@@ -262,8 +262,8 @@ function TabBar({ section }: { section: string }) {
   const view = pillView({ status: ed.draftStatus, label: current?.label ?? null, count, saving: editCycleRunning(ed.save, ed.previewCycle) });
   const slots = focusSlots(section, { hasAction: !!f.action && !f.action.disabled, canPublish: view.canPublish });
   const action = f.action ?? actionOf(section);
-  // Outside Preview the device tab is dimmed and always says Mobile, in its text, icon and label alike.
-  const mobile = !slots.device || f.viewport === "mobile";
+  // Outside Preview the device tab is dimmed and always says Desktop (the default), in its text, icon and label alike.
+  const mobile = slots.device && f.viewport === "mobile";
   return (
     <>
       <nav aria-label="Editor" className={TAB_BAR}>

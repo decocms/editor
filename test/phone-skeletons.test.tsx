@@ -59,6 +59,15 @@ describe("the static frame of the standalone app", () => {
   });
 });
 
+test("the preview loads in the shape of the desktop preview, which fills the panel, not of a phone", async () => {
+  const el = await mount(
+    <FocusProvider on>
+      <SectionSkeleton section="editor" />
+    </FocusProvider>,
+  );
+  for (const html of [index, mcp, el.innerHTML]) expect(html).not.toContain("aspect-[");
+});
+
 test("the static frame of the MCP app has the org and site bar only outside Studio", () => {
   const selector = (parent: string) => {
     const doc = { referrer: "", documentElement: { dataset: {} as Record<string, string> }, querySelector: (q: string) => (q.includes(STUDIO_ORIGINS_META) ? { content: "https://studio.example https://stg.example" } : null) };
@@ -86,7 +95,7 @@ describe("section skeletons", () => {
       const tabs = [...el.querySelectorAll("nav[aria-hidden] button")].map((b) => b.textContent);
       expect([s, tabs.length]).toEqual([s, 4]);
       if (names[s]) expect(tabs[1]).toBe(names[s]!);
-      expect(tabs.slice(2)).toEqual(["Publish", "Mobile"]);
+      expect(tabs.slice(2)).toEqual(["Publish", "Desktop"]);
       await act(async () => root!.unmount());
     }
   });
