@@ -10,6 +10,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { hostTransport, studioHostOrigin } from "./host-transport";
 import { FOCUS_QUERY } from "./editor/focus-slots";
 import { followHostLocale, useLocale } from "./i18n/locale-store";
+import { followHostDraft, hostDraftFor, useHostDraft } from "./host-draft";
 import { hostThemeFollower } from "./theme";
 import { initialView, isStudioHost, showsSelector } from "./studio-host";
 import { siteDataSearch } from "./editor/settings-link";
@@ -198,6 +199,7 @@ function showOpened(result: ToolResult) {
 const followHost = (ctx: ReturnType<typeof app.getHostContext>) => {
   followHostTheme(ctx);
   followHostLocale(ctx);
+  followHostDraft(ctx);
 };
 app.onhostcontextchanged = followHost;
 
@@ -232,6 +234,9 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   // 640px or less: focus mode (section and draft in the top bar; page, action, Publish and device in the bottom one), in Studio too.
   const narrow = useNarrow();
+  // The draft the host names (a coding session's, web/host-draft.ts): the editor opens it on the site the host names,
+  // and follows a change.
+  const hostDraft = useHostDraft();
   useEffect(() => {
     setOpened = set;
     setView = setSection;
@@ -293,7 +298,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
       </nav>
       )}
       <div className="flex min-h-0 flex-1 flex-col">
-        <SiteEditor access={opened.access} host={host}>
+        <SiteEditor access={opened.access} host={host} hostDraft={hostDraftFor(hostDraft, opened.access.org.slug, opened.access.site)}>
           <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)} topbar={showsSelector(studio) ? slot : undefined}>

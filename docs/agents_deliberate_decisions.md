@@ -1336,4 +1336,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: The measured ratio alone. With the older WebKit zoom each rect is in its element's own unzoomed units, so the two rects agree while the outline is 1/zoom too small. Keep the outline in `<body>` on engines without standard zoom (two code paths).
 - Risk: low. A transform with scale on an ancestor of the section is not in the probe; the measured correction covers it only for the outline's own ancestors.
 - Undo: Revert the commit.
+
+### 2026-12-29 · thalesvf/host-context-draft · The editor opens the host's draft
+
+- Agent: claude-opus-5-5
+- Context: The coordinator gave the contract: Studio sends `project.draft` in the host context, after it made the draft and set its `previewServerUrl` to the coding session's sandbox. The editor must open that draft and follow a change. The team decided: the host's draft is not the draft used last; the boot's own pick skips drafts with their own preview address when the person has another; the draft applies only to the site the host names; a stopped switch runs again; the newest request wins; when the field goes away, the draft before it opens again. The details below were the agent's.
+- Decision:
+  - The host's draft wins over the draft used last, also at boot. It is not written to `sites:draft:<org>/<site>`. A pick in the selector writes it, also when it is already open.
+  - The boot's own pick (`usualDraft`, `newestDraft`) is the newest draft without a `previewServerUrl`, else the newest. This also applies to a person who may only read (the newest draft of anyone). A deleted open draft still opens the person's newest draft, with no such preference.
+  - A `project.draft` without `project.org` and `project.site` is ignored, with a `console.warn`, as an invalid name is. The open draft then stays.
+  - If `list_drafts` does not have it, the editor reads it with `get_draft`, else calls `create_draft` (it returns a draft that exists). It does not retry on a timer, and it does not try again after a read or a create fails. It gives no label to a draft that it creates this way: Studio names the draft. A person who may only read cannot create it, so the editor opens its usual pick.
+  - A switch that the waiting edits stop (`settle`: a conflict, a failed save) shows the save error, as `selectDraft` does. It runs again when the edits or the conflicts change, never on a timer.
+  - A pick of the person (the selector, a new draft, a delete of the open draft) after a host change takes that host value: a switch that waits does not run over the pick later.
+  - When the field goes away, the editor opens the draft that was open before the host's first draft, if it still exists, else `usualDraft` without the host's draft. If there is no other draft, the host's draft stays. If the person moved to another draft since, that draft stays.
+  - A boot again on the same site (a new client, a change of `canWrite`) keeps the open draft, and opens the host's draft only if its value changed.
+- Other options: Retry `list_drafts` for some seconds before `create_draft` (slower, and `create_draft` is idempotent). Apply the preference only to the person's own drafts, not to a reader's pick. Close the draft (no draft open) when the field goes away and no other draft exists.
+- Risk: low. A person whose newest draft is a deploy preview now opens an older draft at boot, until they pick that draft once.
+- Undo: Revert the commits. Without `project.draft` from the host, only the boot's preference for drafts on the site's address changes.
 - Status: open
