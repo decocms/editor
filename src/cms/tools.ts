@@ -98,7 +98,7 @@ export const CMS_TOOLS = {
   }),
   update_draft: tool({
     title: "Rename, recolor or repoint a draft",
-    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The site accepts drafts on that address without a publish, in about a minute; \`previewHosts.ok: false\` means that it does not yet (set it again to retry). The draft's own name never changes.`,
+    description: `Change a draft's display name (\`label\`, 1-80 characters), its color (${LABEL_COLORS.join(", ")}) and/or \`previewServerUrl\`: the http(s) address that previews this draft instead of the site's (a pull request's deploy preview), or null to preview it on the site's address again. The site accepts drafts on that address without a publish, in about a minute; \`previewHosts.ok: false\` means that it does not yet (set it again to retry). \`trustHost: false\` keeps that address's host out of the public latest.json (a private dev server, whose site trusts the host in its own code) and removes it if it is there for this draft; a new address without \`trustHost\`, or null, sets it back to true. The draft's own name never changes.`,
     perm: PERMS.draft,
     annotations: write(false, true),
     input: z
@@ -107,9 +107,10 @@ export const CMS_TOOLS = {
         label: z.optional(z.string().check(z.maxLength(200), z.regex(/\S/))),
         color: z.optional(z.enum(LABEL_COLORS)),
         previewServerUrl: siteUrl,
+        trustHost: z.optional(z.boolean()),
       })
       .check(
-        z.refine((a) => a.label !== undefined || a.color !== undefined || a.previewServerUrl !== undefined, "Give a label, a color and/or a previewServerUrl."),
+        z.refine((a) => a.label !== undefined || a.color !== undefined || a.previewServerUrl !== undefined || a.trustHost !== undefined, "Give a label, a color, a previewServerUrl and/or trustHost."),
         z.refine((a) => a.label === undefined || a.label.trim().length <= 80, "A label has at most 80 characters."),
         z.refine((a) => a.previewServerUrl === undefined || cleanSiteUrl(a.previewServerUrl) !== undefined, "previewServerUrl must be an http(s) address or null."),
       ),
@@ -120,6 +121,7 @@ export const CMS_TOOLS = {
         ...(a.label !== undefined ? { label: a.label.trim() } : {}),
         ...(a.color ? { color: a.color } : {}),
         ...(a.previewServerUrl !== undefined ? { previewServerUrl: cleanSiteUrl(a.previewServerUrl) } : {}),
+        ...(a.trustHost !== undefined ? { trustHost: a.trustHost } : {}),
       },
     }),
   }),

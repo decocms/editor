@@ -13,19 +13,28 @@ export interface Sql {
   exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] };
 }
 
-/** A draft row with its display name and color (null when nobody named it), its own preview address and schema flag. */
+/**
+ * A draft row with its display name and color (null when nobody named it), its own preview address and schema flag.
+ * `trustHost`: the host of `previewServerUrl` goes into latest.json's `previewHosts` (false: never; the site trusts it
+ * in its own code, as a dev server that accepts drafts on any host does).
+ */
 export interface DraftIndexRow extends CmsDraftRow {
   label: string | null;
   color: string | null;
   previewServerUrl: string | null;
   ownSchema: boolean;
+  trustHost: boolean;
 }
 
-/** A draft change (`PATCH drafts/:name`): label, color, and the draft's preview address (null: back to the site's). */
+/**
+ * A draft change (`PATCH drafts/:name`): label, color, and the draft's preview address (null: back to the site's).
+ * `trustHost` false keeps the address's host out of latest.json; a new address without it, or null, sets it back to true.
+ */
 export interface DraftPatch {
   label?: string;
   color?: string;
   previewServerUrl?: string | null;
+  trustHost?: boolean;
 }
 
 /** Studio's draft colors (the palette of its version switcher). */
@@ -45,7 +54,8 @@ export function parseLabelPatch(body: unknown): DraftPatch | null {
       const url = cleanSiteUrl(v);
       if (url === undefined) return null;
       out.previewServerUrl = url;
-    } else return null;
+    } else if (k === "trustHost" && typeof v === "boolean") out.trustHost = v;
+    else return null;
   }
   return Object.keys(out).length ? out : null;
 }
@@ -62,13 +72,17 @@ type Row = {
   color: string | null;
   preview_url: string | null;
   own_schema: number | null;
+  trust_host: number | null;
 };
 
 export interface DraftsTable extends DraftStoragePort {
   list(site: string): Promise<DraftIndexRow[]>;
   /** Set a draft's label, color and/or preview address; null when there is no such draft. */
   setLabel(site: string, name: string, patch: DraftPatch): DraftIndexRow | null;
-  /** The hosts of the drafts' own preview addresses (trusted for `__draft`, as the site's preview server is). */
+  /**
+   * The hosts of the drafts' own preview addresses (trusted for `__draft`, as the site's preview server is), except the
+   * drafts whose `trustHost` is false.
+   */
   draftPreviewHosts(): string[];
   /**
    * The hosts that a draft's address added to latest.json, now or before. One that no draft has any more is removed
@@ -128,9 +142,9 @@ function parseOwner(raw: string): { kind: "id" | "slug" | "untyped"; value: stri
   return { kind: "untyped", value: raw };
 }
 
-/** The hosts of the drafts' own preview addresses. */
+/** The hosts of the drafts' own preview addresses, without the drafts that keep their host out (`trust_host` 0). */
 function draftPreviewHosts(sql: Sql): string[] {
-  const rows = sql.exec<{ preview_url: string }>(`SELECT DISTINCT preview_url FROM drafts WHERE preview_url IS NOT NULL`).toArray();
+  const rows = sql.exec<{ preview_url: string }>(`SELECT DISTINCT preview_url FROM drafts WHERE preview_url IS NOT NULL AND trust_host = 1`).toArray();
   return rows.flatMap((r) => {
     try {
       return [new URL(r.preview_url).host];
@@ -148,6 +162,8 @@ export function migrate(sql: Sql) {
   const cols = new Set(sql.exec<{ name: string }>(`PRAGMA table_info(drafts)`).toArray().map((c) => c.name));
   if (!cols.has("preview_url")) sql.exec(`ALTER TABLE drafts ADD COLUMN preview_url TEXT`).toArray();
   if (!cols.has("own_schema")) sql.exec(`ALTER TABLE drafts ADD COLUMN own_schema INTEGER NOT NULL DEFAULT 0`).toArray();
+  // Added later: 0 keeps the host of the draft's address out of latest.json (a coding session's dev server).
+  if (!cols.has("trust_host")) sql.exec(`ALTER TABLE drafts ADD COLUMN trust_host INTEGER NOT NULL DEFAULT 1`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS dismissed (slug TEXT PRIMARY KEY)`).toArray();
   sql.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).toArray();
   // Added later: the hosts that drafts added to latest.json. A publish may have added the ones of now already.
@@ -169,6 +185,7 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
     color: r.color,
     previewServerUrl: r.preview_url ?? null,
     ownSchema: r.own_schema === 1,
+    trustHost: r.trust_host !== 0,
   });
   const get = (site: string, name: string) => {
     const [r] = sql.exec<Row>(`SELECT * FROM drafts WHERE name = ?`, name).toArray();
@@ -234,15 +251,28 @@ export function draftsTable(sql: Sql, now: () => Date = () => new Date()): Draft
       return sql.exec<{ slug: string }>(`SELECT slug FROM dismissed`).toArray().map((r) => r.slug);
     },
     setLabel(site, name, patch) {
-      // `previewServerUrl` null clears the draft's address: only a key that is present changes it.
+      // `previewServerUrl` null clears the draft's address: only a key that is present changes it. `trust_host`: a new
+      // address takes `trustHost` (true when absent); null sets it back to 1; `trustHost` alone changes it only on a draft
+      // that has an address.
       const setPreview = patch.previewServerUrl !== undefined ? 1 : 0;
+      const url = patch.previewServerUrl ?? null;
+      const trust = patch.trustHost === false ? 0 : 1;
+      const setTrust = patch.trustHost !== undefined ? 1 : 0;
       const [r] = sql
         .exec<Row>(
-          `UPDATE drafts SET label = COALESCE(?, label), color = COALESCE(?, color), preview_url = CASE WHEN ? = 1 THEN ? ELSE preview_url END WHERE name = ? RETURNING *`,
+          `UPDATE drafts SET label = COALESCE(?, label), color = COALESCE(?, color),
+             trust_host = CASE WHEN ? = 1 THEN (CASE WHEN ? IS NULL THEN 1 ELSE ? END) WHEN ? = 1 AND preview_url IS NOT NULL THEN ? ELSE trust_host END,
+             preview_url = CASE WHEN ? = 1 THEN ? ELSE preview_url END
+           WHERE name = ? RETURNING *`,
           patch.label ?? null,
           patch.color ?? null,
           setPreview,
-          patch.previewServerUrl ?? null,
+          url,
+          trust,
+          setTrust,
+          trust,
+          setPreview,
+          url,
           name,
         )
         .toArray();
