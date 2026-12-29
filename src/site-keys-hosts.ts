@@ -28,7 +28,9 @@ export const analyticsAdminOrigin = (env: Pick<Env, "ANALYTICS_ADMIN_ORIGIN">) =
 /** A JSON request: its status and body, or null when there was no answer. */
 async function request(url: string, init: RequestInit): Promise<{ status: number; body: unknown } | null> {
   try {
-    const res = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    // Not "error": Workers refuse that value, so no request would go out. A redirect is no answer from who we asked.
+    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status >= 300 && res.status < 400) return null;
     return { status: res.status, body: await res.json().catch(() => null) };
   } catch {
     return null;

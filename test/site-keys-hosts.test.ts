@@ -47,6 +47,8 @@ beforeEach(async () => {
   };
   const studio = fakeStudio((url, init) => {
     const method = init?.method ?? "GET";
+    // As the Workers runtime does; Bun accepts it.
+    if (init?.redirect === "error") throw new TypeError('Invalid redirect value. Use "follow" or "manual".');
     calls.push({ method, url, auth: new Headers(init?.headers).get("authorization"), body: init?.body ? JSON.parse(String(init.body)) : null });
     return answers[`${method} ${url}`]?.() ?? new Response("unexpected", { status: 599 });
   });
@@ -67,6 +69,18 @@ async function ui(method: string, path: string, body?: unknown, headers: Record<
   return { status: res.status, headers: res.headers, text, body: JSON.parse(text) as Record<string, any> };
 }
 const failing = (key: string, status: number, body: unknown) => (answers[key] = () => (body === null ? new Response("no", { status }) : Response.json(body, { status })));
+
+test("a redirect is never followed: it counts as no answer", async () => {
+  const away = () => new Response(null, { status: 302, headers: { location: "https://elsewhere.test/" } });
+  answers[`POST ${STUDIO}/api/cms/acme/key-pairs`] = away;
+  answers[`POST ${STUDIO}/api/_apps/analytics/token`] = away;
+  expect((await ui("POST", "keys")).body.code).toBe("keys_unknown");
+  expect((await ui("GET", "hosts")).body.code).toBe("studio_unreachable");
+  answers[`POST ${STUDIO}/api/_apps/analytics/token`] = () => Response.json({ token: permissionOf(WRITE) });
+  answers[`GET ${ADMIN}/origins/s123`] = away;
+  expect((await ui("GET", "hosts")).body.code).toBe("analytics_unreachable");
+  expect(calls.some((c) => c.url.includes("elsewhere"))).toBe(false);
+});
 
 describe("creating the keys", () => {
   const KEYS = `POST ${STUDIO}/api/cms/acme/key-pairs`;
