@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { setLocale } from "../web/i18n/locale-store";
 import { cmsRouteAllowed } from "../src/studio";
-import { blockLabel, cmsClient, CmsError, httpAnswer, pagesOf, toolAnswer, type CmsTransport, type ContentIndex } from "../web/editor/cms";
+import { blockLabel, cmsClient, CmsError, httpAnswer, pagesOf, serverText, toolAnswer, type CmsTransport, type ContentIndex } from "../web/editor/cms";
 
 describe("cms proxy allowlist", () => {
   test("editing routes pass", () => {
@@ -122,6 +123,7 @@ describe("a publish whose answer is lost", () => {
     expect(await publish(() => Promise.reject(new Error("MCP error -32001: Request timed out")))).toEqual(lost);
     expect(await publish(async () => toolAnswer({ isError: true, content: [{ type: "text", text: "Tool timed out" }] }))).toEqual(lost);
     expect(await publish(async () => httpAnswer(524, null))).toEqual(lost);
+    expect(await publish(async () => httpAnswer(524, { status: 524, title: "A timeout occurred" }))).toEqual(lost);
     expect(await publish(async () => httpAnswer(200, null))).toEqual(lost);
     expect(await publish(async () => toolAnswer({ content: [] }))).toEqual(lost);
   });
@@ -135,5 +137,19 @@ describe("a publish whose answer is lost", () => {
     expect(await publish(async () => httpAnswer(200, { isError: false, structuredContent: { result: "published", revision: "r" } }))).toBe("live");
     const drafts = cmsClient(() => Promise.reject(new TypeError("Failed to fetch")), "acme/shop-drafts").listDrafts();
     await expect(drafts).rejects.toThrow("Failed to fetch");
+  });
+});
+
+describe("the server's errors in the reader's language", () => {
+  afterEach(() => setLocale("en"));
+  test("English keeps the server's words", () => {
+    expect(serverText("The CMS storage is unavailable; try again", 503, "unavailable")).toBe("The CMS storage is unavailable; try again");
+  });
+  test("pt-BR has a text for the code, one line for any other failure, and keeps a refusal it does not know", () => {
+    setLocale("pt-BR");
+    expect(serverText("The CMS storage is unavailable; try again", 503, "unavailable")).toBe("O armazenamento está indisponível. Tente de novo em instantes.");
+    expect(serverText("No answer", 200, -32603)).toBe("O servidor não conseguiu fazer isso. Tente de novo em instantes.");
+    expect(serverText("HTTP 502", 502)).toBe("O servidor não conseguiu fazer isso. Tente de novo em instantes.");
+    expect(serverText("A label (1-80 characters).", 400, "invalid_body")).toBe("A label (1-80 characters).");
   });
 });

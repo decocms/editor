@@ -114,9 +114,12 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         void ed.refresh().catch(() => {});
       }
     } catch (e) {
-      toast.error(tr("releases.couldNotRollBack"), { description: e instanceof Error ? e.message : String(e) });
-      // Interrupted (the server cannot tell whether it went live): show what is live now.
-      if (e instanceof CmsError && e.code === "publish_unknown") load(null);
+      const description = e instanceof Error ? e.message : String(e);
+      // Interrupted (nobody can tell whether it went live): not a failure. Show what is live now.
+      if (e instanceof CmsError && e.code === "publish_unknown") {
+        toast.warning(tr("releases.mayBeLive"), { description });
+        load(null);
+      } else toast.error(tr("releases.couldNotRollBack"), { description });
     } finally {
       setBusy(null);
     }

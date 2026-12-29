@@ -1406,3 +1406,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-29 · phone-content · Content is one column on a phone, and a change that was not saved shows in the pill
+
+- Agent: claude-opus-5-6
+- Context: On a phone, Content showed its three columns, two of them outside the screen. The "Not saved" toast covered the header of a tall panel and the "New" button.
+- Decision:
+  - Content opens at the types. A type opens its entries, and an entry opens its form. Back goes one step up. The one entry of a type goes back to the types.
+  - The three columns stay drawn, so that a list keeps its place, and a turn of the phone keeps the form.
+  - "Not saved" is a strip over the bar, or under the header of the open panel, until the change is saved. It is no longer a toast on a phone. Wider, the toast stays.
+  - The conflict dialog is a sheet at the foot on a phone.
+  - "Copy link to this field" is not there on a touch screen. It shows only on hover, so a finger hit a button that nobody could see. The link of the entry or section stays in the header.
+  - In pt-BR, a server error shows the text of its code, or one general line. In English, the server's own words stay. A refusal that names a wrong value also keeps its words.
+  - A storage failure at the last write of a publish or a rollback answers `publish_unknown`, not "try again": the write may have landed. The CDN is purged first.
+- Other options: Open Content at the pages (the types would be hard to find); a toast at another place (it always covers something).
+- Risk: low. The relay from Studio's drafts still answers "try again"; that path is leaving.
+- Undo: Revert the pull request.
+- Status: open

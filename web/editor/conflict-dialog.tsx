@@ -134,7 +134,8 @@ function BlockSteps({ conflict, people }: { conflict: BlockConflict; people: Map
   const theirMeta = fromLive ? (when ? tr("conflict.publishedWhen", { when: relative(when) }) : tr("conflict.livePublished")) : when ? tr("conflict.savedWhen", { when: relative(when) }) : tr("conflict.alreadySaved");
   return (
     <AlertDialog open>
-      <AlertDialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl" data-testid="conflict-dialog" onEscapeKeyDown={(e) => e.preventDefault()}>
+      <AlertDialogContent // On a phone: a sheet at the foot, as wide as the screen, with its buttons under the thumb.
+        className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-2xl max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[calc(100dvh-env(safe-area-inset-top)-12px)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-4 max-sm:rounded-b-none max-sm:rounded-t-[28px] max-sm:p-5 max-sm:pb-[max(20px,env(safe-area-inset-bottom))]" data-testid="conflict-dialog" onEscapeKeyDown={(e) => e.preventDefault()}>
         <AlertDialogHeader className="text-left">
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
@@ -172,7 +173,7 @@ function BlockSteps({ conflict, people }: { conflict: BlockConflict; people: Map
             <Review parts={merge.parts} sideOf={sideOf} labelOf={labelOf} theirName={theirName} onFlip={(p) => (p.by === "both" ? setStep(asked.indexOf(p)) : choose(p, sideOf(p) === "mine" ? "theirs" : "mine"))} />
           )}
         </div>
-        <AlertDialogFooter className="items-center gap-2">
+        <AlertDialogFooter className="items-center gap-2 max-sm:items-stretch max-sm:[&>button]:h-12 max-sm:[&>button]:text-base">
           {step > 0 && (
             <Button type="button" variant="outline" data-testid="conflict-back" onClick={() => setStep((s) => s - 1)}>
               {tr("conflict.previous")}
@@ -247,13 +248,13 @@ function Review({ parts, sideOf, labelOf, theirName, onFlip }: { parts: BlockPar
                     ? tr("conflict.byYou")
                     : tr("conflict.byThem", { name: theirName });
           return (
-            <li key={p.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+            <li key={p.id} className="flex items-center gap-2 px-3 py-2 text-sm max-sm:pr-1">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate font-medium">{labelOf(p)}</span>
                 <span className="text-xs text-muted-foreground">{by}</span>
               </span>
               <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs", s === "mine" ? "border-primary text-primary" : "border-warning text-foreground")}>{s === "mine" ? tr("conflict.keptMine") : tr("conflict.keptTheirs", { name: theirName })}</span>
-              <Button type="button" variant="ghost" size="sm" onClick={() => onFlip(p)}>
+              <Button type="button" variant="ghost" size="sm" className="max-sm:h-11" onClick={() => onFlip(p)}>
                 {tr("conflict.change")}
               </Button>
             </li>

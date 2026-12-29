@@ -94,12 +94,14 @@ export function ViewOnlyNoDraft() {
 }
 
 /** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on. */
-export function useSaveErrorToast() {
+function useSaveErrorToast() {
   const ed = useEditor();
   const { save } = ed;
   const saveError = save.kind === "error" ? save : null;
   const retrySave = ed.retrySave;
   const reloadDraft = ed.reloadDraft;
+  // A phone says it in the pill (focus.tsx `SaveProblem`): the message goes when the panel gets narrow.
+  useEffect(() => () => void toast.dismiss(SAVE_TOAST), []);
   useEffect(() => {
     if (!saveError) return void toast.dismiss(SAVE_TOAST);
     const conflict = !!saveError.conflict;
@@ -369,7 +371,7 @@ function WritableDraftBar() {
 }
 
 const SAVE_TOAST = "draft-save-error";
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };
 

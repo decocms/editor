@@ -22,7 +22,8 @@ export const FieldLinkProvider = FieldLinkContext.Provider;
 /**
  * The gutter button beside a form field that copies a link to it. Shown on
  * hover of its own field (not of a field nested inside it) or on keyboard
- * focus; renders nothing where the form has no link builder.
+ * focus; not there on a touch screen, which cannot show it (a finger would hit
+ * a button that nobody sees); renders nothing where the form has no link builder.
  */
 export function CopyFieldLinkButton({ path }: { path: string }) {
   const t = useT();
@@ -38,7 +39,7 @@ export function CopyFieldLinkButton({ path }: { path: string }) {
       aria-label={label}
       title={label}
       onClick={() => copy(fieldLink(path))}
-      className="absolute -left-5 top-1 flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+      className="absolute -left-5 top-1 flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity [@media(hover:none)]:hidden hover:bg-accent hover:text-foreground focus-visible:opacity-100"
     >
       <Link01 size={12} />
     </button>

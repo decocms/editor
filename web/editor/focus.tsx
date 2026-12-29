@@ -11,7 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { displayDrafts, draftMatches } from "./draft-names";
-import { draftLine, useSaveErrorToast } from "./draft-bar";
+import { draftLine, errText } from "./draft-bar";
 import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
@@ -197,6 +197,9 @@ export function FocusFrame({
   const panels = f.on && (
     <PhonePanels sections={sections} section={section} go={go} site={site} sites={sites} account={account} />
   );
+  const { save } = useEditor();
+  const failed = save.kind === "error" ? save : null;
+  const problem = useMemo(() => failed && <SaveProblem message={failed.message} conflict={!!failed.conflict} />, [failed?.message, failed?.conflict]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = section === "editor" ? (f.page?.label ?? site.title) : labelOf(sections, section);
   return (
     <PillFrame
@@ -212,6 +215,7 @@ export function FocusFrame({
           <span className="truncate">{name}</span>
         </button>
       }
+      problem={problem}
       panels={panels}
     >
       {children}
@@ -367,6 +371,25 @@ function Middle({ title, line, onClick, aria }: { title: string; line?: string |
   );
 }
 
+/** A change that was not saved, and what to do: over the bar, or under the header of the open panel. It stays until the
+ * change is saved. Not a toast: on a phone it would cover the buttons of a tall panel. */
+function SaveProblem({ message, conflict }: { message: string; conflict: boolean }) {
+  const { retrySave, reloadDraft } = useEditor();
+  const run = () => void (conflict ? reloadDraft : retrySave)().catch((e) => toast.error(tr(conflict ? "draftBar.couldNotReloadTheDraft" : "draftBar.couldNotSave"), { description: errText(e) }));
+  return (
+    <div role="alert" data-save-problem className="pill-scale flex min-h-13 items-center gap-2.5 rounded-[18px] bg-foreground py-1 pr-1 pl-4 text-background">
+      <AlertTriangle size={20} className="shrink-0" />
+      <span className="flex min-w-0 flex-1 flex-col py-1">
+        <b className="text-[15px] leading-5 font-semibold">{tr(conflict ? "draftBar.conflict" : "draftBar.notSaved")}</b>
+        <span className="line-clamp-2 text-[13px] leading-[17px] opacity-80">{message}</span>
+      </span>
+      <button type="button" onClick={run} className="h-11 shrink-0 rounded-xl px-3 text-[15px] font-semibold active:opacity-70 focus-ring">
+        {tr(conflict ? "draftBar.reload" : "pill.retry")}
+      </button>
+    </div>
+  );
+}
+
 /** "Hero removed · Undo", for a few seconds: in the bar, or at the foot of the sections. It goes away when the block
  * changes again: an undo would take that change back too. */
 export function Notice({ bar }: { bar?: boolean }) {
@@ -413,7 +436,6 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
   const { nav, send } = f;
   const p = { nav, send };
   const menu = { label: tr("pill.menu"), go: () => send({ type: "back" }) };
-  useSaveErrorToast();
   useNoticeEnd();
   const inMenu = MENU_SECTIONS.flatMap((id) => sections.find((s) => s.id === id) ?? []);
   const more = sections.filter((s) => !MENU_SECTIONS.includes(s.id));

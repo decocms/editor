@@ -54,6 +54,7 @@ import {
   NotPublishedError,
   ProductionMovedError,
   PublishConflictError,
+  ReleaseUnknownError,
   publishCmsDraft,
   RevisionNotFoundError,
   RevisionTooLargeError,
@@ -150,6 +151,11 @@ function previewOrigin(site: CmsSite): string | null {
 }
 
 function cmsError(c: Context<CmsEnv>, err: unknown) {
+  // deco Editor addition: the write of latest.json has no sure end (as `publishUnknown` in ../direct.ts).
+  if (err instanceof ReleaseUnknownError) {
+    console.error("cms: a release may or may not be live", { error: err.message });
+    return c.json({ error: "The publish was interrupted. Check Releases to see what is live.", code: "publish_unknown" }, 502);
+  }
   // deco Editor addition: the draft would overwrite a change on live (see PublishConflictError).
   if (err instanceof PublishConflictError) {
     return c.json(

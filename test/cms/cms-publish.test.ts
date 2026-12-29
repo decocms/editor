@@ -15,6 +15,7 @@ import {
   PublishConflictError,
   PUBLISH_ATTEMPTS,
   publishCmsDraft,
+  ReleaseUnknownError,
   RevisionNotFoundError,
   RevisionTooLargeError,
   rollbackToRevision,
@@ -586,6 +587,19 @@ describe("publishCmsDraft", () => {
     expect(
       (await readDraftIndex(delivery.store, SITE, draft.slug)).names,
     ).toEqual(["a"]);
+  });
+
+  it("deco Editor: only a failure of the last write is a release that may be live", async () => {
+    const { deps, draft, save, delivery } = setup();
+    await save("a", { v: 1 });
+    const failOn = (match: (key: string) => boolean) => {
+      delivery.hooks.beforePut = (key) => {
+        if (match(key)) throw new DeliveryUnavailableError(key, new Error("500"));
+      };
+      return publishCmsDraft(deps, draft, "").catch((e: unknown) => e);
+    };
+    expect(await failOn((k) => k.endsWith("/meta.json"))).not.toBeInstanceOf(ReleaseUnknownError);
+    expect(await failOn((k) => k === deliveryKeys.latest(SITE))).toBeInstanceOf(ReleaseUnknownError);
   });
 
   // deco Editor: the block objects, the revision's index.json and the preview hosts run at once (writeAndPoint);

@@ -22,7 +22,7 @@ import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
@@ -64,6 +64,18 @@ export function ContentBrowser() {
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
   const phone = useFocus().on;
+  // A phone has one column at a time: the types, a type's entries, an entry. The three stay drawn, so that a list keeps
+  // its place and a turn of the phone keeps the form.
+  const [atTypes, setAtTypes] = useState(true);
+  const at = openKey ? 2 : atTypes ? 0 : 1;
+  const column = (n: number) => phone && cn("absolute inset-0 w-auto border-r-0 transition-[translate,opacity,visibility] duration-250 ease-out motion-reduce:transition-none", n !== at && cn("invisible opacity-0", n < at ? "-translate-x-1/4" : "translate-x-full"));
+  // The row that was tapped is gone: the focus goes to the title, which says where we are.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const wasAt = useRef(at);
+  useEffect(() => {
+    if (phone && wasAt.current !== at && document.activeElement?.closest("[data-content-column]")) heading.current?.focus({ preventScroll: true });
+    wasAt.current = at;
+  }, [phone, at]);
   const [creating, setCreating] = useState<"page" | "block" | null>(null);
   const [deleting, setDeleting] = useState<PageToDelete | null>(null);
 
@@ -96,6 +108,7 @@ export function ContentBrowser() {
     if (!type) return;
     setView({ kind: "type", id: type.id });
     setOpenKey(link.block);
+    setAtTypes(false);
     setJson(false);
     setScreen(link.section !== undefined ? { kind: "section", index: link.section } : { kind: "list" });
     setField(link.field ?? null);
@@ -186,11 +199,33 @@ export function ContentBrowser() {
   const listTitle = view.kind === "changes" ? tr("content.changesInDraft") : view.kind === "seo" ? tr("content.seo") : type ? label(type) : "";
   const create = () => void (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")));
   const newLabel = createKind === "page" ? tr("common.newPage") : listTitle ? tr("content.newIn", { type: listTitle }) : tr("content.newEntry");
+  // On a phone, one step up: out of the section, out of the entry, out of the type.
+  const up =
+    at === 0
+      ? null
+      : at === 1
+        ? { label: tr("common.content"), go: () => setAtTypes(true) }
+        : screen.kind !== "list"
+          ? { label: blockLabel(openKey!, ed.blocks[openKey!]?.body), go: () => setScreen({ kind: "list" }) }
+          : { label: atTypes ? tr("common.content") : listTitle, go: () => setOpenKey(null) };
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b border-border px-4", phone && at > 0 && "pl-1")}>
+        {phone ? (
+          <div className="flex min-w-0 flex-1 items-center">
+            {up && (
+              <button type="button" onClick={up.go} aria-label={tr("pill.backTo", { name: up.label })} className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl active:bg-accent focus-ring">
+                <ChevronLeft size={20} />
+              </button>
+            )}
+            <h1 ref={heading} tabIndex={-1} className="flex min-w-0 items-center gap-1.5 text-base font-semibold outline-none">
+              {at === 2 && trail.label && trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
+              <span className="truncate">{at === 0 ? tr("common.content") : at === 1 ? listTitle || tr("common.content") : trail.label || entryTitle}</span>
+            </h1>
+          </div>
+        ) : (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
           {openKey && screen.kind !== "list" && (
             <button
@@ -219,6 +254,7 @@ export function ContentBrowser() {
             </>
           )}
         </div>
+        )}
         {openKey && linkOf && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -226,6 +262,7 @@ export function ContentBrowser() {
                 type="button"
                 variant="ghost"
                 size="icon-xs"
+                className={cn(phone && "size-11")}
                 aria-label={tr("contentLink.copyLink")}
                 onClick={() => copyLink(linkOf({ block: openKey, ...(screen.kind === "section" ? { section: screen.index } : {}) }))}
               >
@@ -235,34 +272,39 @@ export function ContentBrowser() {
             <TooltipContent side="bottom">{tr("contentLink.copyLink")}</TooltipContent>
           </Tooltip>
         )}
-        {/* On a phone the list's own button is outside the screen. */}
-        {phone && createKind && ed.canWrite && (
-          <Button type="button" size="sm" aria-label={newLabel} onClick={create} className="h-10 shrink-0">
+        {/* On a phone the list has no bar of its own: this header is its title. */}
+        {phone && at === 1 && createKind && ed.canWrite && (
+          <Button type="button" size="sm" aria-label={newLabel} onClick={create} className="h-11 shrink-0">
             <Plus size={16} /> {tr("common.new")}
           </Button>
         )}
         <DraftBar />
       </header>
-      <div className="flex min-h-0 flex-1">
+      <div className={cn("flex min-h-0 flex-1", phone && "relative overflow-clip")} data-content-columns={phone ? at : undefined}>
         <ContentTypesSidebar
+          touch={phone}
+          className={cn(column(0))}
           tree={tree}
           view={view}
           openTypeId={openRow && view.kind === "type" && openRow.type.id !== view.id ? openRow.type.id : null}
           onSelect={(v) => {
             setView(v);
             setOpenKey(null);
+            setAtTypes(false);
             setJson(false);
             setQuery("");
           }}
           onOpenEntry={(t, entry) => {
             setView({ kind: "type", id: t.id });
             setQuery("");
+            // The one entry of its type: Back is the types.
+            setAtTypes(true);
             open(entry.key);
           }}
           settings={null}
         />
-        <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5">
+        <div data-content-column className={cn("flex w-[300px] shrink-0 flex-col border-r border-border", column(1))}>
+          <div className={cn("flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border pr-3 pl-3.5", phone && "hidden")}>
             <span className="truncate text-sm font-semibold">{listTitle || tr("common.content")}</span>
             {createKind && ed.canWrite && (
               <Tooltip>
@@ -323,7 +365,7 @@ export function ContentBrowser() {
                     <PageMenu
                       page={{ name: entry.key, label: title, path: pagePathOf(entry) ?? "" }}
                       onDelete={setDeleting}
-                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100")}
+                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100", phone && "size-11 opacity-100")}
                     />
                   )}
                 </li>
@@ -341,7 +383,7 @@ export function ContentBrowser() {
             )}
           </ul>
         </div>
-        <section className="flex min-w-0 flex-1">
+        <section data-content-column className={cn("flex min-w-0 flex-1", column(2))}>
           <div className="flex min-w-0 flex-1 flex-col">
             {openKey && <PaneTabs json={json} onChange={setJson} />}
             {!openKey ? (
@@ -380,11 +422,11 @@ export function ContentBrowser() {
 }
 
 /** Follows the layout, box for box: the header with the draft pill, the types column (search, Changes, groups of
- * types), the entries column (search bar, two-line rows) and the empty editor. */
+ * types), the entries column (search bar, two-line rows) and the empty editor. On a phone: the types only. */
 export function ContentSkeleton() {
   const phone = useFocus().on;
   const type = (w: number) => (
-    <div className="flex h-[30px] items-center gap-2.5 rounded-lg px-2.5">
+    <div className={cn("flex h-[30px] items-center gap-2.5 rounded-lg px-2.5", phone && "h-11")}>
       <Skeleton className="size-2 shrink-0 rounded-full" />
       <Skeleton className="h-3" style={{ width: w }} />
     </div>
@@ -403,9 +445,9 @@ export function ContentSkeleton() {
         <DraftBarSkeleton />
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav className="flex min-h-0 w-[232px] shrink-0 flex-col border-r">
+        <nav className={cn("flex min-h-0 w-[232px] shrink-0 flex-col border-r", phone && "w-full border-r-0")}>
           <div className="shrink-0 px-2.5 pt-3 pb-1">
-            <div className="h-8 w-full rounded-lg bg-muted/60" />
+            <div className={cn("h-8 w-full rounded-lg bg-muted/60", phone && "h-11")} />
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-px overflow-hidden px-2.5 pb-4">
             <div className="mt-1.5 mb-0.5">{type(110)}</div>
@@ -417,12 +459,7 @@ export function ContentSkeleton() {
             {type(64)}
           </div>
         </nav>
-        <div className="flex w-[300px] shrink-0 flex-col border-r border-border">
-          {phone && (
-            <div className="flex h-10 shrink-0 items-center border-b border-border pl-3.5">
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          )}
+        <div className={cn("flex w-[300px] shrink-0 flex-col border-r border-border", phone && "hidden")}>
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
             <Skeleton className="h-3 w-24" />

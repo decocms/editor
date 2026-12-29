@@ -81,6 +81,7 @@ interface PillState {
   front: string | null;
   /** 1: the front panel is deeper than the one before it. -1: it is the way back. 0: from or to the bar. */
   dir: -1 | 0 | 1;
+  problem: ReactNode;
   report(id: string, height: number | null): void;
   over(id: string, close: (() => void) | null): void;
 }
@@ -128,6 +129,8 @@ function useKeyboard(frame: RefObject<HTMLElement | null>): number {
 }
 
 /** How long a keyboard takes to show in the visual viewport. */
+/** The room of `problem` over the bar: two lines of text, and the gap. */
+const PROBLEM_ROOM = 72;
 export const KEYBOARD_WAIT_MS = 400;
 /** In a frame of another site the visual viewport may stay as it is while the keyboard covers the frame's foot. Then the
  * field goes to the top of its panel, with room under the last one, and the browser is asked to show it. */
@@ -200,6 +203,7 @@ export function PillFrame({
   over: fullBleed,
   bar,
   chip,
+  problem,
   panels,
   children,
 }: {
@@ -212,6 +216,8 @@ export function PillFrame({
   over: boolean;
   bar: ReactNode;
   chip: ReactNode;
+  /** What must be seen now (a change that was not saved): over the bar, or in the panel that is open. */
+  problem?: ReactNode;
   /** The frame's own panels (`PillPanel`s). */
   panels: ReactNode;
   children: ReactNode;
@@ -320,7 +326,7 @@ export function PillFrame({
   useUnseenKeyboard(on, box);
   usePillDrag(on, box, motion, live);
 
-  const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, report, over }), [slot, width, sizes, front, dir, report, over]);
+  const state = useMemo<PillState>(() => ({ slot, width, sizes, front, dir, problem, report, over }), [slot, width, sizes, front, dir, problem, report, over]);
   const modal = !!front && !(topOver === null && keepsPage(nav.panel));
   return (
     <Ctx.Provider value={on ? state : null}>
@@ -333,13 +339,18 @@ export function PillFrame({
           inert={modal || undefined}
           className={cn("flex min-h-0 flex-1 flex-col", on && fullBleed && "-mb-[env(safe-area-inset-bottom)]")}
           // Under a screen with lists and forms, the room of the pill: its last row can be read and tapped.
-          style={on && !fullBleed ? { paddingBottom: mini ? CHIP_HEIGHT + 12 : REST_HEIGHT + 20 } : undefined}
+          style={on && !fullBleed ? { paddingBottom: (mini ? CHIP_HEIGHT + 12 : REST_HEIGHT + 20) + (problem ? PROBLEM_ROOM : 0) } : undefined}
         >
           {children}
         </div>
         {on && (
           <>
             <div aria-hidden onClick={() => !locked && shut()} className={cn("absolute inset-0 z-20 bg-scrim transition-opacity duration-200 motion-reduce:transition-none", modal ? "opacity-100" : "pointer-events-none opacity-0")} />
+            {problem && !front && !locked && (
+              <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ width, bottom: foot + height + 8 }}>
+                {problem}
+              </div>
+            )}
             <div
               ref={box}
               data-pill={front ?? (mini ? "chip" : "bar")}
@@ -628,6 +639,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
           </div>
         ) : null}
       </div>
+      {front && pill.problem && <div className="shrink-0 px-3 pt-1 pb-2">{pill.problem}</div>}
       {bare ? c.children : <div className="pill-scale min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4 [scrollbar-width:none]">{c.children}</div>}
       {c.footer && <div className="pill-scale shrink-0 px-4 pt-2 pb-4">{c.footer}</div>}
     </div>,

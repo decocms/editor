@@ -42,11 +42,16 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
   const cms = new FakeCms(blocks ?? { "pages-Home": home(), "pages-About": about() }, longMeta(1));
   const base = cms.client() as unknown as Record<string, unknown>;
   const changes = () => (cms.saves.length ? { "pages-Home": { kind: "set", version: cms.versions["pages-Home"], baseVersion: "v0" } } : {});
+  /** `save`: what a save answers with, while it is set. */
+  const broken: { save: Error | null } = { save: null };
   const client = {
     ...base,
     changes: async () => ({ changes: changes() }),
     indexAndChanges: async (...a: unknown[]) => [((await (base.indexAndChanges as (...x: unknown[]) => Promise<unknown[]>)(...a)) as unknown[])[0], { changes: changes() }],
-    save: async (...a: unknown[]) => ({ ...(await (base.save as (...x: unknown[]) => Promise<object>)(...a)), changes: changes() }),
+    save: async (...a: unknown[]) => {
+      if (broken.save) throw broken.save;
+      return { ...(await (base.save as (...x: unknown[]) => Promise<object>)(...a)), changes: changes() };
+    },
     changesGet: async () => ({ entries: {} }),
     releases: async () => ({ live: null, revisions: [], nextCursor: null }),
     settled: async () => {},
@@ -79,7 +84,7 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     await render(shown, on);
     await tick(30);
   };
-  return { cms, focus: () => focus, render, turn };
+  return { cms, broken, focus: () => focus, render, turn };
 }
 const pill = () => document.querySelector("[data-pill]")!;
 const open = () => pill().getAttribute("data-pill");
@@ -623,4 +628,57 @@ test("the next field, with the keyboard already open, does not count as a keyboa
     if (real.vv) Object.defineProperty(globalThis, "visualViewport", real.vv);
     else delete (globalThis as { visualViewport?: unknown }).visualViewport;
   }
+});
+
+describe("Content on a phone", () => {
+  const at = () => document.querySelector("[data-content-columns]")?.getAttribute("data-content-columns");
+  const title = () => document.querySelector("h1")!.textContent;
+  const row = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-content-columns] button")].find((b) => b.textContent!.startsWith(text))!;
+  test("is one column at a time: the types, the entries, the entry; Back goes one up", async () => {
+    await phone({ section: "content" });
+    expect([at(), title()]).toEqual(["0", "Content"]);
+    await click(row("Pages"));
+    expect([at(), title()]).toEqual(["1", "Pages"]);
+    expect(buttonNamed("New page")).not.toBeNull();
+    await click(row("About"));
+    expect(at()).toBe("2");
+    expect(title()).toStartWith("About");
+    await click(buttonNamed("Back to Pages"));
+    expect(at()).toBe("1");
+    await click(buttonNamed("Back to Content"));
+    expect(at()).toBe("0");
+  });
+  test("turned, the open entry stays, with its three columns", async () => {
+    const p = await phone({ section: "content" });
+    await click(row("Pages"));
+    await click(row("Home"));
+    const form = document.querySelector("[data-content-column]:last-child")!.firstElementChild;
+    await p.turn(false);
+    expect(document.querySelector("[data-content-columns]")).toBeNull();
+    expect(document.querySelector("[data-content-column]:last-child")!.firstElementChild).toBe(form);
+    await p.turn(true);
+    expect([at(), title()]).toEqual(["2", "Home"]);
+  });
+});
+
+test("a change that was not saved shows in the open panel and over the bar, with no toast, until it is saved", async () => {
+  const p = await phone();
+  const problem = () => document.querySelector("[data-save-problem]");
+  await click(buttonNamed("Edit"));
+  await click(buttonNamed("Sections"));
+  expect(problem()).toBeNull();
+  p.broken.save = new CmsError("The storage is down.", 503);
+  await click(document.querySelector("[data-section-row] button[aria-expanded]"));
+  await click(document.querySelector("[data-move=down]"));
+  await tick(1500);
+  expect(front()!.contains(problem())).toBe(true);
+  expect(problem()!.textContent).toBe("Not savedThe storage is down.Retry");
+  expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  await act(async () => p.focus().send({ type: "close" }));
+  expect(pill().contains(problem())).toBe(false);
+  expect(problem()).not.toBeNull();
+  p.broken.save = null;
+  await click(buttonNamed("Retry"));
+  await tick(1500);
+  expect(problem()).toBeNull();
 });
