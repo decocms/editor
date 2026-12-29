@@ -43,6 +43,15 @@ describe("GET /app", () => {
     const out = (await (await handleMcp(req, env as never, { bearer: "x" })).json()) as any;
     expect(out.result.contents[0]._meta["deco/appUrl"]).toBe("https://editor.test/app");
   });
+
+  test("only deco.chat is asked for the fixed sandbox address a site can trust", async () => {
+    const read = async (headers: Record<string, string>) => {
+      const req = new Request("https://editor.test/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: "ui://sites/editor" } }) });
+      return ((await (await handleMcp(req, env as never, { bearer: "x" })).json()) as any).result.contents[0]._meta.ui;
+    };
+    expect((await read({ "x-deco-chat-identity": "seal" })).domain).toBe("editor.apps.decocms.com");
+    expect(await read({})).not.toHaveProperty("domain");
+  });
 });
 
 describe("host transport", () => {

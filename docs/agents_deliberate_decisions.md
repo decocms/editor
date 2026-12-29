@@ -1148,3 +1148,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Each handoff takes up to 120 ms more. A block the person did not touch here follows their own save elsewhere, the same as a press on "Update page"; a block with an edit here keeps the guard and the question.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-28 · feat/fixed-app-address · The app asks deco.chat for a fixed address that sites can trust
+
+- Agent: claude-opus-5-6
+- Context: Inside deco.chat the app ran at a different `<hash>.apps.decocms.com` for each connection. A site's preview obeys only exact addresses, so it never connected: no section selection and no live changes. Gimenes chose that the sites allow the address on `apps.decocms.com`.
+- Decision: The resource asks deco.chat (it sends `x-deco-chat-identity`) for `editor.apps.decocms.com`. A site trusts that one address, not `*.apps.decocms.com`, where other people's apps run.
+- Other options: Open `editor.decocms.com/app` in deco.chat, as Studio does (Gimenes preferred the sites); a relay page on this origin (more parts, and it needs its own pass).
+- Risk: medium. deco.chat gives the label to any app that asks for it, so another connected app can take this address and control the preview of a site that trusts it. deco.chat must keep the label for this server before many sites trust it.
+- Undo: Revert this change.
+- Status: open

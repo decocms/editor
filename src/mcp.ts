@@ -35,6 +35,13 @@ export const APP_PATH = "/app";
  * origin allowlist) may render the iframe with `src` = this URL instead of `srcdoc`; every other host keeps using `text`.
  */
 export const APP_URL_META = "deco/appUrl";
+/**
+ * The fixed sandbox address the app asks of deco.chat (`_meta.ui.domain`; without it the address is a hash per
+ * connection). A site names it in `DECO_STUDIO_ORIGIN`, so its preview trusts the editor inside deco.chat too. Only for
+ * deco.chat (it sends `x-deco-chat-identity`): the format of `ui.domain` is each host's own, and another host may refuse
+ * an app that asks for a domain it does not know.
+ */
+export const DECO_CHAT_APP_DOMAIN = "editor.apps.decocms.com";
 const EDITOR_URI = "ui://sites/editor";
 
 // Where a v8 site's preview may live. The preview iframe is nested inside the sandboxed app iframe, so its origin must
@@ -459,7 +466,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
       case "resources/read":
         if (p.uri !== EDITOR_URI) throw new Error(`Unknown resource: ${p.uri}`);
         result = {
-          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS, resourceDomains: [new URL(request.url).origin] } }, [APP_URL_META]: `${new URL(request.url).origin}${APP_PATH}` } }],
+          contents: [{ uri: EDITOR_URI, mimeType: MCP_APP_MIME, text: withEditorOrigin(bundledHtml as unknown as string, new URL(request.url).origin), _meta: { ui: { csp: { frameDomains: FRAME_DOMAINS, resourceDomains: [new URL(request.url).origin] }, ...(request.headers.has("x-deco-chat-identity") ? { domain: DECO_CHAT_APP_DOMAIN } : {}) }, [APP_URL_META]: `${new URL(request.url).origin}${APP_PATH}` } }],
         };
         break;
       case "prompts/list":
