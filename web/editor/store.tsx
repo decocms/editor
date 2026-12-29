@@ -1070,6 +1070,9 @@ export function EditorProvider({
         }
       },
       async deleteDraft(name) {
+        // The list decides what opens next and the next "Draft N": with it not loaded yet, read it first (nothing is
+        // deleted if that fails).
+        const known = await loadList();
         const open = draftRef.current === name;
         if (open) {
           pending.current.clear();
@@ -1080,7 +1083,7 @@ export function EditorProvider({
         }
         await client.deleteDraft(name);
         touched.current.gone.add(name);
-        const list = (drafts ?? []).filter((d) => d.name !== name);
+        const list = known.rows.filter((d) => d.name !== name);
         setDrafts(list);
         // The label goes with the row.
         setLabels((ls) => ls.filter((l) => l.branch !== name));
@@ -1094,7 +1097,7 @@ export function EditorProvider({
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list, res]);
           setDraft(res);
-          nameNew(res.name, list, labels);
+          nameNew(res.name, list, known.labels.filter((l) => l.branch !== name));
         });
       },
       load,
