@@ -1327,3 +1327,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A correction in the map takes up to 5 minutes to show.
 - Undo: Revert this change before Studio signs slugs. After that, a revert makes the Worker query with the slug.
 - Status: open
+
+### 2026-12-29 · perf/draft-open-before-list · The draft used last opens before the list
+
+- Agent: claude-opus-5-5
+- Context: H-BT2 of the performance loop. In deco Studio, the preview waits about 1.47 s after the editor's iframe starts: `open_site_editor` (0.43 s), then `get_draft` and `list_drafts` (about 1 s each through Studio's proxy). The task asked for an editor-only fix. The choice below was the agent's.
+- Decision:
+  - The store opens the draft used last (localStorage) as soon as its `get_draft` answers. It does not wait for `list_drafts`. The list only fills the draft menu and the labels. The list picks only when there is no draft used last, or its `get_draft` failed (as before).
+  - A `list_drafts` failure after the draft is open is a console warning, not the editor's error screen. The draft menu then shows only the open draft.
+  - `open_site_editor` does not include the draft. The server does not know the draft used last (it is in the browser), and the host calls the tool, not the app, so the app cannot add arguments. A server guess (the newest draft) would often be the wrong draft and would make the tool slower for every caller.
+  - The app does not start `get_draft` from the tool's arguments before the result. Studio's project app view calls the tool with no arguments, and the app's script is ready only shortly before the result lands.
+- Other options: put `get_draft` in the result of `open_site_editor`; start the draft reads from `ontoolinput` or from a remembered project-to-site map; build `previewUrl` in the browser from `access.previewUrl` and the boot batch.
+- Risk: low. Same requests, same scoping. Only the order of the state updates changes.
+- Undo: Revert this change.
+- Status: open
