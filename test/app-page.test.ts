@@ -1,9 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
-const { APP_FRAME_SRC, appPage, appPageCsp, studioOrigins, STUDIO_ORIGINS_META } = await import("../src/app-page");
+const { APP_FRAME_SRC, STUDIO_MODULES_PREFIX, appPage, appPageCsp, studioOrigins, STUDIO_ORIGINS_META } = await import("../src/app-page");
 const { handleMcp } = await import("../src/mcp");
 const hostTransport = await import("../web/host-transport");
+const { MEDIA_ENCODER_PATH } = await import("../web/editor/optimized-assets");
 
 const env = { STUDIO_ORIGIN: "https://studio.test" };
 
@@ -28,6 +29,9 @@ describe("GET /app", () => {
     expect(csp).toContain("frame-src https:;");
     expect(csp).toContain("frame-ancestors https://studio.decocms.com https://studio-stg.decocms.com https://studio.test");
     expect(csp).not.toContain("frame-ancestors *");
+    // The video encoder (web/editor/optimized-assets.ts) is imported from this origin's /studio-modules/.
+    expect(csp).toContain("script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://editor.test/studio-modules/;");
+    expect(MEDIA_ENCODER_PATH.startsWith(STUDIO_MODULES_PREFIX)).toBe(true);
   });
 
   test("STUDIO_ORIGIN is not duplicated", () => {
