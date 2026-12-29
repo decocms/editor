@@ -25,6 +25,7 @@ import { Hono } from "hono";
 import type { SeedSettings } from "../app-token";
 import type { Env } from "../env";
 import { draftsTable, migrate, parseLabelPatch, type DraftsTable, type SiteSettingsRecord } from "./drafts-table";
+import { draftReadsOnce } from "./draft-reads";
 import { runRpcJob, type RpcJob } from "./legacy";
 import { type HostsSync, syncPreviewHosts, withDraftHosts } from "./preview-trust";
 import { createR2DeliveryStore } from "./r2-store";
@@ -61,6 +62,9 @@ export const RPC_JOB_HEADER = "x-editor-rpc-job";
 export const purgeConfigured = (env: Pick<Env, "CF_PURGE_API_TOKEN" | "CF_DELIVERY_ZONE_ID">) => !!(env.CF_PURGE_API_TOKEN && env.CF_DELIVERY_ZONE_ID);
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** The content protocol's route of a draft (a save batch). */
+const isRpc = (method: string, path: string) => method === "POST" && /^\/[^/]+\/drafts\/[^/]+\/rpc$/.test(path);
 
 /** The routes that move latest.json. */
 const isRelease = (method: string, path: string) => method === "POST" && (/^\/[^/]+\/drafts\/[^/]+\/publish$/.test(path) || /^\/[^/]+\/releases\/[^/]+\/rollback$/.test(path));
@@ -244,7 +248,9 @@ export class CmsSite {
 
   private async route(request: Request, ctx: EditorContext, settings: SiteSettingsRecord, path: string): Promise<Response> {
     const timing = this.timing();
-    const store = createR2DeliveryStore(this.env.DELIVERY!, timing.store);
+    const bucket = createR2DeliveryStore(this.env.DELIVERY!, timing.store);
+    // A save batch reads each draft object once (./draft-reads.ts): only the content protocol's route.
+    const store = isRpc(request.method, path) ? draftReadsOnce(bucket) : bucket;
     const release = isRelease(request.method, path);
     const purge = recordingPurge(createDeliveryPurge({ zoneId: this.env.CF_DELIVERY_ZONE_ID, apiToken: this.env.CF_PURGE_API_TOKEN }));
     const table = this.table;

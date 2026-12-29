@@ -7,6 +7,8 @@ import { draftsTable, migrate, parseLabelPatch, type Sql } from "../../src/cms/d
 import { CmsSite, CTX_HEADER, hasWrites, lockName, RPC_JOB_HEADER, trustedHosts, type EditorContext } from "../../src/cms/site-object";
 import { clearRevisionCache } from "../../src/cms/studio/cms-release";
 import { clearSchemaCache } from "../../src/cms/studio/cms-storage";
+import { createR2DeliveryStore } from "../../src/cms/r2-store";
+import { seedRelease } from "./cms-test-helpers";
 import { fakeR2 } from "./fake-r2";
 
 function sqlOf(db: Database): Sql {
@@ -367,6 +369,88 @@ describe("publish and rollback", () => {
   });
 });
 
+describe("a save batch reads the draft once", () => {
+  const RELEASE = "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55";
+  /** A site with a live release of `n` blocks and a draft `d` that holds all of them. */
+  async function withDraft(n: number) {
+    const t = site();
+    const live: Record<string, unknown> = {};
+    for (let i = 0; i < n; i++) live[`b${i}`] = { __resolveType: "x", v: 0 };
+    await seedRelease(createR2DeliveryStore(t.r2.bucket, { publicOrigin: null }), "acme", RELEASE, live);
+    await t.call("POST", "drafts", { name: "d" });
+    const versions: Record<string, string | null> = {};
+    for (let i = 0; i < n; i++) {
+      const r = await t.rpc("d", "blocks.apply", { set: { [`b${i}`]: { __resolveType: "x", v: 1 } }, ifMatch: { [`b${i}`]: null } });
+      versions[`b${i}`] = r.body.result.versions[`b${i}`];
+    }
+    return { ...t, versions };
+  }
+  /** The editor's save batch (web/editor/cms.ts `save`), with the bucket operations it took (`x-do-timing`). */
+  async function save(t: Awaited<ReturnType<typeof withDraft>>, apply: Record<string, unknown>) {
+    const res = await t.object.fetch(
+      new Request("https://cms-site/acme/drafts/d/rpc", {
+        method: "POST",
+        headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx())), "content-type": "application/json" },
+        body: JSON.stringify([
+          { jsonrpc: "2.0", id: 1, method: "blocks.apply", params: apply },
+          { jsonrpc: "2.0", id: 2, method: "changes.list" },
+          { jsonrpc: "2.0", id: 3, method: "cms.draft" },
+        ]),
+      }),
+    );
+    const text = await res.text();
+    const answers = JSON.parse(text) as Array<{ result?: Record<string, any>; error?: unknown }>;
+    expect(answers.map((a) => a.error ?? null)).toEqual([null, null, null]);
+    for (const [name, version] of Object.entries((answers[0]!.result!.versions ?? {}) as Record<string, string>)) t.versions[name] = version;
+    return { answers, ops: Number(/^(\d+) ops/.exec(res.headers.get("x-do-timing") ?? "")?.[1]) };
+  }
+  const edit = (t: Awaited<ReturnType<typeof withDraft>>, name: string, v: unknown) => ({ set: { [name]: { __resolveType: "x", v } }, ifMatch: { [name]: t.versions[name] ?? null } });
+
+  test("a one-block draft: 9 operations (15 before); each more name in the draft adds 2 (4 before)", async () => {
+    const counts: number[] = [];
+    for (const n of [1, 3, 6]) {
+      const t = await withDraft(n);
+      const a = await save(t, edit(t, "b0", 2));
+      const b = await save(t, edit(t, "b0", 3));
+      expect(b.ops).toBe(a.ops);
+      counts.push(b.ops);
+    }
+    expect(counts).toEqual([9, 13, 19]);
+  });
+
+  test("changes.list and cms.draft answer what they answer on their own right after the save, save after save", async () => {
+    const t = await withDraft(3);
+    // Each built when it runs: its guard is the version the previous save answered.
+    const steps: Array<() => Record<string, unknown>> = [
+      () => edit(t, "b0", 2),
+      () => edit(t, "b1", "x".repeat(2000)),
+      () => ({ set: { fresh: { __resolveType: "x", v: 1 } }, ifMatch: { fresh: null } }), // new to the draft: its index is written
+      () => edit(t, "b0", 3),
+      () => ({ delete: ["b2"], ifMatch: { b2: t.versions.b2 } }),
+      () => ({ set: { b2: { __resolveType: "x", v: "back" } }, ifMatch: { b2: "tombstone" } }),
+    ];
+    for (const step of steps) {
+      const batch = await save(t, step());
+      const changes = await t.rpc("d", "changes.list");
+      const draft = await t.rpc("d", "cms.draft");
+      expect(JSON.stringify(batch.answers[1]!.result)).toBe(JSON.stringify(changes.body.result));
+      expect(JSON.stringify(batch.answers[2]!.result)).toBe(JSON.stringify(draft.body.result));
+    }
+  });
+
+  test("another writer's change to the draft between two saves is in the next save's answers", async () => {
+    const t = await withDraft(2);
+    await save(t, edit(t, "b0", 2));
+    const key = [...t.r2.objects.keys()].find((k) => k.endsWith("/b1.json"))!;
+    const theirs = { ...JSON.parse(t.r2.objects.get(key)!.text), data: { __resolveType: "x", v: "theirs" } };
+    await t.r2.bucket.put(key, JSON.stringify(theirs));
+    const batch = await save(t, edit(t, "b0", 3));
+    expect(JSON.stringify(batch.answers[1]!.result)).toBe(JSON.stringify((await t.rpc("d", "changes.list")).body.result));
+    expect(JSON.stringify(batch.answers[2]!.result)).toBe(JSON.stringify((await t.rpc("d", "cms.draft")).body.result));
+    expect(JSON.stringify(batch.answers[1]!.result)).toContain("b1");
+  });
+});
+
 describe("x-do-timing", () => {
   const timingOf = async (t: ReturnType<typeof site>, body: unknown) => {
     const res = await t.object.fetch(
@@ -404,11 +488,13 @@ describe("x-do-timing", () => {
     // The instance counts its requests (the draft's creation was the first).
     expect(reqs[0]).toBe(2);
     expect(reqs.at(-1)).toBe(21);
-    // A large page: each save reads it back (the save's own read, changes.list, cms.draft).
+    // A large page: each save reads it whole once (its own read); changes.list revalidates it (304) and cms.draft takes
+    // that read.
     const big = await timingOf(t, save({ __resolveType: "page", text: "x".repeat(40 * 1024) }, version));
     const after = await timingOf(t, save({ __resolveType: "page", text: "y".repeat(40 * 1024) }, big.version));
     expect(after.ops).toBe(ops[0]!);
-    expect(after.readKb).toBeGreaterThanOrEqual(3 * 40);
+    expect(after.readKb).toBeGreaterThanOrEqual(40);
+    expect(after.readKb).toBeLessThan(2 * 40);
   });
 });
 
