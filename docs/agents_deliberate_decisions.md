@@ -1279,3 +1279,22 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Each open sends one revalidation for each file. The files are public.
 - Undo: Revert this change.
 - Status: open
+
+### 2026-12-29 · feat/site-data-screen · Site data: keys and allowed hosts
+
+- Agent: claude-opus-5-6
+- Context: Gimenes approved a "Site data" screen in the editor: create the two keys, show the code, edit the allowed hosts. The details below were the agent's.
+- Decision:
+  - The screen is a second view of Settings (General | Site data), not a new section. `?view=site-data` opens it (`#site-data` too). The sign-in keeps the query, not the `#`.
+  - The MCP app does not create keys. An MCP host sees each tool answer, so the button opens the standalone editor.
+  - The Worker calls Deco Analytics, not the browser, so the 5-minute permission never leaves the Worker. It is not cached: each action asks for a new one.
+  - Two MCP tools for the hosts (`get_data_hosts`, `set_data_hosts`), because the MCP app has no other way to the Worker. Agents can call them too; Studio decides who may write.
+  - When nobody chose what to do with other hosts, the first save asks. It has no default, because each choice changes what one type of key does today.
+  - A save is refused when a colleague saved after the person read the list. The API alone keeps the last save.
+  - The Worker refuses a new host that many sites share (`com.br`, `workers.dev`), for the screen and for agents. A host that is in the list already can stay. The list of such domains is short, not complete.
+  - The code uses the secret name `DECO_PRIVATE_KEY`.
+  - The default of `ANALYTICS_ADMIN_ORIGIN` is in the code, so `wrangler.jsonc` does not change.
+- Other options: A new top section (one more item for a page that people open once); calls from the browser (the admin API has open CORS, but the page would hold the permission); a tool that creates keys (the host and its model could read the private key).
+- Risk: medium. Refusing other hosts loses their data; the screen says so before it is on.
+- Undo: Revert this change. Keys that exist keep working, and the saved lists stay in Deco Analytics.
+- Status: open

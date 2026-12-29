@@ -4,6 +4,7 @@
 import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
 import { cmsClient, toolAnswer, type CmsToolName } from "./editor/cms";
+import { opensSiteData, siteDataSearch } from "./editor/settings-link";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
 import { applyTheme, followSystemTheme, type Theme } from "./theme";
@@ -198,6 +199,13 @@ const host: Host = {
     if (r.status === 401) login();
     return { status: r.status, body: await r.json().catch(() => null) };
   },
+  siteData: (org, site) => {
+    const call = async (path: string, method = "GET", body?: unknown) => {
+      const r = await fetch(`${base(org, site)}/site-data/${path}`, { method, cache: "no-store", ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    return { createKeys: () => call("keys", "POST"), hosts: () => call("hosts"), saveHosts: (change) => call("hosts", "PUT", change), openEditor: null };
+  },
   assets: (org, site) => {
     const url = (q: Record<string, string | null | undefined>) => {
       const p = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1]));
@@ -233,7 +241,7 @@ const host: Host = {
   },
 };
 
-const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + location.search)}`);
+const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + (opensSiteData() ? siteDataSearch(true, location.search) : location.search))}`);
 const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {

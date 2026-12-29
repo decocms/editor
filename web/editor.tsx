@@ -28,10 +28,12 @@ import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
 import { LinkSiteProvider } from "./editor/content-link";
-import { PREVIEW_URL_FIELD, SettingsLinkProvider, takeSettingsFocus } from "./editor/settings-link";
+import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
 import { useFocusAction } from "./editor/focus";
+import { SiteData, SiteDataSkeleton, type SiteDataApi } from "./editor/site-data";
+import { Segmented } from "./editor/ui/segmented";
 
 export type { Release, SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
 import type { SiteAccess, SiteSettings, SiteSettingsPatch } from "../src/studio";
@@ -49,6 +51,8 @@ export interface Host {
   monitor(org: string, site: string): MonitorTransport;
   /** The site's hosting (Studio's Hosting routes). */
   hosting(org: string, site: string): HostingTransport;
+  /** The site's keys and the hosts that may send its browser data. */
+  siteData(org: string, site: string): Omit<SiteDataApi, "keys">;
   /** Open an http(s) address outside the editor (a new browser tab; inside Studio, through the host). */
   openLink(url: string): void;
 }
@@ -192,7 +196,37 @@ function SiteReleases() {
   return <Releases load={load} />;
 }
 
-function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
+type SettingsView = "general" | "data";
+
+const SettingsViews = ({ value, onChange }: { value: SettingsView; onChange?(v: SettingsView): void }) => (
+  <Segmented<SettingsView> label={tr("siteData.views")} value={value} onChange={onChange ?? (() => {})} disabled={!onChange} options={[["general", tr("siteData.viewGeneral")], ["data", tr("siteData.title")]]} />
+);
+
+/** Settings: the site's settings, and its data (keys and hosts) in a view of its own. */
+function Settings(props: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
+  const { access, host } = props;
+  const [view, setView] = useState<SettingsView>(() => (opensSiteData() ? "data" : "general"));
+  const pick = (v: SettingsView) => {
+    setView(v);
+    // The standalone page keeps the view in its address; inside an MCP host the page has none.
+    if (host.kind === "standalone") history.replaceState(history.state, "", location.pathname + siteDataSearch(v === "data", location.search));
+  };
+  const views = <SettingsViews value={view} onChange={pick} />;
+  const api = useMemo<SiteDataApi>(() => ({ ...host.siteData(access.org.slug, access.site), keys: () => host.cms(access.org.slug, access.site)("list_site_tokens", {}) }), [host, access.org.slug, access.site]);
+  if (view === "general") return <GeneralSettings {...props} views={views} />;
+  return (
+    <>
+      <SectionHeader title={tr("common.settings")} description={null} views={views} />
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto max-w-2xl px-4 py-6">
+          <SiteData key={`${access.org.slug}/${access.site}`} site={access.site} api={api} canManage={access.perms?.includes("editor:settings.write") ?? true} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void; views: ReactNode }) {
   const initial = access.settings;
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
   const [production, setProduction] = useState(initial?.productionUrl ?? "");
@@ -213,7 +247,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   if (!initial)
     return (
       <>
-        <SectionHeader title={tr("common.settings")} description={tr("editor.previewServerAndFactsOfThe")} />
+        <SectionHeader title={tr("common.settings")} description={tr("editor.previewServerAndFactsOfThe")} views={views} />
         <Empty kind="error" title={tr("editor.couldntLoadSettings")} body={tr("editor.theSettingsOfThisSiteCould")} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />
       </>
     );
@@ -247,7 +281,7 @@ function Settings({ access, host, onSaved }: { access: SiteAccess; host: Host; o
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={tr("editor.settingsDescription")} actions={<DraftBar />} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection
@@ -359,6 +393,17 @@ export function SectionSkeleton({ section }: { section: Section }) {
 
 /** Settings while the site opens: the same cards, with bars where the site's values go. */
 function SettingsSkeleton() {
+  if (opensSiteData())
+    return (
+      <>
+        <SectionHeader title={tr("common.settings")} description={null} views={<SettingsViews value="data" />} />
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div className="mx-auto max-w-2xl px-4 py-6">
+            <SiteDataSkeleton />
+          </div>
+        </div>
+      </>
+    );
   const field = (label: string, hint: string) => (
     <div className="flex flex-col gap-2 p-4">
       <Label>{label}</Label>
@@ -368,7 +413,7 @@ function SettingsSkeleton() {
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={tr("editor.settingsDescription")} actions={<DraftBarSkeleton />} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={<SettingsViews value="general" />} actions={<DraftBarSkeleton />} />
       <div className="min-h-0 flex-1 overflow-auto" aria-busy>
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection

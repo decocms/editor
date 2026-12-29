@@ -18,6 +18,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/env.ts` | The Worker's bindings and `studioOrigin`. |
 | `src/studio.ts` | Every call to deco Studio and to the delivery CDN: OAuth client, tokens, orgs, site access (from the app token and the site's settings), preview address, the CMS gate (`cmsCall`, called only by `src/cms/tools.ts` and `siteAccess`). |
 | `src/cms/` | The hosted CMS of the owned sites: the typed CMS tools that the UI, agents and the CLI call (`tools.ts`), the permission per route and the call to the site's object (`direct.ts`), the site's settings (`settings.ts`), the per-site Durable Object that runs the routes (`site-object.ts`), its drafts index in SQLite (`drafts-table.ts`), the R2 store (`r2-store.ts`), the path of the sites on hold (`legacy.ts`), and Studio's hosted CMS code and routes, vendored (`studio/`, see its README). |
+| `src/site-keys-hosts.ts`, `src/data-hosts.ts` | Settings › Site data: the site's two keys and the hosts that may send its browser data (Studio's permission, Deco Analytics' admin API), and the rule of a host name. |
 | `src/rum.ts`, `src/rum-schema.ts` | The editor's RUM: `POST /rum` (checks, bounds, D1 write), the loop's p50 / p95 query, and the wire format that the page shares. |
 | `migrations/` | The D1 migrations of the `RUM` database (`wrangler d1 migrations apply editor-rum`). |
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |

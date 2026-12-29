@@ -24,6 +24,7 @@ import { assetStorage, assetTypeAllowed, deleteAsset, listAssets, uploadAsset } 
 import { SIGNED_OUT, STUDIO_SILENT_CODE, type SignIn } from "./signed-out";
 import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, type ToolResult } from "./cms/tools";
 import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
+import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, type Handoff } from "./handoff";
 
@@ -109,6 +110,30 @@ const TOOLS = [
       },
       required: ["site", "method", "path"],
     },
+  },
+  // Creating the site's keys is not a tool: its answer has the private key (src/site-keys-hosts.ts, the standalone app only).
+  {
+    name: "get_data_hosts",
+    description:
+      "The hosts that may send a site's browser analytics, whether the others are refused (enforce; null: nobody chose), and the hosts refused in the last 7 days (a host name there is a claim, not a proof).",
+    inputSchema: siteArgs,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "set_data_hosts",
+    description:
+      "Replace the hosts that may send a site's browser analytics. With enforce true, visits and events of every other host are not recorded and cannot be recovered: ask the person first. A host includes its subdomains. A new host that many sites share (workers.dev, com.br) is refused. Takes about 2.5 minutes to apply. Owners and admins only.",
+    inputSchema: {
+      ...siteArgs,
+      properties: {
+        ...siteArgs.properties,
+        hosts: { type: "array", maxItems: 100, items: { type: "string" }, description: "The whole list, bare host names (shop.example.com)." },
+        enforce: { type: "boolean", description: "true: refuse the other hosts. false: record and mark them." },
+        seen: { type: ["string", "null"], description: "updatedAt from get_data_hosts." },
+      },
+      required: ["site", "hosts", "enforce", "seen"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "list_assets",
@@ -299,7 +324,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const read: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...parseReadArgs(args) };
     return read;
   }
-  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call"].includes(name)) throw new Error(`Unknown tool: ${name}`);
+  if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call", "get_data_hosts", "set_data_hosts"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   let org = String(args.org ?? defaultOrg ?? "");
   if (name === "open_site_editor" && !org) {
     // Outside Studio with no org: open the person's only org, or hand the app the list to pick from (the picker then
@@ -349,6 +374,9 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const res = await hostingCall(env, org, site, auth, String(args.method ?? "GET"), String(args.path ?? ""), `?${query}`, args.body);
     return { status: res.status, body: await res.json().catch(() => null) };
   }
+  // Studio's permission for the hosts decides who changes them; it gives none to its own x-studio-token.
+  if (name === "get_data_hosts") return readDataHosts(env, org, site, auth);
+  if (name === "set_data_hosts") return saveDataHosts(env, org, site, auth, args);
   if (name === "list_assets" || name === "upload_asset" || name === "delete_asset") {
     const project = (await projects(env, org, auth)).find((p) => p.site === site) ?? null;
     const storage = await assetStorage(env, org, site, project, auth);

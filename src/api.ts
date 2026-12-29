@@ -10,6 +10,7 @@ import { callCmsTool, isCmsTool, restCmsCall, serverTiming, toolError } from "./
 import { openWatch } from "./cms/watch";
 import { readSiteData } from "./site-data";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
+import { createKeyPair, readDataHosts, saveDataHosts, type DataAnswer } from "./site-keys-hosts";
 import { CMS_MAX_BODY, SCHEMA_MAX_BYTES, hostingCall, organizations, projects, selfTool, siteAccess, StudioError, type StudioAuth } from "./studio";
 
 export const api = new Hono<{ Bindings: Env }>();
@@ -476,6 +477,28 @@ api.get("/:org/:site/monitor/*", async (c) => {
     return studioFail(c, e);
   }
 });
+
+/**
+ * Site data (src/site-keys-hosts.ts): `POST .../site-data/keys` creates the site's two keys, `GET` and `PUT .../site-data/hosts`
+ * are its allowed hosts. Cookie only. The app token ties the site to the org of the URL (Studio's key route names no
+ * org); Studio decides who may create keys and change hosts. Every answer is `no-store` (above): one has the private key.
+ */
+async function siteDataRoute(c: C, run: (org: string, site: string, auth: StudioAuth) => Promise<DataAnswer>) {
+  const { org, site } = c.req.param() as { org: string; site: string };
+  if (!validSlugs(org, site)) return c.json({ error: "bad_request", code: "bad_request" }, 400);
+  const s = await sessionCredentials(c);
+  if (!s) return c.json({ error: "unauthenticated", code: "unauthenticated" }, 401);
+  try {
+    await appAccess(c.env, s.cred, org, site);
+    const out = await run(org, site, s.studio);
+    return c.json(out.body, out.status as 200);
+  } catch (e) {
+    return studioFail(c, e);
+  }
+}
+api.post("/:org/:site/site-data/keys", (c) => siteDataRoute(c, (_org, site, auth) => createKeyPair(c.env, site, auth)));
+api.get("/:org/:site/site-data/hosts", (c) => siteDataRoute(c, (org, site, auth) => readDataHosts(c.env, org, site, auth)));
+api.put("/:org/:site/site-data/hosts", (c) => siteDataRoute(c, async (org, site, auth) => saveDataHosts(c.env, org, site, auth, await c.req.json().catch(() => null))));
 
 /** Hosting (see hostingCall): GET/PUT/POST/DELETE /api/:org/:site/hosting/<path>, the calls of Studio's Hosting tab. */
 api.all("/:org/:site/hosting/*", async (c) => {
