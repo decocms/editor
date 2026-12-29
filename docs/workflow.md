@@ -11,7 +11,7 @@
 | Command | Result |
 |---|---|
 | `bun run dev` | Builds the UI and starts the Worker at `http://127.0.0.1:8798`. Studio's OAuth accepts `http` only on a loopback IP. |
-| `bun run build` | Builds `dist/` (standalone app) and `dist-mcp/index.html` (MCP app). |
+| `bun run build` | Builds `dist/` (standalone app, plus `dist/app-assets/`: the MCP app's code and CSS for `/app`), `dist-mcp/index.html` (MCP app, self-contained) and `dist-mcp/app.html` (the `/app` shell). |
 | `bun test` | Unit tests (`test/`). |
 | `bun run check` | Type check. |
 
