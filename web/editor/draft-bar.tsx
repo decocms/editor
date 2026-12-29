@@ -29,7 +29,7 @@ import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass, draftMatches } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
@@ -93,26 +93,39 @@ export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
-/** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
- * The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`: not on a phone, where the
- * pill says it (`SaveProblem`). */
+/** A failed save or a conflict: one toast, updated in place while it lasts, dismissed once the save state moves on (never by
+ * the click on its button). The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`:
+ * not on a phone, where the pill says it (`SaveProblem`). */
 export function useSaveErrorToast(on: boolean) {
   const ed = useEditor();
   const { save } = ed;
   const saveError = on && save.kind === "error" ? save : null;
   const retrySave = ed.retrySave;
   const reloadDraft = ed.reloadDraft;
+  // The toast on the screen. The next error has another id: Sonner needs about 0.2 s to remove a toast, and it removes with
+  // it a new toast that has the same id.
+  const shown = useRef<string | number | undefined>(undefined);
+  const hide = () => {
+    if (shown.current !== undefined) toast.dismiss(shown.current);
+    shown.current = undefined;
+  };
   // The site closed.
-  useEffect(() => () => void toast.dismiss(SAVE_TOAST), []);
+  useEffect(() => hide, []);
   useEffect(() => {
-    if (!saveError) return void toast.dismiss(SAVE_TOAST);
+    if (!saveError) return hide();
     const conflict = !!saveError.conflict;
     const run = conflict ? reloadDraft : retrySave;
-    (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
-      id: SAVE_TOAST,
+    shown.current = (conflict ? toast.warning : toast.error)(conflict ? tr("draftBar.conflict") : tr("draftBar.notSaved"), {
+      id: shown.current,
       description: saveError.message,
       duration: Number.POSITIVE_INFINITY,
-      action: { label: conflict ? tr("draftBar.reload") : tr("common.retry"), onClick: () => void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) })) },
+      action: {
+        label: conflict ? tr("draftBar.reload") : tr("common.retry"),
+        onClick: (e) => {
+          e.preventDefault(); // Else Sonner removes the toast, whatever the save does.
+          void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) }));
+        },
+      },
     });
   }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
 }
@@ -371,7 +384,6 @@ function WritableDraftBar() {
   );
 }
 
-const SAVE_TOAST = "draft-save-error";
 export const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const VIA: Record<string, string> = { editor: "Editor", studio: "Studio", cli: "CLI", token: "API", "studio-agent": "Studio" };

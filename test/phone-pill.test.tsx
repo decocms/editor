@@ -722,7 +722,7 @@ test("a change that was not saved shows in the open panel and over the bar, with
 });
 
 test("on a wide screen, \"Not saved\" stays in a section with no draft bar, and a narrow one says it in the pill", async () => {
-  const toasted = () => toast.getToasts().some((t) => t.id === "draft-save-error");
+  const toasted = () => toast.getToasts().some((t) => "title" in t && t.title === "Not saved");
   const p = await phone();
   await p.turn(false);
   p.broken.save = new CmsError("The storage is down.", 503);
