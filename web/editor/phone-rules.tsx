@@ -7,11 +7,12 @@ import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Trash01 } from "@untitledui/icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addMonths, buildMonthWeeks, calendarCampaigns, CAMPAIGN_GROUPS, campaignColors, groupCampaigns, placeWeekSegments, startOfDay, startOfMonth, weekdays, type CalendarCampaign } from "./campaign-calendar";
 import { Empty } from "./empty";
 import { BigButton, Group, Label, PillOver, Row, SearchField, useFocusBack } from "./pill";
 import { Gauge, ShareRing } from "./ui/gauge";
+import { Settled } from "./ui/settled";
 
 /** Lists with more rows than this have a search, as the pages do. */
 const SEARCH_OVER = 8;
@@ -35,15 +36,20 @@ function OpenDrawer({ name, exists, onClose, onDelete, canWrite, children }: { n
     if (gone) onClose();
   }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = name !== null && exists;
+  // It can open with a button under the finger that opened it: the second tap of a double tap must not change the share.
+  const opened = useRef({ on: false, times: 0 });
+  if (opened.current.on !== on) opened.current = { on, times: opened.current.times + (on ? 1 : 0) };
   useFocusBack(on);
   return (
     <PillOver open={on} onClose={onClose} title={name ?? ""} subtitle={tr(canWrite ? "pill.savedAsYouGo" : "draftBar.viewOnly")} end={{ label: tr("common.done"), go: onClose }} size="fit">
-      {children}
-      {canWrite && (
-        <BigButton quiet onClick={() => name && onDelete(name)} className="mt-2 bg-transparent text-destructive-text">
-          <Trash01 size={18} /> {tr("common.delete")}
-        </BigButton>
-      )}
+      <Settled at={String(opened.current.times)}>
+        {children}
+        {canWrite && (
+          <BigButton quiet onClick={() => name && onDelete(name)} className="mt-2 bg-transparent text-destructive-text">
+            <Trash01 size={18} /> {tr("common.delete")}
+          </BigButton>
+        )}
+      </Settled>
     </PillOver>
   );
 }
@@ -161,7 +167,8 @@ export function PhoneCampaigns({ values, open, onOpen, onChange, onDelete, canWr
   );
 }
 
-/** The phone's own date and time picker. A field that is half typed reads as empty: only a field left empty clears it. */
+/** The phone's own date and time picker. It saves a whole date only: a field that is half typed reads as empty, or as the
+ * year 2 on the way to 2026. Only a field left empty clears the date. */
 function When({ label, value, disabled, invalid, onChange }: { label: string; value: string; disabled: boolean; invalid: boolean; onChange(v: string): void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
@@ -170,17 +177,22 @@ function When({ label, value, disabled, invalid, onChange }: { label: string; va
       {label}
       <input
         type="datetime-local"
+        max="9999-12-31T23:59"
         value={text}
         disabled={disabled}
         aria-invalid={invalid || undefined}
         onChange={(e) => {
           setText(e.target.value);
-          if (e.target.value) onChange(e.target.value);
+          if (localInputToIso(e.target.value)) onChange(e.target.value);
         }}
         onBlur={(e) => {
-          if (e.target.value) return;
-          if (e.target.validity?.badInput) return setText(value);
-          if (value) onChange("");
+          const left = e.target.value;
+          if (localInputToIso(left)) return;
+          if (left || e.target.validity?.badInput) {
+            setText(value);
+            // The parts a person typed stay in the field when its value does not change.
+            e.target.value = value;
+          } else if (value) onChange("");
         }}
         className={cn("h-12 w-full min-w-0 appearance-none rounded-xl bg-background px-3.5 text-base font-normal shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_18%,transparent)] focus-ring disabled:opacity-60 dark:[color-scheme:dark]", invalid && "shadow-[inset_0_0_0_1.5px_var(--destructive)]")}
       />
@@ -191,6 +203,8 @@ function When({ label, value, disabled, invalid, onChange }: { label: string; va
 const LANE_TOP = 32;
 const LANE = 7;
 const WEEK = 52;
+/** In days: where the last bar of a week can start, so that a short one is not drawn out of the month. */
+const LAST_BAR = 6.8;
 
 /** The month in the width of the phone: a thin bar for each campaign, in the colour it has in the list below. The list is
  * what a person taps and what a screen reader reads. */
@@ -236,7 +250,7 @@ function PhoneMonth({ campaigns, colors }: { campaigns: CalendarCampaign[]; colo
                   key={s.campaign.name}
                   data-bar={s.campaign.name}
                   className="absolute h-[5px] rounded-full"
-                  style={{ top: LANE_TOP + s.lane * LANE, left: `calc(${(s.leftUnits / 7) * 100}% + 2px)`, width: `calc(${(s.widthUnits / 7) * 100}% - 4px)`, minWidth: 5, background: colors.get(s.campaign.name) }}
+                  style={{ top: LANE_TOP + s.lane * LANE, left: `calc(${(Math.min(s.leftUnits, LAST_BAR) / 7) * 100}% + 2px)`, width: `calc(${(s.widthUnits / 7) * 100}% - 4px)`, minWidth: 5, background: colors.get(s.campaign.name) }}
                 />
               ))}
             </div>

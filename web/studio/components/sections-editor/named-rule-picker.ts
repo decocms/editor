@@ -112,7 +112,9 @@ const pad = (n: number) => String(Math.abs(n)).padStart(2, "0");
 /**
  * A `datetime-local` value ("2026-11-27T00:00") as an ISO date-time with the
  * offset the editor's clock has on that day ("2026-11-27T00:00:00-03:00"),
- * the shape a campaign is saved in. `null` for an empty or unreadable value.
+ * the shape a campaign is saved in. `null` for an empty or unreadable value,
+ * and for a year before 1000: a field gives "0002" while a person types 2026,
+ * and the offset of such a year is not in whole minutes.
  */
 export function localInputToIso(local: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
@@ -120,6 +122,7 @@ export function localInputToIso(local: string): string | null {
   );
   if (!match) return null;
   const [, y, mo, d, h, mi, s] = match;
+  if (Number(y) < 1000) return null;
   const date = new Date(
     Number(y),
     Number(mo) - 1,

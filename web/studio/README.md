@@ -19,6 +19,7 @@ Parts of newer Studio changes:
 - `readOnly` in `section-list.tsx` is ours (deco Editor's view-only mode). `markOf` (and `mark`) in it is ours too: who else is in a section.
 - `AnyOfField` in `fields/any-of-field.tsx` is ours: it always goes through `ConnectedAnyOfField`, also without a `sandbox`. Studio uses it only with a sandbox, and this editor has none, so a field bound to a saved block opened its index stub (empty fields). Now `CmsBlockBoundary` loads the body first.
 - `focused: compact` on the item editor of `fields/array-field.tsx` (an open item of a `Section[]` list shows its props, not a "Section" row that opens another one): the same change as decocms/studio#9097.
+- In `named-rule-picker.ts`, `localInputToIso` refuses a year before 1000. This is ours: a date field gives the year 2 while a person types 2026.
 - `hooks/use-stable-callback.ts`, and `SchemaFormFields` and `SchemaFormField` in `schema-form.tsx`: decocms/studio#8882. Here `SchemaFormField` has an explicit `memo`, because this repository has no React Compiler.
 
 To update: copy the same files again from a newer commit (the import closure of `schema-form.tsx`), keep the shims, run `bun run check`.

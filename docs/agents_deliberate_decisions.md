@@ -1512,6 +1512,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The half circle is one slider for the keyboard and for a screen reader.
   - Calendar has no switch on a phone. The month fits the width, with a thin bar for each campaign. The list under it has the names, and is what a person taps.
   - The dates use the picker of the phone. A field that is half typed does not clear the date.
+  - The drawer ignores taps for 600 ms after it opens, because a double tap on a row would press a button that appears under the finger.
   - A delete does not ask. The bar shows "Undo", because the change is only in the draft.
 - Other options: A long slider (Gimenes asked for a gauge); bars with names in the month (too small to read and to tap at 390 px).
 - Risk: low. A wide screen keeps its slider, its switch and its month.

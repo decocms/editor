@@ -10,7 +10,7 @@ import { FocusFrame, FocusProvider } from "../web/editor/focus";
 import { RulesView } from "../web/editor/rules";
 import { EditorProvider, useEditor } from "../web/editor/store";
 import { SETTLE_MS } from "../web/editor/ui/settled";
-import { Gauge, shareAt, TAP_AFTER_MS, tapped, turned } from "../web/editor/ui/gauge";
+import { carried, Gauge, parseShare, shareAt, tapped, turned } from "../web/editor/ui/gauge";
 
 useDom();
 let root: Root | null = null;
@@ -27,8 +27,8 @@ const meta = () => {
 const EXPERIMENTS = { __resolveType: "split-traffic", "New hero": 50, "A very long name of an experiment that is shown whole": 0 };
 const CAMPAIGNS = { __resolveType: "calendar", Winter: { start: "2020-01-01T00:00:00.000Z" }, Old: { start: "2020-01-01T00:00:00.000Z", end: "2020-02-01T00:00:00.000Z" } };
 
-async function show(kind: "experiments" | "campaigns", canWrite = true) {
-  const cms = new FakeCms({ experiments: EXPERIMENTS, campaigns: CAMPAIGNS }, meta());
+async function show(kind: "experiments" | "campaigns", canWrite = true, campaigns: Record<string, unknown> & { __resolveType: string } = CAMPAIGNS) {
+  const cms = new FakeCms({ experiments: EXPERIMENTS, campaigns }, meta());
   let ed!: ReturnType<typeof useEditor>;
   const Grab = () => ((ed = useEditor()), null);
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -52,7 +52,7 @@ const row = (name: string) => [...document.querySelectorAll<HTMLElement>("main b
 const slider = () => document.querySelector<HTMLElement>("[role=slider]")!;
 const open = async (name: string) => {
   await click(row(name));
-  await tick();
+  await tick(SETTLE_MS + 20);
 };
 const type = (el: HTMLInputElement, v: string) =>
   act(async () => {
@@ -106,12 +106,34 @@ describe("the gauge", () => {
     expect(sent).toEqual([]);
     expect(el.getAttribute("aria-valuenow")).toBe("50");
   });
-  test("a tap on the arc jumps there, but not the second tap of the double tap that opened it", async () => {
+  test("the knob reaches both ends, wherever on it the finger is", async () => {
+    for (const from of [44, 56])
+      for (const end of [0, 100]) {
+        const { sent, el, finger } = await gauge();
+        await finger("pointerdown", from);
+        await finger("pointermove", from + 3);
+        // No jump to the finger.
+        expect(Math.abs(Number(el.getAttribute("aria-valuenow")) - 53)).toBeLessThanOrEqual(1);
+        await finger("pointermove", end);
+        await finger("pointerup", end);
+        expect(sent).toEqual([end]);
+        await act(async () => root?.unmount());
+        document.body.innerHTML = "";
+      }
+    // It never turns back while the finger goes on.
+    for (const [from, value] of [[3, 0], [0, 4], [97, 100], [60, 53]] as const) {
+      const path = Array.from({ length: 101 }, (_, p) => carried(p, from, value));
+      expect(path.every((v, i) => i === 0 || v >= path[i - 1]!)).toBe(true);
+      expect([path[0], path[100]]).toEqual([0, 100]);
+    }
+  });
+  test("a typed share is a number, or nothing", () => {
+    expect(["7.5", "7,5", "0.5", "0,4", "-5", "250", " 30% ", "08"].map(parseShare)).toEqual([8, 8, 1, 0, 0, 100, 30, 8]);
+    expect(["", "1e2", "abc", "-", ".", "1.2.3", "5 0"].map(parseShare)).toEqual(Array(7).fill(null));
+  });
+  test("a tap on the arc jumps there", async () => {
     const { sent, at } = await gauge();
     const tap = () => act(async () => void document.querySelector("[data-arc]")!.dispatchEvent(new MouseEvent("click", { ...at(26), bubbles: true })));
-    await tap();
-    expect(sent).toEqual([]);
-    await tick(TAP_AFTER_MS + 20);
     await tap();
     expect(sent).toEqual([25]);
   });
@@ -137,6 +159,16 @@ describe("the gauge", () => {
 });
 
 describe("experiments", () => {
+  test("the second tap of the double tap that opened a drawer changes nothing in it", async () => {
+    const { body } = await show("experiments");
+    await click(row("New hero"));
+    await tick();
+    for (const b of [buttonNamed("1% more"), buttonNamed("1% less"), buttonNamed("Delete")]) await click(b);
+    const arc = document.querySelector("[data-arc]")!;
+    await act(async () => void arc.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+    expect(body()).toEqual(EXPERIMENTS);
+    expect(drawer()!.getAttribute("aria-label")).toBe("New hero");
+  });
   test("a row opens its drawer, and a change goes into the draft", async () => {
     const { body } = await show("experiments");
     expect(document.body.textContent).toContain("A very long name of an experiment that is shown whole");
@@ -195,6 +227,28 @@ describe("calendar", () => {
     await type(end!, "2030-01-01T10:00");
     expect(Date.parse((body().Winter as { end: string }).end)).toBe(new Date("2030-01-01T10:00").getTime());
     expect(drawer()!.querySelector("[role=alert]")).toBeNull();
+  });
+  test("a year that is half typed is not saved, and does not stay", async () => {
+    const { body } = await show("campaigns");
+    await open("Old");
+    const before = JSON.stringify(body());
+    const [, end] = drawer()!.querySelectorAll("input");
+    const was = end!.value;
+    for (const y of ["0002", "0020", "0202"]) await type(end!, `${y}-12-26T00:00`);
+    expect(JSON.stringify(body())).toBe(before);
+    await act(async () => void end!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(end!.value).toBe(was);
+    expect(JSON.stringify(body())).toBe(before);
+    await type(end!, "2026-12-26T00:00");
+    expect((body().Old as { end: string }).end).toMatch(/^2026-12-26T00:00:00[+-]\d{2}:\d{2}$/);
+  });
+  test("a short campaign at the end of a week stays inside the month", async () => {
+    const day = new Date();
+    day.setDate(day.getDate() + (6 - day.getDay()));
+    day.setHours(22, 0, 0, 0);
+    await show("campaigns", true, { __resolveType: "calendar", Flash: { start: day.toISOString(), end: new Date(day.getTime() + 3600e3).toISOString() } });
+    const at = (document.querySelector<HTMLElement>("[data-bar=Flash]") ?? (await click(buttonNamed("Next month")), document.querySelector<HTMLElement>("[data-bar=Flash]")))!;
+    expect(Number(/calc\(([\d.]+)%/.exec(at.style.left)![1])).toBeLessThan(97.5);
   });
   test("a date that is half typed is not a cleared one; a field left empty is", async () => {
     const { body } = await show("campaigns");

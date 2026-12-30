@@ -48,6 +48,8 @@ describe("campaign windows round-trip through the picker", () => {
     expect(isoToLocalInput(iso)).toBe("2027-12-20T09:00");
     expect(localInputToIso(pickTime("2027-12-20T09:00", "10:30"))).toMatch(/^2027-12-20T10:30:00/);
     expect(localInputToIso("")).toBeNull();
+    // On the way to 2026.
+    for (const y of ["0002", "0020", "0202"]) expect(localInputToIso(`${y}-12-26T00:00`)).toBeNull();
   });
   test("an end before the start is refused", () => {
     expect(windowFromInputs("2027-12-20T09:00", "2027-12-20T08:00")).toEqual({ problem: "end-before-start" });

@@ -9,8 +9,19 @@ import { tr } from "@/i18n/use-t.ts";
 /** Where the knob holds a little. */
 export const SNAPS = [0, 10, 25, 50, 75, 100] as const;
 const HOLD = 1.6;
-/** The gauge can open under the finger that opened it: a tap on the arc before this is the end of a double tap. */
-export const TAP_AFTER_MS = 400;
+
+/** The share under a finger that took the knob at `from` when it was at `value`. The knob does not jump to the finger, and
+ * the ends of the arc are always 0 and 100, wherever on the knob the finger is. */
+export function carried(p: number, from: number, value: number): number {
+  if (p <= 0) return 0;
+  if (p >= 100) return 100;
+  return p < from ? (p * value) / from : 100 - ((100 - p) * (100 - value)) / (100 - from);
+}
+/** A typed share, as a whole number from 0 to 100; null when it is not a number. "7,5" is 8. */
+export function parseShare(text: string): number | null {
+  const t = text.trim().replace(/\s*%$/, "").replace(",", ".");
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Math.round(clamp(Number(t))) : null;
+}
 // The drawing: 300 by 166, the centre at 150,146.
 const W = 300;
 const H = 166;
@@ -49,9 +60,8 @@ export function Gauge({ value, onChange, label, disabled }: { value: number; onC
   const box = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState<number | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
-  const turn = useRef<{ id: number; x: number; y: number; off: number; v: number; on: boolean } | null>(null);
+  const turn = useRef<{ id: number; x: number; y: number; from: number; v: number; on: boolean } | null>(null);
   const number = useRef<HTMLButtonElement>(null);
-  const [born] = useState(() => performance.now());
   const v = held ?? value;
 
   const set = (to: number) => {
@@ -65,8 +75,7 @@ export function Gauge({ value, onChange, label, disabled }: { value: number; onC
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (disabled || !e.isPrimary || turn.current) return;
     const p = at(e);
-    // The knob stays where the finger took it: no jump to its middle.
-    turn.current = { id: e.pointerId, x: e.clientX, y: e.clientY, off: p === null ? 0 : value - p, v: value, on: false };
+    turn.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: p ?? value, v: value, on: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: ReactPointerEvent) => {
@@ -75,7 +84,7 @@ export function Gauge({ value, onChange, label, disabled }: { value: number; onC
     if (!t.on && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 6) return;
     t.on = true;
     const p = at(e);
-    const next = p === null ? t.v : turned(p + t.off);
+    const next = p === null ? t.v : turned(carried(p, t.from, value));
     if (next !== t.v && (SNAPS as readonly number[]).includes(next)) navigator.vibrate?.(8);
     t.v = next;
     setHeld(next);
@@ -89,14 +98,14 @@ export function Gauge({ value, onChange, label, disabled }: { value: number; onC
   };
   const tap = (e: ReactMouseEvent) => {
     const p = at(e);
-    if (p !== null && performance.now() - born >= TAP_AFTER_MS) set(tapped(p));
+    if (p !== null) set(tapped(p));
   };
   /** The number is a field while it is typed. `keep` false: Escape. */
   const typed = (keep: boolean, back: boolean) => {
     if (typing === null) return;
-    const n = typing.replace(/\D/g, "");
+    const n = parseShare(typing);
     setTyping(null);
-    if (keep && n) set(Number(n));
+    if (keep && n !== null) set(n);
     if (back) setTimeout(() => number.current?.focus({ preventScroll: true }));
   };
 
@@ -134,7 +143,7 @@ export function Gauge({ value, onChange, label, disabled }: { value: number; onC
             inputMode="numeric"
             enterKeyHint="done"
             autoComplete="off"
-            maxLength={3}
+            maxLength={6}
             aria-label={label}
             value={typing}
             onFocus={(e) => e.target.select()}
