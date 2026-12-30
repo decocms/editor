@@ -6,7 +6,7 @@ import { cn } from "../lib/utils.ts";
 
 /**
  * A status, a count or a tag: a pill with a 10% tint behind text in the full
- * colour. Entities (a goal, an app) are `Chip`s, not badges.
+ * colour (`-text`: lighter in dark, to read on the tint). Entities (a goal, an app) are `Chip`s, not badges.
  */
 const badgeVariants = cva(
   "inline-flex items-center justify-center rounded-full text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 gap-1.5 [&>svg]:pointer-events-none focus-ring transition-[color,background-color] overflow-hidden",
@@ -17,10 +17,10 @@ const badgeVariants = cva(
         default: "bg-muted text-foreground [a&]:hover:bg-secondary-hover",
         neutral: "bg-muted text-foreground [a&]:hover:bg-secondary-hover",
         secondary: "bg-muted text-foreground [a&]:hover:bg-secondary-hover",
-        success: "bg-success/10 text-success [a&]:hover:bg-success/15",
-        warning: "bg-warning/10 text-warning [a&]:hover:bg-warning/15",
+        success: "bg-success/10 text-success-text [a&]:hover:bg-success/15",
+        warning: "bg-warning/10 text-warning-text [a&]:hover:bg-warning/15",
         destructive:
-          "bg-destructive/10 text-destructive [a&]:hover:bg-destructive/15",
+          "bg-destructive/10 text-destructive-text [a&]:hover:bg-destructive/15",
         /** The agent's work: a proposal, a hint. */
         agent:
           "bg-brand-purple-tint text-brand-purple-dark dark:bg-brand-purple/20 dark:text-brand-purple",

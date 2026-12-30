@@ -725,6 +725,8 @@ export const editorEn = {
   "publishDialog.yourLatestChangesAreAlreadyLive": "Your latest changes are already live.",
 
   // releases
+  "releases.askText": "The live site goes back to the release “{title}” ({when}) at once, for every visitor. The release that is live now stays in the list, and you can go back to it.",
+  "releases.askTitle": "Roll back the site?",
   "releases.couldNotRollBack": "Could not roll back",
   "releases.mayBeLive": "It may be live",
   "releases.couldntLoadMoreReleases": "Couldn't load more releases",

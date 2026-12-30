@@ -211,7 +211,7 @@ export type Band = "good" | "needs work" | "poor";
 export const bandOf = (v: number, good: number, poor: number): Band => (v <= good ? "good" : v <= poor ? "needs work" : "poor");
 /** The band in the interface's language. */
 export const bandLabel = (b: Band): string => tr(b === "good" ? "monitor.bandGood" : b === "poor" ? "monitor.poor" : "monitor.needsWork");
-export const BAND_CHIP: Record<Band, string> = { good: "bg-success/15 text-success", "needs work": "bg-warning/15 text-warning", poor: "bg-destructive/15 text-destructive" };
+export const BAND_CHIP: Record<Band, string> = { good: "bg-success/15 text-success-text", "needs work": "bg-warning/15 text-warning-text", poor: "bg-destructive/15 text-destructive-text" };
 
 /** A bar that grows from 0 to `pct` of its track. */
 export function GrowBar({ pct, delay = 0, className }: { pct: number; delay?: number; className?: string }) {

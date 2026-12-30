@@ -726,6 +726,8 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "publishDialog.yourLatestChangesAreAlreadyLive": "Suas últimas alterações já estão no ar.",
 
   // releases
+  "releases.askText": "O site no ar volta para a release “{title}” ({when}) na hora, para todos os visitantes. A release que está no ar agora continua na lista, e você pode voltar para ela.",
+  "releases.askTitle": "Reverter o site?",
   "releases.couldNotRollBack": "Não foi possível reverter",
   "releases.mayBeLive": "Pode estar no ar",
   "releases.couldntLoadMoreReleases": "Não foi possível carregar mais releases",

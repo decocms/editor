@@ -1,14 +1,17 @@
 // Releases: the published versions of the site as a timeline. The live release sits at the top, highlighted; the
-// others follow grouped by day, newest first. Each one can be made live again (Roll back).
+// others follow grouped by day, newest first. Each one can be made live again (Roll back), after a question: it changes
+// the live site at once.
 import { localeTag, tr } from "@/i18n/use-t.ts";
 import { toast } from "sonner";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
+import { BigButton, PillOver, usePill } from "./pill";
 import { useEditor } from "./store";
 import { CmsError } from "./cms";
 import { SectionBody, SectionHeader } from "./ui/section";
@@ -70,6 +73,8 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   const ed = useEditor();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** The release the person asked to roll back to, until they answer. */
+  const [asked, setAsked] = useState<Release | null>(null);
   const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
   const seq = useRef(0);
   /** `expect`: the release a rollback or publish just made live; until a listing names it, refetch a few times. */
@@ -126,7 +131,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   };
   const t = releaseTimeline(state.rows, state.live);
   const item = (r: Release, isLive: boolean) => (
-    <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => void rollback(r.id)} />
+    <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => setAsked(r)} />
   );
   return (
     <>
@@ -163,7 +168,78 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
           )}
         </div>
       </SectionBody>
+      <AskRollback
+        // A release that went live in the meantime needs no answer.
+        release={asked?.id === state.live ? null : asked}
+        onClose={() => setAsked(null)}
+        onConfirm={(id) => {
+          setAsked(null);
+          void rollback(id);
+        }}
+      />
     </>
+  );
+}
+
+/** The question before a rollback: a dialog, or the pill's drawer on a phone. `release` null: closed. */
+function AskRollback({ release, onClose, onConfirm }: { release: Release | null; onClose(): void; onConfirm(id: string): void }) {
+  const phone = usePill() !== null;
+  // The text stays while it closes.
+  const last = useRef(release);
+  if (release) last.current = release;
+  const r = last.current;
+  // A "no" gives the focus back to the button that asked; the dialog has no trigger of its own to do it.
+  const opener = useRef<HTMLElement | null>(null);
+  const open = !!release;
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement as HTMLElement | null;
+  }, [open]);
+  const focusBack = () => opener.current?.isConnected && opener.current.focus({ preventScroll: true });
+  useEffect(() => {
+    if (!phone || !open) return;
+    return () => void setTimeout(focusBack);
+  }, [phone, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const title = tr("releases.askTitle");
+  const text = r && tr("releases.askText", { title: r.meta?.message || r.id.slice(0, 10), when: r.meta ? `${dayLabel(dayOf(r))}, ${timeOf(r)}` : tr("releases.noDate") });
+  // One answer per question: a second tap on the closing drawer, which still shows it, is not a second rollback.
+  const waiting = useRef(release);
+  waiting.current = release;
+  const confirm = () => {
+    const id = waiting.current?.id;
+    waiting.current = null;
+    if (id) onConfirm(id);
+  };
+  if (phone)
+    return (
+      <PillOver open={open} onClose={onClose} title={title} end={null} size="fit">
+        <h2 className="px-1 pt-2 text-xl leading-[26px] font-bold tracking-[-0.015em]">{title}</h2>
+        <p className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{text}</p>
+        <div className="flex flex-col gap-2">
+          <BigButton onClick={confirm}>{tr("releases.rollBack")}</BigButton>
+          <BigButton quiet onClick={onClose}>
+            {tr("common.cancel")}
+          </BigButton>
+        </div>
+      </PillOver>
+    );
+  return (
+    <AlertDialog open={open} onOpenChange={(on) => !on && onClose()}>
+      <AlertDialogContent
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          focusBack();
+        }}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription className="break-words">{text}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
+          <AlertDialogAction onClick={confirm}>{tr("releases.rollBack")}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -195,7 +271,8 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
           size="xs"
           disabled={busy !== null}
           className={cn(
-            "shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+            // The row is 56 px high: on a phone the button answers in 44 px of it.
+            "relative shrink-0 transition-opacity after:absolute after:-inset-2.5 sm:after:hidden [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
             busy === r.id && "opacity-100",
           )}
           aria-label={tr("releases.rollBackTo", { title: titleOf(r) })}

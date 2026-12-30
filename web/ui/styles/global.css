@@ -263,6 +263,10 @@
   --success-foreground: #ffffff;
   --warning: #c56e00;
   --warning-foreground: #ffffff;
+  /* The status colours as text on their own 10% tint. */
+  --success-text: var(--success);
+  --warning-text: var(--warning);
+  --destructive-text: var(--destructive);
   --special: #6f5fe0;
   --special-foreground: #ffffff;
   --notice: #216bf2;
@@ -399,6 +403,9 @@
   --success-foreground: oklch(0.97 0.02 156);
   --warning: oklch(0.65 0.15 70);
   --warning-foreground: oklch(0.98 0.02 95);
+  --success-text: oklch(0.74 0.15 153);
+  --warning-text: oklch(0.74 0.14 70);
+  --destructive-text: oklch(0.72 0.17 25);
   --special: oklch(0.6 0.16 290);
   --special-foreground: oklch(0.97 0.02 295);
   --link: #739eff;
@@ -465,6 +472,9 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-success-text: var(--success-text);
+  --color-warning-text: var(--warning-text);
+  --color-destructive-text: var(--destructive-text);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-special: var(--special);

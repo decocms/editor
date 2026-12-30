@@ -1470,3 +1470,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. A move of a list item has no "Undo" notice, as on desktop. A real iPhone was not tested.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · rollback-asks-first · A rollback asks before it changes the live site
+
+- Agent: claude-opus-5-6
+- Context: In Releases, one tap on "Roll back" changed the live site for every visitor. On a phone the button is small and near the finger that scrolls. In dark, the "Live" and "Running" badges had a contrast of about 2.5:1. Gimenes approved a mock of both changes.
+- Decision:
+  - "Roll back" opens a question that names the release and says that the live site changes at once. On desktop it is a dialog. On a phone it is the drawer of the bar.
+  - The release that is live stays in the list, and the question says so. Thus the button is not red: a person can undo a rollback with another one.
+  - The status colours have a second value for text on their own tint (`--success-text`, `--warning-text`, `--destructive-text`). In dark it is lighter. In light it is the same colour as before.
+- Other options: Roll back at once and show "Undo" (the live site has already changed twice for the visitors); a lighter `--success` in dark (it is also the background of buttons with light text).
+- Risk: low. In light, the badges stay at about 3.2:1, less than the 4.5:1 of WCAG AA. That is a change to the desktop look, and nobody asked for it yet.
+- Undo: Revert the pull request.
+- Status: open
