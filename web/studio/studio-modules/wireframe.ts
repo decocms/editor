@@ -29,6 +29,7 @@
  * It moved here from the script Studio injected into the page
  * (`cms-editor-script.ts`, which v7 sites keep).
  */
+import { landOn } from "./landing";
 import { alignSections } from "../components/sandbox/preview/section-alignment";
 import { defineStudioModule } from "./channel";
 import {
@@ -280,6 +281,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
    * offset halfway there (the section above it).
    */
   let scrollTarget: number | null = null;
+  let scrollHold: ScrollHold | null = null;
   const dropScrollTarget = () => {
     scrollTarget = null;
   };
@@ -459,6 +461,30 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
       clearTimeout(timer);
       Object.assign(style, was);
       endFlash = () => {};
+    };
+  };
+
+  /** The section of a link that the page is brought to (landing.ts). */
+  let landing: { index: number; stop(): void } | null = null;
+  const land = (index: number) => {
+    // Asked again (the page said that it is ready, twice): it is on its way.
+    if (landing?.index === index) return;
+    landing?.stop();
+    landing = {
+      index,
+      stop: landOn({
+        find: () => (swapping ? null : (editableSections()[index] ?? null)),
+        go: (section) => {
+          scrollHold?.release();
+          scrollTarget = index;
+          section.scrollIntoView({ behavior: "smooth", block: "start" });
+        },
+        arrived: (section) => flash(section, kinds[index] ?? "normal"),
+        end: () => {
+          landing = null;
+          channel.send({ type: "wireframe:landed", sectionIndex: index });
+        },
+      }),
     };
   };
 
@@ -685,7 +711,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     retag();
   };
 
-  let scrollHold = keepScroll();
+  scrollHold = keepScroll();
   addEventListener(HTML_SWAP_EVENT, onSwap);
   doc.addEventListener("click", onBrowseClick, true);
   channel.on((message) => {
@@ -701,12 +727,17 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         return;
       case "wireframe:scroll-to": {
         if (!Number.isInteger(message.sectionIndex)) return;
+        if (message.flash) {
+          land(message.sectionIndex);
+          return;
+        }
+        landing?.stop();
+        landing = null;
         scrollHold?.release();
         const section = editableSections()[message.sectionIndex];
         if (!section) return;
         scrollTarget = message.sectionIndex;
         section.scrollIntoView({ behavior: "smooth", block: "start" });
-        if (message.flash) flash(section, kinds[message.sectionIndex] ?? "normal");
         return;
       }
       case "wireframe:outlines":

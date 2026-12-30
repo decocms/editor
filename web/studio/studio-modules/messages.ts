@@ -71,7 +71,10 @@ export type WireframeIn =
    * A section picked in the Blocks panel: scroll it smoothly to the top of
    * the frame, its start aligned with the frame's. Indexed like
    * `wireframe:sections`; a section the page doesn't render is ignored.
-   * `flash`: also outline it for a moment (deco Editor, a link to a section).
+   * `flash`: a link to a section (deco Editor). The page may still load: it
+   * goes to the section again when its router puts it back at the top, waits
+   * for one that is not there yet, outlines it for a moment, and says
+   * `wireframe:landed` when it is done.
    */
   | { type: "wireframe:scroll-to"; sectionIndex: number; flash?: boolean }
   /**
@@ -109,7 +112,9 @@ export type WireframeOut =
    * outside one or while the panel is closed. It comes in place of
    * `wireframe:select`: the editor decides whether to select or to navigate.
    */
-  | { type: "wireframe:link"; href: string; sectionIndex: number | null };
+  | { type: "wireframe:link"; href: string; sectionIndex: number | null }
+  /** The `flash` scroll to `sectionIndex` ended: the page stays there, or the person took over. */
+  | { type: "wireframe:landed"; sectionIndex: number };
 
 /** Studio → HTML swap. */
 export type HtmlSwapIn =
