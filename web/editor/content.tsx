@@ -1883,9 +1883,6 @@ export function editFrames(pairs: [HTMLIFrameElement | null, PreviewFrame | null
   return out;
 }
 
-/** For how long a page that loads still goes to the section of a link. */
-const ARRIVE_MS = 3_000;
-
 /** The draft preview. A v8 page that trusts our origin loads Studio's modules from us through its Studio channel: the
  * wireframe (outlines on hover; a click picks the section; the page scrolls to the section picked in the panel) and
  * the HTML swap (a save shows in place, without reloading the frame). A page without the channel just loads. */
@@ -1978,7 +1975,6 @@ export function DraftPreview({
   // The `preview_render` flow (perf.ts): the HTML swap asked last.
   const [render] = useState(() => previewRenderTracker(flowProps));
   const arriving = useRef<number | null>(null);
-  const landing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1987,22 +1983,13 @@ export function DraftPreview({
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
     syncPhone.current();
     if (wire && arriving.current !== null) {
+      // To each document that says it is ready (the page loads again when its variants arrive), until one says it landed.
       host.wireframe({ type: "wireframe:scroll-to", sectionIndex: arriving.current, flash: true });
-      // A frame that loads again right after (its variants arrived) goes there too.
-      landing.current ??= setTimeout(() => {
-        arriving.current = null;
-        landing.current = null;
-      }, ARRIVE_MS);
     }
   };
   useEffect(() => {
     arriving.current = arrived?.section ?? null;
-    if (landing.current) clearTimeout(landing.current);
-    landing.current = null;
     if (arrived) sync();
-    return () => {
-      if (landing.current) clearTimeout(landing.current);
-    };
   }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Inside Studio's sandboxed app iframe location.origin is "null": new URL() on it threw here and React unmounted
@@ -2018,6 +2005,10 @@ export function DraftPreview({
       onWireframe: (m) => {
         const { focus: open, onPick: pick, onLink: follow } = live.current;
         if (m.type === "wireframe:hover") return;
+        if (m.type === "wireframe:landed") {
+          if (arriving.current === m.sectionIndex) arriving.current = null;
+          return;
+        }
         // The page edits the open section itself: a click on a link in it is the person editing its text, not leaving.
         if (m.type === "wireframe:link" && m.sectionIndex !== null && m.sectionIndex === open && editingRef.current() === open) return;
         // Banners and cards are links as a whole: the first click selects their section, a click in the open one follows.
@@ -2064,8 +2055,10 @@ export function DraftPreview({
   };
   useEffect(() => syncPhone.current(), [foot, outlined, focus, fit?.scale]);
   useEffect(() => {
-    // The section of a link: `sync` scrolls to it, with its outline.
-    if (focus !== null && arriving.current !== focus) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
+    // The section of a link: `sync` scrolls to it, with its outline. Another one ends that.
+    if (focus === null || arriving.current === focus) return;
+    arriving.current = null;
+    hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
   }, [focus]);
   // A new draft pointer for the same page (a save) or a variant picked: HTML swap shows it in place when the page has
   // it; anything else loads. `asking`: the address the frame was last asked to show (its load or a swap), so a variant
