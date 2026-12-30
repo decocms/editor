@@ -162,26 +162,29 @@ describe(HANDOFF_TOOL, () => {
     expect(fetched).toEqual([]);
   });
 
-  test("Studio does not accept the token: refused, and nothing reaches the site's object", async () => {
-    studioProjects = () => new Response("no", { status: 401 });
-    const out = await call(change);
-    expect(out.result.isError).toBe(true);
-    expect(out.result.structuredContent.status).toBe(401);
+  test("Studio does not confirm a chat run's token (refused, or no answer): nothing reaches the site's object; the card may still try", async () => {
+    for (const status of [401, 403, 500]) {
+      resetRelayCallers();
+      studioProjects = () => new Response("no", { status });
+      const out = await call(change);
+      expect(out.result.isError).toBe(true);
+      expect(out.result.content[0].text).toContain("NOT applied, nothing changed");
+      expect(out.result.content[0].text).toContain("could not confirm who is calling");
+      expect(out.result.content[0].text).toContain("the chat's card of this call may still hand it over");
+      expect(out.result.structuredContent).toMatchObject({ kind: HANDOFF_KIND, relay: { delivered: false, reason: "unverified" } });
+    }
     expect(objectCalls).toEqual([]);
   });
 
-  test("a token of another org, a site that the person cannot see, a token with no person: refused before the object", async () => {
-    let out = await call({ ...change, org: "other-org" });
-    expect(out.result.structuredContent.status).toBe(404);
+  test("a token of another org, a site that the person cannot see, a token with no person: nothing reaches the object", async () => {
+    const unverified = (out: any) => expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "unverified" });
+    unverified(await call({ ...change, org: "other-org" }));
     studioProjects = () => Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { items: [{ id: "vir_x", organization_id: "org_1", metadata: { siteSlug: "another" } }] } } });
-    out = await call(change);
-    expect(out.result.structuredContent.status).toBe(404);
+    unverified(await call(change));
     // The projects are of another org than the token says.
     studioProjects = () => Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { items: [{ id: "vir_docs", organization_id: "org_9", metadata: { siteSlug: "docs" } }] } } });
-    out = await call(change);
-    expect(out.result.structuredContent.status).toBe(404);
-    out = await call(change, { "x-studio-token": studioTokenOf({ sub: undefined }) });
-    expect(out.result.structuredContent.status).toBe(401);
+    unverified(await call(change));
+    unverified(await call(change, { "x-studio-token": studioTokenOf({ sub: undefined }) }));
     expect(objectCalls).toEqual([]);
   });
 
@@ -208,6 +211,14 @@ describe(HANDOFF_TOOL, () => {
     const out = await call(change);
     expect(out.result.isError).toBe(true);
     expect(out.result.content[0].text).toContain("Too many changes");
+  });
+
+  test("the site's object fails: nothing changed, and the card may still try", async () => {
+    objectAnswer = () => new Response("boom", { status: 500 });
+    const out = await call(change);
+    expect(out.result.isError).toBe(true);
+    expect(out.result.content[0].text).toContain("the site's live connection did not answer");
+    expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "unavailable" });
   });
 
   test("each call has its own id", async () => {

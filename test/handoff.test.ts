@@ -423,6 +423,7 @@ describe("a change relayed through the site's channel", () => {
   test("the card hands a change over only when the channel reached no editor", () => {
     expect(cardMayDeliver(undefined)).toBe(true); // an older tool answer
     expect(cardMayDeliver({ delivered: false, reason: "no-editor" })).toBe(true);
+    expect(cardMayDeliver({ delivered: false, reason: "unverified" })).toBe(true);
     expect(cardMayDeliver({ delivered: false, reason: "other-draft", openDraft: "d2" })).toBe(false);
     expect(cardMayDeliver({ delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"] } })).toBe(false);
     // Not confirmed in time: the editor may still be applying it; another frame must not apply it too.

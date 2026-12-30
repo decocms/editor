@@ -241,10 +241,12 @@ function readLines(o: Extract<Outcome, { status: "read" }>, max = READ_MAX_CHARS
 
 /**
  * What the site's object did with a change sent through the watch channel (src/cms/relay.ts):
- * - `delivered: false`: no open editor of this person could take it, and why (no change was sent anywhere);
+ * - `delivered: false`: no open editor of this person could take it, and why (no change was sent anywhere); `unverified`:
+ *   deco Studio could not confirm who calls (a chat run's token), so nothing was sent through the channel; `unavailable`:
+ *   the site's object did not answer;
  * - `delivered: true`: one editor took it; `outcome` is its answer, or null when it did not answer in RELAY_WAIT_MS.
  */
-export type RelayResult = { delivered: false; reason: "no-editor" | "no-draft" | "other-draft" | "read-only"; openDraft?: string | null } | { delivered: true; outcome: Outcome | null };
+export type RelayResult = { delivered: false; reason: "no-editor" | "no-draft" | "other-draft" | "read-only" | "unverified" | "unavailable"; openDraft?: string | null } | { delivered: true; outcome: Outcome | null };
 
 /** How long the tool waits for the open editor's answer (ms). See docs/agents_deliberate_decisions.md. */
 export const RELAY_WAIT_MS = 8_000;
@@ -252,7 +254,7 @@ export const RELAY_WAIT_MS = 8_000;
 export const RELAY_READ_MAX_CHARS = 60_000;
 
 /** The road through the chat's card is still worth a try: the channel found no editor of this person at all. */
-export const cardMayDeliver = (r: RelayResult | undefined) => !r || (!r.delivered && r.reason === "no-editor");
+export const cardMayDeliver = (r: RelayResult | undefined) => !r || (!r.delivered && (r.reason === "no-editor" || r.reason === "unverified" || r.reason === "unavailable"));
 
 const NOTHING_CHANGED =
   "This tool never writes the draft by itself: only the deco Editor open on the person's screen saves a change, as the person.";
@@ -267,7 +269,11 @@ export function relayAnswer(h: Handoff, r: RelayResult): { text: string; isError
   const read = !!h.read;
   if (!r.delivered) {
     const why =
-      r.reason === "no-editor"
+      r.reason === "unverified"
+        ? "deco Studio could not confirm who is calling, so the change was not sent to the person's open editor"
+        : r.reason === "unavailable"
+        ? "the site's live connection did not answer, so the change was not sent to the person's open editor"
+        : r.reason === "no-editor"
         ? `no deco Editor of this site is open for this person with a live connection`
         : r.reason === "no-draft"
           ? `the person's open deco Editor has no draft open`
@@ -275,7 +281,7 @@ export function relayAnswer(h: Handoff, r: RelayResult): { text: string; isError
             ? `the person's open deco Editor has another draft open (${JSON.stringify((r.openDraft ?? "").slice(0, 120))}), not ${draft}`
             : "the person may only view this site";
     const card =
-      r.reason === "no-editor"
+      cardMayDeliver(r)
         ? " If the editor is open beside this chat in deco Studio, the chat's card of this call may still hand it over; then the App Context says how it ended on the next turn. A call from a terminal or a script has no card."
         : "";
     const ask =

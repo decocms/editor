@@ -231,7 +231,30 @@ async function openDraftTool(env: Env, name: string, args: Record<string, unknow
   const read = name === READ_TOOL;
   const h: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...(read ? parseReadArgs(args) : parseHandoffArgs(args)) };
   // Without the site's channel here (a preview, a site on Studio's routes) no editor can be reached: nothing to verify.
-  const relay: RelayResult = relayAvailable(env, site) ? await relayToEditor(env, site, await relayCaller(env, ta, org, site, !read), h) : { delivered: false, reason: "no-editor" };
+  let relay: RelayResult = { delivered: false, reason: "no-editor" };
+  if (relayAvailable(env, site)) {
+    let who: Awaited<ReturnType<typeof relayCaller>> | null = null;
+    try {
+      who = await relayCaller(env, ta, org, site, !read);
+    } catch (e) {
+      // Studio did not confirm a chat run's token for this site (refused, another org, a site not in its list, no answer):
+      // nothing goes through the channel, but the chat's card may still hand the change over, as before this road
+      // existed. A refusal of a CMS credential (an app token, a grant) stays a refusal.
+      if (!(e instanceof AppTokenError) || ta.cred) throw e;
+      console.warn(JSON.stringify({ event: "mcp.relay_unverified", tool: name, code: e.code }));
+      relay = { delivered: false, reason: "unverified" };
+    }
+    if (who) {
+      try {
+        relay = await relayToEditor(env, site, who, h);
+      } catch (e) {
+        // Too many at once is the person's to hear. Any other failure of the site's object: the card may still try.
+        if (e instanceof AppTokenError && e.status === 429) throw e;
+        console.warn(JSON.stringify({ event: "mcp.relay_failed", tool: name, error: e instanceof Error ? e.message : String(e) }));
+        relay = { delivered: false, reason: "unavailable" };
+      }
+    }
+  }
   const { text, isError } = relayAnswer(h, relay);
   // The chat's card of this call (web/handoff.ts) reads `relay`: it hands the change over only when no editor was reached.
   // A read's bodies are in the text only.
