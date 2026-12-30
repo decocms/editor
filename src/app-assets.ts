@@ -39,3 +39,14 @@ export function mcpAppPages(template: string, js: string, css: string): { bundle
     shell: fill(fill(template, CSS_SLOT, `<link rel="stylesheet" href="${APP_CSS_PATH}">`), APP_SLOT, `<script type="module" src="${APP_JS_PATH}" onerror="${APP_ONERROR}"></script>`),
   };
 }
+
+/** The editor's own Deco Analytics (heatmap, errors): its collector, and the public key's shape (`?k=`, not a secret). */
+export const ANALYTICS_SCRIPT = "https://analytics.deco.site/_dq/a.js";
+export const ANALYTICS_COLLECT = "https://analytics.deco.site/_dq/e";
+
+/** The page with the analytics tag, when the build has a key (EDITOR_ANALYTICS_SITE); unchanged without one. */
+export function withAnalytics(html: string, key: string | undefined): string {
+  if (!key) return html;
+  if (!/^dq_[A-Za-z0-9_-]{22}$/.test(key)) throw new Error("EDITOR_ANALYTICS_SITE is not a Deco Analytics key");
+  return fill(html, "</head>", `<script async src="${ANALYTICS_SCRIPT}?k=${key}"></script></head>`);
+}
