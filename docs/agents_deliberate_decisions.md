@@ -1518,3 +1518,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A wide screen keeps its slider, its switch and its month.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-assets · A replace on a phone is asked by its comparison
+
+- Agent: claude-opus-5-6
+- Context: A replaced file changes the live site at once. A delete asks with `Ask`. The replace already has a step where the person compares the two files.
+- Decision: On a phone the comparison is a drawer over the file. It says that the live site changes at once, and "Replace" is off until a file is chosen. There is no second question. The drawer of a file also shows its whole address, which the mock does not have: a long name is cut in the title, and a browser can refuse the clipboard.
+- Other options: `Ask` after the comparison (two questions for one action); keep the sheet of the desktop (its columns do not fit).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open
