@@ -4,7 +4,7 @@
 // detail. The range in the header applies to every read. Read only.
 import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
-import { Pick } from "./pill";
+import { BigButton, Facts, Group, Pick, PillOver, Row, SearchField, usePill } from "./pill";
 import { SectionHeader } from "./ui/section";
 import { Segmented } from "./ui/segmented";
 import { PersonAvatar } from "../avatars.tsx";
@@ -13,9 +13,9 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { RefreshCw01, SearchMd } from "@untitledui/icons";
+import { AlertCircle, CheckCircle, ChevronRight, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
 import { blockLabel, pagesOf, type ReleasesPage } from "./cms";
-import { BAND_CHIP, bandLabel, bandOf, BigNumber, CountUp, DeltaChip, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
+import { BAND_CHIP, bandLabel, bandOf, BigNumber, CountUp, DeltaChip, deltaOf, filterEvents, GrowBar, LOG_LEVELS, LogsHistogram, LOGS_VISIBLE_STEP, MiniCombo, revealMore, RingGauge, Sparkline, StackBar, TimelineChart, TimelineSkeleton, type ErrorKind, type Flag } from "./monitor-viz";
 import { fmtBytes, hasRuntimeData, HEAP_WARN, runtimeHints, type RuntimeData } from "./runtime-health";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useFocus } from "./focus";
@@ -130,20 +130,30 @@ function failed(path: string, query: Record<string, string>, message: string) {
   toast.error(tr("monitor.monitoringCouldntRead", { what }), { id: `monitor:${what}`, description: message });
 }
 
+/** On a phone the last answer stays while the same thing is read again, and when that read fails: a skeleton in its place
+ * closed the drawer of a page and forgot the order of the list. */
 function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: number): Load<T> {
   const call = useContext(Ctx)!;
+  const phone = usePill() !== null;
+  const read = useRef<{ call: MonitorTransport; what: string } | null>(null);
   const [state, setState] = useState<Load<T>>({ kind: "loading" });
   const key = JSON.stringify(query);
   useEffect(() => {
     let live = true;
-    setState({ kind: "loading" });
+    const what = `${path} ${key}`;
+    const again = phone && read.current?.call === call && read.current.what === what;
+    read.current = { call, what };
+    /** What is there stays; anything else gives way to `next`. */
+    const unlessShown = (next: Load<T>) => setState((now) => (again && now.kind === "ok" ? now : next));
+    unlessShown({ kind: "loading" });
     call(path, query).then(
       ({ status, body }) => {
         if (!live) return;
         const off = why(status, body);
         if (off) {
-          if (!off.setup) failed(path, query, off.why);
-          return setState({ kind: "off", ...off });
+          if (off.setup) return setState({ kind: "off", ...off });
+          failed(path, query, off.why);
+          return unlessShown({ kind: "off", ...off });
         }
         const b = body as { data?: T; reason?: string; window?: { startMs: number; endMs: number; stepS: number } };
         setState({ kind: "ok", data: (b.data ?? body) as T, reason: b.reason, window: b.window });
@@ -152,13 +162,13 @@ function useMonitor<T>(path: string, query: Record<string, string>, refreshKey: 
         if (!live) return;
         const message = e instanceof Error ? e.message : String(e);
         failed(path, query, message);
-        setState({ kind: "error", message });
+        unlessShown({ kind: "error", message });
       },
     );
     return () => {
       live = false;
     };
-  }, [call, path, key, refreshKey]);
+  }, [call, path, key, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   return state;
 }
 
@@ -435,6 +445,8 @@ function ErrorItem({ r, spark, onOpen }: { r: ErrorRow; spark?: number[]; onOpen
 /** The tone of a cell by thresholds (lower is better). */
 const heat = (v: number, ok: number, bad: number) => (v <= ok ? "" : v <= bad ? "bg-warning/10 text-warning" : "bg-destructive/10 text-destructive");
 const HEAT = "rounded px-1.5 py-0.5 font-medium";
+const ERROR_HEAT = [0.005, 0.015] as const;
+const P95_HEAT = [1000, 2500] as const;
 
 // ---- Overview ------------------------------------------------------------------------------------------------------
 
@@ -442,19 +454,8 @@ type ErrorKindsData = { kinds: Array<{ t: number; section: number; loader: numbe
 
 const okData = <T,>(s: Load<T>): T | null => (s.kind === "ok" && !s.reason && s.data != null ? s.data : null);
 
-/** The totals while they load: one line, and the three lines they wrap to on a phone. */
-function TotalsSkeleton() {
-  if (!useFocus().on) return <Skeleton className="h-4 w-72" />;
-  return (
-    <span className="flex flex-col items-end gap-1">
-      {["w-28", "w-40", "w-20"].map((w) => (
-        <span key={w} className="flex h-4 items-center">
-          <Skeleton className={cn("h-3", w)} />
-        </span>
-      ))}
-    </span>
-  );
-}
+/** The totals while they load. */
+const TotalsSkeleton = () => <Skeleton className="h-4 w-72" />;
 
 /** The chart's header: requests, 5xx rate, p95 and edge cache hit rate of the period, against the period before. */
 function Totals({ summary }: { summary: Load<{ current: Period; previous: Period }> }) {
@@ -488,12 +489,12 @@ function Totals({ summary }: { summary: Load<{ current: Period; previous: Period
 }
 
 
-function Timeline({ points, releases, range, kinds }: { points: Point[]; releases: SiteRelease[]; range: Range; kinds: readonly ErrorKind[] }) {
+function Timeline({ points, releases, range, kinds, phone }: { points: Point[]; releases: SiteRelease[]; range: Range; kinds: readonly ErrorKind[]; phone?: boolean }) {
   const meta = useReleaseMeta();
   const people = usePeople(useContext(Ctx), peopleError);
   const time = (ms: number) => fmt.time(ms, range);
   const flags = releases.map((r) => flagOf(r, releaseMetaOf(meta, r.release), time, people));
-  return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} kinds={kinds} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
+  return <TimelineChart points={points} flags={flags} spanMs={SPAN[range]} time={time} fmtN={fmt.n} fmtMs={fmt.ms} kinds={kinds} phone={phone} card={(f) => <ReleaseCard flag={f} points={points} range={range} />} />;
 }
 
 function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) {
@@ -503,7 +504,7 @@ function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) 
   const rels = releases.kind === "ok" ? list(releases.data) : [];
   const kinds: ErrorKind[] = ["5xx", "4xx"];
   return (
-    <Block title={tr("monitor.requestsAndErrors")} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton kinds={useFocus().on} />} skeletonAction={<TotalsSkeleton />} action={() => <Totals summary={summary} />}>
+    <Block title={tr("monitor.requestsAndErrors")} state={timeline} empty={(d) => !list(d).some((p) => p.requests > 0)} skeleton={<TimelineSkeleton />} skeletonAction={<TotalsSkeleton />} action={() => <Totals summary={summary} />}>
       {(pts) => <Timeline points={list(pts)} releases={rels} range={range} kinds={kinds} />}
     </Block>
   );
@@ -511,10 +512,15 @@ function RequestsErrorsBlock({ range, nonce }: { range: Range; nonce: number }) 
 
 type SortKey = "route" | "requests" | "errorRate" | "p50Ms" | "p95Ms" | "cacheHitRate";
 
-/** The page's name next to its route: the CMS page whose path is the route, else the page the site reported. */
-function PageName({ p, cms }: { p: PageStat; cms: Map<string, string> }) {
+/** The page's name: of the CMS page whose path is the route, else what the site reported. */
+function pageLabel(p: PageStat, cms: Map<string, string>): string | null {
   const name = cms.get(p.route);
-  const label = name ? blockLabel(name) : p.page && !p.page.startsWith("route:") ? p.page : null;
+  return name ? blockLabel(name) : p.page && !p.page.startsWith("route:") ? p.page : null;
+}
+
+/** The page's name next to its route. */
+function PageName({ p, cms }: { p: PageStat; cms: Map<string, string> }) {
+  const label = pageLabel(p, cms);
   return (
     <span className="flex min-w-0 items-baseline gap-2">
       <code className="truncate font-mono text-xs" title={p.route}>
@@ -525,16 +531,18 @@ function PageName({ p, cms }: { p: PageStat; cms: Map<string, string> }) {
   );
 }
 
+const byKey = (key: SortKey, desc: boolean) => (a: PageStat, b: PageStat) => {
+  const x = a[key] ?? -1,
+    y = b[key] ?? -1;
+  return (desc ? -1 : 1) * (x > y ? 1 : x < y ? -1 : 0);
+};
+
 /** The one pages table: route, requests, 5xx share, p50, p95 and edge cache hit (when the site reports it). */
 function PagesTable({ rows }: { rows: PageStat[] }) {
   const cms = usePages();
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "requests", desc: true });
   const withCache = rows.some((r) => r.cacheHitRate != null);
-  const sorted = [...rows].sort((a, b) => {
-    const x = a[sort.key] ?? -1,
-      y = b[sort.key] ?? -1;
-    return (sort.desc ? -1 : 1) * (x > y ? 1 : x < y ? -1 : 0);
-  });
+  const sorted = [...rows].sort(byKey(sort.key, sort.desc));
   const cols: Array<[SortKey, string]> = [
     ["route", tr("monitor.pathPage")],
     ["requests", tr("monitor.requests")],
@@ -567,11 +575,11 @@ function PagesTable({ rows }: { rows: PageStat[] }) {
               </td>
               <td className="py-1.5 pr-3 text-right font-medium whitespace-nowrap tabular-nums">{fmt.n(r.requests)}</td>
               <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
-                <span className={cn(HEAT, heat(r.errorRate, 0.005, 0.015))}>{fmt.pct(r.errorRate, 2)}</span>
+                <span className={cn(HEAT, heat(r.errorRate, ...ERROR_HEAT))}>{fmt.pct(r.errorRate, 2)}</span>
               </td>
               <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{fmt.ms(r.p50Ms)}</td>
               <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">
-                <span className={cn(HEAT, r.p95Ms != null && heat(r.p95Ms, 1000, 2500))}>{fmt.ms(r.p95Ms)}</span>
+                <span className={cn(HEAT, r.p95Ms != null && heat(r.p95Ms, ...P95_HEAT))}>{fmt.ms(r.p95Ms)}</span>
               </td>
               {withCache && <td className="py-1.5 pr-3 text-right whitespace-nowrap tabular-nums">{fmt.pct(r.cacheHitRate, 0)}</td>}
             </tr>
@@ -605,6 +613,228 @@ function PagesBlock({ state, range }: { state: Load<{ pages: PageStat[] }>; rang
     <Block title={tr("monitor.pages")} state={state} empty={(d) => list(d.pages).length === 0} skeleton={<PagesSkeleton />} action={() => <span className="text-xs text-muted-foreground">{tr("monitor.clickAHeaderToSort", { range: rangeWord(range) })}</span>}>
       {(d) => <PagesTable rows={list(d.pages)} />}
     </Block>
+  );
+}
+
+// The Overview on a phone: four numbers, the chart, a row for each page.
+
+type Summary = { current: Period; previous: Period };
+
+/** The colour is in the icon: the words are black, to be read on any background. */
+const Bad = ({ very = true }: { very?: boolean }) => <AlertCircle size={14} aria-hidden className={cn("inline-block shrink-0 align-[-2px]", very ? "text-destructive" : "text-warning")} />;
+const Good = () => <CheckCircle size={14} aria-hidden className="inline-block shrink-0 align-[-2px] text-success" />;
+
+/** Why a page needs a look: the limits of the table of a wide screen, in words. */
+function warningOf(r: PageStat, key: SortKey): { very: boolean; text: string } | null {
+  const v = key === "errorRate" ? r.errorRate : key === "p95Ms" ? r.p95Ms : null;
+  const [ok, bad] = key === "errorRate" ? ERROR_HEAT : P95_HEAT;
+  return v == null || v <= ok ? null : { very: v > bad, text: tr(v > bad ? "monitor.veryHigh" : "monitor.high") };
+}
+
+/** The four numbers of the period, each with its change against the period before. */
+function Numbers({ summary, before }: { summary: Summary | null; before: string }) {
+  const c = summary?.current,
+    p = summary?.previous;
+  const items: Array<[label: string, value: string | null, delta: ReturnType<typeof deltaOf>]> = [
+    [tr("monitor.requests"), c ? fmt.n(c.requests) : null, c && p ? deltaOf(c.requests, p.requests, "rel") : null],
+    [tr("monitor.errors5xx"), c ? fmt.pct(c.errorRate, 2) : null, c && p ? deltaOf(c.errorRate, p.errorRate, "pts", true) : null],
+    ["p95", c ? fmt.ms(c.p95Ms) : null, c && p ? deltaOf(c.p95Ms, p.p95Ms, "rel", true) : null],
+    [tr("monitor.cacheHit"), c ? fmt.pct(c.cacheHitRate) : null, c && p ? deltaOf(c.cacheHitRate, p.cacheHitRate, "pts") : null],
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-2.5" data-numbers aria-busy={!summary || undefined}>
+      {items.map(([label, value, delta]) => (
+        <div key={label} className="flex min-w-0 flex-col rounded-[18px] bg-card px-4 py-3 shadow-[0_0_0_1px_var(--border)]">
+          <dt className="text-[13px] leading-[18px] text-muted-foreground">{label}</dt>
+          <dd className="h-[30px] text-2xl leading-[30px] font-semibold tracking-[-0.02em] tabular-nums">{value ?? <Skeleton className="my-1 h-5.5 w-20" />}</dd>
+          <dd className={cn("min-h-[18px] text-[13px] leading-[18px]", delta && delta.tone !== "flat" ? "font-medium" : "text-muted-foreground")}>
+            {delta?.text}
+            {delta && delta.tone !== "flat" && (
+              <>
+                {" "}
+                {delta.tone === "good" ? <Good /> : <Bad />}
+                <span className="sr-only"> {tr(delta.tone === "good" ? "monitor.better" : "monitor.worse")}</span>
+              </>
+            )}
+            {delta && <span className="sr-only"> {before}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Rows of the pages before "Show more". */
+const PAGE_ROWS = 20;
+
+function PageRows({ rows, onLogs }: { rows: PageStat[]; onLogs(route: string): void }) {
+  const cms = usePages();
+  const [sort, setSort] = useState<SortKey>("requests");
+  const [all, setAll] = useState(false);
+  // The route and not the row: the numbers of the drawer follow each read. A page that a read no longer has stays as it was.
+  const [route, setRoute] = useState<string | null>(null);
+  const last = useRef<PageStat | null>(null);
+  const open = route === null ? null : (rows.find((r) => r.route === route) ?? last.current);
+  last.current = open;
+  const from = useRef<HTMLElement | null>(null);
+  const withCache = rows.some((r) => r.cacheHitRate != null);
+  const facts = (r: PageStat): Array<[SortKey, string, string]> => [
+    ["requests", tr("monitor.requests"), fmt.n(r.requests)],
+    ["errorRate", tr("monitor.errors5xx"), fmt.pct(r.errorRate, 2)],
+    ["p50Ms", "p50", fmt.ms(r.p50Ms)],
+    ["p95Ms", "p95", fmt.ms(r.p95Ms)],
+    ...(withCache ? ([["cacheHitRate", tr("monitor.cacheHit"), fmt.pct(r.cacheHitRate, 0)]] as Array<[SortKey, string, string]>) : []),
+  ];
+  // By path, a row still has a number: its requests.
+  const shown = (r: PageStat) => facts(r).find(([k]) => k === sort) ?? facts(r)[0]!;
+  const sorted = [...rows].sort(byKey(sort, sort !== "route"));
+  const nameOf = (r: PageStat) => pageLabel(r, cms) ?? r.route;
+  return (
+    <section aria-label={tr("monitor.pages")}>
+      <div className="flex items-center justify-between gap-3 pt-3 pb-2 pl-1">
+        <h2 className="text-[13px] leading-[18px] text-muted-foreground">{tr("monitor.pages")}</h2>
+        <Pick<SortKey> label={tr("monitor.sortBy")} value={sort} onChange={setSort} options={[...facts(rows[0]!).map(([value, text]) => ({ value, text })), { value: "route" as const, text: tr("monitor.path") }]} />
+      </div>
+      <div onClickCapture={(e) => (from.current = (e.target as Element).closest("button"))}>
+        <Group>
+          {(all ? sorted : sorted.slice(0, PAGE_ROWS)).map((r) => {
+            const label = pageLabel(r, cms);
+            const [key, what, value] = shown(r);
+            const here = warningOf(r, key);
+            const others = facts(r).flatMap(([k, name, v]) => {
+              const w = k === key ? null : warningOf(r, k);
+              return w ? [{ ...w, text: `${name} ${v}, ${w.text}` }] : [];
+            });
+            return (
+              <Row
+                key={r.route}
+                whole
+                onClick={() => setRoute(r.route)}
+                label={[label, r.route, `${what}: ${value}`, here?.text, ...others.map((w) => w.text)].filter(Boolean).join(", ")}
+                sub={
+                  (label || others.length > 0) && (
+                    <>
+                      {label && <code className="block font-mono">{r.route}</code>}
+                      {others.map((w) => (
+                        <span key={w.text} className="block text-foreground">
+                          <Bad very={w.very} /> {w.text}
+                        </span>
+                      ))}
+                    </>
+                  )
+                }
+                end={
+                  <>
+                    <span className="shrink-0 text-[17px] font-semibold tabular-nums">
+                      {here && <Bad very={here.very} />} {value}
+                    </span>
+                    <ChevronRight size={18} className="shrink-0 text-muted-foreground" />
+                  </>
+                }
+              >
+                {label ?? <code className="font-mono text-[15px]">{r.route}</code>}
+              </Row>
+            );
+          })}
+        </Group>
+      </div>
+      {!all && sorted.length > PAGE_ROWS && (
+        <div className="pt-3">
+          <BigButton quiet onClick={() => setAll(true)}>
+            {tr("monitor.showMore", { count: sorted.length - PAGE_ROWS })}
+          </BigButton>
+        </div>
+      )}
+      <PillOver
+        open={!!open}
+        onClose={() => {
+          setRoute(null);
+          setTimeout(() => from.current?.isConnected && from.current.focus({ preventScroll: true }));
+        }}
+        title={open ? nameOf(open) : ""}
+        subtitle={open && pageLabel(open, cms) && <code className="font-mono">{open.route}</code>}
+      >
+        {open && (
+          <>
+            {/* The header cuts a long path: here it is whole. */}
+            {open.route.length > 24 && <p className="px-1 font-mono text-[13px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">{open.route}</p>}
+            <Facts items={facts(open).map(([key, name, value]): [string, ReactNode] => {
+                const w = warningOf(open, key);
+                return [
+                  name,
+                  <span key={name}>
+                    <b className="text-[22px] leading-7 font-semibold tabular-nums">{value}</b>
+                    {w && (
+                      <span className="block text-[13px] leading-[18px]">
+                        <Bad very={w.very} /> {w.text}
+                      </span>
+                    )}
+                  </span>,
+                ];
+              })} />
+            <BigButton quiet onClick={() => onLogs(open.route)}>
+              {tr("monitor.seeLogs")}
+            </BigButton>
+          </>
+        )}
+      </PillOver>
+    </section>
+  );
+}
+
+function PageRowsSkeleton() {
+  return (
+    <div aria-busy="true" data-skeleton="pages">
+      <div className="flex h-16 items-center justify-between pt-1 pl-1">
+        <span className="text-[13px] text-muted-foreground">{tr("monitor.pages")}</span>
+        <Skeleton className="h-11 w-32 rounded-full" />
+      </div>
+      <Group>
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="flex min-h-13 items-center gap-3 px-3.5">
+            <span className="flex flex-1 flex-col gap-1.5">
+              <Skeleton className="h-3.5" style={{ width: `${55 - i * 6}%` }} />
+              <Skeleton className="h-3 w-20" />
+            </span>
+            <Skeleton className="h-4 w-10" />
+          </div>
+        ))}
+      </Group>
+    </div>
+  );
+}
+
+const CHART_CARD = "rounded-[18px] border-0 shadow-[0_0_0_1px_var(--border)]";
+
+function PhoneOverview({ range, nonce, onLogs, onRetry }: { range: Range; nonce: number; onLogs(route: string): void; onRetry(): void }) {
+  const summary = useMonitor<Summary>("site/data", { view: "summary", range }, nonce);
+  const timeline = useMonitor<Point[]>("site/data", { view: "timeline", range }, nonce);
+  const releases = useMonitor<SiteRelease[]>("site/data", { view: "releases", range }, nonce);
+  const pages = useMonitor<{ pages: PageStat[] }>("site/pages", { range }, nonce);
+  const numbers = okData(summary)?.current ? okData(summary) : null;
+  const rows = list(okData(pages)?.pages);
+  const points = list(okData(timeline));
+  const drawn = points.some((p) => p.requests > 0);
+  // Each block hides when it has nothing. With all of them hidden, the screen says why.
+  const reads = [summary, timeline, pages];
+  if (!reads.some((s) => s.kind === "loading") && !drawn && !rows.length && !numbers?.current.requests) {
+    const failure = reads.find((s) => s.kind === "error" || (s.kind === "off" && !s.setup));
+    const why = failure && (failure.kind === "error" ? failure.message : failure.kind === "off" ? failure.why : "");
+    return failure ? (
+      <Empty kind="error" title={tr("monitor.couldntLoad")} body={why} actions={[{ label: tr("common.retry"), primary: true, onClick: onRetry }]} />
+    ) : (
+      <Empty kind="results" title={tr("monitor.noRequestsInThisPeriod")} body={range === "7d" ? undefined : tr("monitor.tryALongerPeriod")} />
+    );
+  }
+  return (
+    <>
+      {(numbers || summary.kind === "loading") && <Numbers summary={numbers} before={tr("monitor.vsThePeriodBefore")} />}
+      <Block title={tr("monitor.requestsAndErrors")} className={CHART_CARD} state={timeline} empty={() => !drawn} skeleton={<TimelineSkeleton phone />}>
+        {() => <Timeline phone points={points} releases={list(okData(releases))} range={range} kinds={["5xx", "4xx"]} />}
+      </Block>
+      {pages.kind === "loading" ? <PageRowsSkeleton /> : rows.length > 0 && <PageRows rows={rows} onLogs={onLogs} />}
+      <RuntimeBlock range={range} nonce={nonce} />
+    </>
   );
 }
 
@@ -1144,6 +1374,7 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
   const [range, setRange] = useState<Range>("24h");
   const [nonce, setNonce] = useState(0);
   const read = useContext(Ctx);
+  const phone = usePill() !== null;
   // The reads that the refresh button starts skip the server's cache (`fresh`); the timer's do not. A block can read in
   // two steps (Web Vitals), so it is a short time and not one render.
   const freshUntil = useRef(0);
@@ -1182,18 +1413,20 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
             end: (
               <>
                 <Button variant="ghost" size="icon" className="size-11 rounded-[14px]" aria-label={tr("monitor.refresh")} disabled={pending} onClick={refresh}>
-                  <RefreshCw01 size={20} />
+                  {/* The page stays while it is read again: a turn says that the tap was heard. */}
+                  <RefreshCw01 key={nonce} size={20} className={nonce ? "animate-[spin_600ms_ease-out_1] motion-reduce:animate-none" : undefined} />
                 </Button>
                 <Pick<Range> label={tr("monitor.timeRange")} disabled={pending} value={range} onChange={setRange} options={(["1h", "24h", "7d"] as const).map((v) => ({ value: v, text: tr(`monitor.range.${v}`), short: v.replace(/(\d+)/, "$1 ") }))} />
               </>
             ),
           }}
         />
-        <div className="min-h-0 flex-1 overflow-auto">
-          <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>
+        {/* A view of a phone starts at its top: "See logs" is asked from far down the Overview. */}
+        <div key={phone ? tab : undefined} className="min-h-0 flex-1 overflow-auto">
+          <div className={cn("mx-auto flex max-w-6xl flex-col gap-4 p-6", phone && "gap-3 px-4 pt-1 pb-4", phone && tab === "overview" && "min-h-full")} aria-busy={pending || undefined}>
             {pending && <OverviewSkeleton />}
             <Ctx.Provider value={call}>
-              {!pending && tab === "overview" && <Overview range={range} nonce={nonce} />}
+              {!pending && tab === "overview" && (phone ? <PhoneOverview range={range} nonce={nonce} onLogs={openLogs} onRetry={refresh} /> : <Overview range={range} nonce={nonce} />)}
               {!pending && tab === "logs" && <LogsTab range={range} nonce={nonce} state={logs} setState={setLogs} />}
               {!pending && tab === "traffic" && <TrafficTab range={range} nonce={nonce} onLogs={openLogs} />}
             </Ctx.Provider>
@@ -1209,9 +1442,20 @@ const LOADING: Load<never> = { kind: "loading" };
 
 /** The Overview's layout with every block loading, shown before the availability check answers. */
 function OverviewSkeleton() {
+  const phone = useFocus().on;
+  if (phone)
+    return (
+      <>
+        <Numbers summary={null} before="" />
+        <Block title={tr("monitor.requestsAndErrors")} className={CHART_CARD} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton phone />}>
+          {() => null}
+        </Block>
+        <PageRowsSkeleton />
+      </>
+    );
   return (
     <>
-      <Block title={tr("monitor.requestsAndErrors")} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton kinds={useFocus().on} />} skeletonAction={<TotalsSkeleton />}>
+      <Block title={tr("monitor.requestsAndErrors")} state={LOADING} empty={() => true} skeleton={<TimelineSkeleton />} skeletonAction={<TotalsSkeleton />}>
         {() => null}
       </Block>
       <Block title={tr("monitor.pages")} state={LOADING} empty={() => true} skeleton={<PagesSkeleton />}>
@@ -1251,9 +1495,10 @@ const LEVEL_TONE: Record<string, string> = { error: "text-destructive", warn: "t
 /** The Logs tab: the error groups (what the Errors tab showed, with a sparkline each) or the stream; a group or a
  * page opens the stream filtered to it. */
 function LogsTab({ range, nonce, state, setState }: { range: Range; nonce: number; state: LogsState; setState(s: LogsState): void }) {
+  const phone = usePill() !== null;
   return (
     <>
-      <div className="flex items-center justify-end">
+      <div className={phone ? "contents" : "flex items-center justify-end"}>
         <Segmented<LogsState["mode"]>
           value={state.mode}
           onChange={(mode) => setState({ ...state, mode })}
@@ -1302,10 +1547,20 @@ function ErrorGroups({ range, nonce, onOpen }: { range: Range; nonce: number; on
   );
 }
 
+/** One of the kinds and levels of the stream, on a phone: several can be on. */
+function LogToggle({ on, onClick, children }: { on: boolean; onClick(): void; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={cn("inline-flex h-11 shrink-0 items-center rounded-full px-3.5 text-[15px] focus-ring", on ? "bg-foreground font-semibold text-background" : "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
+      {children}
+    </button>
+  );
+}
+
 /** The event stream. With a route, the route's own logs (the editor's `site/route-events`, matched on the logs'
  * `http.route`); with a group, its message as the search. */
 function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: number; route: string | null; group: LogsState["group"]; onClear(): void }) {
   const call = useContext(Ctx)!;
+  const phone = usePill() !== null;
   const [levels, setLevels] = useState<string[]>(group ? ["error"] : ["error", "warn", "info"]);
   const [kinds, setKinds] = useState<string[]>(["log"]);
   const [q, setQ] = useState("");
@@ -1378,8 +1633,29 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
     setShown(r.shown);
     if (r.fetch) void load(state.page!.nextCursor);
   };
+  const kindLabel = (k: "log" | "span") => (k === "log" ? tr("monitor.logs") : tr("monitor.spans"));
+  const shownLevels = LEVELS.filter((l) => !route || l !== "ok");
   return (
     <>
+      {phone ? (
+        <>
+          {!group && <SearchField value={q} onChange={(v) => setQ(v.slice(0, 200))} placeholder={tr("monitor.searchMessages")} className="mb-0" />}
+          {(group || route) && (
+            <button type="button" onClick={onClear} aria-label={`${tr("monitor.clearFilter")}: ${group ? group.label : route}`} className="flex min-h-11 items-center gap-2 self-start rounded-[14px] bg-foreground/6 py-2 pr-3 pl-3.5 text-left text-[15px] leading-5 focus-ring">
+              <span className="[overflow-wrap:anywhere]">{group ? tr("monitor.group", { label: group.label }) : tr("monitor.route", { route: route! })}</span>
+              <XClose size={18} className="shrink-0" />
+            </button>
+          )}
+          <div role="group" aria-label={tr("monitor.whatToShow")} className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none]">
+            {!route && (["log", "span"] as const).map((k) => <LogToggle key={k} on={kinds.includes(k)} onClick={() => toggleKind(k)}>{kindLabel(k)}</LogToggle>)}
+            {shownLevels.map((l) => (
+              <LogToggle key={l} on={levels.includes(l)} onClick={() => toggle(levels, l, setLevels)}>
+                <span className="capitalize">{l}</span>
+              </LogToggle>
+            ))}
+          </div>
+        </>
+      ) : (
       <div className="flex flex-wrap items-center gap-2">
         {group ? null : (
           <div className="relative min-w-56 flex-1">
@@ -1399,16 +1675,17 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         {!route &&
           (["log", "span"] as const).map((k) => (
             <Button key={k} size="xs" variant={kinds.includes(k) ? "secondary" : "ghost"} onClick={() => toggleKind(k)}>
-              {k === "log" ? tr("monitor.logs") : tr("monitor.spans")}
+              {kindLabel(k)}
             </Button>
           ))}
         <span className="mx-1 h-4 w-px bg-border" />
-        {LEVELS.filter((l) => !route || l !== "ok").map((l) => (
+        {shownLevels.map((l) => (
           <Button key={l} size="xs" variant={levels.includes(l) ? "secondary" : "ghost"} onClick={() => toggle(levels, l, setLevels)} className="capitalize">
             {l}
           </Button>
         ))}
       </div>
+      )}
       {hist.length > 0 && <LogsHistogram hist={hist} levels={levels} fmtN={fmt.n} />}
       <div className="rounded-xl border border-border bg-card">
         <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
@@ -1432,7 +1709,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
               return (
                 <li key={key}>
                   <button
-                    className="flex w-full items-start gap-3 px-4 py-1.5 text-left hover:bg-accent/50"
+                    className={cn("flex w-full items-start gap-3 px-4 py-1.5 text-left hover:bg-accent/50", phone && "min-h-11 flex-wrap gap-y-0.5 py-2.5 focus-visible:bg-accent focus-visible:outline-none")}
                     aria-expanded={isOpen}
                     aria-controls={isOpen ? `log-${key}` : undefined}
                     onClick={() => {
@@ -1444,8 +1721,9 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
                     <span className="shrink-0 text-muted-foreground tabular-nums" title={new Date(e.timestamp).toISOString()}>
                       {stamp(e.timestamp)}
                     </span>
-                    <span className={cn("w-10 shrink-0 uppercase", LEVEL_TONE[e.level])}>{e.level}</span>
-                    <span className={cn("min-w-0 flex-1", isOpen ? "break-all whitespace-pre-wrap select-text" : "truncate")}>{e.message}</span>
+                    <span className={cn("w-10 shrink-0 uppercase", LEVEL_TONE[e.level], phone && "text-foreground")}>{e.level}</span>
+                    {/* On a phone the message has the whole line, under the time. */}
+                    <span className={cn("min-w-0 flex-1", phone && "order-last basis-full", isOpen ? "break-all whitespace-pre-wrap select-text" : "truncate")}>{e.message}</span>
                     {e.durationMs != null && <span className="shrink-0 text-muted-foreground">{fmt.ms(e.durationMs)}</span>}
                   </button>
                   {isOpen && (
@@ -1460,7 +1738,7 @@ function Logs({ range, nonce, route, group, onClear }: { range: Range; nonce: nu
         )}
         {state.page && (events.length > shown || state.page.nextCursor) && (
           <div className="p-3">
-            <Button variant="outline" size="sm" disabled={state.loading} onClick={more}>
+            <Button variant="outline" size="sm" className={cn(phone && "h-11 rounded-full px-5 text-[15px]")} disabled={state.loading} onClick={more}>
               {state.loading ? tr("common.loading") : tr("common.loadMore")}
             </Button>
           </div>

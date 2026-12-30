@@ -8,6 +8,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { animate, AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { PillOver } from "./pill";
 
 const reducedNow = () => typeof window === "undefined" || typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -335,18 +336,32 @@ function FlagMarker({ f, active, onActive, className, ...motionProps }: { f: Fla
   );
 }
 
+/** Round marks for an axis of whole things from 0 to `max`: at most 4, and never less than 1 apart. */
+export function roundTicks(max: number): number[] {
+  if (!(max >= 1)) return [];
+  const power = Math.max(1, 10 ** Math.floor(Math.log10(max / 4)));
+  const step = [1, 2, power === 1 ? 3 : 2.5, 5, 10].map((m) => m * power).find((s) => max / s <= 4)!;
+  return Array.from({ length: Math.floor(max / step + 1e-9) }, (_, i) => (i + 1) * step);
+}
+/** "2,0k" → "2k". */
+const roundLabel = (s: string) => s.replace(/[.,]0(?=\D|$)/, "");
+
 /** The timeline: requests as a smoothed area (drawn in from the left), the error kinds as
  * stacked bars at the bottom on their own scale (legend toggles them), releases as dashed lines with a compact marker
  * (avatar + changes) mid-chart; markers that would overlap cluster into a "+N" badge that stacks them on hover.
  * Hovering the plot shows the bucket; hovering a marker shades `spanMs` before and after it and shows `card(flag)`.
- * `kinds` lists the error kinds that have data (others are left out of the bars and the legend). */
-export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, kinds = ["5xx"] }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode; kinds?: readonly ErrorKind[] }) {
+ * `kinds` lists the error kinds that have data (others are left out of the bars and the legend).
+ * `phone`: the numbers of the axis have a column of their own (over the plot, the line went through them), a finger on
+ * the plot shows its bucket until a tap somewhere else, and a release opens in the drawer. Only the 5xx show at first:
+ * the 4xx are so many more that a peak of 5xx is lost among them. */
+export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, kinds = ["5xx"], phone = false }: { points: TimelinePoint[]; flags: Flag[]; spanMs: number; time(ms: number): string; fmtN(v: number): string; fmtMs(v: number | null): string; card(f: Flag): ReactNode; kinds?: readonly ErrorKind[]; phone?: boolean }) {
   const entered = useEntered();
   const reduced = useReducedMotion();
   const [hover, setHover] = useState<number | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [off, setOff] = useState<ReadonlySet<ErrorKind>>(() => new Set());
+  const [off, setOff] = useState<ReadonlySet<ErrorKind>>(() => new Set(phone ? kinds.filter((k) => k !== "5xx") : []));
+  const [flagsOpen, setFlagsOpen] = useState<Flag[] | null>(null);
   const uid = useId().replace(/[^\w-]/g, "");
   const clip = "clip" + uid;
   const plot = useRef<HTMLDivElement>(null);
@@ -377,13 +392,22 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
   const clusters = flagClusters(seen.map((f) => xr(f.atMs))).map((ix) => ix.map((i) => seen[i]!));
   const act = seen.find((f) => f.id === active) ?? null;
   const hp = hover == null ? null : points[hover];
-  const grid = [0.25, 0.5, 0.75, 1].map((k) => (max / 1.1) * k);
+  const grid = phone ? roundTicks(max / 1.1) : [0.25, 0.5, 0.75, 1].map((k) => (max / 1.1) * k);
   const onMove = (e: React.PointerEvent) => {
     const r = plot.current?.getBoundingClientRect();
     if (!r || !points.length) return;
     const k = (e.clientX - r.left) / r.width;
     setHover(Math.max(0, Math.min(points.length - 1, Math.floor(k * points.length))));
   };
+  // A finger that leaves the plot leaves the numbers there, to be read.
+  useEffect(() => {
+    if (!phone || hover == null) return;
+    const away = (e: PointerEvent) => !plot.current?.contains(e.target as Node) && setHover(null);
+    addEventListener("pointerdown", away);
+    return () => removeEventListener("pointerdown", away);
+  }, [phone, hover == null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setHover(null), [points]);
+  const flagButton = useRef<HTMLElement | null>(null);
   const toggle = (k: ErrorKind) =>
     setOff((s) => {
       const n = new Set(s);
@@ -393,8 +417,8 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
     });
   return (
     <div className="relative select-none">
-      <div ref={plot} className="relative" onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, "overflow-visible")} role="img" aria-label={tr("monitor.requestsAndErrorsOverTime")}>
+      <div ref={plot} className={cn("relative", phone && "ml-9 touch-pan-y")} onPointerDown={phone ? onMove : undefined} onPointerMove={onMove} onPointerLeave={(e) => !(phone && e.pointerType === "touch") && setHover(null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn(TIMELINE.chart, phone && TIMELINE.phoneChart, "overflow-visible")} role="img" aria-label={tr("monitor.requestsAndErrorsOverTime")}>
           <defs>
             <Fade id={"area" + uid} color="var(--brand-soft)" top={0.35} />
           </defs>
@@ -443,8 +467,8 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
           {hp && <line x1={mid(hp)} x2={mid(hp)} y1={0} y2={H} stroke="var(--foreground)" strokeOpacity={0.4} vectorEffect="non-scaling-stroke" />}
         </svg>
         {grid.map((v) => (
-          <span key={v} className="pointer-events-none absolute left-1 -translate-y-full text-[10px] text-muted-foreground tabular-nums" style={{ top: `${(y(v) / H) * 100}%` }}>
-            {fmtN(v)}
+          <span key={v} className={cn("pointer-events-none absolute text-muted-foreground tabular-nums", phone ? "right-full mr-2 -translate-y-1/2 text-xs leading-4" : "left-1 -translate-y-full text-[10px]")} style={{ top: `${(y(v) / H) * 100}%` }}>
+            {phone ? roundLabel(fmtN(v)) : fmtN(v)}
           </span>
         ))}
         {clusters.map((group, ci) => {
@@ -453,6 +477,28 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
           const right = x > 0.85;
           const pos = { top: `${MARKER_TOP * 100}%`, ...(right ? { right: `${(1 - x) * 100}%` } : { left: `${x * 100}%` }) };
           const appear = { initial: false as const, animate: { opacity: entered ? 1 : 0, scale: entered ? 1 : 0.9 }, transition: reduced ? { duration: 0 } : { type: "spring" as const, stiffness: 320, damping: 20, delay: 0.8 + ci * 0.15 } };
+          if (phone)
+            return (
+              <motion.button
+                key={first.id}
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={group.length === 1 ? tr("monitor.releaseFlag", { label: first.label }) : tr("monitor.releases", { count: group.length, labels: group.map((f) => f.label).join("; ") })}
+                className={cn("absolute z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full focus-ring", right ? "translate-x-1/2" : "-translate-x-1/2")}
+                style={pos}
+                onPointerDown={(e: React.PointerEvent) => e.stopPropagation()}
+                onClick={(e: React.MouseEvent<HTMLElement>) => {
+                  flagButton.current = e.currentTarget;
+                  setHover(null);
+                  setFlagsOpen(group);
+                }}
+              >
+                <span className="flex items-center rounded-full border border-border bg-card p-0.5 text-[11px] font-medium text-foreground tabular-nums shadow-xs">
+                  <FlagFace f={first} />
+                  {group.length > 1 && <span className="px-1">+{group.length - 1}</span>}
+                </span>
+              </motion.button>
+            );
           if (group.length === 1) return <FlagMarker key={first.id} f={first} active={active === first.id} onActive={setActive} className={cn("absolute z-10 -translate-y-1/2", !right && "-translate-x-1/2")} style={pos} {...appear} />;
           const key = group.map((f) => f.id).join();
           const isOpen = open === key;
@@ -515,17 +561,54 @@ export function TimelineChart({ points, flags, spanMs, time, fmtN, fmtMs, card, 
           </div>
         )}
       </div>
-      <TimelineLegend start={points[0] && time(points[0].t)} end={points.at(-1) && time(points.at(-1)!.t)} kinds={shownKinds.map((k) => ({ ...k, on: !off.has(k.key), toggle: () => toggle(k.key) }))} />
+      {phone && (
+        <PillOver
+          open={!!flagsOpen}
+          title={flagsOpen && flagsOpen.length > 1 ? tr("monitor.releasesTitle") : tr("monitor.releaseTitle")}
+          onClose={() => {
+            setFlagsOpen(null);
+            setTimeout(() => flagButton.current?.focus({ preventScroll: true }));
+          }}
+        >
+          <ul className="flex flex-col divide-y divide-border px-1 text-[15px] leading-[21px]">
+            {(flagsOpen ?? []).map((f) => (
+              <li key={f.id} className="py-3 first:pt-1">
+                {card(f)}
+              </li>
+            ))}
+          </ul>
+        </PillOver>
+      )}
+      <TimelineLegend phone={phone} start={points[0] && time(points[0].t)} end={points.at(-1) && (phone && Date.now() < t1 + step ? tr("monitor.now") : time(points.at(-1)!.t))} kinds={shownKinds.map((k) => ({ ...k, on: !off.has(k.key), toggle: () => toggle(k.key) }))} />
     </div>
   );
 }
 
 /** The frame of the timeline, shared with its skeleton. */
-export const TIMELINE = { chart: "h-60 w-full", legend: "mt-1 flex flex-wrap items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums" } as const;
+export const TIMELINE = { chart: "h-60 w-full", phoneChart: "h-44", legend: "mt-1 flex flex-wrap items-center justify-between gap-3 text-[11px] text-muted-foreground tabular-nums" } as const;
 
 type LegendKind = { key: string; label: string; color: string; on: boolean; toggle(): void };
 
-function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNode; kinds: LegendKind[] }) {
+function TimelineLegend({ start, end, kinds, phone }: { start: ReactNode; end: ReactNode; kinds: LegendKind[]; phone?: boolean }) {
+  if (phone)
+    return (
+      <>
+        <div className="flex justify-between pt-1.5 pl-9 text-xs leading-4 text-muted-foreground tabular-nums">
+          <span>{start}</span>
+          <span>{end}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 text-[13px] text-muted-foreground">
+          <Legend swatch="mr-0.5 size-2.5 rounded-xs bg-brand-soft">{tr("monitor.requests")}</Legend>
+          {kinds.map((k) => (
+            <button key={k.key} type="button" aria-pressed={k.on} onClick={k.toggle} className={cn("-mx-1.5 inline-flex h-11 items-center gap-1.5 rounded-lg px-1.5 focus-ring", !k.on && "line-through")}>
+              <span className="size-2.5 rounded-xs" style={k.on ? { background: k.color } : { boxShadow: `inset 0 0 0 1.5px ${k.color}` }} />
+              {tr("monitor.errorsKind", { kind: k.label })}
+            </button>
+          ))}
+        </div>
+        <p className="text-[13px] leading-[18px] text-muted-foreground">{tr("monitor.errorsOwnScale")}</p>
+      </>
+    );
   return (
     <div className={TIMELINE.legend}>
       <span>{start}</span>
@@ -543,14 +626,14 @@ function TimelineLegend({ start, end, kinds }: { start: ReactNode; end: ReactNod
   );
 }
 
-/** The timeline while it loads: the chart and the legend, at their sizes. `kinds`: with the errors in the legend, which
- * then wraps on a phone as the loaded one does. */
-export function TimelineSkeleton({ kinds = false }: { kinds?: boolean }) {
+/** The timeline while it loads: the chart and the legend, at their sizes. */
+export function TimelineSkeleton({ phone = false }: { phone?: boolean }) {
   const time = <Skeleton className="inline-block h-3 w-10 align-middle" />;
+  const kinds = phone ? ["5xx", "4xx"].map((key) => ({ key, label: key, color: "var(--muted-foreground)", on: key === "5xx", toggle: () => {} })) : [];
   return (
-    <div className="relative" data-skeleton="timeline">
-      <Skeleton className={TIMELINE.chart} />
-      <TimelineLegend start={time} end={time} kinds={kinds ? ["5xx", "4xx"].map((key) => ({ key, label: key, color: "var(--muted)", on: false, toggle: () => {} })) : []} />
+    <div className="relative" data-skeleton="timeline" inert={phone || undefined}>
+      <Skeleton className={cn(TIMELINE.chart, phone && cn(TIMELINE.phoneChart, "ml-9 w-auto"))} />
+      <TimelineLegend phone={phone} start={time} end={time} kinds={kinds} />
     </div>
   );
 }
