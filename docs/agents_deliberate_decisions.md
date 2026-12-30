@@ -1694,3 +1694,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place and asks the person to check it.
 - Undo: Revert the pull request. Its links then open the page in the person's own draft.
 - Status: open
+
+### 2026-12-30 · fix/preview-router-refresh-deadline · A router refresh gets 5 s, then the frame reloads
+
+- Agent: claude-opus-5-5
+- Context: A page that refreshes through its own router (`STUDIO_PAGE_REFRESH`) can hang. The refresh cannot be cancelled, so the preview stayed at the `started` stage until its 15 s safety net reloaded it. RUM `preview_render` rows with `trigger: save` ended as `timeout` on 4 sites, and people waited 17.5 s to 27 s.
+- Decision:
+  - The deadline is 5 s (`ROUTER_REFRESH_DEADLINE_MS`). Router refreshes that ended in the 14 days to 2026-12-30 (694 rows): p50 1.0 s, p90 3.1 s, p95 4.7 s, p99 8.6 s. 29 of them (4.2 %) took more than 5 s. A frame reload of those sites takes 1.6 s at p50. Thus a refresh that takes more than about 6.6 s ends sooner with the reload, and a hung refresh (29 `timeout` rows at the `started` stage in the same 14 days) ends about 10 s sooner.
+  - At the deadline, the module sends the existing `html-swap:error` with a new optional `reason: "router_refresh_timeout"`. The editor reloads the frame, as for each swap error. The RUM row is `error` with `error_kind: router_refresh_timeout`, and `apply_ms` is the time until the module stopped waiting.
+  - A late end or failure of that refresh is ignored: no `end`, no second report.
+- Other options: 8 s (only 8 of 694 refreshes cut, but a hung one waits 3 s more); 3 s (cuts 78 of 694, a reload for more than 10 % of the slow ones); a new message type instead of a `reason` (an older editor would not understand it).
+- Risk: medium. A refresh that takes from 5 s to about 6.6 s now ends a little later, with a reload, and the page loses its client state (its scroll, for example).
+- Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_MS` to another value.
+- Status: open

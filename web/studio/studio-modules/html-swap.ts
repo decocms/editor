@@ -23,6 +23,12 @@
  * scripts don't run (as with the in-place render v7 sites get), so what the
  * page's scripts made interactive stays at its server markup until the next
  * load.
+ *
+ * The page's refresh can't be cancelled, and a router that hangs never ends
+ * it. It gets {@link ROUTER_REFRESH_DEADLINE_MS}: past that the module reports
+ * `html-swap:error` with the reason `router_refresh_timeout` (Studio reloads
+ * the frame at once, not after its 15 s safety net) and ignores the refresh
+ * if it ends later.
  */
 import {
   defineStudioModule,
@@ -31,11 +37,54 @@ import {
 } from "./channel";
 import {
   HTML_SWAP_EVENT,
+  type HtmlSwapErrorReason,
   type HtmlSwapEventDetail,
   type HtmlSwapIn,
   type HtmlSwapOut,
   type HtmlSwapTiming,
 } from "./messages";
+
+/**
+ * How long the page's own refresh (`STUDIO_PAGE_REFRESH`) may take before the
+ * module gives up on it and Studio reloads the frame. RUM of router refreshes
+ * that ended (14 days to 2026-12-30, 694 rows): p50 1.0 s, p95 4.7 s, p99
+ * 8.6 s; a frame reload takes 1.6 s at p50. One that hangs waited for the
+ * preview's 15 s safety net, then a reload.
+ */
+export const ROUTER_REFRESH_DEADLINE_MS = 5_000;
+
+/** A refresh that failed for a known {@link HtmlSwapErrorReason}. */
+class SwapError extends Error {
+  constructor(
+    readonly reason: HtmlSwapErrorReason,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * `work`, or a {@link SwapError} `router_refresh_timeout` once `ms` passed
+ * first. `work` keeps running (it can't be stopped); its late end or failure
+ * is dropped.
+ */
+function withDeadline(work: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new SwapError(
+            "router_refresh_timeout",
+            `The page's refresh did not end in ${ms} ms`,
+          ),
+        ),
+      ms,
+    );
+  });
+  work.catch(() => {});
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
 
 /** Keeps the page's own CSS transitions from animating the swap. */
 const NO_TRANSITIONS_ID = "deco-studio-no-transitions";
@@ -124,6 +173,8 @@ export interface HtmlSwapEnv {
   document: Document;
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   now: () => number;
+  /** The page's refresh deadline; {@link ROUTER_REFRESH_DEADLINE_MS} when absent. */
+  routerDeadlineMs?: number;
 }
 
 const pageEnv = (): HtmlSwapEnv => ({
@@ -173,7 +224,10 @@ export function htmlSwap(given?: HtmlSwapEnv) {
         if (pageRefresh) {
           timing.mode = "router";
           lap();
-          await pageRefresh(target.href);
+          await withDeadline(
+            pageRefresh(target.href),
+            env.routerDeadlineMs ?? ROUTER_REFRESH_DEADLINE_MS,
+          );
           if (!live()) return;
           timing.apply_ms = lap();
           shown = target.href;
@@ -223,11 +277,15 @@ export function htmlSwap(given?: HtmlSwapEnv) {
       } catch (error) {
         if (!live()) return;
         current = null;
+        // The deadline's error: the router's time until the module gave up.
+        const known = error instanceof SwapError ? error.reason : undefined;
+        if (known) timing.apply_ms = lap();
         announce(win, "end");
         channel.send({
           type: "html-swap:error",
           id,
           message: error instanceof Error ? error.message : String(error),
+          ...(known ? { reason: known } : {}),
           timing,
         });
       }

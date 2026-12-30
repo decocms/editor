@@ -171,9 +171,20 @@ export const HTML_SWAP_TIMING_FIELDS = [
 ] as const satisfies readonly Exclude<keyof HtmlSwapTiming, "mode">[];
 
 /**
+ * Why HTML swap gave up, when the module knows (`html-swap:error`'s
+ * `reason`): `router_refresh_timeout` the page's own refresh
+ * (`STUDIO_PAGE_REFRESH`) did not end in the module's deadline. Without one,
+ * the page failed some other way.
+ */
+export const HTML_SWAP_ERROR_REASONS = ["router_refresh_timeout"] as const;
+
+export type HtmlSwapErrorReason = (typeof HTML_SWAP_ERROR_REASONS)[number];
+
+/**
  * HTML swap → Studio, for the refresh `id`. A refresh superseded by a later
  * one reports nothing. `end` and `error` carry where its time went
- * (`timing`); a module of an older build sends them without it.
+ * (`timing`); a module of an older build sends them without it. `error` may
+ * say why ({@link HtmlSwapErrorReason}); an older build sends none.
  */
 export type HtmlSwapOut =
   | { type: "html-swap:start"; id: number }
@@ -182,6 +193,7 @@ export type HtmlSwapOut =
       type: "html-swap:error";
       id: number;
       message: string;
+      reason?: HtmlSwapErrorReason;
       timing?: HtmlSwapTiming;
     };
 
