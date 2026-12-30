@@ -66,6 +66,7 @@ describe("siteAccess", () => {
     const cred = { studioBearer: "together" };
     const [a, b] = await Promise.all([siteAccess(env, "o", "s", cred), siteAccess(env, "o", "s", cred)]);
     expect(a.canRead && b.canRead).toBe(true);
+    expect(a.userId).toBe(claims().sub as string);
     // Each request runs its own exchange: a Promise from another request's I/O would throw in a Worker.
     expect(studio.calls.filter((c) => c === "/api/_apps/editor/token")).toHaveLength(2);
   });

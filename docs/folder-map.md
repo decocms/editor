@@ -24,6 +24,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `src/api.ts` | The JSON API of the standalone app (`/api/*`). |
 | `web/editor.tsx` | The editor UI, shared by both entry points, and the `Host` interface. |
 | `web/standalone.tsx` | The standalone app (sign-in, orgs, `/:org/:site`). |
+| `web/route.ts` | The parts of an address, decoded without throwing. |
 | `web/mcp-app.tsx` | The MCP app (tool result, `callServerTool`). |
 | `web/sign-in.tsx` | The sign-in of the MCP app: refused tool calls wait for it and then run again. |
 | `web/selector.tsx` | The org / site selector that both apps share: the bar, its switcher, the home and org page cards. |

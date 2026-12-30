@@ -1560,3 +1560,29 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A wide screen has no change.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/links-and-own-drafts · A draft is a person's own when they created it
+
+- Agent: claude-opus-5-6
+- Context: The editor took a draft as the person's own when its name started with their prefix. A longer name with the same start is another person's. In an MCP host the prefix is the same word for everyone.
+- Decision:
+  - The access answer has the person's Studio user id (`userId`, from the app token). A draft whose `createdBy` is that id is theirs, whatever its name is.
+  - Only when one of the two ids is not known, the name decides: the prefix, then exactly 8 random characters. Studio's names and ours have this shape. With no email, no name decides.
+  - The drafts of Studio's Blog view (`blog-draft-…`) are the person's own, but the editor does not open one by itself, as before.
+  - A draft that is already the one used last in a browser still opens, also when it is another person's: nothing says if the person picked it.
+- Other options: only the exact shape of the name (two people with the same name at two email domains still look the same); clear every draft used last (people lose the draft that they picked).
+- Risk: low. A draft that a person made with the CLI can now open by itself, because it is theirs.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · fix/links-and-own-drafts · The sign-in keeps the whole address
+
+- Agent: claude-opus-5-6
+- Context: The sign-in went back to the home page when the address had characters such as `*`, `,` or `:` in its query, and it lost the `#`.
+- Decision:
+  - The address is parsed as a browser does, and it must stay on this site. Every character that a browser writes in an address is accepted.
+  - An address over 3,800 characters in the login's cookie comes back as its path alone. A browser drops a cookie over 4 KB, and the sign-in fails.
+- Other options: keep the address in the page's storage (the Worker's own pages also use this way back); a longer list of allowed characters (the next one is lost again).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

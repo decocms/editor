@@ -2,14 +2,16 @@ import { createContext, useContext } from "react";
 import { Link01 } from "@untitledui/icons";
 import { toast } from "sonner";
 import { useT } from "@/i18n/use-t.ts";
+import { copyText } from "@/lib/copy-text";
 
 /** Copies a content link and says so. */
 export function useCopyContentLink(): (url: string) => void {
   const t = useT();
   return (url) => {
-    navigator.clipboard.writeText(url).then(
-      () => toast.success(t("sectionsEditor.contentLink.copied")),
-      () => toast.error(t("sectionsEditor.contentLink.copyFailed")),
+    void copyText(url).then((copied) =>
+      copied
+        ? toast.success(t("sectionsEditor.contentLink.copied"))
+        : toast.error(t("sectionsEditor.contentLink.copyFailed")),
     );
   };
 }

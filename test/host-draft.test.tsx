@@ -82,7 +82,7 @@ async function mount(hostDraft: string | null, { missing = [] as string[], canWr
   const render = () =>
     act(async () =>
       root!.render(
-        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={props.canWrite} hostDraft={props.hostDraft}>
+        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={props.canWrite} hostDraft={props.hostDraft}>
           <Grab />
         </EditorProvider>,
       ),

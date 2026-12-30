@@ -153,7 +153,7 @@ describe("useDecofile", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")));
     end = async () => void (await act(async () => root.unmount()));
     const client = cms.client();
-    await act(async () => root.render(<EditorProvider org="a" site="s" client={client} person="ana@example.com" children={<Probe />} />));
+    await act(async () => root.render(<EditorProvider org="a" site="s" client={client} person="ana@example.com" userId="ana" children={<Probe />} />));
     for (let i = 0; i < 5; i++) await tick();
     await act(() => ed.load(["home", "shared"]));
 

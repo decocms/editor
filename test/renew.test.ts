@@ -45,6 +45,19 @@ const confirm = (url: string, cookie: string, decision = "renew", headers: Recor
 const link = () => signInLink(env as never, ORIGIN, grant);
 const grantSession = () => freshSession(env as never, ORIGIN, grant.sid);
 
+describe("the way back from the sign-in", () => {
+  test("the whole address comes back through the cookie: its query and its #", async () => {
+    for (const at of ["/acme/shop/content?block=a*b%2Fc&path=/x,y:z#top", "/acme/shop/content?block=100%25", `/acme/shop/content?block=${"a".repeat(3000)}`])
+      expect((await signIn(`/auth/studio/start?next=${encodeURIComponent(at)}`, ANA)).next).toBe(at);
+  });
+  test("an address that is too long, or with the cookie's separator, does not stop the sign-in", async () => {
+    const start = `/auth/studio/start?next=${encodeURIComponent(`/acme/shop/content?block=${"é".repeat(20)}${"%2F".repeat(2000)}`)}`;
+    expect((await req(start)).headers.get("set-cookie")!.split(";")[0]!.length).toBeLessThan(4096);
+    expect((await signIn(`/auth/studio/start?next=${encodeURIComponent("/acme/shop/content?block=a|b")}`, ANA)).next).toBe("/acme/shop/content?block=a%7Cb");
+    expect((await signIn(`/auth/studio/start?next=${encodeURIComponent("//evil.example")}`, ANA)).next).toBe("/");
+  });
+});
+
 describe("the sign-in link of a grant", () => {
   test("sign in, confirm, and the grant works; the link holds no token, session id or email", async () => {
     const { url } = await link();

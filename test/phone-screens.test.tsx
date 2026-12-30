@@ -32,7 +32,7 @@ async function mount(phone = true) {
   const render = async (screen: ReactNode, section = "releases") => {
     await act(async () =>
       root!.render(
-        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite>
+        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite>
           <FocusProvider on={phone}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => went.push(s)} site={{ title: "Acme store", org: "Acme" }}>
               {screen}

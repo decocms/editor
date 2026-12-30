@@ -67,7 +67,7 @@ async function open(cms: FakeCms) {
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" previewFromSettings>
+      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" userId="ana" previewFromSettings>
         <ContentView mode="editor" />
       </EditorProvider>,
     ),

@@ -69,7 +69,7 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     (shown = now),
     act(async () =>
       root!.render(
-        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={canWrite}>
+        <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={canWrite}>
           <FocusProvider on={on}>
             <Grab />
             <FocusFrame sections={SECTIONS} section={now} onSection={onSection} site={{ title: "Acme store", org: "Acme" }} sites={sites} account={account}>

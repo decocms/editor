@@ -119,7 +119,7 @@ export async function mountContent(cms: FakeCms) {
   const client = cms.client();
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com">
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana">
         <Grab />
         <ContentView />
       </EditorProvider>,

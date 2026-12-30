@@ -333,6 +333,8 @@ function parseRpc(text: string): { result?: unknown; error?: unknown } | null {
 export interface SiteAccess {
   org: { slug: string };
   site: string;
+  /** The person's Studio user id, from the app token: the `createdBy` of the drafts they made. */
+  userId: string;
   /** The site's Studio project (the site slug stands in for its title), or null when none is linked. */
   project: { id: string; title: string } | null;
   /** The site's settings (the site's object owns them), or null when they could not be read. */
@@ -399,6 +401,7 @@ export async function siteAccess(env: Env, org: string, site: string, cred: AppC
   return {
     org: { slug: org },
     site,
+    userId: access.claims.sub,
     project: projectId ? { id: projectId, title: site } : null,
     settings: settings ? { previewServerUrl: settings.previewServerUrl, productionUrl: settings.productionUrl, fastPreviewInPlace: settings.fastPreviewInPlace } : null,
     role: null,

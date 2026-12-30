@@ -135,11 +135,10 @@ function WritableDraftBar() {
   const list = ed.drafts ?? [];
   const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
   const show = (name: string) => shown.get(name) ?? { label: name, dot: dotClass(undefined, name), stored: false };
-  const isMine = (d: DraftRow) => d.name.startsWith(`${ed.prefix}-`);
   const needle = q.trim();
   const match = (d: DraftRow) => draftMatches(needle, show(d.name).label, d.name, authorLabel(d.createdBy, people));
   const newest = (a: DraftRow, b: DraftRow) => b.createdAt.localeCompare(a.createdAt);
-  const mineAll = list.filter(isMine);
+  const mineAll = list.filter(ed.isMine);
   const matching = list.filter(match).sort(newest);
   const others = matching.filter((d) => d.name !== ed.draft?.name);
   const currentRow = ed.draft && match(ed.draft) ? ed.draft : null;
@@ -166,7 +165,7 @@ function WritableDraftBar() {
     ed.deleteDraft(d.name).catch((err) => toast.error(tr("draftBar.couldNotDeleteTheDraft"), { description: errText(err) }));
   };
   const row = (d: DraftRow, sub: string, chip: number | null = null) => {
-    const me = isMine(d);
+    const me = ed.isMine(d);
     const { label, dot } = show(d.name);
     const selected = d.name === ed.draft?.name;
     if (editing?.name === d.name) {

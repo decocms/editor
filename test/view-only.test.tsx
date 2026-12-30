@@ -54,7 +54,7 @@ async function mount(canWrite: boolean, ui: () => React.ReactNode = () => null, 
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={fakeClient(log, none)} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={fakeClient(log, none)} person="ana@example.com" userId="ana" canWrite={canWrite}>
         <Grab />
       </EditorProvider>,
     ),

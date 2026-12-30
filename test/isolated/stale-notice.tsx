@@ -66,7 +66,7 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
   });
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" watch={watch}>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" watch={watch}>
         <Grab />
         <StaleNotice name="home" isPage />
         <div data-form-block="home">

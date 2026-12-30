@@ -74,7 +74,7 @@ async function mount(cms: FakeCms, ui: (ed: EditorState) => React.ReactNode = ()
   const client = cms.client();
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={canWrite}>
         <Grab />
       </EditorProvider>,
     ),

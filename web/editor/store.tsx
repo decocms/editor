@@ -94,8 +94,8 @@ export interface EditorState {
   /** The person may change the site's drafts (the server checks it too). */
   canWrite: boolean;
   drafts: DraftRow[] | null;
-  /** The start of this person's draft names (`<email-local>-`), to tell their drafts from others'. */
-  prefix: string;
+  /** Whether this person made the draft (`isOwnDraft`). */
+  isMine(d: DraftRow): boolean;
   draft: DraftResource | null;
   draftStatus: DraftStatus;
   meta: LiveMeta | null;
@@ -239,15 +239,35 @@ export function newestDraft<T extends Pick<DraftRow, "createdAt" | "previewServe
   return sorted.find((d) => !d.previewServerUrl) ?? sorted[0];
 }
 
+/** The person at the editor: their Studio user id (null: not known) and their draft prefix (null: no email). */
+export interface DraftPerson {
+  userId: string | null;
+  prefix: string | null;
+}
+
+/**
+ * Whether the person made this draft. Its creator says so. Only when one of the two user ids is not known, its name
+ * does: the person's prefix and then only the random part, 8 characters in Studio's names and in ours. A name that
+ * only starts with the prefix can be another person's (`ana-silva-…` is not ana's).
+ */
+export function isOwnDraft(d: Pick<DraftRow, "name"> & { createdBy?: string | null }, { userId, prefix }: DraftPerson): boolean {
+  if (userId && d.createdBy) return d.createdBy === userId;
+  return !!prefix && d.name.startsWith(`${prefix}-`) && /^[a-z0-9]{8}$/.test(d.name.slice(prefix.length + 1));
+}
+
+/** Studio's Blog view keeps its own drafts, told apart by this start of their names. The editor opens none by itself. */
+const BLOG_DRAFT = "blog-draft-";
+const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson) => isOwnDraft(d, me) && !d.name.startsWith(BLOG_DRAFT);
+
 /**
  * The draft the editor opens by itself: the one used last on the site, else the person's newest (`newestDraft`), else,
  * for a person who may only read, the newest of anyone. Never someone else's for a person who may write.
  */
-export function usualDraft<T extends Pick<DraftRow, "name" | "createdAt" | "previewServerUrl">>(
+export function usualDraft<T extends Pick<DraftRow, "name" | "createdBy" | "createdAt" | "previewServerUrl">>(
   list: readonly T[],
-  { stored, prefix, canWrite }: { stored: string | null; prefix: string; canWrite: boolean },
+  { stored, me, canWrite }: { stored: string | null; me: DraftPerson; canWrite: boolean },
 ): T | undefined {
-  return list.find((d) => d.name === stored) ?? newestDraft(list.filter((d) => d.name.startsWith(`${prefix}-`))) ?? (canWrite ? undefined : newestDraft(list));
+  return list.find((d) => d.name === stored) ?? newestDraft(list.filter((d) => opensByItself(d, me))) ?? (canWrite ? undefined : newestDraft(list));
 }
 
 /** A new draft name for the person: `<prefix>-<8 random>`, like Studio's. */
@@ -261,6 +281,7 @@ export function EditorProvider({
   site,
   client,
   person,
+  userId = null,
   previewFromSettings = false,
   productionUrl = null,
   canWrite = true,
@@ -272,6 +293,8 @@ export function EditorProvider({
   site: string;
   client: CmsClient;
   person?: string | null;
+  /** The person's Studio user id (`SiteAccess.userId`), to tell their drafts from others'. */
+  userId?: string | null;
   previewFromSettings?: boolean;
   productionUrl?: string | null;
   canWrite?: boolean;
@@ -285,6 +308,7 @@ export function EditorProvider({
   children: ReactNode;
 }) {
   const prefix = draftPrefix(person);
+  const me = useMemo<DraftPerson>(() => ({ userId, prefix: person ? prefix : null }), [userId, person, prefix]);
   // The flow timings (perf.ts) of this editor are this site's (rum.ts).
   useEffect(() => setRumSite(org, site), [org, site]);
   const [labels, setLabels] = useState<DraftLabel[]>([]);
@@ -448,7 +472,7 @@ export function EditorProvider({
           if (hostOpened.current !== keep) beforeHost.current = keep;
           hostOpened.current = fromHost.name;
         }
-        const pick = fromHost ?? (keep ? list.find((d) => d.name === keep) : undefined) ?? usualDraft(list, { stored, prefix, canWrite });
+        const pick = fromHost ?? (keep ? list.find((d) => d.name === keep) : undefined) ?? usualDraft(list, { stored, me, canWrite });
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
@@ -463,7 +487,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, prefix, canWrite, fetchHostDraft]);
+  }, [client, org, site, me, canWrite, fetchHostDraft]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -1047,7 +1071,7 @@ export function EditorProvider({
       const back =
         open && open === hostOpened.current
           ? ((beforeHost.current && drafts?.find((d) => d.name === beforeHost.current)) ||
-            usualDraft((drafts ?? []).filter((d) => d.name !== open), { stored: storedDraft(org, site), prefix, canWrite }))
+            usualDraft((drafts ?? []).filter((d) => d.name !== open), { stored: storedDraft(org, site), me, canWrite }))
           : undefined;
       if (!back) {
         followed.current = want;
@@ -1091,7 +1115,7 @@ export function EditorProvider({
         setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
       },
     );
-  }, [picked, hostDraft, drafts, unsaved, conflictCount, settle, fetchHostDraft, takeLabel, client, org, site, prefix, canWrite]);
+  }, [picked, hostDraft, drafts, unsaved, conflictCount, settle, fetchHostDraft, takeLabel, client, org, site, me, canWrite]);
 
   /**
    * Opens a draft that the person asked for (`my`: their `intent`), unless a newer request came since. The host's value
@@ -1166,7 +1190,7 @@ export function EditorProvider({
       client,
       canWrite,
       drafts,
-      prefix,
+      isMine: (d) => isOwnDraft(d, me),
       draft,
       draftStatus,
       meta,
@@ -1252,7 +1276,7 @@ export function EditorProvider({
         setLabels((ls) => ls.filter((l) => l.branch !== name));
         if (!open) return;
         const my = ++intent.current;
-        const mine = list.filter((d) => d.name.startsWith(`${prefix}-`)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const mine = list.filter((d) => opensByItself(d, me)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (mine[0]) {
           personOpens(my, await client.getDraft(mine[0].name));
           return;
@@ -1505,7 +1529,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

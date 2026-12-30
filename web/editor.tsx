@@ -71,7 +71,7 @@ export function SiteEditor({ access, host, person, hostDraft = null, children }:
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} userId={access.userId} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}

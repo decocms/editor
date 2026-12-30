@@ -1,5 +1,6 @@
 import { tr } from "@/i18n/use-t.ts";
 import { createContext, useContext, type ReactNode } from "react";
+import { decodePart } from "../route";
 import { Empty } from "./empty";
 
 /** The id of the Settings input for the site's preview URL (preview server). */
@@ -9,7 +10,7 @@ export const PREVIEW_URL_FIELD = "preview-server";
 let pending: string | null = null;
 /** The Settings field asked for (by a link here, or `#<field>` in the address), once. */
 export function takeSettingsFocus(hash = typeof location === "undefined" ? "" : location.hash): string | null {
-  const f = pending ?? (hash.startsWith("#") && hash.length > 1 ? decodeURIComponent(hash.slice(1)) : null);
+  const f = pending ?? (hash.startsWith("#") && hash.length > 1 ? decodePart(hash.slice(1)) : null);
   pending = null;
   return f;
 }
@@ -18,7 +19,7 @@ const SITE_DATA = "site-data";
 type Address = Pick<Location, "search" | "hash">;
 /** Whether the address opens Settings on Site data: `?view=site-data`, or `#site-data`. */
 export const opensSiteData = (at: Address | undefined = typeof location === "undefined" ? undefined : location) => !!at && (new URLSearchParams(at.search).get("view") === SITE_DATA || at.hash === `#${SITE_DATA}`);
-/** The address's query with Site data open or not. In the query, because the sign-in loses the `#`. */
+/** The address's query with Site data open or not. */
 export function siteDataSearch(open: boolean, search = ""): string {
   const q = new URLSearchParams(search);
   if (open) q.set("view", SITE_DATA);

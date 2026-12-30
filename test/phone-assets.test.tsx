@@ -39,7 +39,7 @@ async function show({ phone = true, items = [asset("boot.png"), asset(LONG), ass
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={new FakeCms({}, longMeta(1)).client()} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={new FakeCms({}, longMeta(1)).client()} person="ana@example.com" userId="ana" canWrite={canWrite}>
         <FocusProvider on={phone}>
           <FocusFrame sections={SECTIONS} section="assets" onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>
             <AssetsGallery api={api} canUpload={canWrite} />
