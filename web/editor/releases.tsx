@@ -1,5 +1,5 @@
 // Releases: the published versions of the site as one table (Release, Who and when, Status), newest first, the design
-// of Studio's Releases tab (decocms/studio#8550) in a column of at most 1040 px. Each row says what the release changed
+// of Studio's Releases tab (decocms/studio#8550) filling the section with the same padding as its header. Each row says what the release changed
 // (./release-summary.ts: the tool release_changes), or its note until that is known. The live release has a green dot
 // and the Live badge. A row opens in place to what changed, its note, who published it and when. Every other readable
 // release has Roll back on its row (on hover or focus; always on touch), after a question: it changes the live site at
@@ -233,7 +233,7 @@ export function Releases({ load: fetchPage, canRollback = true }: { load(cursor:
             )}
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-3 px-6 py-6">
+          <div className="flex w-full flex-col gap-3 px-4 py-4">
             {/* The live release is further back than the part of the list that is loaded: say which one it is. */}
             {state.live && !t.live && (
               <p aria-label={tr("releases.liveRelease")} className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -337,7 +337,7 @@ function ReleaseDrawer({ release: r, live, canRollback, asked, busy, onClose, on
 }
 
 /** Release, who and when, status, action: the table's columns. */
-const ROW_GRID = "grid grid-cols-[minmax(0,2.2fr)_minmax(0,1.2fr)_6rem_8.25rem] items-center gap-4";
+const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_16rem_6rem_8.25rem] items-center gap-4";
 
 /** Where a release was made, as a chip: the editor, Studio or the CLI (an API token is the CLI's too). */
 function Origin({ via }: { via: string }) {
@@ -602,7 +602,7 @@ function TimelineSkeleton() {
       </div>
     );
   return (
-    <div aria-busy="true" aria-label={tr("releases.loading")} className="mx-auto w-full max-w-[1040px] px-6 py-6">
+    <div aria-busy="true" aria-label={tr("releases.loading")} className="w-full px-4 py-4">
       <Card size="flush" className="gap-0 overflow-hidden">
         <div className={cn(ROW_GRID, "border-b border-border px-[18px] py-2.5")}>
           <Skeleton className="ml-[38px] h-2.5 w-14" />
