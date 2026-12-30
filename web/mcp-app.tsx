@@ -29,6 +29,7 @@ import { LOADING_SELECTOR, OrgSites, OrgSiteBar, SwitcherPopover, SelectorHome, 
 import { readRecent, rememberRecent } from "./landing/logic";
 import { SignInScreen, signInGate } from "./sign-in";
 import { startEditorRum } from "./editor/rum";
+import { startEditorAnalytics } from "./analytics";
 import { setEditorFlowHost } from "./editor/perf";
 import { editorOrigin, studioModulesOrigin } from "./studio-modules-origin";
 import { useEditor } from "./editor/store";
@@ -450,6 +451,9 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
 // The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts): its origin is the page's at /app,
 // or the one the Worker wrote into a srcdoc page.
 startEditorRum(studioModulesOrigin());
+// The editor's own heatmap and errors (Deco Analytics): only the /app shell has the key, never the srcdoc resource
+// (analytics.ts).
+startEditorAnalytics();
 
 watchFileDrags();
 createRoot(document.getElementById("root")!).render(<Root />);

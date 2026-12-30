@@ -114,6 +114,7 @@ export function FormPanel({ block, reads, children }: { block: string; reads: nu
   return (
     <FormPlace.Provider value={place}>
       <ScrollArea
+        data-fs-editor-form=""
         viewportRef={viewport}
         onScrollCapture={(e) => {
           if (e.target === viewport.current) at.current = viewport.current.scrollTop;

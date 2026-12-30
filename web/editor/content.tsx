@@ -556,7 +556,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     </header>
   );
   const topbar = (
-    <header className={TOPBAR}>
+    <header className={TOPBAR} data-fs-editor-preview-bar="">
       <div className="flex shrink-0 items-center">
         <PaneToggle
           mode={paneModeOf(dock, json)}
@@ -1394,7 +1394,7 @@ function BlockPanel({
   return (
     <>
       {slot}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col" data-fs-editor-sections="">
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
           <div key={reads} className={phone ? "px-[16px] pt-1 pb-3" : "py-2"}>
             <div className={phone ? undefined : "px-2"}>

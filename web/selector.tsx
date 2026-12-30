@@ -119,7 +119,7 @@ export function OrgSiteBar({
   const orgName = o?.name ?? org ?? tr("common.organization");
   if (narrow)
     return (
-      <header className={cn("flex h-12 shrink-0 items-center border-b border-border bg-background px-1", className)}>
+      <header className={cn("flex h-12 shrink-0 items-center border-b border-border bg-background px-1", className)} data-fs-editor-topbar="">
         {leading}
         <SiteSwitcher api={api} org={org} site={site} siteTitle={siteTitle} siteIcon={siteIcon} open={open !== null} onOpenChange={(v) => setOpen(v ? "site" : null)} />
         {children}
@@ -129,7 +129,7 @@ export function OrgSiteBar({
   return (
     <Popover open={open !== null} onOpenChange={(v) => !v && setOpen(null)}>
       <PopoverAnchor asChild>
-        <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)}>
+        <header className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2", className)} data-fs-editor-topbar="">
           {leading}
           <button type="button" className={cn(crumb, open === "org" && "bg-accent", compact ? "max-w-[45%]" : "max-w-60")} onClick={() => setOpen("org")} aria-label={tr("selector.switchOrganization", { name: org ? orgName : tr("selector.pickAnOrganization") })}>
             {org ? <OrgAvatar logo={o?.logo} name={orgName} size="2xs" className="shrink-0" /> : null}

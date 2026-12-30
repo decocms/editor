@@ -187,6 +187,7 @@ export function PagePicker({
       {/* At least as wide as the trigger, 28rem at least, centered under the anchor, never past the viewport: long names and paths truncate (the path
           first); about ten rows show, the rest scroll. */}
       <PopoverContent
+        data-fs-editor-page-picker=""
         align="center"
         className="w-[max(var(--radix-popover-trigger-width),28rem)] max-w-[calc(100vw-1rem)] min-w-(--radix-popover-trigger-width) p-0"
       >

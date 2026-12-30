@@ -146,6 +146,9 @@ export const RUM_PROPS = {
   css_ms: ms,
   css_n: z.int().check(z.minimum(0), z.maximum(1_000)),
   apply_ms: ms,
+  // Every flow, when the page runs the editor's Deco Analytics heatmap: the heatmap's random id of the view the flow
+  // ended in (web/analytics.ts heatmapViewId), to join the flow with that view's clicks. Base36, made in memory per view.
+  hm_view: z.string().check(z.regex(/^[a-z0-9]{1,16}$/)),
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
 

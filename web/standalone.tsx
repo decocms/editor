@@ -49,6 +49,7 @@ import { watchFileDrags } from "./editor/ui/file-drop";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
+import { startEditorAnalytics } from "./analytics";
 import { setEditorFlowHost } from "./editor/perf";
 import { pageTitle } from "./title";
 import { Group, Label, Row } from "./editor/pill";
@@ -926,7 +927,7 @@ function Rail({
   onSwitcherOpen(open: boolean): void;
 }) {
   return (
-    <aside className="flex w-14 shrink-0 flex-col items-center">
+    <aside className="flex w-14 shrink-0 flex-col items-center" data-fs-editor-nav="">
       <div className="flex shrink-0 justify-center pt-3 pb-2">
         <Switcher me={me} route={route} sites={sites} selector={selector} open={switcherOpen} onOpen={onSwitcherOpen} />
       </div>
@@ -1227,3 +1228,5 @@ watchFileDrags();
 startEditorRum(location.origin);
 setEditorFlowHost("standalone");
 createRoot(document.getElementById("root")!).render(<App />);
+// The editor's own heatmap and errors (Deco Analytics), when the build has its key (analytics.ts).
+startEditorAnalytics();

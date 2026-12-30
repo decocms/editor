@@ -505,6 +505,7 @@ export function PillFrame({
             <div
               ref={box}
               data-pill={front ?? (mini ? "chip" : "bar")}
+              data-fs-editor-pill=""
               // A panel is opaque: its texts are not read over the page.
               className={cn("absolute z-30 touch-manipulation overflow-clip text-foreground shadow-[0_10px_34px_rgb(20_40_40/0.22),0_0_0_0.5px_rgb(20_40_40/0.24)] backdrop-blur-xl backdrop-saturate-150 [-webkit-tap-highlight-color:transparent] dark:shadow-[0_10px_34px_rgb(0_0_0/0.5),0_0_0_0.5px_rgb(255_255_255/0.22)]", front ? "bg-background" : "bg-background/93")}
             >

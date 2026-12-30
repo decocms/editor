@@ -16,10 +16,12 @@
 // - `publish`: a click on Publish -> its answer (`settle_ms` the save that waited, `publish_ms` the call, its Server-Timing).
 //
 // Every flow says where the editor runs (`host`, setEditorFlowHost); `save` and `publish` also say how their tool call
-// went (`transport`).
+// went (`transport`). When the page runs the editor's Deco Analytics heatmap (web/analytics.ts), a flow also has the
+// heatmap's id of the view it ended in (`hm_view`): the join from a slow or failed flow to the clicks of its screen.
 //
 // No error message is sent: it can hold site content. The error's kind, and its code or status, group failures.
 import { CmsError } from "./cms";
+import { heatmapViewId } from "../analytics";
 import type { SAVE_REBASE_REASONS } from "../../src/rum-schema";
 
 export const EDITOR_FLOW_EVENT = "perf_editor_flow";
@@ -80,6 +82,8 @@ export function reportEditorFlow(flow: EditorFlow, outcome: EditorFlowOutcome, s
   if (!sink) return;
   try {
     const where: EditorFlowProps = host ? { host, ...(TOOL_FLOWS.has(flow) ? { transport: EDITOR_TRANSPORT[host] } : {}) } : {};
+    const view = heatmapViewId();
+    if (view) where.hm_view = view;
     sink({ ...props, ...where, flow, outcome, duration_ms: Math.max(0, Math.round(endedAt - startedAt)), editor: "v8" });
   } catch {
     // Telemetry never breaks the editor.

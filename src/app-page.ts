@@ -12,6 +12,7 @@ import type { Env } from "./env";
 import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
 import { RUM_PATH } from "./rum-schema";
+import { ANALYTICS_COLLECT, ANALYTICS_SCRIPT, analyticsKeyIn } from "./editor-analytics";
 
 export const STUDIO_ORIGINS = ["https://studio.decocms.com", "https://studio-stg.decocms.com"];
 /** Read by web/host-transport.ts (same name there). */
@@ -60,17 +61,21 @@ async function appShell(): Promise<string> {
  * Scripts and styles may also come from this origin's /app-assets/ (the page's own code and CSS, nothing else).
  * Scripts may also come from this origin's /studio-modules/: the video encoder the app imports on the first video upload
  * (web/editor/optimized-assets.ts); without it the upload skips the compression.
+ * With `analytics` (the shell was built with the editor's Deco Analytics key, src/editor-analytics.ts), the collector's
+ * script and its beacon too: those two URLs only, and nothing without the key.
  */
-export function appPageCsp(ancestors: string[], origin: string): string {
+export function appPageCsp(ancestors: string[], origin: string, analytics = false): string {
   const assets = `${origin}${APP_ASSETS_PATH}`;
+  const dqScript = analytics ? ` ${ANALYTICS_SCRIPT}` : "";
+  const dqCollect = analytics ? ` ${ANALYTICS_COLLECT}` : "";
   return [
     "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${assets} ${origin}${STUDIO_MODULES_PREFIX}`,
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${assets} ${origin}${STUDIO_MODULES_PREFIX}${dqScript}`,
     `style-src 'unsafe-inline' ${assets}`,
     "img-src * data: blob:",
     "media-src * data: blob:",
     "font-src data:",
-    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}`,
+    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}${dqCollect}`,
     `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",
@@ -83,12 +88,13 @@ export async function appPage(request: Request, env: Pick<Env, "STUDIO_ORIGIN">)
   const ancestors = studioOrigins(env);
   const origin = new URL(request.url).origin;
   const meta = `<meta name="${STUDIO_ORIGINS_META}" content="${ancestors.join(" ").replace(/[^a-z0-9:/.\-\[\] ]/gi, "")}">`;
-  const html = withEditorOrigin(await appShell(), origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
+  const page = await appShell();
+  const html = withEditorOrigin(page, origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
   // The page changes with a deploy that changes web/mcp.html and with the origins written into it: its ETag is its hash.
   const etag = `"${await sha256Hex(html)}"`;
   const headers = {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": appPageCsp(ancestors, origin),
+    "content-security-policy": appPageCsp(ancestors, origin, analyticsKeyIn(page) !== null),
     "cache-control": "no-cache",
     etag,
     "x-content-type-options": "nosniff",
