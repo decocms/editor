@@ -16,6 +16,9 @@ export class Changed extends Error {
   }
 }
 
+/** Before a form with a text closes. */
+export const discardQuestion = (yes: () => void): HostingQuestion => ({ title: tr("hosting.discardWhatYouTyped"), text: tr("hosting.itIsNotSaved"), action: tr("publishDialog.discard"), destructive: true, yes });
+
 /** `act` runs a change, and says how it goes: `doing` meanwhile, and what it throws. For a `Changed` it calls `ask`. */
 export function varActions({ get, write, ask, act }: { get: HostingGet; write: HostingWrite; ask(q: HostingQuestion): void; act(doing: string, change: () => Promise<void>): Promise<void> }) {
   /** The list of the variables is saved whole. It is read again first: the page can be hours old, and an old list would

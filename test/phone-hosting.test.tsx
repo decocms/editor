@@ -311,6 +311,7 @@ describe("a variable", () => {
     await click(inFront("Cancel")!);
     await settle();
     expect(front()!.querySelector("textarea")!.value).toBe("mine");
+    expect(document.activeElement === front()!.querySelector("textarea")).toBe(true);
     await click(inFront("Save")!);
     await settle();
     await click(inFront("Save mine")!);
@@ -528,6 +529,25 @@ describe("a wide screen has the same questions", () => {
     await press("Save", dialog());
     await press("Save mine");
     expect([w.vars.map((v) => v.value), !!dialog()]).toEqual([["mine"], false]);
+  });
+  test("a form with a text asks before Escape or Cancel closes it; one without does not", async () => {
+    const w = await wide(one());
+    const escape = async () => {
+      await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      await settle();
+    };
+    await menu("Actions for API_URL", "Edit");
+    await escape();
+    expect([!!dialog(), !!question()]).toEqual([false, false]);
+    await edit("mine");
+    await escape();
+    expect(question()!.textContent).toContain("Discard what you typed?");
+    await press("Cancel");
+    const field = dialog()!.querySelector("textarea")!;
+    expect([field.value, document.activeElement === field]).toEqual(["mine", true]);
+    await press("Cancel", dialog());
+    await press("Discard");
+    expect([!!dialog(), !!question(), w.writes]).toEqual([false, false, []]);
   });
   test("a list that cannot be read is said in the form, and nothing is written", async () => {
     const w = await wide(one());

@@ -39,7 +39,7 @@ import {
   type Tone,
 } from "./hosting-data";
 import { useBuildLogs } from "./build-logs";
-import { AskDeploy, Changed, deploy, varActions, type HostingQuestion } from "./hosting-actions";
+import { AskDeploy, Changed, deploy, discardQuestion, varActions, type HostingQuestion } from "./hosting-actions";
 import { useFocus } from "./focus";
 import { PhoneHosting, PhoneHostingDrawer, PhoneHostingSkeleton, type HostingData, type HostingOpen } from "./phone-hosting";
 import { usePill } from "./pill";
@@ -187,7 +187,10 @@ export function HostingView({ call }: { call: HostingTransport }) {
   const [asks, setAsks] = useState<HostingQuestion | null>(null);
   // What asked is gone when a menu asks, and is off when a form does: `Ask` cannot give the focus back to it.
   const asker = useRef<HTMLElement | null>(null);
-  const rememberAsker = () => void (asker.current = document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value"));
+  const rememberAsker = () => {
+    const field = document.activeElement?.closest<HTMLElement>("[role=dialog] :is(input,textarea)");
+    asker.current = field ?? document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value");
+  };
   const focusAsker = () => void setTimeout(() => asker.current?.isConnected && asker.current.focus({ preventScroll: true }));
   const askDeploy = () => {
     rememberAsker();
@@ -215,14 +218,15 @@ export function HostingView({ call }: { call: HostingTransport }) {
     form.setError(null);
     setDialog({ kind: "var", was });
   };
+  const ask = (q: HostingQuestion) => {
+    rememberAsker();
+    setAsks(q);
+  };
   const { saveVar, deleteVar } = varActions({
     get,
     write,
     act,
-    ask: (q) => {
-      rememberAsker();
-      setAsks(q);
-    },
+    ask,
   });
   const addDomainButton = canWrite && (
     <Button size="sm" onClick={() => setDialog({ kind: "add-domain" })}>
@@ -546,7 +550,8 @@ export function HostingView({ call }: { call: HostingTransport }) {
         <VarDialog
           vars={data.env.data.vars}
           was={dialog.was}
-          onClose={() => setDialog(null)}
+          // While it is saved, a toast says how it ends.
+          onClose={(typed) => (typed && !form.busy ? ask(discardQuestion(() => setDialog(null))) : setDialog(null))}
           submit={form}
           onSave={(next, was) => void saveVar(next, was)}
         />
@@ -649,12 +654,13 @@ function ConfirmDialog({ title, body, action, onClose, onConfirm }: { title: str
   );
 }
 
-function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; onClose(): void; onSave(next: EnvVar, was?: EnvVar): void }) {
+function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; /** `typed`: with a text that is not saved. */ onClose(typed: boolean): void; onSave(next: EnvVar, was?: EnvVar): void }) {
   // As it was when the form opened: the page can read the list again under it.
   const [was] = useState(opened);
   const [name, setName] = useState(was?.name ?? "");
   const [value, setValue] = useState(was?.value ?? "");
   const [scope, setScope] = useState<EnvScope>(was?.scope ?? "runtime");
+  const close = () => onClose(value !== (was?.value ?? "") || (!was && !!name.trim()));
   const submit = () => {
     if (s.busy) return;
     const next = { name: name.trim(), value, scope };
@@ -663,7 +669,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
     onSave(next, was);
   };
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{was ? tr("hosting.edit", { name: was.name }) : tr("hosting.addVariable")}</DialogTitle>
@@ -714,7 +720,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close}>
             {tr("common.cancel")}
           </Button>
           <Button disabled={s.busy} onClick={submit}>

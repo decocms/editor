@@ -8,7 +8,7 @@ import { Check, ChevronRight, Copy01, Edit02, Eye, EyeOff, File02, LinkExternal0
 import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { useBuildLogs, type HostingGet } from "./build-logs";
-import { AskDeploy, Changed, deploy, varActions, type HostingQuestion, type HostingWrite } from "./hosting-actions";
+import { AskDeploy, Changed, deploy, discardQuestion, varActions, type HostingQuestion, type HostingWrite } from "./hosting-actions";
 import {
   DOMAIN_STATUS,
   EVENT_STATUS,
@@ -301,6 +301,13 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       destructive: true,
       yes: () => void act(tr("hosting.removing"), () => write("DELETE", `domains/${encodeURIComponent(d.host)}`, undefined, tr("hosting.removed", { host: d.host }))),
     });
+  /** Over a form, the focus goes back to its last field: the button that asked was off while it saved. */
+  const toField = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const closeAsk = () => {
+    setAsks(null);
+    // After `Ask`, which gives it to the drawer.
+    toField.current = setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-front] form :is(input,textarea)")].at(-1)?.focus({ preventScroll: true }), 50);
+  };
   /** Leaves a form. What was typed goes only after a yes; while it is saved, the page says how it ends. */
   const leaveForm = (to: () => void) => {
     const go = () => {
@@ -308,7 +315,7 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       to();
     };
     if (!typed.current || busy) return go();
-    setAsks({ title: tr("hosting.discardWhatYouTyped"), text: tr("hosting.itIsNotSaved"), action: tr("publishDialog.discard"), destructive: true, yes: go });
+    setAsks(discardQuestion(go));
   };
 
   const error = failed && failed.of === open && (
@@ -423,7 +430,10 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       >
         {body}
       </PillOver>
-      <Ask question={asks} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />
+      <Ask question={asks} onClose={closeAsk} onYes={() => {
+          clearTimeout(toField.current);
+          asks?.yes();
+        }} />
       <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => onAskDeploy(false)} onYes={() => void act(tr("hosting.startingTheDeploy"), () => deploy(write))} />
     </>
   );
