@@ -180,6 +180,12 @@ export interface EditorState {
   releasesTick: number;
   /** A release was made or rolled back to: lists of releases reload. */
   releasesChanged(): void;
+  /**
+   * When (`Date.now()`) a publish of this tab last went through (published or up-to-date), set just before the draft is
+   * read again after it; null: none yet. The preview does not swap in the new pointer that read brings (content.tsx
+   * `fromOwnPublishNow`): it shows what the frame already shows.
+   */
+  publishedAt(): number | null;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
   /** The preview address comes from the site's settings (preview server or production address), not the live-release
@@ -389,6 +395,8 @@ export function EditorProvider({
   const draftSeq = useRef(0);
   const [releasesTick, setReleasesTick] = useState(0);
   const releasesChanged = useCallback(() => setReleasesTick((n) => n + 1), []);
+  // When this tab's last publish went through (EditorState.publishedAt).
+  const publishedAtRef = useRef<number | null>(null);
   const indexRef = useRef<ContentIndex | null>(null);
   indexRef.current = index;
   const draftRef = useRef<string | null>(null);
@@ -1396,6 +1404,8 @@ export function EditorProvider({
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
         void refresh().catch(() => {});
+        // The pointer this read brings is the publish's own (live moved, the draft emptied): the preview keeps its page.
+        publishedAtRef.current = Date.now();
         client.getDraft(d).then(setDraft, () => {});
         return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false, timing };
       },
@@ -1532,6 +1542,7 @@ export function EditorProvider({
       unsaved,
       releasesTick,
       releasesChanged,
+      publishedAt: () => publishedAtRef.current,
       previewOf(path) {
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);

@@ -1530,6 +1530,22 @@ export function fromSaveNow(save: SaveState, now = Date.now()): boolean {
   return save.kind === "saving" || (save.kind === "saved" && now - save.at <= SAVE_TRIGGER_MS);
 }
 
+/**
+ * A new pointer this soon after this tab's own publish went through is the publish's (the store reads the draft again
+ * right after it answers: one round trip, well under a second; 5 s leaves room for a slow network and still ends before
+ * a person can do anything else that moves the pointer). Each publish counts once (DraftPreview).
+ */
+export const OWN_PUBLISH_TRIGGER_MS = 5_000;
+
+/**
+ * Whether a new pointer now is the one this tab's own publish (at `publishedAt`, null: none) brings. That pointer is
+ * live after the publish over a draft it emptied: the same content as the frame shows, so the preview does not swap it
+ * in (a swap there waited on the site's cold draft render, and often hung until the bar's timeout and a reload).
+ */
+export function fromOwnPublishNow(publishedAt: number | null, now = Date.now()): boolean {
+  return publishedAt !== null && now >= publishedAt && now - publishedAt <= OWN_PUBLISH_TRIGGER_MS;
+}
+
 /** The `__draft` pointer of a preview address split in its location (variants included) and its version. */
 function draftParts(url: string): { location: string; version: string } | null {
   try {
@@ -1539,6 +1555,19 @@ function draftParts(url: string): { location: string; version: string } | null {
   } catch {
     return null;
   }
+}
+
+/** Whether `next` is `prev` with only its draft version moved: the same page, query and location (variants included). */
+export function onlyDraftVersionMoved(prev: string, next: string): boolean {
+  const a = draftParts(prev);
+  const b = draftParts(next);
+  if (!a || !b || a.location !== b.location || a.version === b.version) return false;
+  const rest = (url: string) => {
+    const u = new URL(url);
+    u.searchParams.delete("__draft");
+    return u.toString();
+  };
+  return rest(prev) === rest(next);
 }
 
 /**
@@ -1797,6 +1826,8 @@ export function DraftPreview({
   const swapTo = useRef<string | null>(null);
   // Frame loads (and load errors) so far: the first one is the preview's first load.
   const frameLoads = useRef(0);
+  // The own publish (`ed.publishedAt()`) whose pointer the preview did not swap in: one pointer per publish.
+  const keptForPublish = useRef<number | null>(null);
   const settled = () => {
     const now = onScreen.current;
     if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at, now.step);
@@ -1890,13 +1921,26 @@ export function DraftPreview({
     if (!step || !src) return;
     asking.current = src;
     const host = hostRef.current;
+    const trigger = prev ? swapTrigger(prev, src, fromSaveNow(ed.save)) : "other";
+    // The pointer of this tab's own publish, on the same page: the frame already shows that content (what it showed,
+    // now live, over an emptied draft). Nothing to swap or load; the next change starts from this address. A save's
+    // pointer (`save`), a variant (also one picked with the pointer in the same render), or a pointer later or of
+    // another publish still goes to the page as before.
+    const publishedAt = ed.publishedAt();
+    if (step.swap && trigger === "pointer" && prev && onlyDraftVersionMoved(prev, src) && publishedAt !== keptForPublish.current && fromOwnPublishNow(publishedAt)) {
+      keptForPublish.current = publishedAt;
+      // On screen it is this address now (the preview_load flow's `settled` compares with it).
+      if (onScreen.current?.url === prev) onScreen.current = { ...onScreen.current, url: src };
+      if (swapTo.current === prev) swapTo.current = src;
+      return;
+    }
     // Where the swap this one replaces had stopped: `refresh` forgets it.
     const replaced = swapStageProps(host?.swapProgress ?? null);
     if (prev && step.swap && host?.refresh(src)) {
       const readyAt = host.readyAt;
       render.asked({
         ...previewRenderPageProps(live.current.page, live.current.path, live.current.sections?.labels.length),
-        trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
+        trigger,
         since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
       }, replaced);
       swapTo.current = src;

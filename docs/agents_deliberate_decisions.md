@@ -1638,3 +1638,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to a third screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/preview-no-swap-after-own-publish · No HTML swap for the pointer of this tab's own publish
+
+- Agent: claude-opus-5-5
+- Context: After each publish of this tab, the store reads the draft again and the preview address gets a new `__draft` pointer. The preview asked the page for an HTML swap (`trigger: "pointer"`). On a site whose draft render is slow just after a publish, many of these swaps hung until the 15 s timeout of the bar, and then the frame loaded again. The swap changes nothing on the screen: live over the emptied draft is what the frame shows.
+- Decision:
+  - The store records when a publish of this tab went through (`publishedAt()`, also for `up-to-date`), just before it reads the draft again.
+  - The preview does not swap or load a new pointer on the same page when its trigger is `pointer`, only the draft version moved (`onlyDraftVersionMoved`: same path, query and variants), and it comes at most 5 s (`OWN_PUBLISH_TRIGGER_MS`) after that publish. It only remembers the new address.
+  - Only one pointer for each publish is kept back. A second pointer change in the 5 s (for example, a change of another person) swaps as before.
+  - A pointer that `fromSaveNow` gives to a save (`trigger: "save"`) still swaps, also when it comes after a publish.
+- Other options: Skip every pointer change for 5 s (a change of another person in that time is not shown). Do not read the draft again after a publish (a change in the store, which other parts of the editor read). Put a timeout in the page's swap (blocks; not this repository).
+- Risk: medium. If the publish's pointer has a change of another person in the same draft that landed between the publish and the read, the preview shows it only at the next pointer change or reload.
+- Undo: Revert the pull request.
+- Status: open

@@ -3,7 +3,7 @@
 // a replaced one as `abandoned`, and a swap the bar gave up on reloads the frame instead of leaving the old content.
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapEndProps, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
-import { fromSaveNow, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
+import { fromOwnPublishNow, fromSaveNow, onlyDraftVersionMoved, OWN_PUBLISH_TRIGGER_MS, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
 import { StudioChannelHost, SWAP_START_TIMEOUT_MS, swapTimingOf, type SwapEndInfo, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
 import { studioModuleUrl } from "../web/studio/studio-modules/messages";
@@ -252,6 +252,27 @@ describe("preview_render: why a swap was asked and why it failed", () => {
     expect(fromSaveNow({ kind: "saved", at: 10_000 }, 10_001 + SAVE_TRIGGER_MS)).toBe(false);
     expect(fromSaveNow({ kind: "idle" })).toBe(false);
     expect(fromSaveNow({ kind: "error", message: "x" })).toBe(false);
+  });
+
+  test("a pointer up to OWN_PUBLISH_TRIGGER_MS after this tab's publish is the publish's", () => {
+    expect(OWN_PUBLISH_TRIGGER_MS).toBe(5_000);
+    expect(fromOwnPublishNow(10_000, 10_000)).toBe(true);
+    expect(fromOwnPublishNow(10_000, 10_000 + OWN_PUBLISH_TRIGGER_MS)).toBe(true);
+    expect(fromOwnPublishNow(10_000, 10_001 + OWN_PUBLISH_TRIGGER_MS)).toBe(false);
+    // No publish of this tab yet.
+    expect(fromOwnPublishNow(null, 10_000)).toBe(false);
+    // A clock that went back: not the publish's.
+    expect(fromOwnPublishNow(10_000, 9_999)).toBe(false);
+  });
+
+  test("only the draft version moved: the same page, query and variants", () => {
+    expect(onlyDraftVersionMoved(ptr("", "1"), ptr("", "2"))).toBe(true);
+    expect(onlyDraftVersionMoved(ptr("", "1"), ptr("", "1"))).toBe(false);
+    // A variant picked with the new version: not only the version.
+    expect(onlyDraftVersionMoved(ptr("", "1"), ptr("?__variant=home%40sections%3D1", "2"))).toBe(false);
+    expect(onlyDraftVersionMoved(ptr("", "1"), ptr("", "2").replace("/?", "/p?"))).toBe(false);
+    expect(onlyDraftVersionMoved(ptr("", "1"), `${ptr("", "2")}&q=1`)).toBe(false);
+    expect(onlyDraftVersionMoved("https://site.test/", ptr("", "1"))).toBe(false);
   });
 
   test("the ask's props and the end's go in the row", () => {
