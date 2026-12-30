@@ -1673,6 +1673,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The shared drawer does this. A screen does not have to do it.
   - If the button is gone (its row was deleted), the title of the screen takes the focus.
   - In Hosting, "Cancel" on a question over a form gives the focus back to the field, not to the button that asked.
+  - After a "yes", the field does not take the focus. While a form of Hosting saves, its fields are read-only. If not, the text that a person types at that time is lost.
   - The bar is visible at once when a drawer closes, and only its opacity changes slowly. A hidden button cannot take the focus.
 - Other options: Give the focus to each button when it is pressed (each screen must do it, and a new screen can forget it).
 - Risk: low.

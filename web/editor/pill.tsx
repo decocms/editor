@@ -457,13 +457,19 @@ export function PillFrame({
   // Back in the bar: the focus goes to the button that the panel came from, unless something else took it.
   const lastPanel = useRef<Panel | null>(null);
   if (nav.panel) lastPanel.current = nav.panel;
-  const wasOpen = useRef(false);
+  const wasFront = useRef<string | null>(null);
   useEffect(() => {
-    if (!front && wasOpen.current) {
+    const was = wasFront.current;
+    wasFront.current = front;
+    if (front || !was) return;
+    const rest = (from: string) => {
       const now = document.activeElement;
-      if (!now || now === document.body || box.current?.contains(now)) box.current?.querySelector<HTMLElement>(`[data-rest="${lastPanel.current ? openerOf(lastPanel.current) : "left"}"]`)?.focus({ preventScroll: true });
-    }
-    wasOpen.current = !!front;
+      if (!now || now === document.body || (box.current?.contains(now) && now.closest(from))) box.current?.querySelector<HTMLElement>(`[data-rest="${lastPanel.current ? openerOf(lastPanel.current) : "left"}"]`)?.focus({ preventScroll: true });
+    };
+    if (was === lastPanel.current) return rest("*");
+    // A `PillOver` gives it back by itself. The bar takes it only when that found nothing: the button that opened it can be in the bar too.
+    const t = setTimeout(() => rest("[inert]"), OVER_BACK_MS + 10);
+    return () => clearTimeout(t);
   }, [front]);
 
   usePillDrag(on, box, motion, live);
@@ -690,6 +696,8 @@ export function PillPanel({ id, nav, send, ...p }: PanelProps & { id: Panel; nav
   return <Layer id={id} shown={trail.includes(id)} {...p} end={p.end === undefined ? { label: tr("common.close"), go: () => send({ type: "close" }) } : p.end} />;
 }
 
+/** When a list has drawn what is left of it, after a panel over it closed. */
+const OVER_BACK_MS = 50;
 /** A panel over the open one, held open by the part of the editor that asks for it. `onClose` is its only way out. When it
  * closes, the focus goes back to the button that opened it, or to `backTo`. */
 export function PillOver({ open, onClose, backTo, ...p }: Omit<PanelProps, "end"> & { open: boolean; onClose(): void; end?: PanelProps["end"]; backTo?: HTMLElement | null }) {
@@ -709,7 +717,7 @@ export function PillOver({ open, onClose, backTo, ...p }: Omit<PanelProps, "end"
     return () => {
       // After the panel under it has taken the focus; and once more, when the list has drawn what is left of it.
       setTimeout(() => focusBack());
-      setTimeout(() => focusBack(true), 50);
+      setTimeout(() => focusBack(true), OVER_BACK_MS);
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return <Layer id={id} shown={open} {...p} end={p.end === undefined ? (p.back ? null : { label: tr("common.close"), go: onClose }) : p.end} />;
@@ -968,11 +976,11 @@ export function Facts({ items }: { items: ReadonlyArray<[name: string, value: Re
 const CHOICE = "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[15px] whitespace-nowrap focus-ring disabled:opacity-60";
 
 /** Filters in one row that scrolls sideways, to the edges of the screen. */
-export function Chips<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<readonly [value: T, text: string]>; onChange(v: T): void }) {
+export function Chips<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: ReadonlyArray<readonly [value: T, text: string]>; onChange(v: T): void; disabled?: boolean }) {
   return (
     <div role="group" aria-label={label} className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none]">
       {options.map(([v, text]) => (
-        <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)} className={cn(CHOICE, v === value ? "bg-foreground font-semibold text-background" : "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
+        <button key={v} type="button" disabled={disabled} aria-pressed={v === value} onClick={() => onChange(v)} className={cn(CHOICE, v === value ? "bg-foreground font-semibold text-background" : "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
           {text}
         </button>
       ))}

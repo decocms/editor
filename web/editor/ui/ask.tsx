@@ -13,7 +13,7 @@ export interface Question {
   text: ReactNode;
   action: string;
   destructive?: boolean;
-  /** What takes the focus after a "no", when it is not the button that asked: the field someone was typing in. */
+  /** What takes the focus when it closes (a field: only after a "no"), when it is not the button that asked: the field someone was typing in. */
   backTo?: HTMLElement | null;
 }
 
@@ -29,19 +29,24 @@ export function Ask({ question, onClose, onYes }: { question: Question | null; o
   // One answer per question: a second tap on the closing drawer, which still shows it, is not a second yes.
   // It counts from the opening, not from a render: the caller may render while its answer runs.
   const waiting = useRef(false);
+  const agreed = useRef(false);
   useLayoutEffect(() => {
     waiting.current = open;
+    if (open) agreed.current = false;
   }, [open]);
   const yes = () => {
     if (!waiting.current) return;
     waiting.current = false;
+    agreed.current = true;
     onClose();
     onYes();
   };
-  const focusBack = useOpener(open, q?.backTo);
+  // A field does not get it after a yes: its form saves, or goes.
+  const backTo = !open && agreed.current && q?.backTo?.matches("input,textarea,select") ? null : q?.backTo;
+  const focusBack = useOpener(open, backTo);
   if (phone)
     return (
-      <PillOver open={open} onClose={onClose} title={q?.title ?? ""} describedBy={textId} backTo={q?.backTo} end={null} size="fit">
+      <PillOver open={open} onClose={onClose} title={q?.title ?? ""} describedBy={textId} backTo={backTo} end={null} size="fit">
         <h2 className="px-1 pt-2 text-xl leading-[26px] font-bold tracking-[-0.015em] break-words">{q?.title}</h2>
         <div id={textId} className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{q?.text}</div>
         <div className="flex flex-col gap-2">

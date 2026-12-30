@@ -1,7 +1,7 @@
 // A drawer or a question gives the focus back to the button that opened it (web/editor/ui/opener.ts), also in Safari, where
 // a tapped button never has the focus.
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot, useDom } from "./dom";
 import { buttonNamed, tick } from "./editor-harness";
@@ -22,6 +22,13 @@ function Screen() {
   const [open, setOpen] = useState(false);
   const [asks, setAsks] = useState(false);
   const [gone, setGone] = useState(false);
+  const [text, setText] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    const on = () => setOpen(true);
+    document.addEventListener("open", on);
+    return () => document.removeEventListener("open", on);
+  }, []);
   const [order, setOrder] = useState<"a" | "b">("a");
   return (
     <>
@@ -37,6 +44,12 @@ function Screen() {
       <button type="button" onClick={() => setTimeout(() => setOpen(true), 1_100)}>
         Late
       </button>
+      <input aria-label="Field" />
+      <button type="button" onClick={() => setText(true)}>
+        Save
+      </button>
+      <Ask question={text ? { title: "Changed", text: "By someone.", action: "Save mine", backTo: document.querySelector<HTMLElement>("[aria-label=Field]") } : null} onClose={() => setText(false)} onYes={() => setSaved(true)} />
+      {saved && <p>Saved</p>}
       <Pick label="Order" value={order} options={[{ value: "a", text: "First" }, { value: "b", text: "Second" }]} onChange={setOrder} />
       <PillOver open={open} onClose={() => setOpen(false)} title="Drawer">
         <BigButton onClick={() => setAsks(true)}>Delete</BigButton>
@@ -45,11 +58,22 @@ function Screen() {
     </>
   );
 }
+/** "New" is in the bar, and opens a drawer of the screen. */
+const bar = (
+  <>
+    <button type="button" data-rest="left">
+      Menu
+    </button>
+    <button type="button" onClick={() => buttonNamed("Row")!.dispatchEvent(new CustomEvent("open", { bubbles: true }))}>
+      New
+    </button>
+  </>
+);
 async function show(on: boolean) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <PillFrame on={on} nav={PILL_START} send={() => {}} locked={false} over={false} chip={null} panels={null} bar={<p>bar</p>}>
+      <PillFrame on={on} nav={PILL_START} send={() => {}} locked={false} over={false} chip={null} panels={null} bar={bar}>
         <Screen />
       </PillFrame>,
     ),
@@ -99,6 +123,41 @@ describe("with taps that give no focus", () => {
       await tick(30);
       expect(focused()).toBe("Ask here");
     });
+  for (const phone of [true, false])
+    test(`a question over a form: the field takes it after a no, not after a yes, ${phone ? "phone" : "desktop"}`, async () => {
+      await show(phone);
+      const field = document.querySelector("[aria-label=Field]");
+      const given: Array<string | null> = [];
+      field!.addEventListener("focus", () => given.push("field"));
+      for (const [answer, times] of [["Cancel", 1], ["Save mine", 1]] as const) {
+        await tap(buttonNamed("Save")!);
+        await tick(SETTLE_MS + 20);
+        await act(async () => front(answer).click());
+        await tick(80);
+        expect([answer, given.length, document.body.textContent!.includes("Saved")]).toEqual([answer, times, answer === "Save mine"]);
+        (document.activeElement as HTMLElement).blur();
+      }
+    });
+  test("a drawer that closes gives it straight to its row, not to the bar first", async () => {
+    await show(true);
+    await tap(buttonNamed("Row")!);
+    await tick();
+    const seen: string[] = [];
+    const note = (e: Event) => seen.push((e.target as Element).textContent!);
+    document.addEventListener("focusin", note);
+    await tap(front("Close"));
+    await tick(90);
+    document.removeEventListener("focusin", note);
+    expect(seen.filter((t) => t === "Menu" || t === "Row")).toEqual(["Row"]);
+  });
+  test("a drawer that a button of the bar opened gives it back to that button", async () => {
+    await show(true);
+    await tap(buttonNamed("New")!);
+    await tick();
+    await tap(front("Close"));
+    await tick(90);
+    expect(focused()).toBe("New");
+  });
   test("a choice asked in the drawer", async () => {
     await show(true);
     await tap(document.querySelector<HTMLElement>('[aria-label^="Order"]')!);

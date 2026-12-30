@@ -22,7 +22,7 @@ export function usePressed() {
 }
 
 /** What opened this, from the moment `open` becomes true. The answer gives the focus back to it, or to `backTo` when that
- * is given and still there; `gone`: only when what opened it is gone (its row was deleted), to the title of the screen. */
+ * is given and still there at that moment; `gone`: only when what opened it is gone (its row was deleted), to the title of the screen. */
 export function useOpener(open: boolean, backTo?: HTMLElement | null) {
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -31,12 +31,12 @@ export function useOpener(open: boolean, backTo?: HTMLElement | null) {
     opener.current = pressed ?? (document.activeElement as HTMLElement | null);
   }, [open]);
   const other = useRef(backTo);
-  if (open) other.current = backTo;
+  other.current = backTo;
   return (gone = false) => {
     const to = other.current?.isConnected ? other.current : opener.current;
     if (!gone) return void (to?.isConnected && to.focus({ preventScroll: true }));
-    // Not from what took the focus meanwhile: only from nothing, or from the bar.
+    // Not from what took the focus meanwhile, nor from a drawer that is still open: only from nothing, or from the bar.
     const now = document.activeElement;
-    if (to && !to.isConnected && (!now || now === document.body || now.closest("[data-pill]"))) document.querySelector<HTMLElement>("h1[tabindex]")?.focus({ preventScroll: true });
+    if (to && !to.isConnected && !document.querySelector("[data-front]") && (!now || now === document.body || now.closest("[data-pill]"))) document.querySelector<HTMLElement>("h1[tabindex]")?.focus({ preventScroll: true });
   };
 }

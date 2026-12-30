@@ -266,12 +266,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
               body={tr("hosting.thisSiteHasNoDeploymentsDomains")}
               docs={HOSTING_DOCS}
               task={HOSTING_TASK}
-              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => setAsksDeploy(true) }] : []}
+              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: askDeploy }] : []}
             />
           )
         }
       >
-        {data && phone && <PhoneHosting data={data} onOpen={setOpen} onRetry={() => void load()} onDeploy={() => setAsksDeploy(true)} />}
+        {data && phone && <PhoneHosting data={data} onOpen={setOpen} onRetry={() => void load()} onDeploy={askDeploy} />}
         {data && !phone && (
           <div className="pb-6">
             <Group label={tr("hosting.domains")}>
@@ -324,7 +324,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                 !data.deployments.error &&
                 data.deployments.data.length > 0 &&
                 !production && (
-                  <Button variant="ghost" size="sm" className="h-7" onClick={() => setAsksDeploy(true)}>
+                  <Button variant="ghost" size="sm" className="h-7" onClick={askDeploy}>
                     {tr("hosting.deploy")}
                   </Button>
                 )
@@ -339,7 +339,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                   body={tr("hosting.theSiteHasNoDeploymentServing")}
                   docs={HOSTING_DOCS}
                   task={HOSTING_TASK}
-                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: () => setAsksDeploy(true) }] : []}
+                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: askDeploy }] : []}
                 />
               ) : (
                 <List label={tr("hosting.deployments")}>
@@ -608,7 +608,7 @@ function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: st
           }}
         >
           <Label htmlFor="hosting-domain">{tr("hosting.domain")}</Label>
-          <Input id="hosting-domain" autoFocus placeholder="www.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
+          <Input id="hosting-domain" autoFocus readOnly={s.busy} placeholder="www.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
@@ -677,7 +677,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
         >
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="hosting-var-name">{tr("common.name")}</Label>
-            <Input id="hosting-var-name" className="font-mono" autoFocus={!was} disabled={!!was} placeholder="API_URL" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="hosting-var-name" className="font-mono" autoFocus={!was} readOnly={s.busy} disabled={!!was} placeholder="API_URL" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="hosting-var-value">{tr("hosting.value")}</Label>
@@ -686,6 +686,8 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
               selects={!!was}
               className={cn(inputVariants(), "block resize-none font-mono whitespace-pre py-[calc((var(--studio-control-height,2.25rem)-1.25rem)/2)] leading-5 data-[lines=many]:h-auto data-[lines=one]:overflow-hidden")}
               autoFocus={!!was}
+              // What is typed while it saves would be lost.
+              readOnly={s.busy}
               value={value}
               onChange={setValue}
             />
@@ -701,7 +703,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
                   aria-checked={scope === sc}
                   size="sm"
                   variant={scope === sc ? "secondary" : "ghost"}
-                  disabled={!!was}
+                  disabled={!!was || s.busy}
                   onClick={() => setScope(sc)}
                   className={cn(scope === sc && "font-medium")}
                 >

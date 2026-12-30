@@ -544,7 +544,7 @@ function Field({ label, invalid, value, onChange, first, describedBy, ...p }: { 
     </label>
   );
 }
-/** `wrong`: what the form found; `error`: what the server said. */
+/** `busy`: it saves, and its fields take nothing: what is typed then would be lost. `wrong`: what the form found; `error`: what the server said. */
 function Form({ intro, wrong, wrongId, error, busy, action, onSubmit, children }: { intro: string; wrong: string | null; wrongId: string; error: ReactNode; busy: boolean; action: string; onSubmit(): void; children: ReactNode }) {
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -592,6 +592,7 @@ function DomainForm({ busy, error, typed, onSave }: { busy: boolean; error: Reac
       <Field
         label={tr("hosting.domain")}
         first
+        readOnly={busy}
         inputMode="url"
         enterKeyHint="done"
         placeholder="www.example.com"
@@ -628,6 +629,7 @@ function VarForm({ vars, was: opened, busy, error, typed, onSave }: { vars: EnvV
         <Field
           label={tr("common.name")}
           first
+          readOnly={busy}
           enterKeyHint="next"
           placeholder="API_URL"
           value={name}
@@ -641,13 +643,14 @@ function VarForm({ vars, was: opened, busy, error, typed, onSave }: { vars: EnvV
       )}
       <label className="flex flex-col gap-1.5 text-[15px] font-medium">
         {tr("hosting.value")}
-        <ValueInput {...PLAIN} autoFocus={!!was} enterKeyHint={value.includes("\n") ? "enter" : "done"} value={value} onChange={setValue} className={cn(BOX, "block field-sizing-content max-h-56 min-h-12 resize-none py-3 [overflow-wrap:anywhere]")} />
+        <ValueInput {...PLAIN} readOnly={busy} autoFocus={!!was} enterKeyHint={value.includes("\n") ? "enter" : "done"} value={value} onChange={setValue} className={cn(BOX, "block field-sizing-content max-h-56 min-h-12 resize-none py-3 [overflow-wrap:anywhere]")} />
       </label>
       {!was && (
         <div className="flex flex-col gap-1.5">
           <p className="text-[15px] font-medium">{tr("hosting.usedAt")}</p>
           <Chips
             label={tr("hosting.usedAt")}
+            disabled={busy}
             value={scope}
             options={(["runtime", "build"] as const).map((s) => [s, scopeText(s)] as const)}
             onChange={(s) => {
