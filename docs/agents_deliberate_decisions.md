@@ -1661,6 +1661,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
   - The tries stop when the person opens another draft, changes the site or closes the editor.
 - Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · phone-focus-back · A drawer gives the focus back to the button that was pressed
+
+- Agent: claude-opus-5-6
+- Context: Safari gives no focus to a button that is tapped or clicked. A drawer or a question that closed gave the focus to the page, not to the button that opened it. A person who uses a keyboard or a screen reader lost their place.
+- Decision:
+  - The frame of the editor notes the last button or link that was pressed (`web/editor/ui/opener.ts`). A drawer (`PillOver`) or a question (`Ask`) that opens in the next second gives the focus back to it. If there was no press in that second, it gives the focus back to the element that had it.
+  - The shared drawer does this. A screen does not have to do it.
+  - If the button is gone (its row was deleted), the title of the screen takes the focus.
+  - In Hosting, "Cancel" on a question over a form gives the focus back to the field, not to the button that asked.
+  - The bar is visible at once when a drawer closes, and only its opacity changes slowly. A hidden button cannot take the focus.
+- Other options: Give the focus to each button when it is pressed (each screen must do it, and a new screen can forget it).
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open

@@ -185,13 +185,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
 
   const production = data ? productionDeployment(data.deployments.data) : null;
   const [asks, setAsks] = useState<HostingQuestion | null>(null);
-  // What asked is gone when a menu asks, and is off when a form does: `Ask` cannot give the focus back to it.
+  // What asked is gone when a menu asks, and is off when a form does: `Ask` gives the focus back to this (`backTo`).
   const asker = useRef<HTMLElement | null>(null);
   const rememberAsker = () => {
     const field = document.activeElement?.closest<HTMLElement>("[role=dialog] :is(input,textarea)");
     asker.current = field ?? document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value");
   };
-  const focusAsker = () => void setTimeout(() => asker.current?.isConnected && asker.current.focus({ preventScroll: true }));
   const askDeploy = () => {
     rememberAsker();
     setAsksDeploy(true);
@@ -556,14 +555,8 @@ export function HostingView({ call }: { call: HostingTransport }) {
           onSave={(next, was) => void saveVar(next, was)}
         />
       )}
-      {!phone && <Ask question={asks} onClose={() => {
-            setAsks(null);
-            focusAsker();
-          }} onYes={() => asks?.yes()} />}
-      {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => {
-            setAsksDeploy(false);
-            focusAsker();
-          }} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
+      {!phone && <Ask question={asks && { ...asks, backTo: asker.current }} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />}
+      {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} backTo={asker.current} onClose={() => setAsksDeploy(false)} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
       {dialog?.kind === "logs" && <LogsDialog get={get} commit={dialog.commit} env={dialog.env} onClose={() => setDialog(null)} />}
     </>
   );

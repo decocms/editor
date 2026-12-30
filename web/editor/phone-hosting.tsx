@@ -5,7 +5,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { useCopy } from "@decocms/ui/hooks/use-copy.ts";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronRight, Copy01, Edit02, Eye, EyeOff, File02, LinkExternal01, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { useBuildLogs, type HostingGet } from "./build-logs";
 import { AskDeploy, Changed, deploy, discardQuestion, varActions, type HostingQuestion, type HostingWrite } from "./hosting-actions";
@@ -26,7 +26,7 @@ import {
   type Secret,
   type Tone,
 } from "./hosting-data";
-import { BigButton, Chips, Facts, Group, Label, PillOver, Row, Tile, useFocusBack } from "./pill";
+import { BigButton, Chips, Facts, Group, Label, PillOver, Row, Tile } from "./pill";
 import { Ask } from "./ui/ask";
 import { Settled } from "./ui/settled";
 import { ValueInput } from "./ui/value-input";
@@ -96,8 +96,7 @@ export function PhoneHosting({ data, onOpen, onRetry, onDeploy }: { data: Hostin
   const history = data.history.data;
   const { vars, codeVars } = data.env.data;
   return (
-    // Safari gives no focus to a button that is tapped, and the drawer gives the focus back to what had it.
-    <div className="px-4 pt-1 pb-4" onClickCapture={(e) => (e.target as Element).closest("button")?.focus({ preventScroll: true })}>
+    <div className="px-4 pt-1 pb-4">
       <Part title={tr("hosting.domains")}>
         {data.domains.error ? (
           failed(tr("hosting.couldntLoadDomains"), data.domains.error)
@@ -243,6 +242,8 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
   const [asks, setAsks] = useState<HostingQuestion | null>(null);
   /** The form has a text that is not saved. */
   const typed = useRef(false);
+  /** The last field of the form that had the focus: a "no" to a question over the form goes back there. The button that asked can be off. */
+  const field = useRef<HTMLElement | null>(null);
   const now = useRef(open);
   now.current = open;
   useEffect(() => {
@@ -260,14 +261,6 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
   useEffect(() => {
     if (open && data && !on) onOpen(null);
   }, [open, data, on]); // eslint-disable-line react-hooks/exhaustive-deps
-  useFocusBack(on);
-  // A row that is gone cannot take the focus back: the title of the page takes it.
-  useLayoutEffect(() => {
-    if (!on) return;
-    const row = document.activeElement;
-    return () => void setTimeout(() => !row?.isConnected && document.querySelector<HTMLElement>("h1[tabindex]")?.focus({ preventScroll: true }), 50);
-  }, [on]);
-
   const production = data ? productionDeployment(data.deployments.data) : null;
   const busy = !!doing;
   const asking = !!asks || asksDeploy;
@@ -301,13 +294,6 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       destructive: true,
       yes: () => void act(tr("hosting.removing"), () => write("DELETE", `domains/${encodeURIComponent(d.host)}`, undefined, tr("hosting.removed", { host: d.host }))),
     });
-  /** Over a form, the focus goes back to its last field: the button that asked was off while it saved. */
-  const toField = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const closeAsk = () => {
-    setAsks(null);
-    // After `Ask`, which gives it to the drawer.
-    toField.current = setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-front] form :is(input,textarea)")].at(-1)?.focus({ preventScroll: true }), 50);
-  };
   /** Leaves a form. What was typed goes only after a yes; while it is saved, the page says how it ends. */
   const leaveForm = (to: () => void) => {
     const go = () => {
@@ -428,12 +414,11 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
         size={page === "logs" ? "tall" : "fit"}
         view={`${open ? JSON.stringify(open) : ""}:${page}:${busy}`}
       >
-        {body}
+        <div className="contents" onFocusCapture={(e) => (e.target as Element).matches("input, textarea, select") && (field.current = e.target as HTMLElement)}>
+          {body}
+        </div>
       </PillOver>
-      <Ask question={asks} onClose={closeAsk} onYes={() => {
-          clearTimeout(toField.current);
-          asks?.yes();
-        }} />
+      <Ask question={asks && { ...asks, backTo: field.current }} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />
       <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => onAskDeploy(false)} onYes={() => void act(tr("hosting.startingTheDeploy"), () => deploy(write))} />
     </>
   );

@@ -17,7 +17,7 @@ import { CmsError } from "./cms";
 import { Ask, type Question } from "./ui/ask";
 import { Settled } from "./ui/settled";
 import { SectionBody, SectionHeader } from "./ui/section";
-import { BigButton, Facts, Group, Label, PillOver, Row, useFocusBack, usePill } from "./pill";
+import { BigButton, Facts, Group, Label, PillOver, Row, usePill } from "./pill";
 
 export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
 
@@ -249,7 +249,6 @@ function LiveCard({ id, release: r }: { id: string; release: Release | null }) {
 
 /** One release on a phone: what is known about it, and Roll back, which asks first. */
 function ReleaseDrawer({ release: r, live, canRollback, asked, busy, onClose, onRollback }: { release: Release | null; live: string | undefined; canRollback: boolean; asked: boolean; busy: boolean; onClose(): void; onRollback(r: Release): void }) {
-  useFocusBack(!!r);
   return (
     <PillOver open={!!r} onClose={onClose} title={r ? titleOf(r) : ""} subtitle={r?.meta ? lineOf(r, true) : undefined} size="fit">
       {r && (

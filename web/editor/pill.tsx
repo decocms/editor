@@ -8,6 +8,7 @@ import { Check, ChevronDown, ChevronLeft, SearchMd, XCircle } from "@untitledui/
 import { createPortal, flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
+import { useOpener, usePressed } from "./ui/opener";
 import { SETTLE_MS } from "./ui/settled";
 import { canGrow, dragHeight, letGoAt, letGoCloses, panelHeights, restDrag, side, stepSide } from "./pill-motion";
 
@@ -277,6 +278,7 @@ export function PillFrame({
   panels: ReactNode;
   children: ReactNode;
 }) {
+  usePressed();
   const frame = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLDivElement>(null);
@@ -526,7 +528,8 @@ function Low({ shown, style, className, label, boxRef, children }: { shown: bool
       aria-label={label}
       inert={!shown || undefined}
       style={style}
-      className={cn("pill-scale absolute bottom-0 left-1/2 -translate-x-1/2 select-none transition-[opacity,visibility] motion-reduce:transition-none", shown ? "visible opacity-100 delay-50 duration-150" : "invisible opacity-0 duration-100", className)}
+      // It is visible at once: a hidden button cannot take the focus back.
+      className={cn("pill-scale absolute bottom-0 left-1/2 -translate-x-1/2 select-none motion-reduce:transition-none", shown ? "visible opacity-100 transition-opacity delay-50 duration-150" : "invisible opacity-0 transition-[opacity,visibility] duration-100", className)}
     >
       {children}
     </div>
@@ -687,8 +690,9 @@ export function PillPanel({ id, nav, send, ...p }: PanelProps & { id: Panel; nav
   return <Layer id={id} shown={trail.includes(id)} {...p} end={p.end === undefined ? { label: tr("common.close"), go: () => send({ type: "close" }) } : p.end} />;
 }
 
-/** A panel over the open one, held open by the part of the editor that asks for it. `onClose` is its only way out. */
-export function PillOver({ open, onClose, ...p }: Omit<PanelProps, "end"> & { open: boolean; onClose(): void; end?: PanelProps["end"] }) {
+/** A panel over the open one, held open by the part of the editor that asks for it. `onClose` is its only way out. When it
+ * closes, the focus goes back to the button that opened it, or to `backTo`. */
+export function PillOver({ open, onClose, backTo, ...p }: Omit<PanelProps, "end"> & { open: boolean; onClose(): void; end?: PanelProps["end"]; backTo?: HTMLElement | null }) {
   const id = useId();
   const pill = usePill();
   const close = useRef(onClose);
@@ -699,6 +703,15 @@ export function PillOver({ open, onClose, ...p }: Omit<PanelProps, "end"> & { op
     over(id, () => close.current());
     return () => over(id, null);
   }, [open, id, over]);
+  const focusBack = useOpener(open, backTo);
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      // After the panel under it has taken the focus; and once more, when the list has drawn what is left of it.
+      setTimeout(() => focusBack());
+      setTimeout(() => focusBack(true), 50);
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return <Layer id={id} shown={open} {...p} end={p.end === undefined ? (p.back ? null : { label: tr("common.close"), go: onClose }) : p.end} />;
 }
 
@@ -967,30 +980,14 @@ export function Chips<T extends string>({ label, value, options, onChange }: { l
   );
 }
 
-/** Gives the focus back to what had it, when a panel over the screen closes. */
-export function useFocusBack(open: boolean) {
-  const opener = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (open) opener.current = document.activeElement as HTMLElement | null;
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    return () => void setTimeout(() => opener.current?.isConnected && opener.current.focus({ preventScroll: true }));
-  }, [open]);
-}
-
 /** One choice of a few, that shows what is chosen and asks in the drawer: a range, an order. `short`: for the button. */
 export function Pick<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: ReadonlyArray<{ value: T; text: string; short?: string }>; onChange(v: T): void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
   const now = options.find((o) => o.value === value);
-  const close = () => {
-    setOpen(false);
-    setTimeout(() => button.current?.focus({ preventScroll: true }));
-  };
+  const close = () => setOpen(false);
   return (
     <>
-      <button ref={button} type="button" disabled={disabled} aria-haspopup="dialog" aria-label={`${label}: ${now?.text ?? ""}`} onClick={() => setOpen(true)} className={cn(CHOICE, "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
+      <button type="button" disabled={disabled} aria-haspopup="dialog" aria-label={`${label}: ${now?.text ?? ""}`} onClick={() => setOpen(true)} className={cn(CHOICE, "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
         {now?.short ?? now?.text}
         <ChevronDown size={17} className="text-muted-foreground" />
       </button>

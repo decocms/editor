@@ -333,12 +333,15 @@ describe("a variable", () => {
     await show();
     await edit("mine");
     for (const leave of ["Close", "Back to API_URL"].filter((n) => inFront(n))) {
+      await act(async () => front()!.querySelector("textarea")!.focus());
       await click(inFront(leave)!);
       await settle();
       expect(front()!.textContent).toContain("Discard what you typed?");
       await click(inFront("Cancel")!);
       await settle();
       expect(front()!.querySelector("textarea")!.value).toBe("mine");
+      // The field has the focus again, not the button that asked.
+      expect(document.activeElement === front()!.querySelector("textarea")).toBe(true);
     }
     await act(async () => void front()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await settle();
