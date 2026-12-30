@@ -318,7 +318,7 @@ function SignIn() {
         </div>
         <div className="flex flex-col gap-1">
           <h1 className="text-lg font-semibold text-foreground">deco Editor</h1>
-          <p className="text-sm text-muted-foreground">O cara que te ajuda a fazer sites na deco.</p>
+          <p className="text-sm text-muted-foreground">Crie e edite sites na deco.</p>
           <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CMS + {tr("common.monitoring")}</p>
         </div>
         <Button className="w-full" onClick={login}>
