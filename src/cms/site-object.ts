@@ -40,7 +40,7 @@ import type { CmsVia } from "./studio/shared";
 import { changeOf, tabMessage, WATCH_HEADER } from "./watch";
 import { MAX_RELAY_REPLY, WATCH_PROTOCOL, WATCH_RENEW, type Place, type Presence, type RelayMessage, type WatchMessage } from "./watch-messages";
 import { isHandoff, RELAY_WAIT_MS, type Handoff, type Outcome } from "../handoff";
-import { BAD_KEYS_PER_MINUTE, DRAFT_KEY_HEADER, pickTab, RELAY_HEADER, RELAYS_AT_ONCE, RELAYS_PER_MINUTE } from "./relay";
+import { BAD_KEYS_PER_MINUTE, DRAFT_KEY_HEADER, keyMac, pickTab, RELAY_HEADER, RELAYS_AT_ONCE, RELAYS_PER_MINUTE } from "./relay";
 import { bindKey, draftKeyHash, DRAFT_KEY, keyAlive, type KeyClaim } from "./draft-keys";
 
 /** What the Worker proved from the app token before it called the object (header `x-editor-ctx`, URI-encoded JSON). */
@@ -106,6 +106,8 @@ interface Watcher {
   writes: boolean;
   /** The tab applies the changes an agent sends to its person (./relay.ts). */
   relay?: boolean;
+  /** The site of this object, as the socket's request named it (the draft key's MAC is for it). */
+  site?: string;
   /** The org of the token that opened it (its Studio id and slug then). */
   org?: { id: string; slug: string };
   /**
@@ -191,7 +193,7 @@ export class CmsSite {
       return Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
     }
     if (owner.event) console.log(JSON.stringify({ event: `cms.owner_${owner.event}`, site, org: ctx.owner.id, slug: ctx.owner.slug, project: ctx.projectId, user: ctx.userId }));
-    if (request.headers.has(WATCH_HEADER)) return this.watch(request.headers.get(WATCH_HEADER)!, ctx);
+    if (request.headers.has(WATCH_HEADER)) return this.watch(request.headers.get(WATCH_HEADER)!, ctx, site);
     const settings = this.siteSettings(ctx);
     const name = lockName(method, url.pathname, text);
     const asked = performance.now();
@@ -203,7 +205,7 @@ export class CmsSite {
   }
 
   /** Opens a tab's socket. The Worker checked the ticket, the origin and the access (./watch.ts). */
-  private watch(header: string, ctx: EditorContext): Response {
+  private watch(header: string, ctx: EditorContext, site: string): Response {
     const [ticket = "", until, writes] = header.split(".");
     const open = this.state.getWebSockets();
     if (this.usedTickets.has(ticket) || open.some((ws) => watcherOf(ws)?.ticket === ticket)) return Response.json({ error: "This ticket was used.", code: "unauthenticated" }, { status: 401 });
@@ -212,7 +214,7 @@ export class CmsSite {
     this.usedTickets.add(ticket);
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.state.acceptWebSocket(server, [ctx.userId]);
-    server.serializeAttachment({ user: ctx.userId, until: Number(until) || 0, ticket, writes: writes === "1", org: { id: ctx.owner.id, slug: ctx.owner.slug } } satisfies Watcher);
+    server.serializeAttachment({ user: ctx.userId, until: Number(until) || 0, ticket, writes: writes === "1", site, org: { id: ctx.owner.id, slug: ctx.owner.slug } } satisfies Watcher);
     tell(server, { t: "hello", you: ctx.userId, here: open.flatMap((ws) => presenceOf(watcherOf(ws)) ?? []) });
     return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": WATCH_PROTOCOL } });
   }
@@ -235,14 +237,13 @@ export class CmsSite {
       if (!this.table.checkOwner({ ...ctx.owner, projectId: ctx.projectId }, false).ok) return Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
       user = ctx.userId;
     } else {
-      // The key first: a valid key is never refused because of wrong ones. Only wrong keys count toward the limit.
+      // The key first: a valid key is never refused because of wrong ones. A wrong key is the card road's, never an
+      // error; past the budget it is not even logged. (The Worker already refused keys it did not sign for this site.)
       const why = await this.keyRefusal(key, h);
       if (typeof why === "string") {
         const minute = Math.floor(Date.now() / 60_000);
         if (this.badKeys.minute !== minute) this.badKeys = { minute, count: 0 };
-        this.badKeys.count++;
-        console.warn(JSON.stringify({ event: "cms.relay", outcome: "key_refused", why }));
-        if (this.badKeys.count > BAD_KEYS_PER_MINUTE) return Response.json({ error: "Too many wrong draft keys. Wait a minute.", code: "too_many" }, { status: 429 });
+        if (++this.badKeys.count <= BAD_KEYS_PER_MINUTE) console.warn(JSON.stringify({ event: "cms.relay", outcome: "key_refused", why }));
         return Response.json({ delivered: false, reason: "key-refused" });
       }
       ({ user, keyHash } = why);
@@ -378,6 +379,11 @@ export class CmsSite {
       if (key) next.key = key;
     }
     ws.serializeAttachment(next);
+    // A key bound now: the server's MAC for the tab, which signs the key it gives the chat (./relay.ts signedDraftKey).
+    if (next.key && next.key.hash !== w.key?.hash && next.site && this.env.SESSION_SECRET) {
+      const { hash } = next.key;
+      void keyMac(this.env, next.site, hash).then((mac) => tell(ws, { t: "key", hash, mac }));
+    }
     const here = presenceOf(next);
     if (here) this.tellOthers(ws, { t: "here", ...here });
     // It left its draft: the others no longer see it there.

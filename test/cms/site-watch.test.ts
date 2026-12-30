@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Sql } from "../../src/cms/drafts-table";
 import { CmsSite, CTX_HEADER, type EditorContext } from "../../src/cms/site-object";
 import { WATCH_HEADER } from "../../src/cms/watch";
-import { BAD_KEYS_PER_MINUTE, DRAFT_KEY_HEADER, RELAY_HEADER, RELAYS_AT_ONCE, RELAYS_PER_MINUTE } from "../../src/cms/relay";
+import { BAD_KEYS_PER_MINUTE, DRAFT_KEY_HEADER, keyMac, RELAY_HEADER, RELAYS_AT_ONCE, RELAYS_PER_MINUTE } from "../../src/cms/relay";
 import { draftKeyHash, KEY_LIFE_S, newDraftKey } from "../../src/cms/draft-keys";
 import { HANDOFF_KIND, type Handoff } from "../../src/handoff";
 import { WATCH_PROTOCOL, WATCH_RENEW } from "../../src/cms/watch-messages";
@@ -56,7 +56,7 @@ function site() {
     getWebSockets: (tag?: string) => sockets.filter((s) => s.closed === null && (!tag || s.tags.includes(tag))),
   };
   const r2 = fakeR2();
-  const object = new CmsSite(state as never, { DELIVERY: r2.bucket, CF_PURGE_API_TOKEN: "t", CF_DELIVERY_ZONE_ID: "z" } as never);
+  const object = new CmsSite(state as never, { DELIVERY: r2.bucket, CF_PURGE_API_TOKEN: "t", CF_DELIVERY_ZONE_ID: "z", SESSION_SECRET: "test-secret" } as never);
   const send = (path: string, init: RequestInit, who: string, more: Record<string, string> = {}) => object.fetch(new Request(`https://cms-site/acme/${path}`, { ...init, headers: { [CTX_HEADER]: encodeURIComponent(JSON.stringify(ctx(who))), ...more } }));
   const post = async (path: string, body: unknown, who: string) => (await send(path, { method: "POST", body: JSON.stringify(body) }, who, { "content-type": "application/json" })).json() as Promise<any>;
   let n = 0;
@@ -446,7 +446,7 @@ describe("an agent's change for the person's open editor (relay)", () => {
       expect((await (await res2).json()).delivered).toBe(true);
     });
 
-    test("a reconnect: the new socket sends the same key and keeps working; when the tab's sockets close, the key ends", async () => {
+    test("review #342 P2 'after a short reconnect the key ends in 90 s': the new socket sends the same key and it keeps working (no timer); when the tab's sockets close, the key ends", async () => {
       const s = site();
       const { key, claim } = await makeKey();
       const first = await tabOf(s, "usr_ana", { key: claim });
@@ -481,6 +481,36 @@ describe("an agent's change for the person's open editor (relay)", () => {
       expect(await (await s.relayWithKey(handoff(), ahead.key)).json()).toEqual(refused);
     });
 
+    test("review #342 P2 'switching drafts can end the new draft's key': the switch, or off then on at once, never ends the newest key", async () => {
+      const s = site();
+      const a = await makeKey();
+      const ana = await tabOf(s, "usr_ana", { key: a.claim });
+      // The tab opens d2: one message with the new draft and its new key. There is no separate "off" that can come late.
+      const b = await makeKey();
+      say(s, ana, here({ draft: "d2", key: b.claim }));
+      // Off then on quickly: a here without key, then one with a new key, in order on the same socket.
+      say(s, ana, here({ draft: "d2" }));
+      const c = await makeKey();
+      say(s, ana, here({ draft: "d2", key: c.claim }));
+      for (const old of [a.key, b.key]) expect(await (await s.relayWithKey(handoff({ draft: "d2" }), old)).json()).toEqual(refused);
+      const res = s.relayWithKey(handoff({ draft: "d2" }), c.key);
+      answer(s, ana, (await sentTo(ana)).id, { status: "refused", reason: "invalid", detail: "x" });
+      expect((await (await res).json()).delivered).toBe(true);
+    });
+
+    test("binding a key answers that socket only with the server's MAC of its hash for this site", async () => {
+      const s = site();
+      const { claim } = await makeKey();
+      const [ana, other] = [await tabOf(s, "usr_ana", { key: claim }), await tabOf(s, "usr_ana")];
+      for (let i = 0; i < 50 && !ana!.sent.some((m) => m.t === "key"); i++) await new Promise((r) => setTimeout(r, 1));
+      expect(ana!.sent.filter((m) => m.t === "key")).toEqual([{ t: "key", hash: claim.hash, mac: await keyMac({ SESSION_SECRET: "test-secret" }, "acme", claim.hash) }]);
+      expect(other!.sent.some((m) => m.t === "key")).toBe(false);
+      // The same key said again: no new message.
+      say(s, ana, here({ key: claim }));
+      await new Promise((r) => setTimeout(r, 5));
+      expect(ana!.sent.filter((m) => m.t === "key")).toHaveLength(1);
+    });
+
     test("a key opens no CMS route", async () => {
       const s = site();
       const { key, claim } = await makeKey();
@@ -489,13 +519,15 @@ describe("an agent's change for the person's open editor (relay)", () => {
       expect(res.status).toBe(400);
     });
 
-    test(`more than ${BAD_KEYS_PER_MINUTE} wrong keys in a minute: wrong keys get 429, a valid key still goes through`, async () => {
+    test(`more than ${BAD_KEYS_PER_MINUTE} wrong keys in a minute: each is key-refused (the card road, never 429), and a valid key still goes through`, async () => {
       const s = site();
       const { key, claim } = await makeKey();
       const ana = await tabOf(s, "usr_ana", { key: claim });
-      let last = 200;
-      for (let i = 0; i <= BAD_KEYS_PER_MINUTE; i++) last = (await s.relayWithKey(handoff(), `dk_${"B".repeat(43)}`)).status;
-      expect(last).toBe(429);
+      for (let i = 0; i <= BAD_KEYS_PER_MINUTE + 5; i++) {
+        const r = await s.relayWithKey(handoff(), `dk_${"B".repeat(43)}`);
+        expect(r.status).toBe(200);
+        expect(await r.json()).toEqual(refused);
+      }
       const res = s.relayWithKey(handoff(), key);
       answer(s, ana, (await sentTo(ana)).id, { status: "refused", reason: "invalid", detail: "x" });
       expect(await res.then((r) => r.status)).toBe(200);

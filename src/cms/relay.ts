@@ -8,15 +8,17 @@
 // 1. an app token (inside Studio, a call that has one) or an OAuth grant (a client outside Studio): verified as every
 //    CMS call is (`appAccess`), with editor:draft.write for a change and editor:site.read for a read. Any tab of that
 //    person on that draft that takes changes may get it;
-// 2. else a draft key (`draftKey`, ./draft-keys.ts): the person's own open editor made it, put it in the chat's App
-//    Context and sent only its hash over its watch socket. The site's object finds the socket that bound that hash (on
-//    the draft and the org of the call, within the key's life) and sends the change only there;
+// 2. else a draft key (`draftKey`, ./draft-keys.ts): the person's own open editor made it, sent only its hash over its
+//    watch socket, got the server's MAC back and put the signed key in the chat's App Context. The Worker checks the MAC
+//    first (`signedDraftKey`); then the site's object finds the socket that bound that hash (on the draft and the org of
+//    the call, within the key's life) and sends the change only there;
 // 3. else nothing goes through the channel (`no-identity`): the chat's card may still hand the change over.
 // Studio's generic token (`x-studio-token`) is never used here: it is not a proof of anything for this Worker.
 import { appAccess, PERMS, requirePerm, AppTokenError, type AppCredential } from "../app-token";
 import type { Env } from "../env";
 import type { Handoff, RelayResult } from "../handoff";
-import { DRAFT_KEY, type KeyClaim } from "./draft-keys";
+import { hmac, safeEqual } from "../session";
+import { draftKeyHash, SIGNED_DRAFT_KEY, type KeyClaim } from "./draft-keys";
 import { ownsSite } from "./direct";
 import type { EditorContext } from "./site-object";
 
@@ -28,8 +30,9 @@ export const DRAFT_KEY_HEADER = "x-editor-draft-key";
 export const RELAYS_PER_MINUTE = 30;
 export const RELAYS_AT_ONCE = 3;
 /**
- * Wrong draft keys that a site's object answers in a minute (all callers together); more get 429. The object checks a key
- * before it counts: a valid key is never refused because of wrong ones.
+ * Wrong draft keys that a site's object logs in a minute (all callers together). Each one is answered `key-refused` (the
+ * card road), never 429: the object checks a key before it counts, and a valid key is never refused because of wrong
+ * ones. The Worker refuses a key that it did not sign before it reaches the object (`signedDraftKey`).
  */
 export const BAD_KEYS_PER_MINUTE = 60;
 
@@ -39,8 +42,21 @@ export type RelayCaller = Pick<EditorContext, "userId" | "owner" | "projectId">;
 /** The site has a watch channel here (an owned site, and the bindings). Without it no editor can be reached. */
 export const relayAvailable = (env: Pick<Env, "CMS_EDITOR_SITES" | "CMS_SITE" | "DELIVERY">, site: string) => !!(env.CMS_SITE && env.DELIVERY && ownsSite(env, site));
 
-/** A draft key as the tool takes it; anything else is no key. */
-export const draftKeyArg = (v: unknown): string | null => (typeof v === "string" && DRAFT_KEY.test(v) ? v : null);
+/** A draft key as the tool takes it (signed: `dk_<random>.<mac>`); anything else is no key. */
+export const draftKeyArg = (v: unknown): string | null => (typeof v === "string" && SIGNED_DRAFT_KEY.test(v) ? v : null);
+
+/** The server's MAC of a key's hash for a site: the object sends it to the tab that bound the hash (./draft-keys.ts). */
+export const keyMac = (env: Pick<Env, "SESSION_SECRET">, site: string, hash: string) => hmac(env.SESSION_SECRET, `draft-key.v1.${site}.${hash}`);
+
+/**
+ * The key of a signed draft key, when this Worker signed it for this site; else null. Checked before any call to the
+ * site's object: a forged or other site's key never reaches, wakes or creates one.
+ */
+export async function signedDraftKey(env: Pick<Env, "SESSION_SECRET">, site: string, signed: string): Promise<string | null> {
+  const m = SIGNED_DRAFT_KEY.exec(signed);
+  if (!m || !env.SESSION_SECRET) return null;
+  return safeEqual(await keyMac(env, site, await draftKeyHash(m[1]!)), m[2]!) ? m[1]! : null;
+}
 
 /** The verified person of a CMS credential. `write`: a change (editor:draft.write), else a read (editor:site.read). */
 export async function relayCaller(env: Env, cred: AppCredential, org: string, site: string, write: boolean, f: typeof fetch = fetch): Promise<RelayCaller> {

@@ -27,7 +27,7 @@ import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenA
 import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, relayAnswer, VISIBLE_CALL_RULE, type Handoff, type RelayResult } from "./handoff";
-import { draftKeyArg, relayAvailable, relayCaller, relayToEditor } from "./cms/relay";
+import { draftKeyArg, relayAvailable, relayCaller, relayToEditor, signedDraftKey } from "./cms/relay";
 
 export { handoffText, readText } from "./handoff";
 
@@ -242,8 +242,10 @@ async function openDraftTool(env: Env, name: string, args: Record<string, unknow
   if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
   const read = name === READ_TOOL;
   const h: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...(read ? parseReadArgs(args) : parseHandoffArgs(args)) };
-  const key = draftKeyArg(args.draftKey);
-  let relay: RelayResult = { delivered: false, reason: ta.cred || key ? "no-editor" : "no-identity" };
+  const signed = draftKeyArg(args.draftKey);
+  // A key that this Worker did not sign for this site is refused here: it never reaches the site's object.
+  const key = signed && !ta.cred ? await signedDraftKey(env, site, signed) : null;
+  let relay: RelayResult = { delivered: false, reason: ta.cred || key ? "no-editor" : signed ? "key-refused" : "no-identity" };
   // Without the site's channel here (a preview, a site on Studio's routes) no editor can be reached: nothing to verify.
   if (relayAvailable(env, site) && (ta.cred || key)) {
     // A refusal of a CMS credential (another org, no editor:draft.write for a change) is the call's answer.

@@ -12,6 +12,11 @@
 // new key every KEY_ROTATE_S. A tab that reconnects sends its current key again on the new socket, with the same
 // `since`, so a reconnect neither ends the key nor makes it live longer.
 //
+// The key that the chat gets is signed (`dk_<random>.<mac>`): when the object binds a hash to a socket, it answers the
+// tab with an HMAC over the site and the hash (SESSION_SECRET, ./relay.ts `keyMac`), and the tab appends it. The Worker
+// checks the MAC before it calls the site's object, so a key that it did not sign for this site never reaches, wakes
+// or creates any object. The tab makes the random part; only the server can sign it, and only over a bound socket.
+//
 // This file runs in the Worker and in the browser: Web Crypto only.
 
 /** How long a key may stand for its tab at most, from when the tab made it (seconds). */
@@ -23,6 +28,10 @@ const CLOCK_SKEW_S = 60;
 
 /** `dk_` and 32 random bytes (256 bits), base64url. */
 export const DRAFT_KEY = /^dk_[A-Za-z0-9_-]{43}$/;
+/** A signed key, as the chat passes it: the key and the server's MAC (43 characters: an HMAC-SHA-256, base64url). */
+export const SIGNED_DRAFT_KEY = /^(dk_[A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
+/** A MAC as the object sends it to the tab. */
+export const KEY_MAC = /^[A-Za-z0-9_-]{43}$/;
 /** A key's SHA-256, lower-case hex: what the tab sends and the object keeps. */
 export const KEY_HASH = /^[0-9a-f]{64}$/;
 

@@ -44,8 +44,14 @@ export interface Presence extends Place {
  */
 export type RelayMessage = { t: "relay"; id: string; handoff: Handoff };
 
+/**
+ * The object bound this socket's draft key (`key` in its `here`): the server's MAC of its hash for this site, which the
+ * tab appends to the key it gives the chat (`dk_<random>.<mac>`, src/cms/draft-keys.ts). Only to that socket.
+ */
+export type KeyMessage = { t: "key"; hash: string; mac: string };
+
 /** `hello` is first: who this socket is, as the token says, and the other tabs. */
-export type WatchMessage = { t: "hello"; you: string; here: Presence[] } | Change | ({ t: "here" } & Presence) | { t: "gone"; id: string } | RelayMessage;
+export type WatchMessage = { t: "hello"; you: string; here: Presence[] } | Change | ({ t: "here" } & Presence) | { t: "gone"; id: string } | RelayMessage | KeyMessage;
 
 /**
  * What a tab may say: where it is (`draft` null: no draft open), and (`relay`) that it applies the changes an agent sends

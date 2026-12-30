@@ -8,7 +8,12 @@ import { resetJwksCache } from "../src/app-token";
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { handleMcp } = await import("../src/mcp");
 const { HANDOFF_KIND, HANDOFF_TOOL, READ_TOOL, VISIBLE_CALL_RULE } = await import("../src/handoff");
-const { DRAFT_KEY_HEADER, RELAY_HEADER } = await import("../src/cms/relay");
+const { DRAFT_KEY_HEADER, RELAY_HEADER, keyMac } = await import("../src/cms/relay");
+const { draftKeyHash } = await import("../src/cms/draft-keys");
+/** The key the tab made, and the key the chat gets: signed by the object for the site "docs" (src/cms/relay.ts). */
+const RAW = `dk_${"k".repeat(43)}`;
+const KEY = `${RAW}.${await keyMac({ SESSION_SECRET: "test-secret" }, "docs", await draftKeyHash(RAW))}`;
+const OTHER_SITE_MAC = await keyMac({ SESSION_SECRET: "test-secret" }, "other-site", await draftKeyHash(RAW));
 
 const objectCalls: string[] = [];
 const env = { STUDIO_ORIGIN: "https://studio.test", CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async (url: string) => (objectCalls.push(url), Response.json({})) }) } } as never;
@@ -167,6 +172,7 @@ describe("through the site's channel", () => {
   let answer: () => Response = () => Response.json({ delivered: false, reason: "no-editor" });
   const channel = {
     STUDIO_ORIGIN: STUDIO,
+    SESSION_SECRET: "test-secret",
     CMS_EDITOR_SITES: "*",
     DELIVERY: {},
     CMS_SITE: {
@@ -179,7 +185,6 @@ describe("through the site's channel", () => {
       }),
     },
   } as never;
-  const KEY = `dk_${"k".repeat(43)}`;
   const callIn = async (name: string, args: Record<string, unknown>, headers: Record<string, string>) =>
     (await (
       await handleMcp(new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }), channel, null)
@@ -207,10 +212,10 @@ describe("through the site's channel", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.url).toBe("https://cms-site/docs/relay");
     expect(sent[0]!.headers.get(RELAY_HEADER)).toBe("1");
-    expect(sent[0]!.headers.get(DRAFT_KEY_HEADER)).toBe(KEY);
+    expect(sent[0]!.headers.get(DRAFT_KEY_HEADER)).toBe(RAW);
     // Nothing of Studio's token goes along: no context, no user id from it.
     expect(sent[0]!.headers.get("x-editor-ctx")).toBeNull();
-    expect(JSON.stringify(sent[0]!.body)).not.toContain(KEY);
+    expect(JSON.stringify(sent[0]!.body)).not.toContain(RAW);
     expect(out.result.isError).toBe(false);
     expect(out.result.content[0].text).toContain("Saved in the draft `ana-bta0bjsm`");
     expect(out.result.content[0].text).toContain('"home" (version v2)');
@@ -226,6 +231,24 @@ describe("through the site's channel", () => {
     expect(out.result.content[0].text.startsWith("Not applied yet")).toBe(true);
     expect(out.result.content[0].text).toContain("The draft key of this call was not accepted");
     expect(out.result.content[0].text).toContain("do NOT send it again now");
+  });
+
+  test("a forged key, or one signed for another site, never reaches (wakes, creates) the site's object: the card road", async () => {
+    const forged = `${RAW}.${"A".repeat(43)}`;
+    const other = `${RAW}.${OTHER_SITE_MAC}`;
+    for (const draftKey of [forged, other, `dk_${"z".repeat(43)}.${KEY.split(".")[1]}`]) {
+      const out = await call({ ...withKey, draftKey }, { "x-studio-token": studioToken }, channel);
+      expect(out.result.isError).toBe(false);
+      expect(out.result.content[0].text.startsWith("Not applied yet")).toBe(true);
+      expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "key-refused" });
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("an unsigned key (the tab's raw key) is no key: nothing is sent", async () => {
+    const out = await call({ ...withKey, draftKey: RAW }, { "x-studio-token": studioToken }, channel);
+    expect(sent).toEqual([]);
+    expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "no-identity" });
   });
 
   test("a malformed key is no key: nothing is sent", async () => {
