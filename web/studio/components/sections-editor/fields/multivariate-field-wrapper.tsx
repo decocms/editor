@@ -213,6 +213,7 @@ export function MultivariateFieldWrapper({
       index: i,
       label,
       rule: summary && summary !== label ? summary : undefined,
+      source: v,
     };
   });
 

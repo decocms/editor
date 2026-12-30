@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { GripVertical } from "lucide-react";
 import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
-import { EditorRowActionsTrigger, EditorRowToggle } from "../editor-list-row";
+import {
+  EditorRowActionsTrigger,
+  EditorRowMoves,
+  EditorRowToggle,
+  PHONE_MENU_ITEM,
+  type PhoneRow,
+} from "../editor-list-row";
 import {
   ChevronDown,
   ChevronRight,
@@ -20,6 +26,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useT } from "@/i18n/use-t.ts";
+import { LIFTED_ROW } from "@/lib/grip-sort";
 import { MissingRequiredMarker } from "../missing-required-marker";
 
 // Width/margin snap instantly (no visible slide) while opacity does the
@@ -114,6 +121,7 @@ export function SortableArrayRow({
   onOpen,
   onDuplicate,
   onRemove,
+  phone,
 }: {
   sortableId: string;
   labelText: string;
@@ -128,6 +136,8 @@ export function SortableArrayRow({
   onOpen: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  /** On a phone only the grip drags the row, and its menu moves it too. */
+  phone?: PhoneRow;
 }) {
   const t = useT();
   const { attributes, listeners, setNodeRef, transform, isDragging } =
@@ -146,10 +156,14 @@ export function SortableArrayRow({
   const Chevron = expanded ? ChevronDown : ChevronRight;
 
   return (
-    <div ref={setNodeRef} style={style} className="min-w-0">
+    <div
+      ref={setNodeRef}
+      style={style}
+      data-sort-row={phone ? "" : undefined}
+      className={cn("min-w-0", phone?.lifted && LIFTED_ROW)}
+    >
       <div
-        {...attributes}
-        {...listeners}
+        {...(phone ? undefined : { ...attributes, ...listeners })}
         role="button"
         tabIndex={0}
         onClick={onOpen}
@@ -160,13 +174,18 @@ export function SortableArrayRow({
           }
         }}
         className={cn(
-          "group relative flex min-w-0 items-center gap-2.5 rounded-[var(--studio-control-radius,var(--radius-lg))] px-2 py-2.5 hover:bg-accent hover:text-accent-foreground touch-none",
+          "group relative flex min-w-0 items-center gap-2.5 rounded-[var(--studio-control-radius,var(--radius-lg))] px-2 py-2.5 hover:bg-accent hover:text-accent-foreground",
+          phone ? "min-h-11 pl-11" : "touch-none",
           isDragging ? "cursor-grabbing" : "cursor-pointer",
         )}
         title={labelText}
         aria-expanded={expanded}
       >
-        <RowGrip />
+        {phone ? (
+          <span className="absolute inset-y-0 left-0 flex">{phone.grip}</span>
+        ) : (
+          <RowGrip />
+        )}
         {expanded !== undefined && (
           <Chevron className="-ml-1 size-3.5 shrink-0 text-muted-foreground" />
         )}
@@ -192,7 +211,7 @@ export function SortableArrayRow({
         {missingRequired && (
           <MissingRequiredMarker className="absolute -right-0.5 -top-0.5" />
         )}
-        {onToggleHidden && (
+        {onToggleHidden && !phone && (
           <EditorRowToggle
             label={
               hidden
@@ -220,7 +239,25 @@ export function SortableArrayRow({
             )}
           />
           <DropdownMenuContent align="end">
+            {phone && (
+              <EditorRowMoves onUp={phone.onUp} onDown={phone.onDown} />
+            )}
+            {phone && onToggleHidden && (
+              <DropdownMenuItem
+                className={PHONE_MENU_ITEM}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleHidden();
+                }}
+              >
+                {hidden ? <Eye size={14} /> : <EyeOff size={14} />}
+                {hidden
+                  ? t("sectionsEditor.arrayField.showItem")
+                  : t("sectionsEditor.arrayField.hideItem")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
+              className={cn(phone && PHONE_MENU_ITEM)}
               onClick={(e) => {
                 // Stop the click from bubbling up the React tree (portaled
                 // content still propagates to the row's onClick) and drilling
@@ -234,6 +271,7 @@ export function SortableArrayRow({
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
+              className={cn(phone && PHONE_MENU_ITEM)}
               onClick={(e) => {
                 e.stopPropagation();
                 onRemove();

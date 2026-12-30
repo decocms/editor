@@ -2,6 +2,7 @@
 // its size (one spring for each side), the drag, the keyboard, the focus. What it shows is in web/editor/focus.tsx (the
 // bar, the menu, the drafts) and in the parts of the editor that own a panel (`PillPanel`, `PillOver`).
 import { tr } from "@/i18n/use-t.ts";
+import { SortHostProvider, type SortHost } from "@/lib/grip-sort";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Check, ChevronLeft, SearchMd, XCircle } from "@untitledui/icons";
 import { createPortal, flushSync } from "react-dom";
@@ -114,6 +115,9 @@ export function leave(run: () => void) {
 
 /** Whether the focus of `el` opens a keyboard on a phone. */
 const typesIn = (el: Element | null) => editable(el) && !(el as HTMLElement).matches("select,[type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=button],[readonly]");
+/** A tap beside the panel does not take the focus from it. */
+const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
+
 /** Someone types in a form with a finger's keyboard. */
 function useTyping(on: boolean, box: RefObject<HTMLElement | null>): boolean {
   const [typing, setTyping] = useState(false);
@@ -334,7 +338,9 @@ export function PillFrame({
   const setGrown = useCallback((to: boolean) => {
     setPulled(to);
     const at = document.activeElement as HTMLElement | null;
-    if (!to && typesIn(at)) at!.blur();
+    // The keyboard goes, and the focus stays in the panel.
+    if (!to && typesIn(at)) (box.current?.querySelector<HTMLElement>("[data-front]") ?? at!).focus({ preventScroll: true });
+    if (!to && typesIn(document.activeElement as HTMLElement | null)) at!.blur();
   }, []);
   const height = front ? heights[front]! : mini ? CHIP_HEIGHT : REST_HEIGHT;
   const foot = keyboard ? keyboard + 8 : mini ? Math.max(4, room.foot - 12) : room.foot;
@@ -362,6 +368,30 @@ export function PillFrame({
     }, 260);
     return () => clearTimeout(t);
   }, [keyboard, height]);
+
+  // A row dragged to the foot of a form makes it taller, and it stays so.
+  const sortHost = useMemo<SortHost>(
+    () => ({
+      hold: () => void (motion.held = true),
+      grow: (px) => {
+        const at = motion.grows;
+        if (!at || motion.h.x > at.full - 0.5) return false;
+        motion.h.x = Math.min(at.full, motion.h.x + px);
+        motion.h.v = 0;
+        motion.paint();
+        return true;
+      },
+      release: (grew) => {
+        motion.held = false;
+        if (grew && motion.grows) {
+          setPulled(true);
+          motion.h.to = motion.grows.full;
+        }
+        motion.aim(motion.h.to, motion.w.to, motion.b.to);
+      },
+    }),
+    [motion],
+  );
 
   const shut = () => leave(() => (topOver ? closers.current.get(topOver)?.() : send({ type: "close" })));
   const now = { front, height, mini, locked, nav, send, shut, heights: twoHeights ? sizes : null, grown, setGrown };
@@ -395,6 +425,7 @@ export function PillFrame({
   const state = useMemo<PillState>(() => ({ slot, width, sizes, grown, setGrown, front, dir, problem, report, over }), [slot, width, sizes, grown, setGrown, front, dir, problem, report, over]);
   return (
     <Ctx.Provider value={on ? state : null}>
+      <SortHostProvider value={on ? sortHost : null}>
       <div
         ref={frame}
         data-phone-frame={on || undefined}
@@ -411,9 +442,9 @@ export function PillFrame({
         </div>
         {on && (
           <>
-            <div aria-hidden onClick={() => !locked && shut()} className={cn("absolute inset-0 z-20 bg-scrim transition-opacity duration-200 motion-reduce:transition-none", modal ? "opacity-100" : "pointer-events-none opacity-0")} />
+            <div aria-hidden onMouseDown={keepFocus} onClick={() => !locked && shut()} className={cn("absolute inset-0 z-20 bg-scrim transition-opacity duration-200 motion-reduce:transition-none", modal ? "opacity-100" : "pointer-events-none opacity-0")} />
             {/* Over the strip of the page that a grown form leaves: a tap there gives the page back. */}
-            <div ref={shade} aria-hidden onClick={() => setGrown(false)} className={cn("absolute inset-0 z-20 bg-scrim opacity-0", !(twoHeights && grown) && "pointer-events-none")} />
+            <div ref={shade} aria-hidden onMouseDown={keepFocus} onClick={() => setGrown(false)} className={cn("absolute inset-0 z-20 bg-scrim opacity-0", !(twoHeights && grown) && "pointer-events-none")} />
             {problem && !front && !locked && (
               <div className="absolute left-1/2 z-20 -translate-x-1/2" style={{ width, bottom: foot + height + 8 }}>
                 {problem}
@@ -437,6 +468,7 @@ export function PillFrame({
         )}
       </div>
       {on && panels}
+      </SortHostProvider>
     </Ctx.Provider>
   );
 }

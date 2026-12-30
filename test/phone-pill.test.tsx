@@ -1,5 +1,5 @@
 // The phone's pill with the real editor in it, over a fake CMS (web/editor/focus.tsx, web/editor/phone-review.tsx).
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot, useDom } from "./dom";
@@ -236,7 +236,7 @@ describe("sections", () => {
   });
   test("a section opens in its form; back is the list, and Done leaves the page in editing", async () => {
     const { focus } = await start();
-    await click(rows()[0]!.querySelector("button"));
+    await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
     await tick();
     expect(front()!.querySelector("input")!.value).toBe("one");
     await click(buttonNamed("Back to Sections"));
@@ -342,7 +342,7 @@ describe("turned", () => {
     const p = await phone();
     await click(buttonNamed("Edit"));
     await click(buttonNamed("Sections"));
-    await click(document.querySelector("[data-section-row] button"));
+    await click(document.querySelector("[data-section-row] button:not([data-sort-grip])"));
     await tick();
     return p;
   };
@@ -607,7 +607,7 @@ describe("the height of a form", () => {
       await tick(700);
       expect([taller()!.getAttribute("aria-expanded"), height()]).toEqual(["true", 788]);
       // A section opens at the height that the list had.
-      await click(front()!.querySelector("[data-section-row] button"));
+      await click(front()!.querySelector("[data-section-row] button:not([data-sort-grip])"));
       expect(taller()!.getAttribute("aria-expanded")).toBe("true");
       await click(taller());
       await tick(700);
@@ -636,7 +636,7 @@ describe("the height of a form while someone types", () => {
       await phone();
       await click(buttonNamed("Edit"));
       await click(buttonNamed("Sections"));
-      await click(document.querySelector("[data-section-row] button"));
+      await click(document.querySelector("[data-section-row] button:not([data-sort-grip])"));
       await run(vv, front()!.querySelector<HTMLElement>("input,[contenteditable=true]")!);
     } finally {
       globalThis.matchMedia = real.matchMedia;
@@ -663,6 +663,15 @@ describe("the height of a form while someone types", () => {
       await act(async () => input.blur());
       await tick(160);
       expect(taller()).toBe("false");
+      // A tap on the page that shows does the same, and the focus stays in the panel.
+      await act(async () => input.focus());
+      await tick(KEYBOARD_WAIT_MS + 160);
+      expect(taller()).toBe("true");
+      const shade = [...pill().parentElement!.children].filter((e) => e.classList.contains("bg-scrim")).at(-1)!;
+      expect(shade.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
+      await click(shade);
+      await tick(160);
+      expect([taller(), document.activeElement === front()]).toEqual(["false", true]);
     }));
 });
 
@@ -694,6 +703,151 @@ test("Add section goes up too; a tap on the page makes it lower first, and then 
   }
 });
 
+describe("the grip of a row", () => {
+  const listOf = (names: string[]) => ({ "pages-Home": { __resolveType: "page", name: "Home", path: "/", sections: names.map(section) } });
+  const saved = (p: Awaited<ReturnType<typeof phone>>) => (p.cms.blocks["pages-Home"] as unknown as Page).sections.map((x) => x.field1);
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-section-row]")];
+  const grip = (i: number) => rows()[i]!.querySelector<HTMLElement>("[data-sort-grip]")!;
+  const pointer = (el: Element, type: string, y: number, more = {}) => act(async () => void el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: 20, clientY: y, ...more })));
+  const up = () => rows().findIndex((r) => r.className.includes("z-10"));
+  const real = HTMLElement.prototype.getBoundingClientRect;
+  // Rows of 60 px.
+  beforeEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const i = this.hasAttribute("data-sort-row") ? [...this.parentElement!.children].indexOf(this) : -1;
+      const [top, height] = i >= 0 ? [i * 60, 60] : [0, 600];
+      return { top, height, bottom: top + height, left: 0, right: 390, width: 390 } as DOMRect;
+    };
+  });
+  afterEach(() => void (HTMLElement.prototype.getBoundingClientRect = real));
+  const edit = async (names: string[], canWrite = true) => {
+    const p = await phone({ blocks: listOf(names), canWrite });
+    await click(buttonNamed("Edit") ?? bar().querySelector("[data-rest=right]"));
+    await click(buttonNamed("Sections"));
+    return p;
+  };
+
+  test("lifts at once, and the row goes where it is dropped; Undo puts it back", async () => {
+    const p = await edit(["one", "two", "three"]);
+    const g = grip(0);
+    await pointer(g, "pointerdown", 30);
+    expect(up()).toBe(0);
+    await pointer(g, "pointermove", 110);
+    await tick(40);
+    await pointer(g, "pointerup", 110);
+    await tick(260);
+    await tick(1200);
+    expect([saved(p), up()]).toEqual([["two", "one", "three"], -1]);
+    await click(buttonNamed("Undo"));
+    await tick(1200);
+    expect(saved(p)).toEqual(["one", "two", "three"]);
+  });
+
+  test("a tap on it opens nothing and moves nothing; Escape puts the row back and keeps the panel", async () => {
+    const p = await edit(["one", "two"]);
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointerup", 30);
+    await click(grip(0));
+    await tick(260);
+    expect([front()!.getAttribute("aria-label"), up()]).toEqual(["Sections", -1]);
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointermove", 100);
+    await tick(40);
+    await key("Escape");
+    await tick(260);
+    expect([front()?.getAttribute("aria-label"), up(), p.cms.saves.length]).toEqual(["Sections", -1, 0]);
+  });
+
+  test("it closes the options that are open", async () => {
+    await edit(["one", "two"]);
+    await click(rows()[1]!.querySelector("button[aria-expanded]"));
+    expect(document.querySelector("[data-move]")).not.toBeNull();
+    await pointer(grip(0), "pointerdown", 30);
+    expect(document.querySelector("[data-move]")).toBeNull();
+    await pointer(grip(0), "pointercancel", 30);
+    await tick(260);
+    expect(up()).toBe(-1);
+  });
+
+  test("the move is saved when the finger goes up: a tap on a row, or a second drag, right after it does not lose it", async () => {
+    const p = await edit(["one", "two", "three"]);
+    const dragFirst = async () => {
+      await pointer(grip(0), "pointerdown", 30);
+      await pointer(grip(0), "pointermove", 110);
+      await tick(40);
+      await pointer(grip(0), "pointerup", 110);
+    };
+    await dragFirst();
+    await dragFirst();
+    // The row that the finger sees there: "two" is first again.
+    await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
+    expect(front()!.querySelector("input")!.value).toBe("one");
+    await tick(1500);
+    expect(saved(p)).toEqual(["one", "two", "three"]);
+    await click(buttonNamed("Back to Sections") ?? front()!.querySelector("button[aria-label^=Back]"));
+    await dragFirst();
+    await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
+    expect(front()!.querySelector("input")!.value).toBe("two");
+    await tick(1500);
+    expect(saved(p)).toEqual(["two", "one", "three"]);
+  });
+
+  test("a change by someone else that arrives during the drag ends it, and nothing moves", async () => {
+    const p = await edit(["one", "two", "three"]);
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointermove", 110);
+    await tick(40);
+    p.cms.saveAsOther("pages-Home", listOf(["one", "two", "three, by Bia"])["pages-Home"]);
+    await act(async () => p.refresh());
+    await tick(30);
+    expect(up()).toBe(-1);
+    await pointer(grip(0), "pointerup", 110);
+    await tick(1500);
+    expect([saved(p), p.cms.saves.length]).toEqual([["one", "two", "three, by Bia"], 0]);
+  });
+
+  test("a change of the list in this window during the drag: an edit goes on, another order ends it", async () => {
+    const p = await edit(["one", "two", "three"]);
+    const page = (names: string[]) => ({ ...listOf(names)["pages-Home"] });
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointermove", 110);
+    await tick(40);
+    await act(async () => p.edit("pages-Home", page(["one", "two", "three, edited"])));
+    expect(up()).toBe(0);
+    await pointer(grip(0), "pointerup", 110);
+    await tick(260);
+    await tick(1200);
+    expect(saved(p)).toEqual(["two", "one", "three, edited"]);
+
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointermove", 110);
+    await tick(40);
+    await act(async () => p.edit("pages-Home", page(["new", "two", "one", "three, edited"])));
+    expect(up()).toBe(-1);
+    await pointer(grip(0), "pointerup", 110);
+    await tick(1500);
+    expect(saved(p)).toEqual(["new", "two", "one", "three, edited"]);
+    expect(document.body.textContent).toContain("The list changed. Nothing moved.");
+  });
+
+  test("the arrow keys move the row, and the focus goes with it", async () => {
+    const p = await edit(["one", "two", "three"]);
+    const press = (k: string) => act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
+    grip(0).focus();
+    await press("ArrowUp");
+    await press("ArrowDown");
+    await press("ArrowDown");
+    await tick(1500);
+    expect([saved(p), document.activeElement === grip(2)]).toEqual([["two", "three", "one"], true]);
+  });
+
+  test("a person who can only see has no grip and no options", async () => {
+    await edit(["one", "two"], false);
+    expect(rows()).toHaveLength(2);
+    expect(document.querySelector("[data-sort-grip],[data-section-row] button[aria-expanded]")).toBeNull();
+  });
+});
+
 test("Undo keeps the options on the section that moved", async () => {
   await phone();
   await click(buttonNamed("Edit"));
@@ -714,7 +868,7 @@ test("in Content, an opened form ends the offer to undo", async () => {
   await click(document.querySelector("[data-section-row] button[aria-expanded]"));
   await click(document.querySelector("[data-move=down]"));
   expect(p.focus().notice).not.toBeNull();
-  await click(document.querySelector("[data-section-row] button"));
+  await click(document.querySelector("[data-section-row] button:not([data-sort-grip])"));
   await tick();
   expect(p.focus().notice).toBeNull();
   expect(buttonNamed("Undo")).toBeNull();
@@ -766,7 +920,7 @@ test("a keyboard that the frame cannot see: the field goes to the top of its pan
     await phone();
     await click(buttonNamed("Edit"));
     await click(buttonNamed("Sections"));
-    await click(document.querySelector("[data-section-row] button"));
+    await click(document.querySelector("[data-section-row] button:not([data-sort-grip])"));
     const input = front()!.querySelector("input")!;
     const scroller = input.closest<HTMLElement>("[data-slot=scroll-area-viewport]")!;
     Object.defineProperty(scroller, "clientHeight", { value: 200 });
@@ -791,7 +945,7 @@ test("the next field, with the keyboard already open, does not count as a keyboa
     await phone();
     await click(buttonNamed("Edit"));
     await click(buttonNamed("Sections"));
-    await click(document.querySelector("[data-section-row] button"));
+    await click(document.querySelector("[data-section-row] button:not([data-sort-grip])"));
     const [first, second] = [...front()!.querySelectorAll<HTMLElement>("input,[contenteditable=true]")];
     const scroller = first!.closest<HTMLElement>("[data-slot=scroll-area-viewport]")!;
     const to = second ?? first!;

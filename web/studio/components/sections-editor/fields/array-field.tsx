@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   DndContext,
@@ -28,8 +28,9 @@ import { useBlocksSiteEditor } from "../blocks-site-editor";
 import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
 import { LOCALSTORAGE_KEYS } from "@/lib/localstorage-keys";
 import { useT } from "@/i18n/use-t.ts";
-import { AddListRow } from "../editor-list-row";
+import { AddListRow, phoneRow } from "../editor-list-row";
 import { SORTABLE_DROP_ANIMATION } from "@/lib/dnd-drop-animation.ts";
+import { useGripSort, useSortHost } from "@/lib/grip-sort";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import {
   getArrayItemDisplayLabels,
@@ -479,6 +480,23 @@ export function ArrayField({
 
   const entryIds = entries.map((entry) => entry.id);
 
+  const moveItem = (from: number, to: number) => {
+    setEntries((current) =>
+      remapEntryIndices(arrayMove([...current], from, to)),
+    );
+    onChange(arrayMove([...items], from, to));
+  };
+
+  // On a phone the grip of a row drags it (`useGripSort`), and dnd-kit has no listener.
+  const onPhone = useSortHost() !== null;
+  const sort = useGripSort({
+    items,
+    nameOf: (index) =>
+      rowLabel(items[index], itemLabel(items[index], index)),
+    onMove: moveItem,
+    onLift: () => setExpandedEntryIds(new Set()),
+  });
+
   const handleDragStart = (event: DragStartEvent) => {
     setActiveEntryId(String(event.active.id));
   };
@@ -492,10 +510,7 @@ export function ArrayField({
     const newIndex = entryIds.indexOf(String(over.id));
     if (oldIndex === -1 || newIndex === -1) return;
 
-    setEntries((current) =>
-      remapEntryIndices(arrayMove([...current], oldIndex, newIndex)),
-    );
-    onChange(arrayMove([...items], oldIndex, newIndex));
+    moveItem(oldIndex, newIndex);
     suppressClickRef.current = true;
     requestAnimationFrame(() => {
       suppressClickRef.current = false;
@@ -722,7 +737,13 @@ export function ArrayField({
               items={entryIds}
               strategy={verticalListSortingStrategy}
             >
-              <div className="min-w-0 overflow-hidden rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/50 p-1.5">
+              <div
+                ref={sort.list as RefObject<HTMLDivElement | null>}
+                className={cn(
+                  "min-w-0 rounded-[var(--studio-surface-radius,var(--radius-xl))] border shadow-edge border-border/50 p-1.5",
+                  sort.lifted === null && "overflow-hidden",
+                )}
+              >
                 {items.length > 0 &&
                   (() => {
                     // Compute base labels once for the whole list rather than per
@@ -776,6 +797,11 @@ export function ArrayField({
                           }
                           onDuplicate={() => duplicateItem(entry.index)}
                           onRemove={() => removeItem(entry.index)}
+                          phone={
+                            onPhone
+                              ? phoneRow(sort, entry.index, items.length)
+                              : undefined
+                          }
                         >
                           {inline &&
                             expandedEntryIds.has(entry.id) &&
@@ -807,6 +833,7 @@ export function ArrayField({
                 )}
               </div>
             </SortableContext>
+            {onPhone && sort.status}
 
             {/* Portal to body so the overlay's `position: fixed` resolves
                 against the viewport, not the workspace Panel's
