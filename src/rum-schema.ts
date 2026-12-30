@@ -130,6 +130,10 @@ export const RUM_PROPS = {
   swap_stage: z.enum(["not_asked", "asked", "started", "ended_elsewhere"]),
   start_ms: z.nullable(ms),
   frame_reloads: count,
+  // preview_render `abandoned` because a newer swap replaced it (perf.ts supersededProps): `superseded` true and what
+  // asked for the newer one (as `trigger`). An abandoned row without them: the preview went away (unmount, navigation).
+  superseded: z.literal(true),
+  superseded_by: z.enum(["save", "variant", "pointer", "other"]),
   // preview_render `ok` / `error`: where the swap's time went (perf.ts swapEndProps; the page's HtmlSwapTiming): `start_ms`
   // above (the ask until the page said start), then how the page swapped (`html` its own fetch, `router` the site's
   // refresh), its fetch until the headers, the headers until the body was read and the body's KB, the site's own
