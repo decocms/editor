@@ -76,7 +76,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError, type PickerPage } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewPickOpens, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -785,7 +785,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             onPick={(index) => {
               // The second tap of the double tap that opened this screen lands in the page, before the drawer covers it.
               if (focused && performance.now() - openedAt < SETTLE_MS) return;
-              reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
+              const shown = editIndex !== null && screen.kind === "section" && !screen.manage && !crumbs.length ? editIndex : null;
+              if (previewPickOpens(index, shown)) reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
               cancel();
               setArrived(null);
               setJson(false);

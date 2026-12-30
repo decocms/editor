@@ -7,7 +7,8 @@
 //   `final_ms`: -> the preview shows the page asked for (after a page variant's reload or swap); `page_block` and
 //   `page_path`: which page it loaded (previewPageProps).
 // - `section_open`: a section picked (a click in the preview or in the list) -> the next paint; `final_ms`: -> the saved
-//   blocks its form had to load first are loaded and drawn (`waited_blocks`).
+//   blocks its form had to load first are loaded and drawn (`waited_blocks`). A click in the preview on the section whose
+//   form already shows opens nothing and is not sent (previewPickOpens).
 // - `content_change`: the first save of an edit -> the preview shows it (the preview bar of that edit).
 // - `preview_render`: an HTML swap asked of the page -> it ended; `page_block`, `page_path` and `sections`: which page
 //   it rendered, read at the ask (previewRenderPageProps); `start_ms`, `ttfb_ms`, `body_ms`, `css_ms`, `apply_ms` and
@@ -91,6 +92,16 @@ function afterNextPaint(fn: () => void) {
   requestAnimationFrame(() => {
     setTimeout(fn, 0);
   });
+}
+
+/**
+ * A click in the preview opens a section only when its form does not already show: the page sends a pick for every click
+ * in a section, also each click in the open one (its text edited in place). `shown`: the section whose form shows at
+ * its top level (no drill-down, not its variants), or null. Those clicks paint nothing new, so as `section_open` rows
+ * they made the preview's opens look ten times faster than the list's.
+ */
+export function previewPickOpens(index: number, shown: number | null): boolean {
+  return index !== shown;
 }
 
 /** How long a `section_open` waits for the saved blocks its form loads (`final_ms`) before it is sent. */

@@ -18,6 +18,13 @@ export const HANDOFF_MAX_CHANGES = 20;
 export const HANDOFF_MAX_BYTES = 256 * 1024;
 const SUMMARY_MAX = 200;
 const BLOCK_MAX = 255;
+/**
+ * How a call must be made for the open editor to get it, for the model (tool descriptions, answers, App Context). The
+ * server cannot tell a call the chat shows from one it does not: deco Studio's proxy sends both the same way. So the
+ * rule is told, never checked, and no answer claims a delivery.
+ */
+export const VISIBLE_CALL_RULE =
+  "Only a call that the deco Studio chat shows as this tool reaches the open editor: a direct tool call, or in a Studio sandbox one plain `decocms tools call CONNECTION_TOOL_CALL --org <org> -d '<JSON>'` command with the JSON inline. Never call it in a pipe (`| head`, `| jq`), with a redirect, a heredoc, `-d @file` or a script: the chat then does not show it and nothing reaches the editor, while the call still answers.";
 /** An older card (a chat read again later) does not apply its change. */
 export const HANDOFF_TTL_MS = 15 * 60_000;
 
