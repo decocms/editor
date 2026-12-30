@@ -19,6 +19,7 @@ import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { useFocus } from "./focus";
 import { BigButton, Chips, Facts, PillOver, SearchField, Tile, usePill } from "./pill";
 import { Ask } from "./ui/ask";
+import { DropOutline, useFileDrop } from "./ui/file-drop";
 import { Settled } from "./ui/settled";
 import { SectionBody, SectionHeader } from "./ui/section";
 import type { Asset, AssetsApi } from "./assets";
@@ -78,7 +79,6 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
   const list = useAssetList(api, search);
   const [kind, setKind] = useState<KindFilter>("all");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<Asset | null>(null);
   // More than one can go at a time, on a slow network: each ends only what is its own.
@@ -143,6 +143,9 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
     setSelectedKey(null);
     setTimeout(() => opener.current?.isConnected && opener.current.focus({ preventScroll: true }));
   };
+
+  const [zone, setZone] = useState<HTMLDivElement | null>(null);
+  const dragging = useFileDrop(zone, { onFiles: (files) => void handleFiles(files) });
 
   const items = list.page?.items ?? [];
   const visible = kind === "all" ? items : items.filter((i) => assetKind(i.key) === kind);
@@ -219,22 +222,8 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
       <div className="flex min-w-0 flex-1 flex-col">
         {header}
         <div
-          className="relative flex min-h-0 flex-1 flex-col"
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={(e) => {
-            // Ignore dragleave fired while moving between the gallery's own children.
-            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-            setDragging(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setDragging(false);
-            void handleFiles(e.dataTransfer.files);
-          }}
+          ref={setZone}
+          className="relative isolate flex min-h-0 flex-1 flex-col"
         >
           <SectionBody
             className={cn("px-4 pt-4 pb-24", phone && "pt-0 pb-4")}
@@ -276,10 +265,6 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
             )}
           </SectionBody>
 
-          {dragging && (
-            <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 text-sm font-medium text-primary">{tr("assets.dropToUpload")}</div>
-          )}
-
           {/* On a phone the bar has Upload, and there is nothing to drag. */}
           <div className={cn("pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4", phone && "hidden")}>
             <div className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full border border-border bg-background p-1.5 shadow-lg">
@@ -297,6 +282,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
               </Button>
             </div>
           </div>
+          {dragging && <DropOutline />}
         </div>
         <input
           ref={fileInput}

@@ -3,6 +3,7 @@
 // its provider and the picker that image fields open.
 import { decimal, tr, type TranslationKey } from "@/i18n/use-t.ts";
 import { useMutation } from "@tanstack/react-query";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
@@ -19,6 +20,7 @@ import { PillOver, usePill } from "./pill";
 import { ASSET_MAX_BYTES } from "../../src/asset-limits";
 import { isSafeImageUrl } from "@/components/sections-editor/fields/safe-image-url";
 import { isImageKey, isVideoKey } from "./asset-utils";
+import { DropOutline, useFileDrop } from "./ui/file-drop";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { useEditor } from "./store";
 import { AssetsGallery, MasonrySkeleton } from "./assets-gallery";
@@ -144,12 +146,12 @@ const TEXT = {
 /** The files a picker lists: a page of the storage, without what the field can't take. */
 export const pickable = (items: Asset[], only?: AssetOnly) => (only ? items.filter((a) => ONLY[only].keep(a.key)) : items);
 
-function Gallery({ api, upload, onPick, compact, only, children }: { api: AssetsApi; upload: AssetUpload; onPick?(a: Asset): void; compact?: boolean; only?: AssetOnly; children?: ReactNode }) {
+function Gallery({ api, upload, onPick, compact, only, zone, children }: { api: AssetsApi; /** Takes the dropped files; the gallery itself when absent. */ zone?: HTMLElement | null; upload: AssetUpload; onPick?(a: Asset): void; compact?: boolean; only?: AssetOnly; children?: ReactNode }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Asset | null>(null);
-  const [drag, setDrag] = useState(false);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const items = pickable(list.page?.items ?? [], only);
   const input = useRef<HTMLInputElement>(null);
   const text = TEXT[only ?? "any"];
@@ -161,6 +163,8 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
     if (!arr.length) return void toast.error(tr(TEXT[only].wrongType));
     upload.send(arr);
   };
+  const place = zone ?? box;
+  const drag = useFileDrop(place, { accepts: !upload.isPending, onFiles: send });
   // Several new files are at the top of the list (newest first), without a search that could hide them.
   useEffect(() => {
     if (!upload.data?.several || !upload.data.keys.length) return;
@@ -187,26 +191,15 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
 
   return (
     <div
-      className={cn("relative flex min-h-0 flex-1 flex-col", drag && "ring-2 ring-primary ring-inset")}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDrag(true);
-      }}
-      onDragLeave={() => setDrag(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDrag(false);
-        if (e.dataTransfer.files.length) send(e.dataTransfer.files);
-      }}
+      ref={setBox}
+      className="relative isolate flex min-h-0 flex-1 flex-col"
     >
+      {drag && place && createPortal(<DropOutline />, place)}
       {header}
       {compact && (
         <button
           type="button"
-          className={cn(
-            "mb-5 flex min-h-28 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-subtle-foreground p-3 text-sm text-muted-foreground transition-colors focus-ring hover:bg-accent hover:text-foreground",
-            drag && "bg-accent text-foreground",
-          )}
+          className="mb-5 flex min-h-28 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-subtle-foreground p-3 text-sm text-muted-foreground transition-colors focus-ring hover:bg-accent hover:text-foreground"
           onClick={pickFiles}
           disabled={upload.isPending}
         >
@@ -235,7 +228,8 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
       </div>
       {list.error && list.page && <p className={cn("text-sm text-destructive", compact ? "" : "px-4 pt-3")}>{list.error}</p>}
       <SectionBody
-        className={cn(compact ? "max-h-[max(12rem,calc(100dvh-32rem))]" : "p-4")}
+        className={cn(// The padding is room for the borders and the focus rings at the edges, which a box that scrolls cuts.
+          compact ? "-m-1 max-h-[calc(max(12rem,100dvh-32rem)+0.5rem)] p-1" : "p-4")}
         error={!list.page && list.error}
         errorTitle={tr("assets.couldntLoadFiles")}
         onRetry={() => void list.load(null)}
@@ -252,8 +246,8 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
       >
           <ul className={gridClass(compact)}>
             {items.map((a) => (
-              <li key={a.key} className={cn("group", CARD, upload.data?.keys.includes(a.key) && "border-primary")}>
-                <button type="button" className="block aspect-square w-full bg-muted" onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? tr("assets.useThisFile") : tr("common.open")}>
+              <li key={a.key} className={cn("group", CARD, compact && CARD_FOCUS, upload.data?.keys.includes(a.key) && "border-primary")}>
+                <button type="button" className={cn("block aspect-square w-full bg-muted", compact && "outline-none")} onClick={() => (onPick ? onPick(a) : window.open(a.publicUrl, "_blank", "noreferrer"))} title={onPick ? tr("assets.useThisFile") : tr("common.open")}>
                   {isImage(a.key) ? (
                     <img src={a.publicUrl} alt="" loading="lazy" className="size-full object-contain" />
                   ) : isVideo(a.key) ? (
@@ -421,6 +415,7 @@ export function AssetPicker({
 }) {
   const api = useAssets();
   const [asking, setAsking] = useState(false);
+  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
   const failed = upload.data?.failed ?? [];
   const close = () => {
     upload.reset();
@@ -460,7 +455,7 @@ export function AssetPicker({
       <fieldset disabled={upload.isPending} className="contents">
         {open &&
           (api ? (
-            <Gallery api={api} upload={upload} compact only={only} onPick={(a) => use(a.publicUrl)}>
+            <Gallery api={api} upload={upload} compact only={only} zone={phone ? null : dialog} onPick={(a) => use(a.publicUrl)}>
               {urlForm}
             </Gallery>
           ) : (
@@ -494,7 +489,9 @@ export function AssetPicker({
     );
   return (
     <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
+      {/* What scrolls is inside: the outline of a drop is over the whole dialog and stays there. */}
+      <DialogContent ref={setDialog} className="block overflow-hidden p-0 sm:max-w-3xl">
+        <div className="grid max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto p-6">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{tr("assets.uploadFilesUseAUrl")}</DialogDescription>
@@ -505,6 +502,7 @@ export function AssetPicker({
             {tr("common.cancel")}
           </Button>
         </DialogFooter>
+        </div>
         {ask}
       </DialogContent>
     </Dialog>
@@ -513,6 +511,8 @@ export function AssetPicker({
 
 const gridClass = (compact?: boolean) => cn("grid gap-3", compact ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5");
 const CARD = "overflow-hidden rounded-lg border border-border bg-card";
+/** The card has the ring of its only button: it would cut one drawn inside it. */
+const CARD_FOCUS = "outline-offset-2 outline-ring has-[button:focus-visible]:outline-2";
 const CARD_FOOT = "flex items-center gap-1 px-2 py-1.5";
 
 /** The loading grid: the gallery's cards, a square preview over the name and size. */
