@@ -184,10 +184,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
       <Ask
         question={question}
         onClose={() => setAsked(null)}
-        onYes={() => {
-          setAsked(null);
-          if (asked) void rollback(asked.id);
-        }}
+        onYes={() => asked && void rollback(asked.id)}
       />
     </>
   );

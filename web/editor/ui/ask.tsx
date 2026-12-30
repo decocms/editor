@@ -4,34 +4,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { tr } from "@/i18n/use-t.ts";
 import { BigButton, PillOver, usePill } from "../pill";
-
-/** The button that says yes does nothing for this long after the question opened. */
-export const ANSWER_AFTER_MS = 600;
-
-/** Around that button: the drawer can open with it under the finger that asked, and then a double tap answers too. A
- * press counts only when it starts here after the wait; a key has no press, only the wait. */
-function AfterReading({ open, children }: { open: boolean; children: ReactNode }) {
-  const since = useRef(Infinity);
-  const pressed = useRef(false);
-  useLayoutEffect(() => {
-    since.current = open ? performance.now() : Infinity;
-    pressed.current = false;
-  }, [open]);
-  const ready = () => performance.now() - since.current >= ANSWER_AFTER_MS;
-  return (
-    <div
-      className="contents"
-      onPointerDownCapture={() => void (pressed.current = ready())}
-      onClickCapture={(e) => {
-        if (ready() && (pressed.current || e.detail === 0)) return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      {children}
-    </div>
-  );
-}
+import { Settled } from "./settled";
 
 /** What is asked. `destructive`: what it takes away does not come back. */
 export interface Question {
@@ -41,7 +14,7 @@ export interface Question {
   destructive?: boolean;
 }
 
-/** `question` null: closed. `onYes` runs once per question; the caller closes it. */
+/** `question` null: closed. A yes closes it (`onClose`) and then runs `onYes`, once per question. */
 export function Ask({ question, onClose, onYes }: { question: Question | null; onClose(): void; onYes(): void }) {
   const phone = usePill() !== null;
   const textId = useId();
@@ -51,11 +24,15 @@ export function Ask({ question, onClose, onYes }: { question: Question | null; o
   if (question) last.current = question;
   const q = last.current;
   // One answer per question: a second tap on the closing drawer, which still shows it, is not a second yes.
-  const waiting = useRef(open);
-  waiting.current = open;
+  // It counts from the opening, not from a render: the caller may render while its answer runs.
+  const waiting = useRef(false);
+  useLayoutEffect(() => {
+    waiting.current = open;
+  }, [open]);
   const yes = () => {
     if (!waiting.current) return;
     waiting.current = false;
+    onClose();
     onYes();
   };
   const opener = useRef<HTMLElement | null>(null);
@@ -73,11 +50,11 @@ export function Ask({ question, onClose, onYes }: { question: Question | null; o
         <h2 className="px-1 pt-2 text-xl leading-[26px] font-bold tracking-[-0.015em] break-words">{q?.title}</h2>
         <div id={textId} className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{q?.text}</div>
         <div className="flex flex-col gap-2">
-          <AfterReading open={open}>
+          <Settled at={String(open)}>
             <BigButton onClick={yes} className={q?.destructive ? "bg-destructive text-white" : undefined}>
               {q?.action}
             </BigButton>
-          </AfterReading>
+          </Settled>
           <BigButton quiet onClick={onClose}>
             {tr("common.cancel")}
           </BigButton>
@@ -98,11 +75,11 @@ export function Ask({ question, onClose, onYes }: { question: Question | null; o
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
-          <AfterReading open={open}>
+          <Settled at={String(open)}>
             <AlertDialogAction variant={q?.destructive ? "destructive" : undefined} onClick={yes}>
               {q?.action}
             </AlertDialogAction>
-          </AfterReading>
+          </Settled>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -11,6 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { BarSaysProvider, useSaid, type BarAction } from "./bar-says";
+import { Settled } from "./ui/settled";
 import { displayDrafts, draftMatches } from "./draft-names";
 import { draftLine, errText, useSaveErrorToast } from "./draft-bar";
 import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
@@ -318,9 +319,21 @@ function useDraftState() {
   return { ed, count, saving, loading, line };
 }
 
+/** The bar, with a right button that waits a moment after it becomes another one: "Page" takes the place of "Save". */
+function Bar(props: Parameters<typeof BarNow>[0]) {
+  const f = useFocus();
+  const { action } = useSaid() ?? {};
+  const right = f.publishing !== null ? "" : f.notice && !f.nav.panel ? "undo" : f.nav.editing ? "done" : props.section === "editor" ? "edit" : action ? `${props.section}:${action.name ?? action.label}` : "page";
+  return (
+    <Settled at={right} mounts={false} only="[data-rest=right]">
+      <BarNow {...props} />
+    </Settled>
+  );
+}
+
 /** The pill at rest. Left: where to go. Middle: what is open. Right: the main action of the screen, or the page (edit it, or
  * go back to it). */
-function Bar({ section, name, site, onPage }: { section: string; name: string; site: string; onPage(): void }) {
+function BarNow({ section, name, site, onPage }: { section: string; name: string; site: string; onPage(): void }) {
   const f = useFocus();
   const { ed, saving, loading, line } = useDraftState();
   const { nav, send } = f;

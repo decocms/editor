@@ -9,7 +9,7 @@ import type { CmsClient } from "../web/editor/cms";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
 import { Releases, type ReleasesPage } from "../web/editor/releases";
 import { EditorProvider, useEditor } from "../web/editor/store";
-import { ANSWER_AFTER_MS } from "../web/editor/ui/ask";
+import { SETTLE_MS } from "../web/editor/ui/settled";
 
 useDom();
 let root: Root | null = null;
@@ -98,7 +98,7 @@ for (const phone of [false, true])
       const calls = await show(phone);
       await click(buttonNamed("Roll back to Boots"));
       await tick();
-      await tick(ANSWER_AFTER_MS);
+      await tick(SETTLE_MS);
       const yes = answer("Roll back");
       await tap(yes);
       await tap(yes);
@@ -116,7 +116,7 @@ for (const phone of [false, true])
       await click(yes);
       // Pressed too early, and let go after the wait.
       await act(async () => void yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
-      await tick(ANSWER_AFTER_MS);
+      await tick(SETTLE_MS);
       await act(async () => void yes.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
       expect(calls).toEqual([]);
       expect(question()).not.toBeNull();
@@ -126,7 +126,7 @@ for (const phone of [false, true])
     test("a key answers, after the wait", async () => {
       const calls = await show(phone);
       await click(buttonNamed("Roll back to Boots"));
-      await tick(ANSWER_AFTER_MS + 20);
+      await tick(SETTLE_MS + 20);
       await click(answer("Roll back"));
       expect(calls).toEqual(["rel2"]);
     });

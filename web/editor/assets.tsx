@@ -20,6 +20,7 @@ import { ASSET_MAX_BYTES } from "../../src/asset-limits";
 import { isSafeImageUrl } from "@/components/sections-editor/fields/safe-image-url";
 import { isImageKey, isVideoKey } from "./asset-utils";
 import { SectionBody, SectionHeader } from "./ui/section";
+import { useEditor } from "./store";
 import { AssetsGallery, MasonrySkeleton } from "./assets-gallery";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -337,6 +338,7 @@ function Gallery({ api, upload, onPick, compact, only, children }: { api: Assets
 
 export function AssetsView() {
   const api = useAssets();
+  const { canWrite } = useEditor();
   if (!api)
     return (
       <>
@@ -344,7 +346,7 @@ export function AssetsView() {
         <Empty kind="setup" title={tr("assets.noAssetsHere")} body={tr("assets.assetsAreNotAvailableInThis")} />
       </>
     );
-  return <AssetsGallery api={api} />;
+  return <AssetsGallery api={api} canUpload={canWrite} />;
 }
 
 /** A URL the field takes: an image field refuses what can't be an image's `src`; a file field takes any text. */

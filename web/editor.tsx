@@ -14,7 +14,7 @@ import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content
 import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
 import { Releases, ReleasesSkeleton } from "./editor/releases";
 import { usePill } from "./editor/pill";
-import { SectionHeader } from "./editor/ui/section";
+import { SectionHeader, type PhoneHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { EditorProvider, useEditor } from "./editor/store";
 import { watchOf } from "./editor/watch";
@@ -215,11 +215,12 @@ function Settings(props: { access: SiteAccess; host: Host; onSaved(s: SiteSettin
     if (host.kind === "standalone") history.replaceState(history.state, "", location.pathname + siteDataSearch(v === "data", location.search));
   };
   const views = <SettingsViews value={view} onChange={pick} />;
+  const general = useGeneralSettings(props);
   const api = useMemo<SiteDataApi>(() => ({ ...host.siteData(access.org.slug, access.site), keys: () => host.cms(access.org.slug, access.site)("list_site_tokens", {}) }), [host, access.org.slug, access.site]);
-  if (view === "general") return <GeneralSettings {...props} views={views} />;
+  if (view === "general") return <GeneralSettings access={access} host={host} general={general} views={views} />;
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={null} views={views} />
+      <SectionHeader title={tr("common.settings")} description={null} views={views} phone={general.phone} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-2xl px-4 py-6">
           <SiteData key={`${access.org.slug}/${access.site}`} site={access.site} api={api} canManage={access.perms?.includes("editor:settings.write") ?? true} />
@@ -229,14 +230,46 @@ function Settings(props: { access: SiteAccess; host: Host; onSaved(s: SiteSettin
   );
 }
 
-function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void; views: ReactNode }) {
+/** The fields of the general settings. They are in `Settings`, over its two views: a change that is not saved stays while
+ * the other view is open. */
+function useGeneralSettings({ access, host, onSaved }: { access: SiteAccess; host: Host; onSaved(s: SiteSettings): void }) {
   const initial = access.settings;
   const [url, setUrl] = useState(initial?.previewServerUrl ?? "");
   const [production, setProduction] = useState(initial?.productionUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const canEdit = access.perms?.includes("editor:settings.write") ?? true;
-  const phone = usePill() !== null;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
+  const dirty = !!initial && (url.trim() !== (initial.previewServerUrl ?? "") || production.trim() !== (initial.productionUrl ?? "") || inPlace !== initial.fastPreviewInPlace);
+  const save = () => {
+    if (!initial) return;
+    const patch: SiteSettingsPatch = {};
+    if (url.trim() !== (initial.previewServerUrl ?? "")) patch.previewServerUrl = url.trim() || null;
+    if (production.trim() !== (initial.productionUrl ?? "")) patch.productionUrl = production.trim() || null;
+    if (inPlace !== initial.fastPreviewInPlace) patch.fastPreviewInPlace = inPlace;
+    setStatus({ kind: "saving" });
+    host.saveSettings(access.org.slug, access.site, patch).then(
+      (s) => {
+        // What was typed while it ran stays, as a change that is not saved.
+        setUrl((now) => (now === url ? (s.previewServerUrl ?? "") : now));
+        setProduction((now) => (now === production ? (s.productionUrl ?? "") : now));
+        setInPlace((now) => (now === inPlace ? s.fastPreviewInPlace : now));
+        setStatus({ kind: "saved" });
+        onSaved(s);
+      },
+      (e: Error) => setStatus({ kind: "error", message: e.message }),
+    );
+  };
+  /** On a phone: "Save" is in the bar and the answer is under the title, in sight from every field and from both views. */
+  const phone: PhoneHeader = {
+    bar: dirty && canEdit ? { line: tr("draftBar.notSaved"), action: { label: tr("common.save"), busy: status.kind === "saving", onClick: save } } : null,
+    note: status.kind === "error" ? <span className="text-destructive-text">{tr("draftBar.couldNotSave")}: {status.message}</span> : status.kind === "saved" && !dirty ? tr("editor.saved") : null,
+  };
+  return { initial, url, setUrl, production, setProduction, inPlace, setInPlace, canEdit, status, dirty, save, phone };
+}
+
+function GeneralSettings({ access, host, general, views }: { access: SiteAccess; host: Host; general: ReturnType<typeof useGeneralSettings>; views: ReactNode }) {
+  const { initial, url, setUrl, production, setProduction, inPlace, setInPlace, canEdit, status, dirty, save } = general;
+  const phone = usePill() !== null;
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -252,28 +285,10 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
         <Empty kind="error" title={tr("editor.couldntLoadSettings")} body={tr("editor.theSettingsOfThisSiteCould")} actions={[{ label: tr("common.retry"), primary: true, onClick: () => location.reload() }]} />
       </>
     );
-  const dirty = url.trim() !== (initial.previewServerUrl ?? "") || production.trim() !== (initial.productionUrl ?? "") || inPlace !== initial.fastPreviewInPlace;
-  const save = () => {
-    const patch: SiteSettingsPatch = {};
-    if (url.trim() !== (initial.previewServerUrl ?? "")) patch.previewServerUrl = url.trim() || null;
-    if (production.trim() !== (initial.productionUrl ?? "")) patch.productionUrl = production.trim() || null;
-    if (inPlace !== initial.fastPreviewInPlace) patch.fastPreviewInPlace = inPlace;
-    setStatus({ kind: "saving" });
-    host.saveSettings(access.org.slug, access.site, patch).then(
-      (s) => {
-        setUrl(s.previewServerUrl ?? "");
-        setProduction(s.productionUrl ?? "");
-        setInPlace(s.fastPreviewInPlace);
-        setStatus({ kind: "saved" });
-        onSaved(s);
-      },
-      (e: Error) => setStatus({ kind: "error", message: e.message }),
-    );
-  };
   const saveActions = (
     <>
       {status.kind === "saved" && !dirty && !phone && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}
-      {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
+      {status.kind === "error" && !phone && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
       {/* On a phone it is in the bar, in sight from every field. */}
       <Button size="sm" className={cn(phone && "hidden")} disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
         {status.kind === "saving" ? tr("common.saving") : tr("common.save")}
@@ -282,7 +297,7 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} phone={{ bar: dirty && canEdit ? { line: tr("draftBar.notSaved"), action: { label: tr("common.save"), busy: status.kind === "saving", onClick: save } } : null, note: status.kind === "saved" && !dirty ? tr("editor.saved") : null }} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} phone={general.phone} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection

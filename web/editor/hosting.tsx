@@ -205,7 +205,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
             {addDomainButton}
           </>
         }
-        phone={{ note, bar: { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, onClick: () => setDialog({ kind: "add-domain" }) } } }}
+        phone={{ note, bar: !data || canWrite ? { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, disabled: !data, onClick: () => setDialog({ kind: "add-domain" }) } } : null }}
       />
       <SectionBody
         error={firstError}

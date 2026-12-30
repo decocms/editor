@@ -1,6 +1,6 @@
 // What a screen of the editor puts in the phone's bar (web/editor/focus.tsx): its main action on the right, and its own
 // words in the middle. The bar is drawn over the screens, so a screen tells it here. Nothing said: the button goes to the page.
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 
 export interface BarAction {
   /** One short word: the bar is narrow. */
@@ -22,13 +22,15 @@ export interface BarSays {
 }
 
 const Said = createContext<BarSays | null>(null);
-const Say = createContext<(s: BarSays | null) => void>(() => {});
+/** `order`: who says it. `says` null: it has nothing more to say. */
+const Say = createContext<(order: number, says: BarSays | null) => void>(() => {});
 
 export function BarSaysProvider({ children }: { children: ReactNode }) {
-  const [says, say] = useState<BarSays | null>(null);
+  const [all, setAll] = useState<{ order: number; says: BarSays }[]>([]);
+  const say = useCallback((order: number, says: BarSays | null) => setAll((was) => [...was.filter((s) => s.order !== order), ...(says ? [{ order, says }] : [])].sort((a, b) => a.order - b.order)), []);
   return (
     <Say.Provider value={say}>
-      <Said.Provider value={says}>{children}</Said.Provider>
+      <Said.Provider value={all.at(-1)?.says ?? null}>{children}</Said.Provider>
     </Say.Provider>
   );
 }
@@ -36,9 +38,14 @@ export function BarSaysProvider({ children }: { children: ReactNode }) {
 /** What the open screen says, for the bar. */
 export const useSaid = () => useContext(Said);
 
-/** Says it while the caller is on screen. One screen speaks at a time: the last one to change wins. */
+let count = 0;
+
+/** Says it while the caller is on screen. With more than one caller, the view that opened last speaks (a view inside a
+ * screen opens after it), and when it leaves the one under it speaks again. */
 export function useBarSays(says: BarSays | null) {
   const say = useContext(Say);
+  // Taken in the render, not in an effect: a parent renders before its children, but its effects run after theirs.
+  const [order] = useState(() => ++count);
   const now = useRef(says);
   now.current = says;
   const { action, title, line } = says ?? {};
@@ -50,9 +57,9 @@ export function useBarSays(says: BarSays | null) {
   // Before the paint: the bar must not show the button of the screen that left.
   useLayoutEffect(() => {
     if (!shown) return;
-    say(shown);
-    return () => say(null);
-  }, [shown, say]);
+    say(order, shown);
+    return () => say(order, null);
+  }, [shown, say, order]);
 }
 
 /** `useBarSays` for a screen that knows what to say only after an early return. */

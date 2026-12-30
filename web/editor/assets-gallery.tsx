@@ -69,7 +69,8 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-export function AssetsGallery({ api }: { api: AssetsApi }) {
+/** `canUpload` false: a phone's bar has no "Upload". */
+export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
   const [kind, setKind] = useState<KindFilter>("all");
@@ -145,7 +146,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
         storage === null
           ? undefined
           : {
-              bar: { action: { label: busy ? tr("assets.uploading", { uploading }) : tr("assets.upload"), icon: Upload01, busy, disabled: !list.page, onClick: pickFiles } },
+              bar: canUpload ? { action: { label: busy ? tr("assets.uploading", { uploading }) : tr("assets.upload"), icon: Upload01, busy, disabled: !list.page, onClick: pickFiles } } : null,
               tools: (
                 <>
                   <SearchField value={search} onChange={setSearch} placeholder={tr("assets.searchFiles")} className="mb-0" />
