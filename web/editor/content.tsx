@@ -2022,7 +2022,7 @@ export function DraftPreview({
   const arriving = useRef<number | null>(null);
   const sync = () => {
     const host = hostRef.current;
-    if (!host?.has("wireframe")) return;
+    if (!host) return;
     const { sections: wire, editing: on } = live.current;
     if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
@@ -2046,6 +2046,8 @@ export function DraftPreview({
       build: process.env.EDITOR_BUILD ?? "",
       // The newest document: a frame loading behind the shown one says deco:ready first, so its modules load.
       frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
+      // The person still uses the page on screen meanwhile: its taps select, and it gets the outlines.
+      shown: () => frameRef.current?.contentWindow ?? null,
       onWireframeReady: sync,
       onWireframe: (m) => {
         const { focus: open, onPick: pick, onLink: follow } = live.current;
@@ -2246,7 +2248,7 @@ export function DraftPreview({
   const frameClass = cn("size-full bg-white", size || phone ? "" : "rounded-lg border border-border");
   const frame = (
     src && frames.shown ? (
-      <div className="relative size-full">
+      <div className="relative isolate size-full">
         <iframe
           ref={frameRef}
           key={frames.shown.key}
@@ -2287,7 +2289,8 @@ export function DraftPreview({
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
-            className={cn(frameClass, "pointer-events-none absolute inset-0 opacity-0")}
+            // Under the page on screen: over it, a swipe could scroll this one, also with no pointer events.
+            className={cn(frameClass, "pointer-events-none absolute inset-0 -z-10 opacity-0")}
           />
         )}
       </div>
