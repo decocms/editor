@@ -38,6 +38,7 @@ import { Combobox } from "@decocms/ui/components/combobox.tsx";
 import {
   blockRefLoaderConfigHasData,
   blockRefOptionLabel,
+  type BlockRefOption,
   blockRefValueForBranch,
   detectBlockRefType,
   enrichBlockRefOptions,
@@ -68,6 +69,48 @@ import { useT } from "@/i18n/use-t.ts";
 import { MakeReusableModal } from "../make-reusable-modal";
 import { SchemaForm } from "../schema-form";
 import { unwrapBlockReference } from "../unwrap-section";
+
+/**
+ * deco Editor: the select of a union's blocks (loaders, sections). A closed Radix
+ * Select still draws every item, into a detached fragment, to find the selected
+ * one's label: a union of hundreds of loaders or sections drew hundreds of items
+ * each time a form opened. Closed, only the selected item is drawn; open, all.
+ */
+export function RefSelect({
+  id,
+  value,
+  refs,
+  onChange,
+  placeholder,
+}: {
+  id: string;
+  value: string;
+  refs: readonly BlockRefOption[];
+  onChange: (resolveType: string) => void;
+  placeholder: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const items = open ? refs : refs.filter((r) => r.resolveType === value);
+  return (
+    <Select
+      value={value || undefined}
+      onValueChange={onChange}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <SelectTrigger id={id} className="w-full min-w-0">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((ref) => (
+          <SelectItem key={ref.resolveType} value={ref.resolveType}>
+            {blockRefOptionLabel(ref)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 function defaultsForSchema(schema?: SchemaProperty): Record<string, unknown> {
   if (!schema?.properties) return {};
@@ -636,23 +679,13 @@ function LoadedAnyOfField({
             description={schema.description}
             virtualMcpId={sandbox?.virtualMcpId}
           />
-          <Select value={activeRt || undefined} onValueChange={handleRefChange}>
-            <SelectTrigger id={path} className="w-full min-w-0">
-              <SelectValue
-                placeholder={t("sectionsEditor.anyOfField.selectPlaceholder")}
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {refs.map((ref) => {
-                const displayTitle = blockRefOptionLabel(ref);
-                return (
-                  <SelectItem key={ref.resolveType} value={ref.resolveType}>
-                    {displayTitle}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
+          <RefSelect
+            id={path}
+            value={activeRt}
+            refs={refs}
+            onChange={handleRefChange}
+            placeholder={t("sectionsEditor.anyOfField.selectPlaceholder")}
+          />
         </div>
         {nestedProps &&
           (isModuleLoaderUnion ? (
