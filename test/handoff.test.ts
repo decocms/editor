@@ -428,6 +428,8 @@ describe("a change relayed through the site's channel", () => {
     expect(cardMayDeliver({ delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"] } })).toBe(false);
     // Not confirmed in time: the editor may still be applying it; another frame must not apply it too.
     expect(cardMayDeliver({ delivered: true, outcome: null })).toBe(false);
+    // The site's object failed after it may have sent it: an editor in another browser may have it.
+    expect(cardMayDeliver({ delivered: true, outcome: null, lost: true })).toBe(false);
   });
 
   test("the desk: refused when no editor serves it; served while mounted, and it says so", async () => {

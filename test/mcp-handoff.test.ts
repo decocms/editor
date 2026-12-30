@@ -29,7 +29,7 @@ const noChannel = { STUDIO_ORIGIN: STUDIO, CMS_SITE: objectNs } as never;
 
 const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/=+$/, "");
 const studioTokenOf = (over: Record<string, unknown> = {}, meta: Record<string, unknown> = {}) =>
-  `h.${b64({ sub: "usr_ana", exp: Math.floor(Date.now() / 1000) + 300, metadata: { organizationSlug: "acme", organizationId: "org_1", ...meta }, ...over })}.s`;
+  `h.${b64({ sub: "usr_ana", exp: Math.floor(Date.now() / 1000) + 300, metadata: { organizationSlug: "acme", organizationId: "org_1", connectionId: "editor_org_1", ...meta }, ...over })}.s`;
 const studioToken = studioTokenOf();
 
 const rpc = (name: string, args: Record<string, unknown>) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
@@ -76,6 +76,9 @@ describe(HANDOFF_TOOL, () => {
     expect(t.description).not.toContain("/props/");
     expect(t.description).toContain("from a terminal");
     expect(t.description).not.toContain("Inside deco Studio");
+    // Only the editor inside Studio (the MCP app) takes relayed changes, not the standalone app.
+    expect(t.description).toContain("inside deco Studio, next to the chat");
+    expect(t.description).not.toContain("in deco Studio or editor.decocms.com");
     expect(t.description).toContain("never say it is saved unless the answer says so");
   });
 
@@ -136,7 +139,8 @@ describe(HANDOFF_TOOL, () => {
     expect(text).toContain("NOT applied, nothing changed");
     expect(text).toContain("no deco Editor of this site is open for this person");
     expect(text).toContain("never writes the draft by itself");
-    expect(text).toContain("Ask the person to open the site's deco Editor on the draft `ana-bta0bjsm`");
+    expect(text).toContain("Ask the person to open the site's deco Editor in deco Studio, next to the chat, on the draft `ana-bta0bjsm`");
+    expect(text).toContain("the editor on editor.decocms.com does not take these changes");
     expect(text).toContain("A call from a terminal or a script has no card");
     expect(text).not.toContain("Handed");
     // The card of a chat may still try (the editor may have no channel): the change is in the answer.
@@ -213,12 +217,36 @@ describe(HANDOFF_TOOL, () => {
     expect(out.result.content[0].text).toContain("Too many changes");
   });
 
-  test("the site's object fails: nothing changed, and the card may still try", async () => {
-    objectAnswer = () => new Response("boom", { status: 500 });
+  test("the site's object fails, perhaps after it sent the change: NOT known, and the card does not hand it over again", async () => {
+    const { cardMayDeliver } = await import("../src/handoff");
+    for (const fail of [() => new Response("boom", { status: 500 }), () => Response.json({ delivered: "?" }), () => { throw new Error("object reset"); }]) {
+      objectAnswer = fail as () => Response;
+      const out = await call(change);
+      expect(out.result.isError).toBe(true);
+      expect(out.result.content[0].text).toContain("it is NOT known whether the change was saved");
+      expect(out.result.content[0].text).toContain("do not tell the person it is saved");
+      expect(out.result.structuredContent.relay).toEqual({ delivered: true, outcome: null, lost: true });
+      expect(cardMayDeliver(out.result.structuredContent.relay)).toBe(false);
+    }
+  });
+
+  test("the site's object refused before it sent anything (an answer with a code): nothing changed, and the card may still try", async () => {
+    objectAnswer = () => Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
     const out = await call(change);
     expect(out.result.isError).toBe(true);
-    expect(out.result.content[0].text).toContain("the site's live connection did not answer");
+    expect(out.result.content[0].text).toContain("NOT applied, nothing changed");
     expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "unavailable" });
+  });
+
+  test("a Studio token minted for another MCP connection (a replay) is refused before Studio and the object", async () => {
+    for (const connectionId of ["conn_thirdparty", "editor_org_9", undefined]) {
+      const out = await call(change, { "x-studio-token": studioTokenOf({}, { connectionId }) });
+      expect(out.result.isError).toBe(true);
+      expect(out.result.structuredContent.status).toBe(401);
+      expect(out.result.content[0].text).toContain("another connection");
+    }
+    expect(fetched).toEqual([]);
+    expect(objectCalls).toEqual([]);
   });
 
   test("each call has its own id", async () => {

@@ -246,7 +246,10 @@ function readLines(o: Extract<Outcome, { status: "read" }>, max = READ_MAX_CHARS
  *   the site's object did not answer;
  * - `delivered: true`: one editor took it; `outcome` is its answer, or null when it did not answer in RELAY_WAIT_MS.
  */
-export type RelayResult = { delivered: false; reason: "no-editor" | "no-draft" | "other-draft" | "read-only" | "unverified" | "unavailable"; openDraft?: string | null } | { delivered: true; outcome: Outcome | null };
+export type RelayResult =
+  | { delivered: false; reason: "no-editor" | "no-draft" | "other-draft" | "read-only" | "unverified" | "unavailable"; openDraft?: string | null }
+  /** `lost`: the site's object failed after it may have sent the change: not known whether a tab took it. */
+  | { delivered: true; outcome: Outcome | null; lost?: boolean };
 
 /** How long the tool waits for the open editor's answer (ms). See docs/agents_deliberate_decisions.md. */
 export const RELAY_WAIT_MS = 8_000;
@@ -274,11 +277,11 @@ export function relayAnswer(h: Handoff, r: RelayResult): { text: string; isError
         : r.reason === "unavailable"
         ? "the site's live connection did not answer, so the change was not sent to the person's open editor"
         : r.reason === "no-editor"
-        ? `no deco Editor of this site is open for this person with a live connection`
+        ? `no deco Editor of this site is open for this person inside deco Studio, next to the chat, with a live connection (the editor on editor.decocms.com does not take these changes)`
         : r.reason === "no-draft"
-          ? `the person's open deco Editor has no draft open`
+          ? `the person's deco Editor in deco Studio has no draft open`
           : r.reason === "other-draft"
-            ? `the person's open deco Editor has another draft open (${JSON.stringify((r.openDraft ?? "").slice(0, 120))}), not ${draft}`
+            ? `the person's deco Editor in deco Studio has another draft open (${JSON.stringify((r.openDraft ?? "").slice(0, 120))}), not ${draft}`
             : "the person may only view this site";
     const card =
       cardMayDeliver(r)
@@ -287,22 +290,27 @@ export function relayAnswer(h: Handoff, r: RelayResult): { text: string; isError
     const ask =
       r.reason === "read-only"
         ? "Tell the person; someone who may edit the site must make the change."
-        : `Ask the person to open the site's deco Editor on the draft ${draft} and ask again.`;
+        : `Ask the person to open the site's deco Editor in deco Studio, next to the chat, on the draft ${draft}, and ask again.`;
     return read
       ? { text: `NOT read: ${why}. ${ask}${card} Do not read the draft another way.`, isError: true }
       : { text: `NOT applied, nothing changed (${what}): ${why}. ${NOTHING_CHANGED} ${ask}${card} Do not tell the person it is saved, and do not write the draft another way.`, isError: true };
   }
   const o = r.outcome;
+  if (!o && r.lost)
+    return {
+      text: `The site's live connection failed after it may have sent this ${read ? "read" : "change"} to the deco Editor open in deco Studio on the draft ${draft}: it is NOT known whether ${read ? "it read the blocks" : "the change was saved"}. Ask the person to look at the editor. Do not send the same ${read ? "read" : "change"} again now${read ? "" : ", and do not tell the person it is saved"}.`,
+      isError: true,
+    };
   if (!o)
     return {
-      text: `Sent to the deco Editor open on the draft ${draft}, but it did not answer within ${RELAY_WAIT_MS / 1000} s: it is NOT known whether ${read ? "it read the blocks" : "the change was saved"}. Ask the person to look at the editor. Do not send the same ${read ? "read" : "change"} again now${read ? "" : ", and do not tell the person it is saved"}.`,
+      text: `Sent to the deco Editor open in deco Studio on the draft ${draft}, but it did not answer within ${RELAY_WAIT_MS / 1000} s: it is NOT known whether ${read ? "it read the blocks" : "the change was saved"}. Ask the person to look at the editor. Do not send the same ${read ? "read" : "change"} again now${read ? "" : ", and do not tell the person it is saved"}.`,
       isError: true,
     };
   if (o.status === "read") return { text: readLines(o, RELAY_READ_MAX_CHARS), isError: false };
   if (o.status === "saved") {
     const blocks = o.blocks.map((b) => `${JSON.stringify(b)}${o.versions?.[b] ? ` (version ${o.versions[b]})` : ""}`).join(", ");
     return {
-      text: `Saved in the draft \`${o.draft}\` by the deco Editor open on the person's screen, as the person (${what}): ${blocks || "no block"}. The editor's form and preview show it. Tell the person in your own words what changed. Do not send it again, and do not publish unless the person asks.`,
+      text: `Saved in the draft \`${o.draft}\` by the deco Editor that the person has open in deco Studio, as the person (${what}): ${blocks || "no block"}. The editor's form and preview show it. Tell the person in your own words what changed. Do not send it again, and do not publish unless the person asks.`,
       isError: false,
     };
   }

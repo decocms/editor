@@ -27,7 +27,7 @@ import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenA
 import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
 import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, relayAnswer, type Handoff, type RelayResult } from "./handoff";
-import { relayAvailable, relayCaller, relayToEditor } from "./cms/relay";
+import { relayAvailable, relayCaller, relayToEditor, WRONG_CONNECTION } from "./cms/relay";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -174,7 +174,7 @@ const TOOLS = [
   {
     name: HANDOFF_TOOL,
     description:
-      "Change the draft that the person has open in the deco Editor. The change goes to the person's own open editor (in deco Studio or editor.decocms.com, over the site's live connection), which applies it as the person, as if they typed it in the form, with their permissions and the editor's version check, and saves it. This tool waits a few seconds and answers how it ended: saved (the blocks and their new versions), not applied and why (no editor of the person open on that draft, a path that does not fit, edits of the person that are not saved yet, a conflict that waits for the person's choice), or not confirmed. It works from a chat's tool call and from a terminal (`decocms tools call`). It never writes the draft by itself: when nothing took the change, nothing changed, and the answer says so; then tell the person, and ask them to open the editor on the draft. Tell the person in your own words what the answer says; never say it is saved unless the answer says so. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context or from read_open_draft. Never publishes.",
+      "Change the draft that the person has open in the deco Editor inside deco Studio, next to the chat. The change goes to that editor (the person's own, over the site's live connection), which applies it as the person, as if they typed it in the form, with their permissions and the editor's version check, and saves it. This tool waits a few seconds and answers how it ended: saved (the blocks and their new versions), not applied and why (no deco Editor of the person open in deco Studio on that draft, a path that does not fit, edits of the person that are not saved yet, a conflict that waits for the person's choice), or not confirmed. It works from a chat's tool call and from a terminal (`decocms tools call`). It never writes the draft by itself: when nothing took the change, nothing changed, and the answer says so; then tell the person, and ask them to open the site's deco Editor in deco Studio, next to the chat, on the draft. The editor on editor.decocms.com does not take these changes. Tell the person in your own words what the answer says; never say it is saved unless the answer says so. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context or from read_open_draft. Never publishes.",
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -203,7 +203,7 @@ const TOOLS = [
   {
     name: READ_TOOL,
     description:
-      "Read blocks of the draft that the person has open in the deco Editor, as that editor has them now (the person's edits that are not saved yet included), to check a change or see a block that is not open. The person's own open editor reads them as the person and this tool answers the bodies (or why it could not: no editor of the person open on that draft). It works from a chat's tool call and from a terminal. It reads nothing by itself. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again.",
+      "Read blocks of the draft that the person has open in the deco Editor inside deco Studio, next to the chat, as that editor has them now (the person's edits that are not saved yet included), to check a change or see a block that is not open. That editor reads them as the person and this tool answers the bodies (or why it could not: no deco Editor of the person open in deco Studio on that draft; the editor on editor.decocms.com does not answer). It works from a chat's tool call and from a terminal. It reads nothing by itself. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again.",
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -240,7 +240,8 @@ async function openDraftTool(env: Env, name: string, args: Record<string, unknow
       // Studio did not confirm a chat run's token for this site (refused, another org, a site not in its list, no answer):
       // nothing goes through the channel, but the chat's card may still hand the change over, as before this road
       // existed. A refusal of a CMS credential (an app token, a grant) stays a refusal.
-      if (!(e instanceof AppTokenError) || ta.cred) throw e;
+      // A Studio token of another connection (a replay) is refused outright.
+      if (!(e instanceof AppTokenError) || ta.cred || e.code === WRONG_CONNECTION) throw e;
       console.warn(JSON.stringify({ event: "mcp.relay_unverified", tool: name, code: e.code }));
       relay = { delivered: false, reason: "unverified" };
     }
@@ -248,7 +249,8 @@ async function openDraftTool(env: Env, name: string, args: Record<string, unknow
       try {
         relay = await relayToEditor(env, site, who, h);
       } catch (e) {
-        // Too many at once is the person's to hear. Any other failure of the site's object: the card may still try.
+        // Too many at once is the person's to hear. Any other refusal of the site's object came before it sent anything
+        // (an answer with a code): the card may still try. A failure after a possible send is `lost` (relayToEditor).
         if (e instanceof AppTokenError && e.status === 429) throw e;
         console.warn(JSON.stringify({ event: "mcp.relay_failed", tool: name, error: e instanceof Error ? e.message : String(e) }));
         relay = { delivered: false, reason: "unavailable" };
@@ -478,7 +480,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
           instructions:
-            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. When the person has the editor open (always inside deco Studio, where a chat has no CMS token), change the open draft with edit_open_draft and read it with read_open_draft instead: the person's open editor applies the change and the answer says how it ended.",
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. When the person has the deco Editor open inside deco Studio next to the chat (a Studio chat has no CMS token), change that open draft with edit_open_draft and read it with read_open_draft instead: that editor applies the change and the answer says how it ended.",
         };
         break;
       case "ping":
