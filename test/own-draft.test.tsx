@@ -89,6 +89,19 @@ describe("the draft that opens by itself", () => {
     await at.close();
   });
 
+  test("a browser with no URL.canParse (Safari 16) still has the preview", async () => {
+    const at = await open({ person: "ana@example.com", userId: "u-ana" }, [{ ...row("ana-aaaaaaaa", "u-ana"), previewUrl: "https://shop.example.com/?__draft=p" } as never]);
+    const has = URL.canParse;
+    try {
+      (URL as { canParse?: unknown }).canParse = undefined;
+      expect(at.ed().previewOf("/a")).toBe("https://shop.example.com/a?__draft=p");
+      expect(at.ed().previewOf("//evil.example/x")).toBeNull();
+    } finally {
+      URL.canParse = has;
+    }
+    await at.close();
+  });
+
   test("in an MCP host the drafts of everyone start with the same word: the creator tells them apart", async () => {
     const list = [row("sites-aaaaaaaa", "u-ana", "2026-01-01T00:00:00Z"), row("sites-bbbbbbbb", "u-silva", "2026-02-01T00:00:00Z")];
     const at = await open({ userId: "u-ana" }, list);

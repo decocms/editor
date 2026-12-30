@@ -17,7 +17,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
 import { LinkScopeProvider, useContentLink } from "./content-link";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
-import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, DraftFailed, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
 import { applyPaneMode, paneModeOf, type PaneMode } from "./pane-mode";
 import { HeaderSlotProvider, HeaderSlotPortal, HeaderSlotTarget } from "@/components/sections-editor/header-slot";
@@ -245,7 +245,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   );
 
   useEffect(() => {
-    void ed.ensureDraft().catch(() => {});
+    void ed.ensureDraft({ auto: true }).catch(() => {});
   }, [ed.ensureDraft]);
 
   // Focus mode's page list.
@@ -315,6 +315,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
 
   const pickerBar = useRef<HTMLDivElement>(null);
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
+  if (!ed.index && ed.draftFailed) return <DraftFailed />;
   if (!ed.index) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton mode={mode} />;
   const q = query.trim().toLowerCase();
   const changed = (n: string) => !!ed.changes?.[n];

@@ -29,7 +29,7 @@ import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass, draftMatches } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
@@ -93,6 +93,12 @@ export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
+/** In place of a section's content when the person's draft could not be created. The store tried some times (`ensureDraft`). */
+export function DraftFailed({ size = "page" }: { size?: "page" | "inline" }) {
+  const { draftFailed, ensureDraft } = useEditor();
+  return <Empty kind="error" size={size} title={tr("draftBar.draftFailed")} body={draftFailed} actions={[{ label: tr("form.tryAgain"), primary: true, onClick: () => void ensureDraft().catch(() => {}) }]} className={size === "page" ? "h-full" : undefined} />;
+}
+
 /** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
  * The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`: not on a phone, where the
  * pill says it (`SaveProblem`). */
@@ -115,6 +121,34 @@ export function useSaveErrorToast(on: boolean) {
       action: { label: conflict ? tr("draftBar.reload") : tr("common.retry"), onClick: () => void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) })) },
     });
   }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
+}
+
+const WAS_IN_TOAST = "was-in-draft";
+/** Says once that the draft that opened here before is another person's, with a way back to it (store.tsx `wasIn`). */
+export function WasInNotice() {
+  const ed = useEditor();
+  const { wasIn, selectDraft } = ed;
+  const monitor = useMonitorTransport();
+  const people = usePeople(wasIn ? monitor : null);
+  const name = wasIn && authorLabel(wasIn.createdBy, people);
+  // The person opened it again.
+  const back = ed.draft?.name === wasIn?.name;
+  const open = useRef(selectDraft);
+  open.current = selectDraft;
+  // Said once: not again when they leave that draft later.
+  const over = useRef<typeof wasIn>(null);
+  useEffect(() => {
+    if (back) over.current = wasIn;
+    if (!wasIn || over.current === wasIn) return;
+    toast.info(name ? tr("draftBar.wasInDraftOf", { name }) : tr("draftBar.wasInDraftOfSomeone"), {
+      id: WAS_IN_TOAST,
+      description: tr("draftBar.wasInDetail"),
+      duration: 30_000,
+      action: { label: tr("draftBar.wasInOpen"), onClick: () => open.current(wasIn.name) },
+    });
+  }, [wasIn, name, back]);
+  useEffect(() => () => void toast.dismiss(WAS_IN_TOAST), []);
+  return null;
 }
 
 function WritableDraftBar() {

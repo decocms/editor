@@ -1638,3 +1638,29 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to a third screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · One check forgets another person's draft that opened by itself
+
+- Agent: claude-opus-5-6
+- Context: Before "A draft is a person's own when they created it", a browser could open another person's draft and keep it as the draft used last. It would open there forever.
+- Decision:
+  - One check for each site in a browser (`oldPick`), the first time that the draft used last is in the list and the person can write. It finds the draft when both user ids are known and different, and the name starts with the person's prefix or with `sites-` (the old rule). The stored name is removed only together with the notice.
+  - A draft with edits that are not saved in this browser stays, and a later visit checks again. A browser that cannot keep the mark of the check keeps the draft.
+  - A notice says whose draft it was. Its button opens it again, as a pick.
+- Other options: ask before the change (one more question for a mistake of ours); forget every draft used last (people lose their pick).
+- Risk: low. A person who picked such a draft on purpose sees the notice once.
+- Undo: Revert the pull request. The check can be deleted after some months.
+- Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · A draft that cannot be created is tried three times, then waits for the person
+
+- Agent: claude-opus-5-6
+- Context: Preview, Content and Settings ask for the person's draft when they open. After a failure they asked again at once, with no pause and no end, and the screen showed only its skeleton.
+- Decision:
+  - Three tries of the same draft name, 0.5 s and 2 s apart. "Try again" uses that name too. A refusal (4xx, but not 408 or 429) is not tried again.
+  - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
+  - The tries stop when the person opens another draft, changes the site or closes the editor.
+- Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

@@ -299,7 +299,8 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
       </nav>
       )}
       <div className="flex min-h-0 flex-1 flex-col">
-        <SiteEditor access={opened.access} host={host} hostDraft={hostDraftFor(hostDraft, opened.access.org.slug, opened.access.site)}>
+        {/* Another site starts again: nothing of this one (its draft, its edits) goes into it. */}
+        <SiteEditor key={`${opened.access.org.slug}/${opened.access.site}`} access={opened.access} host={host} hostDraft={hostDraftFor(hostDraft, opened.access.org.slug, opened.access.site)}>
           <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)} site={site} sites={showsSelector(studio) ? sites : undefined}>

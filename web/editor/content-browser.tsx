@@ -26,7 +26,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { Says } from "./bar-says";
-import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
+import { DraftBar, DraftBarSkeleton, DraftFailed, ViewOnlyNoDraft } from "./draft-bar";
 import { PhoneTitle } from "./ui/section";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
@@ -89,7 +89,7 @@ export function ContentBrowser() {
   const [deleting, setDeleting] = useState<PageToDelete | null>(null);
 
   useEffect(() => {
-    void ed.ensureDraft().catch(() => {});
+    void ed.ensureDraft({ auto: true }).catch(() => {});
   }, [ed.ensureDraft]);
 
   // Every saved block, loaded or not: one not loaded yet is filed by its type from the index.
@@ -158,6 +158,7 @@ export function ContentBrowser() {
   const picked = useMemo(() => pickRows(index, deferredQuery, LIST_LIMIT), [index, deferredQuery]);
 
   if (ed.error) return <p className="p-6 text-sm text-destructive">{ed.error}</p>;
+  if (!tree && ed.draftFailed) return <DraftFailed />;
   if (!tree) return !ed.canWrite && ed.draftStatus === "none" ? <ViewOnlyNoDraft /> : <ContentSkeleton />;
 
   const q = deferredQuery.trim();

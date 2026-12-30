@@ -26,7 +26,7 @@ import { MonitorProvider, MonitorTabs, MonitorView, type MonitorTransport } from
 import { AssetsProvider, AssetsSkeleton, AssetsView, type AssetsApi } from "./editor/assets";
 import { withOptimizedUploads } from "./editor/optimized-assets";
 import { CmsSettings } from "./editor/cms-settings-page";
-import { DraftBar, DraftBarSkeleton } from "./editor/draft-bar";
+import { DraftBar, WasInNotice, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
 import { LinkSiteProvider } from "./editor/content-link";
 import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
@@ -76,6 +76,7 @@ export function SiteEditor({ access, host, person, hostDraft = null, children }:
           <MonitorProvider call={monitor}>
             {children}
             <ConflictDialog />
+            <WasInNotice />
           </MonitorProvider>
           <OneToaster />
         </AssetsProvider>

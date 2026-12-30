@@ -73,6 +73,9 @@ export interface BlockConflict {
  * section must not show "no draft" (or an empty list) while a draft is on its way. */
 export type DraftStatus = "loading" | "creating" | "none" | "ready";
 
+/** The waits between the tries to create the person's draft (ms). */
+const DRAFT_TRY_WAITS = [500, 2000];
+
 export function draftStatusOf({ picked, creating, draft }: { picked: boolean; creating: boolean; draft: unknown }): DraftStatus {
   if (draft) return "ready";
   if (creating) return "creating";
@@ -96,6 +99,8 @@ export interface EditorState {
   drafts: DraftRow[] | null;
   /** Whether this person made the draft (`isOwnDraft`). */
   isMine(d: DraftRow): boolean;
+  /** Another person's draft that this browser opened by itself before (`forgetOldPick`), and does not any more. */
+  wasIn: DraftRow | null;
   draft: DraftResource | null;
   draftStatus: DraftStatus;
   meta: LiveMeta | null;
@@ -115,7 +120,10 @@ export interface EditorState {
   error: string | null;
   selectDraft(name: string): void;
   /** Create the first draft of the site when it has none. */
-  ensureDraft(): Promise<void>;
+  ensureDraft(o?: { auto?: boolean }): Promise<void>;
+  /** Why the person's draft could not be created, after its tries. `ensureDraft({ auto: true })` does nothing until the
+   * person tries again (`ensureDraft()`). */
+  draftFailed: string | null;
   newDraft(): Promise<void>;
   /** The drafts' stored display names and colors (the drafts rows' `label` and `color`); empty until read. */
   labels: DraftLabel[];
@@ -264,6 +272,33 @@ const BLOG_DRAFT = "blog-draft-";
  * the Blog view, and not one with another name: an automation makes those with the person's key (`pr-13`). */
 const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson) => isOwnDraft(d, me) && RANDOM_END.test(d.name) && !d.name.startsWith(BLOG_DRAFT);
 
+const checkedKey = (org: string, site: string) => `sites:draft-checked:${org}/${site}`;
+/**
+ * Once for each site in a browser: the draft used last, when the editor, not the person, chose it. Until 2026-12-30 a
+ * draft counted as the person's when its name started with their prefix, or in an MCP host with `sites-`, so it could be
+ * another person's. `forgetOldPick` then forgets it, with the notice that says so.
+ */
+export function oldPick(org: string, site: string, list: readonly DraftRow[], me: DraftPerson, prefix: string, canWrite: boolean): DraftRow | null {
+  const old = list.find((d) => d.name === storedDraft(org, site));
+  // Who the person is must be known, or this one check says nothing.
+  if (!old || !me.userId || readStored(checkedKey(org, site)) === "1") return null;
+  // Not now: a later visit checks again.
+  if (!canWrite || readStored(journalKey(org, site, old.name)) !== null) return null;
+  const theirs = !!old.createdBy && old.createdBy !== me.userId && (old.name.startsWith(`${prefix}-`) || old.name.startsWith("sites-"));
+  // "0": found, and the person was not told yet. A browser that cannot keep it (its storage is full) would move them on
+  // each visit, so the draft stays.
+  const mark = theirs ? "0" : "1";
+  writeStored(checkedKey(org, site), mark);
+  return theirs && readStored(checkedKey(org, site)) === mark ? old : null;
+}
+/** Forgets the draft of `oldPick`: only together with its notice, so nobody is moved without a word. */
+export function forgetOldPick(org: string, site: string): void {
+  writeStored(checkedKey(org, site), "1");
+  try {
+    localStorage.removeItem(storeKey(org, site));
+  } catch {}
+}
+
 /**
  * The draft the editor opens by itself: the one used last on the site, else the person's newest (`newestDraft`), else,
  * for a person who may only read, the newest of anyone. Never someone else's for a person who may write.
@@ -328,6 +363,7 @@ export function EditorProvider({
     setLabels((ls) => [...ls.filter((l) => l.branch !== row.name), ...labelsOfRows([row])]);
   }, []);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
+  const [wasIn, setWasIn] = useState<DraftRow | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
   /** The schema was read at least once (with the first draft boot). */
@@ -461,13 +497,14 @@ export function EditorProvider({
           switching.current = undefined;
           hostOpened.current = null;
           beforeHost.current = null;
+          setWasIn(null);
         }
         const keep = sameSite ? draftRef.current : null;
         const wanted = hostDraftRef.current !== followed.current ? hostDraftRef.current : null;
         if (wanted) followed.current = wanted;
         // The likely pick (the host's draft, else the open one, else the one used last on this site): read it (the draft
         // and its schema, index and changes) while the drafts list loads, instead of after it.
-        const stored = storedDraft(org, site);
+        let stored = storedDraft(org, site);
         const first = wanted ?? keep ?? stored;
         const ahead = first ? client.getDraft(first) : null;
         ahead?.catch(() => {});
@@ -478,6 +515,8 @@ export function EditorProvider({
         const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
         if (!live) return;
         if (added) list = [...list, added];
+        const old = oldPick(org, site, list, me, prefix, canWrite);
+        if (old) stored = null;
         const fromHost = wanted ? list.find((d) => d.name === wanted) : undefined;
         if (fromHost) {
           if (hostOpened.current !== keep) beforeHost.current = keep;
@@ -487,6 +526,10 @@ export function EditorProvider({
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
+        if (old && old.name !== res?.name) {
+          forgetOldPick(org, site);
+          setWasIn(old);
+        }
         setDrafts(list);
         setLabels(labelsOfRows(list));
         if (res) setDraft(res);
@@ -498,7 +541,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, me, canWrite, fetchHostDraft]);
+  }, [client, org, site, me, prefix, canWrite, fetchHostDraft]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -1056,6 +1099,13 @@ export function EditorProvider({
       removeEventListener("online", online);
     };
   }, [flush]);
+  // The editor closes and its page stays (another site, in the MCP app): what is not saved stays in this browser. An
+  // autosave that waits still runs.
+  const leaves = useRef(() => {});
+  leaves.current = () => {
+    if (hasUnsaved()) writeJournal();
+  };
+  useEffect(() => () => leaves.current(), []);
 
   /** Saves what waits; throws when an edit is still not saved (a failed save, a conflict), so nothing goes without it. */
   const settle = useCallback(async () => {
@@ -1141,6 +1191,18 @@ export function EditorProvider({
   }, []);
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
+  const [draftFailed, setDraftFailed] = useState<string | null>(null);
+  /** Another object for each site, and after the editor closes: a creation that waits for its next try stops. */
+  const place = useRef({});
+  /** The name of the person's draft while it is not created. */
+  const newName = useRef<{ at: string; name: string } | null>(null);
+  useEffect(
+    () => () => {
+      place.current = {};
+      setDraftFailed(null);
+    },
+    [client, org, site],
+  );
   const creatingDraft = useCallback(async (run: () => Promise<void>) => {
     setCreating(true);
     const p = run().finally(() => {
@@ -1203,6 +1265,7 @@ export function EditorProvider({
       canWrite,
       drafts,
       isMine: (d) => isOwnDraft(d, me),
+      wasIn,
       draft,
       draftStatus,
       meta,
@@ -1232,14 +1295,40 @@ export function EditorProvider({
           (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
         );
       },
-      async ensureDraft() {
+      draftFailed: draftStatus === "none" ? draftFailed : null,
+      async ensureDraft({ auto = false } = {}) {
         if (!canWrite) return; // view only: no draft of one's own
         if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
         if (!picked || draft || drafts === null) return;
+        if (auto && draftFailed) return; // the effects that ask for a draft run again after each failure
         const list = drafts;
         const my = ++intent.current;
+        const at = place.current;
+        setDraftFailed(null);
         await creatingDraft(async () => {
-          const res = await client.createDraft(nextDraftName(prefix));
+          // One name until it is there, also for "Try again": a try whose answer was lost made that draft, not one more.
+          const of = `${org}/${site}`;
+          if (newName.current?.at !== of) newName.current = { at: of, name: nextDraftName(prefix) };
+          const { name } = newName.current;
+          let res: DraftResource | null = null;
+          for (let i = 0; !res; i++) {
+            try {
+              res = await client.createDraft(name);
+            } catch (e) {
+              const wait = DRAFT_TRY_WAITS[i];
+              const refused = e instanceof CmsError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+              if (place.current !== at) return;
+              if (refused || wait === undefined) {
+                setDraftFailed(e instanceof Error ? e.message : String(e));
+                throw e;
+              }
+              await new Promise((r) => setTimeout(r, wait));
+              // The person opened another draft, or left the site.
+              if (place.current !== at || intent.current !== my) return;
+            }
+          }
+          newName.current = null;
+          if (place.current !== at) return;
           setDrafts([...list, res]);
           personOpens(my, res);
           nameNew(res.name, list);
@@ -1536,15 +1625,20 @@ export function EditorProvider({
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
         // The address gets the draft's read grant: never on another site (`//host`, `/\\host`, a full address).
-        const p = URL.canParse(path || "/", u.origin) ? new URL(path || "/", u.origin) : null;
-        if (p?.origin !== u.origin) return null;
+        let p: URL;
+        try {
+          p = new URL(path || "/", u.origin); // not URL.canParse: Safari 16 has none
+        } catch {
+          return null;
+        }
+        if (p.origin !== u.origin) return null;
         p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
