@@ -91,7 +91,7 @@ test("the open draft gets its pushed schema and its new preview address over the
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={new CmsClient(s.transport)} person="ana@example.com" userId="ana" watch={watch}>
+      <EditorProvider org="acme" site="shop" client={new CmsClient(s.transport)} person="ana@example.com" userId="usr_ana" watch={watch}>
         <Grab />
       </EditorProvider>,
     ),

@@ -96,6 +96,8 @@ export interface EditorState {
   drafts: DraftRow[] | null;
   /** Whether this person made the draft (`isOwnDraft`). */
   isMine(d: DraftRow): boolean;
+  /** Another person's draft that this browser opened by itself before (`forgetOldPick`), and does not any more. */
+  wasIn: DraftRow | null;
   draft: DraftResource | null;
   draftStatus: DraftStatus;
   meta: LiveMeta | null;
@@ -264,6 +266,28 @@ const BLOG_DRAFT = "blog-draft-";
  * the Blog view, and not one with another name: an automation makes those with the person's key (`pr-13`). */
 const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson) => isOwnDraft(d, me) && RANDOM_END.test(d.name) && !d.name.startsWith(BLOG_DRAFT);
 
+const checkedKey = (org: string, site: string) => `sites:draft-checked:${org}/${site}`;
+/**
+ * Once for each site in a browser: forgets the draft used last when the editor, not the person, chose it. Until
+ * 2026-12-30 a draft counted as the person's when its name started with their prefix, or in an MCP host with `sites-`, so
+ * it could be another person's. Returns that draft. One with edits that are not saved here stays.
+ */
+export function forgetOldPick(org: string, site: string, list: readonly DraftRow[], me: DraftPerson, prefix: string, canWrite: boolean): DraftRow | null {
+  const old = list.find((d) => d.name === storedDraft(org, site));
+  // Who the person is must be known, or this one check says nothing.
+  if (!old || !me.userId || readStored(checkedKey(org, site))) return null;
+  writeStored(checkedKey(org, site), "1");
+  if (!canWrite || !old.createdBy || old.createdBy === me.userId) return null;
+  if (!old.name.startsWith(`${prefix}-`) && !old.name.startsWith("sites-")) return null;
+  if (readStored(journalKey(org, site, old.name)) !== null) return null;
+  try {
+    localStorage.removeItem(storeKey(org, site));
+  } catch {
+    return null;
+  }
+  return old;
+}
+
 /**
  * The draft the editor opens by itself: the one used last on the site, else the person's newest (`newestDraft`), else,
  * for a person who may only read, the newest of anyone. Never someone else's for a person who may write.
@@ -328,6 +352,7 @@ export function EditorProvider({
     setLabels((ls) => [...ls.filter((l) => l.branch !== row.name), ...labelsOfRows([row])]);
   }, []);
   const [drafts, setDrafts] = useState<DraftRow[] | null>(null);
+  const [wasIn, setWasIn] = useState<DraftRow | null>(null);
   const [draft, setDraft] = useState<DraftResource | null>(null);
   const [meta, setMeta] = useState<LiveMeta | null>(null);
   /** The schema was read at least once (with the first draft boot). */
@@ -467,7 +492,7 @@ export function EditorProvider({
         if (wanted) followed.current = wanted;
         // The likely pick (the host's draft, else the open one, else the one used last on this site): read it (the draft
         // and its schema, index and changes) while the drafts list loads, instead of after it.
-        const stored = storedDraft(org, site);
+        let stored = storedDraft(org, site);
         const first = wanted ?? keep ?? stored;
         const ahead = first ? client.getDraft(first) : null;
         ahead?.catch(() => {});
@@ -478,6 +503,8 @@ export function EditorProvider({
         const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
         if (!live) return;
         if (added) list = [...list, added];
+        const old = forgetOldPick(org, site, list, me, prefix, canWrite);
+        if (old) stored = null;
         const fromHost = wanted ? list.find((d) => d.name === wanted) : undefined;
         if (fromHost) {
           if (hostOpened.current !== keep) beforeHost.current = keep;
@@ -490,6 +517,7 @@ export function EditorProvider({
         setDrafts(list);
         setLabels(labelsOfRows(list));
         if (res) setDraft(res);
+        if (old && old.name !== res?.name) setWasIn(old);
         setPicked(true);
       } catch (e) {
         if (live) setError(e instanceof Error ? e.message : String(e));
@@ -498,7 +526,7 @@ export function EditorProvider({
     return () => {
       live = false;
     };
-  }, [client, org, site, me, canWrite, fetchHostDraft]);
+  }, [client, org, site, me, prefix, canWrite, fetchHostDraft]);
 
   // Load the schema and the index of the draft. `apply` puts a read index in state; the first load applies it together
   // with the schema, so the editor goes from its skeleton straight to the page (no "No schema yet" or "Pick a page" in
@@ -1203,6 +1231,7 @@ export function EditorProvider({
       canWrite,
       drafts,
       isMine: (d) => isOwnDraft(d, me),
+      wasIn,
       draft,
       draftStatus,
       meta,
@@ -1544,7 +1573,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

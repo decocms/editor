@@ -29,7 +29,7 @@ import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass, draftMatches } from "./draft-names";
 import { editCycleRunning, useEditor } from "./store";
@@ -115,6 +115,31 @@ export function useSaveErrorToast(on: boolean) {
       action: { label: conflict ? tr("draftBar.reload") : tr("common.retry"), onClick: () => void run().catch((err) => toast.error(conflict ? tr("draftBar.couldNotReloadTheDraft") : tr("draftBar.couldNotSave"), { description: errText(err) })) },
     });
   }, [saveError?.message, saveError?.conflict, retrySave, reloadDraft]);
+}
+
+const WAS_IN_TOAST = "was-in-draft";
+/** Says once that the draft that opened here before is another person's, with a way back to it (store.tsx `wasIn`). */
+export function WasInNotice() {
+  const ed = useEditor();
+  const { wasIn, selectDraft } = ed;
+  const monitor = useMonitorTransport();
+  const people = usePeople(wasIn ? monitor : null);
+  const name = wasIn && authorLabel(wasIn.createdBy, people);
+  // The person opened it again.
+  const back = ed.draft?.name === wasIn?.name;
+  const open = useRef(selectDraft);
+  open.current = selectDraft;
+  useEffect(() => {
+    if (!wasIn || back) return;
+    toast.info(name ? tr("draftBar.wasInDraftOf", { name }) : tr("draftBar.wasInDraftOfSomeone"), {
+      id: WAS_IN_TOAST,
+      description: tr("draftBar.wasInDetail"),
+      duration: 30_000,
+      action: { label: tr("draftBar.wasInOpen"), onClick: () => open.current(wasIn.name) },
+    });
+  }, [wasIn, name, back]);
+  useEffect(() => () => void toast.dismiss(WAS_IN_TOAST), []);
+  return null;
 }
 
 function WritableDraftBar() {

@@ -1638,3 +1638,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to a third screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · One check forgets another person's draft that opened by itself
+
+- Agent: claude-opus-5-6
+- Context: Before "A draft is a person's own when they created it", a browser could open another person's draft and keep it as the draft used last. It would open there forever.
+- Decision:
+  - One check for each site in a browser (`forgetOldPick`), the first time that the draft used last is in the list. It removes the stored name when the person can write, both user ids are known and different, and the name starts with the person's prefix or with `sites-` (the old rule).
+  - A draft with edits that are not saved in this browser stays.
+  - A notice says whose draft it was. Its button opens it again, as a pick.
+- Other options: ask before the change (one more question for a mistake of ours); forget every draft used last (people lose their pick).
+- Risk: low. A person who picked such a draft on purpose sees the notice once.
+- Undo: Revert the pull request. The check can be deleted after some months.
+- Status: open
