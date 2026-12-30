@@ -16,6 +16,7 @@ import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { findNewPageResolveType } from "@/components/sections-editor/section-catalog";
 import { defaultPageSeoResolveType } from "@/components/sections-editor/seo-schema";
 import { GROW_ROWS, useGrowingRows } from "./growing-rows";
+import { searchPages } from "./page-search";
 import { AddressMatches, looksLikeAddress } from "./path-params";
 import type { SchemaStatus } from "./store";
 import { BigButton, PillOver, usePill } from "./pill";
@@ -29,8 +30,7 @@ export interface PickerPage {
 
 /** The pages matching the search (by name or path), split into those changed in the draft and the rest, in order. */
 export function groupPages(pages: PickerPage[], query: string): { changed: PickerPage[]; rest: PickerPage[] } {
-  const q = query.trim().toLowerCase();
-  const hit = q ? pages.filter((p) => p.label.toLowerCase().includes(q) || p.path.toLowerCase().includes(q)) : pages;
+  const hit = searchPages(pages, query);
   return { changed: hit.filter((p) => p.changed), rest: hit.filter((p) => !p.changed) };
 }
 

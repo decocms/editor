@@ -59,8 +59,8 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     publish: publish ?? (async () => ({ result: "published", revision: "r9" })),
   } as unknown as CmsClient;
   let focus!: ReturnType<typeof useFocus>;
-  let edit!: ReturnType<typeof useEditor>["edit"];
-  const Grab = () => ((focus = useFocus()), (edit = useEditor().edit), null);
+  let editor!: ReturnType<typeof useEditor>;
+  const Grab = () => ((focus = useFocus()), (editor = useEditor()), null);
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   let shown = at;
@@ -86,7 +86,7 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     await render(shown, on);
     await tick(30);
   };
-  return { cms, broken, edit: (...a: Parameters<typeof edit>) => edit(...a), focus: () => focus, render, turn };
+  return { cms, broken, edit: (...a: Parameters<typeof editor.edit>) => editor.edit(...a), refresh: () => editor.refresh(), focus: () => focus, render, turn };
 }
 const pill = () => document.querySelector("[data-pill]")!;
 const open = () => pill().getAttribute("data-pill");
@@ -515,6 +515,82 @@ test("a site with no page: the middle of the pill opens the pages, with New page
   expect(front()!.textContent).toContain("Nothing here yet.");
   await click(buttonNamed("New page"));
   expect(front()!.textContent).toContain("Path");
+});
+
+describe("the pages of a big site", () => {
+  const many = (n: number) => Object.fromEntries([["pages-Home", home()], ...Array.from({ length: n - 1 }, (_, i) => [`pages-${encodeURIComponent(i ? `Page ${i}` : "Promoção")}`, { __resolveType: "page", name: i ? `Page ${i}` : "Promoção", path: i ? `/p/${i}` : "/promo", sections: [] }])]) as Record<string, Record<string, unknown>>;
+  const search = () => front()!.querySelector<HTMLInputElement>("input[type=search]");
+  const listed = () => [...front()!.querySelectorAll("button")].map((b) => b.querySelector("span > span")?.textContent).filter(Boolean);
+  const openPages = () => click(bar().querySelector('button[data-rest="middle"]'));
+
+  test("eight pages: no search", async () => {
+    await phone({ blocks: many(8) });
+    await openPages();
+    expect(search()).toBeNull();
+    expect(front()!.textContent).not.toContain("Open now");
+  });
+
+  test("nine: the open page first, and a search with no accents that marks what it finds", async () => {
+    await phone({ blocks: many(9) });
+    await openPages();
+    expect(front()!.textContent).toContain("Open now");
+    expect(listed()[0]).toBe("Home");
+    expect(front()!.querySelector("[aria-current]")!.textContent).toContain("Home");
+    await type(search()!, "PROMOCAO");
+    expect(listed()).toEqual(["Promoção"]);
+    expect(front()!.querySelector("mark")!.textContent).toBe("Promoção");
+    await type(search()!, "zebra");
+    expect(listed()).toEqual([]);
+    expect(front()!.querySelector("[role=status]")!.textContent).toBe("No page has “zebra” in its name or path.");
+    expect(buttonNamed("New page")).not.toBeNull();
+    await click(front()!.querySelector('[aria-label="Clear search"]'));
+    expect([search()!.value, document.activeElement === search(), listed().length >= 9]).toEqual(["", true, true]);
+  });
+
+  test("a new search shows its first results, also in a list that was scrolled", async () => {
+    await phone({ blocks: many(30) });
+    await openPages();
+    const list = search()!.closest<HTMLElement>(".overflow-y-auto")!;
+    list.scrollTop = 500;
+    await type(search()!, "page");
+    expect(list.scrollTop).toBe(0);
+  });
+
+  test("the list gets short during a search: the field stays until it is empty", async () => {
+    const p = await phone({ blocks: many(9) });
+    await openPages();
+    await type(search()!, "page");
+    // Someone else deletes a page.
+    delete p.cms.blocks["pages-Page%201"];
+    await act(async () => p.refresh());
+    await tick(30);
+    expect([search()?.value, listed().includes("Page 1")]).toEqual(["page", false]);
+    await type(search()!, "");
+    expect(search()).toBeNull();
+    expect(listed()).toContain("Page 2");
+  });
+
+  test("a low panel has New page after the results, not over them", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 315 });
+    try {
+      await phone({ blocks: many(9) });
+      await openPages();
+      expect(buttonNamed("New page")!.closest(".overflow-y-auto")).not.toBeNull();
+    } finally {
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  });
+
+  test("a pasted link opens its page", async () => {
+    await phone({ blocks: many(9) });
+    await openPages();
+    await type(search()!, "https://shop.example.com/p/3?x=1");
+    expect(listed()[0]).toBe("Page 3");
+    await click([...front()!.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Page 3")));
+    await tick(30);
+    expect(open()).toBe("bar");
+    expect(barButtons()[1]).toContain("Page 3");
+  });
 });
 
 test("Undo keeps the options on the section that moved", async () => {
