@@ -8,13 +8,15 @@ import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
 import { RulesView } from "../web/editor/rules";
-import { EditorProvider, useEditor } from "../web/editor/store";
+import { AUTOSAVE_MS, EditorProvider, useEditor } from "../web/editor/store";
 import { SETTLE_MS } from "../web/editor/ui/settled";
 import { carried, Gauge, parseShare, shareAt, tapped, turned } from "../web/editor/ui/gauge";
 
 useDom();
 let root: Root | null = null;
 afterEach(async () => {
+  // The last change is saved after a wait: it must end before this file's DOM goes.
+  await tick(AUTOSAVE_MS + 50);
   await act(async () => root?.unmount());
   root = null;
   document.body.innerHTML = "";
