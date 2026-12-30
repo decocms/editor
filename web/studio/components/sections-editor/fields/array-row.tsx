@@ -163,8 +163,7 @@ export function SortableArrayRow({
       className={cn("min-w-0", phone?.lifted && LIFTED_ROW)}
     >
       <div
-        {...attributes}
-        {...(phone ? undefined : listeners)}
+        {...(phone ? undefined : { ...attributes, ...listeners })}
         role="button"
         tabIndex={0}
         onClick={onOpen}

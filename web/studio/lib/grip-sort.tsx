@@ -79,7 +79,8 @@ interface Drag {
   at: number;
   grew: boolean;
   frame: number;
-  drop?: ReturnType<typeof setTimeout>;
+  /** The one that holds the height. The phone layout can go before the drag ends. */
+  host: SortHost | null;
 }
 
 export interface GripSort {
@@ -111,31 +112,33 @@ export function useGripSort({
   const [lifted, setLifted] = useState<number | null>(null);
   const [said, setSaid] = useState("");
   const drag = useRef<Drag | null>(null);
+  /** The row comes down: only its look waits for this. */
+  const drop = useRef<ReturnType<typeof setTimeout>>(undefined);
   const live = useRef({ items, nameOf, onMove, host });
   const rowsOf = () => [...(list.current?.querySelectorAll<HTMLElement>(":scope > [data-sort-row]") ?? [])];
   const say = (index: number, at: number, count: number) => setSaid(t("pill.position", { name: live.current.nameOf(index), at: at + 1, count }));
 
   const clear = (d: Drag) => {
     cancelAnimationFrame(d.frame);
-    clearTimeout(d.drop);
     for (const r of d.rows) r.style.transition = r.style.transform = "";
     drag.current = null;
-    live.current.host?.release(d.grew);
+    d.host?.release(d.grew);
   };
 
   // The list changed under the finger. With the items in the same places the drag goes on; else the places that it
-  // knows are not the list's any more, and it ends with no move.
+  // knows are not the list's any more, and it ends with no move. It ends too when the phone layout goes (a turn).
   useLayoutEffect(() => {
     const before = live.current.items;
     live.current = { items, nameOf, onMove, host };
     const d = drag.current;
-    if (!d || before === items || samePlaces(before, items)) return;
+    if (!d || (host && (before === items || samePlaces(before, items)))) return;
     clear(d);
     setLifted(null);
     setSaid(t("pill.moveStopped"));
   });
   useLayoutEffect(
     () => () => {
+      clearTimeout(drop.current);
       if (drag.current) clear(drag.current);
     },
     [], // eslint-disable-line react-hooks/exhaustive-deps
@@ -180,6 +183,7 @@ export function useGripSort({
   const lift = (e: PointerEvent<HTMLElement>, index: number) => {
     if (e.button !== 0 || !e.isPrimary || drag.current || e.currentTarget.matches(":disabled")) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    clearTimeout(drop.current);
     flushSync(() => {
       onLift?.();
       setLifted(index);
@@ -206,6 +210,7 @@ export function useGripSort({
       at: 0,
       grew: false,
       frame: 0,
+      host,
     };
     drag.current = d;
     if (!calm()) rows.forEach((r, j) => j !== index && (r.style.transition = `transform ${MOVE_MS}ms ${EASE}`));
@@ -215,28 +220,28 @@ export function useGripSort({
     follow(d);
   };
 
+  /** The move is saved now, not after the row came down: a tap, another drag or a turn of the phone cannot lose it. */
   const settle = (cancel: boolean) => {
     const d = drag.current;
-    if (!d || d.drop) return;
-    cancelAnimationFrame(d.frame);
+    if (!d) return;
     const { from } = d;
     const to = cancel ? from : d.to;
-    if (cancel) d.rows.forEach((r, j) => j !== from && (r.style.transform = ""));
-    let way = 0;
-    for (let j = from + 1; j <= to; j++) way += d.sizes[j]! + d.gap;
-    for (let j = to; j < from; j++) way -= d.sizes[j]! + d.gap;
-    const row = d.rows[from]!;
-    const ms = calm() ? 0 : DROP_MS;
-    row.style.transition = `transform ${ms}ms ${EASE}`;
-    row.style.transform = `translateY(${way}px)`;
-    d.drop = setTimeout(() => {
-      // The new order and the end of the transforms are one picture: nothing jumps.
-      clear(d);
-      flushSync(() => {
-        setLifted(null);
-        if (to !== from) live.current.onMove(from, to);
-      });
-    }, ms);
+    const topsNow = () => rowsOf().map((r) => r.getBoundingClientRect().top);
+    // What each row looks like now, in the new order.
+    const before = topsNow();
+    before.splice(to, 0, ...before.splice(from, 1));
+    clear(d);
+    flushSync(() => {
+      setLifted(to);
+      if (to !== from) live.current.onMove(from, to);
+    });
+    if (calm()) return setLifted(null);
+    const after = topsNow();
+    rowsOf().forEach((r, k) => {
+      const way = (before[k] ?? 0) - (after[k] ?? 0);
+      if (Math.abs(way) >= 1) r.animate?.([{ transform: `translateY(${way}px)` }, { transform: "none" }], { duration: DROP_MS, easing: EASE });
+    });
+    drop.current = setTimeout(() => setLifted(null), DROP_MS);
   };
 
   const move = (from: number, to: number) => {
@@ -252,13 +257,19 @@ export function useGripSort({
   useLayoutEffect(() => {
     if (lifted === null) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || !drag.current) return;
       e.preventDefault();
       e.stopPropagation();
       settle(true);
     };
+    // The grip is not in the document any more: no `pointerup` comes to it.
+    const onLost = (e: globalThis.PointerEvent) => void (drag.current?.pointer === e.pointerId && settle(true));
     addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
+    addEventListener("lostpointercapture", onLost, true);
+    return () => {
+      removeEventListener("keydown", onKey, true);
+      removeEventListener("lostpointercapture", onLost, true);
+    };
   }, [lifted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const grip = (index: number) => (

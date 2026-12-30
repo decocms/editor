@@ -63,6 +63,8 @@ export interface SectionVariantEntry {
   label: string;
   /** What a renamed variant's rule does, shown after its name. */
   rule?: string;
+  /** The variant itself: two of them can have the same name. */
+  source?: unknown;
 }
 
 interface SortableVariantEntry {
@@ -280,8 +282,9 @@ function SortableVariantRow({
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...(phone ? undefined : listeners)}
+      {...(phone
+        ? { role: "button", tabIndex: 0 }
+        : { ...attributes, ...listeners })}
       data-sort-row={phone ? "" : undefined}
       onClick={onSelect}
       onKeyDown={(e) => {
@@ -384,7 +387,7 @@ export function SectionVariantList({
   // On a phone the grip of a row drags it, and dnd-kit has no listener.
   const onPhone = useSortHost() !== null;
   const sort = useGripSort({
-    items: variants,
+    items: variants.map((v) => v.source),
     nameOf: (index) => variants[index]?.label ?? "",
     onMove: (from, to) => {
       setEntries((current) =>

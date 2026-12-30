@@ -769,7 +769,44 @@ describe("the grip of a row", () => {
     expect(up()).toBe(-1);
   });
 
-  test("someone else's change during the drag: an edit goes on, another order ends it", async () => {
+  test("the move is saved when the finger goes up: a tap on a row, or a second drag, right after it does not lose it", async () => {
+    const p = await edit(["one", "two", "three"]);
+    const dragFirst = async () => {
+      await pointer(grip(0), "pointerdown", 30);
+      await pointer(grip(0), "pointermove", 110);
+      await tick(40);
+      await pointer(grip(0), "pointerup", 110);
+    };
+    await dragFirst();
+    await dragFirst();
+    // The row that the finger sees there: "two" is first again.
+    await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
+    expect(front()!.querySelector("input")!.value).toBe("one");
+    await tick(1500);
+    expect(saved(p)).toEqual(["one", "two", "three"]);
+    await click(buttonNamed("Back to Sections") ?? front()!.querySelector("button[aria-label^=Back]"));
+    await dragFirst();
+    await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
+    expect(front()!.querySelector("input")!.value).toBe("two");
+    await tick(1500);
+    expect(saved(p)).toEqual(["two", "one", "three"]);
+  });
+
+  test("a change by someone else that arrives during the drag ends it, and nothing moves", async () => {
+    const p = await edit(["one", "two", "three"]);
+    await pointer(grip(0), "pointerdown", 30);
+    await pointer(grip(0), "pointermove", 110);
+    await tick(40);
+    p.cms.saveAsOther("pages-Home", listOf(["one", "two", "three, by Bia"])["pages-Home"]);
+    await act(async () => p.refresh());
+    await tick(30);
+    expect(up()).toBe(-1);
+    await pointer(grip(0), "pointerup", 110);
+    await tick(1500);
+    expect([saved(p), p.cms.saves.length]).toEqual([["one", "two", "three, by Bia"], 0]);
+  });
+
+  test("a change of the list in this window during the drag: an edit goes on, another order ends it", async () => {
     const p = await edit(["one", "two", "three"]);
     const page = (names: string[]) => ({ ...listOf(names)["pages-Home"] });
     await pointer(grip(0), "pointerdown", 30);
