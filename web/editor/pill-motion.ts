@@ -25,24 +25,40 @@ export function stepSide(s: Side, seconds: number): boolean {
   return false;
 }
 
-/** The height under a finger that moved `dy` down from an open panel of `from`. Up, it resists. */
-export function dragHeight(from: number, dy: number, min: number): number {
+/** The height under a finger that moved `dy` down from an open panel of `from`. Over `max` it resists. */
+export function dragHeight(from: number, dy: number, min: number, max = from): number {
   const h = from - dy;
-  return h > from ? from + (h - from) * 0.14 : Math.max(min, h);
+  return h > max ? max + (h - max) * 0.14 : Math.max(min, h);
 }
 
 /** Whether letting go closes the panel. `v`: px/ms, down is positive. A short pull springs back. */
 export const letGoCloses = (open: number, now: number, v: number): boolean => v > 0.45 || (now < open * 0.62 && v > -0.25);
 
+/** Where a panel with two heights goes when the finger leaves it. A flick, or a pull of some
+ * 80 px, goes one step; a long pull from `full` closes. */
+export function letGoAt({ form, full }: { form: number; full: number }, from: number, now: number, v: number): "close" | "form" | "full" {
+  if (v < -0.45) return "full";
+  if (from <= form + 1 && letGoCloses(form, now, v)) return "close";
+  if (now < form * 0.62 && v > -0.25) return "close";
+  if (v > 0.45) return "form";
+  const step = Math.min(80, (full - form) / 3);
+  return now > (from > form + 1 ? full - step : form + step) ? "full" : "form";
+}
+
+/** Less than this between the two heights of a form is not a second height. */
+export const canGrow = ({ form, full }: { form: number; full: number }): boolean => full - form >= 48;
+
 /** What a drag that starts on the closed pill means, once it moved enough. */
 export const restDrag = (dy: number): "shrink" | "open" | null => (dy > 18 ? "shrink" : dy < -18 ? "open" : null);
 
 /** The heights a panel can have over a page of `h` (what the keyboard leaves of it). `form`: the page stays readable over
- * it. `tall`: almost all of it. `fit`: at most this, else its content's own height. */
-export function panelHeights(h: number, keyboard: boolean): { form: number; tall: number; fit: number } {
+ * it. `full`: a `form` that was pulled up, or that someone types in. `tall`: almost all of it. `fit`: at most this, else its
+ * content's own height. */
+export function panelHeights(h: number, keyboard: boolean): { form: number; full: number; tall: number; fit: number } {
   const most = Math.max(200, h - (keyboard ? 16 : 56));
   return {
     form: Math.round(Math.min(most, Math.max(keyboard ? 292 : 340, Math.min(h * 0.54, 460)))),
+    full: Math.round(most),
     tall: Math.round(Math.min(most, 760)),
     fit: Math.round(Math.min(most, 620)),
   };

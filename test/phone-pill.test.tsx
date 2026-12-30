@@ -593,6 +593,107 @@ describe("the pages of a big site", () => {
   });
 });
 
+describe("the height of a form", () => {
+  const taller = () => front()!.querySelector<HTMLButtonElement>('[data-grip] > button[aria-expanded]');
+  test("its handle makes it taller and shorter; the next form opens at the usual height", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 844 });
+    try {
+      await phone();
+      await click(buttonNamed("Edit"));
+      await click(buttonNamed("Sections"));
+      const height = () => Number.parseFloat((pill() as HTMLElement).style.height);
+      expect([taller()!.getAttribute("aria-expanded"), taller()!.getAttribute("aria-label")]).toEqual(["false", "Make the panel taller"]);
+      await click(taller());
+      await tick(700);
+      expect([taller()!.getAttribute("aria-expanded"), height()]).toEqual(["true", 788]);
+      // A section opens at the height that the list had.
+      await click(front()!.querySelector("[data-section-row] button"));
+      expect(taller()!.getAttribute("aria-expanded")).toBe("true");
+      await click(taller());
+      await tick(700);
+      expect([taller()!.getAttribute("aria-expanded"), height()]).toEqual(["false", 456]);
+      await click(taller());
+      await click([...front()!.querySelectorAll("button")].find((b) => b.textContent === "Done")!);
+      await click(buttonNamed("Sections"));
+      expect(taller()!.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  });
+});
+
+describe("the height of a form while someone types", () => {
+  const taller = () => front()!.querySelector('[data-grip] > button[aria-expanded]')!.getAttribute("aria-expanded");
+  /** A phone of 844 px, with a finger and a visual viewport. */
+  const typing = async (run: (vv: EventTarget & { height: number }, input: HTMLElement) => Promise<void>) => {
+    const real = { matchMedia: globalThis.matchMedia, vv: Object.getOwnPropertyDescriptor(globalThis, "visualViewport"), rect: HTMLElement.prototype.getBoundingClientRect };
+    const vv = Object.assign(new EventTarget(), { height: 844, width: 390, offsetTop: 0, scale: 1 });
+    Object.defineProperty(globalThis, "visualViewport", { value: vv, configurable: true });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 844 });
+    HTMLElement.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 844, left: 0, right: 390, width: 390, height: 844 }) as DOMRect;
+    globalThis.matchMedia = ((q: string) => ({ matches: q.includes("coarse"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    try {
+      await phone();
+      await click(buttonNamed("Edit"));
+      await click(buttonNamed("Sections"));
+      await click(document.querySelector("[data-section-row] button"));
+      await run(vv, front()!.querySelector<HTMLElement>("input,[contenteditable=true]")!);
+    } finally {
+      globalThis.matchMedia = real.matchMedia;
+      HTMLElement.prototype.getBoundingClientRect = real.rect;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      if (real.vv) Object.defineProperty(globalThis, "visualViewport", real.vv);
+      else delete (globalThis as { visualViewport?: unknown }).visualViewport;
+    }
+  };
+
+  test("a keyboard that the browser tells of: the page stays in sight over the form", () =>
+    typing(async (vv, input) => {
+      await act(async () => input.focus());
+      vv.height = 508;
+      await act(async () => void vv.dispatchEvent(new Event("resize")));
+      await tick(KEYBOARD_WAIT_MS + 160);
+      expect([taller(), (pill() as HTMLElement).style.height]).toEqual(["false", "292px"]);
+    }));
+  test("a keyboard that it does not tell of: the form gets the room, and gives it back", () =>
+    typing(async (_vv, input) => {
+      await act(async () => input.focus());
+      await tick(KEYBOARD_WAIT_MS + 160);
+      expect(taller()).toBe("true");
+      await act(async () => input.blur());
+      await tick(160);
+      expect(taller()).toBe("false");
+    }));
+});
+
+test("Add section goes up too; a tap on the page makes it lower first, and then closes it", async () => {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 844 });
+  try {
+    await phone();
+    await click(buttonNamed("Edit"));
+    await click(buttonNamed("Sections"));
+    await click(buttonNamed("Add section"));
+    await tick(30);
+    expect(front()!.getAttribute("aria-label")).toBe("Add section");
+    // A finger pulls the header up.
+    const head = front()!.querySelector<HTMLElement>("[data-grip]")!;
+    const touch = (type: string, y: number) => act(async () => void head.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: type === "touchend" ? [] : [{ clientX: 100, clientY: y }] })));
+    await touch("touchstart", 500);
+    for (const y of [480, 380, 280, 200]) await touch("touchmove", y);
+    await touch("touchend", 200);
+    const tall = () => front()!.querySelector("[data-grip] > button[aria-expanded]")!.getAttribute("aria-expanded");
+    expect(tall()).toBe("true");
+    const strip = () => [...pill().parentElement!.children].filter((e) => e.classList.contains("bg-scrim") && !e.classList.contains("pointer-events-none")).at(-1)!;
+    await click(strip());
+    expect([front()!.getAttribute("aria-label"), tall()]).toEqual(["Add section", "false"]);
+    await click(strip());
+    await tick(30);
+    expect([front()!.getAttribute("aria-label"), tall()]).toEqual(["Sections", "false"]);
+  } finally {
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  }
+});
+
 test("Undo keeps the options on the section that moved", async () => {
   await phone();
   await click(buttonNamed("Edit"));
