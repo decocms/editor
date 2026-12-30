@@ -1,4 +1,4 @@
-// The one check of the draft used last that the editor, not the person, chose (`forgetOldPick`), and its notice.
+// The one check of the draft used last that the editor, not the person, chose (`oldPick`), and its notice.
 import { createRoot, useDom } from "./dom";
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
@@ -7,25 +7,30 @@ import type { CmsClient } from "../web/editor/cms";
 import { WasInNotice } from "../web/editor/draft-bar";
 import { MonitorProvider } from "../web/editor/monitor";
 import { OneToaster } from "../web/editor/toaster";
-import { EditorProvider, forgetOldPick, storedDraft, useEditor, type EditorState } from "../web/editor/store";
+import { EditorProvider, forgetOldPick, oldPick, storedDraft, useEditor, type EditorState } from "../web/editor/store";
 
 useDom();
 afterEach(() => localStorage.clear());
 
 const row = (name: string, createdBy: string) => ({ name, createdBy, createdAt: "2026-01-01T00:00:00Z", slug: name, via: "studio", previewUrl: null, etag: null, pointer: null });
-const LIST = [row("ana-aaaaaaaa", "u-ana"), row("ana-silva-bbbbbbbb", "u-silva"), row("sites-cccccccc", "u-silva"), row("bia-dddddddd", "u-bia"), row("ana-eeeeeeee", "")] as never as Parameters<typeof forgetOldPick>[2];
+const LIST = [row("ana-aaaaaaaa", "u-ana"), row("ana-silva-bbbbbbbb", "u-silva"), row("sites-cccccccc", "u-silva"), row("bia-dddddddd", "u-bia"), row("ana-eeeeeeee", "")] as never as Parameters<typeof oldPick>[2];
 const ME = { userId: "u-ana", prefix: "ana" };
 const KEY = "sites:draft:acme/shop";
 const MARK = "sites:draft-checked:acme/shop";
-const check = ({ me = ME as Parameters<typeof forgetOldPick>[3], prefix = "ana", canWrite = true } = {}) => forgetOldPick("acme", "shop", LIST, me, prefix, canWrite)?.name ?? null;
+const check = ({ me = ME as Parameters<typeof oldPick>[3], prefix = "ana", canWrite = true } = {}) => oldPick("acme", "shop", LIST, me, prefix, canWrite)?.name ?? null;
 
-describe("forgetOldPick", () => {
-  test("another person's draft with the person's prefix, or `sites-`, is forgotten", () => {
+describe("oldPick", () => {
+  test("another person's draft with the person's prefix, or `sites-`, is found; it is forgotten only with the notice", () => {
     for (const name of ["ana-silva-bbbbbbbb", "sites-cccccccc"]) {
       localStorage.clear();
       localStorage.setItem(KEY, name);
       expect(check()).toBe(name);
+      expect(localStorage.getItem(KEY)).toBe(name);
+      expect(check()).toBe(name); // the notice was not there yet: again
+      forgetOldPick("acme", "shop");
       expect(localStorage.getItem(KEY)).toBeNull();
+      localStorage.setItem(KEY, name);
+      expect(check()).toBeNull();
     }
     localStorage.clear();
     localStorage.setItem(KEY, "sites-cccccccc");
@@ -42,9 +47,33 @@ describe("forgetOldPick", () => {
     keeps("ana-aaaaaaaa"); // their own
     keeps("bia-dddddddd"); // a name that the old rule did not take: a pick
     keeps("ana-eeeeeeee"); // nobody knows who made it
-    keeps("ana-silva-bbbbbbbb", { canWrite: false });
+  });
+  test("a person who may not write now, or has edits that are not saved: the draft stays, and a later visit checks", () => {
+    localStorage.setItem(KEY, "ana-silva-bbbbbbbb");
+    expect(check({ canWrite: false })).toBeNull();
     localStorage.setItem("editor:unsaved:acme/shop/ana-silva-bbbbbbbb", "[]");
-    keeps("ana-silva-bbbbbbbb");
+    expect(check()).toBeNull();
+    expect(localStorage.getItem(MARK)).toBeNull();
+    localStorage.removeItem("editor:unsaved:acme/shop/ana-silva-bbbbbbbb");
+    expect(check()).toBe("ana-silva-bbbbbbbb");
+  });
+  test("a browser whose storage is full keeps the draft: it would move the person on each visit", () => {
+    localStorage.setItem(KEY, "ana-silva-bbbbbbbb");
+    const has = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!;
+    const kept = localStorage;
+    const full = {
+      getItem: (k: string) => kept.getItem(k),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", { value: full, configurable: true });
+    try {
+      expect(check()).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", has);
+    }
+    expect(localStorage.getItem(KEY)).toBe("ana-silva-bbbbbbbb");
   });
   test("once: a pick after the check stays", () => {
     localStorage.setItem(KEY, "ana-aaaaaaaa");
@@ -94,6 +123,12 @@ test("the person's own draft opens, a notice says whose the other was, and its b
   await tick(30);
   expect(ed.draft?.name).toBe("ana-silva-bbbbbbbb");
   expect(localStorage.getItem(KEY)).toBe("ana-silva-bbbbbbbb");
+  // Back in their own: said once.
+  await tick(400);
+  await act(async () => void (await ed.selectDraft("ana-aaaaaaaa")));
+  await tick(400);
+  expect(ed.draft?.name).toBe("ana-aaaaaaaa");
+  expect([...document.querySelectorAll("[data-sonner-toast]:not([data-removed=true])")].filter((t) => t.textContent?.includes("You were in")).length).toBe(0);
   await act(async () => root.unmount());
   host.remove();
 });

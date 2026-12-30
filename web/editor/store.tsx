@@ -274,24 +274,29 @@ const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson)
 
 const checkedKey = (org: string, site: string) => `sites:draft-checked:${org}/${site}`;
 /**
- * Once for each site in a browser: forgets the draft used last when the editor, not the person, chose it. Until
- * 2026-12-30 a draft counted as the person's when its name started with their prefix, or in an MCP host with `sites-`, so
- * it could be another person's. Returns that draft. One with edits that are not saved here stays.
+ * Once for each site in a browser: the draft used last, when the editor, not the person, chose it. Until 2026-12-30 a
+ * draft counted as the person's when its name started with their prefix, or in an MCP host with `sites-`, so it could be
+ * another person's. `forgetOldPick` then forgets it, with the notice that says so.
  */
-export function forgetOldPick(org: string, site: string, list: readonly DraftRow[], me: DraftPerson, prefix: string, canWrite: boolean): DraftRow | null {
+export function oldPick(org: string, site: string, list: readonly DraftRow[], me: DraftPerson, prefix: string, canWrite: boolean): DraftRow | null {
   const old = list.find((d) => d.name === storedDraft(org, site));
   // Who the person is must be known, or this one check says nothing.
-  if (!old || !me.userId || readStored(checkedKey(org, site))) return null;
+  if (!old || !me.userId || readStored(checkedKey(org, site)) === "1") return null;
+  // Not now: a later visit checks again.
+  if (!canWrite || readStored(journalKey(org, site, old.name)) !== null) return null;
+  const theirs = !!old.createdBy && old.createdBy !== me.userId && (old.name.startsWith(`${prefix}-`) || old.name.startsWith("sites-"));
+  // "0": found, and the person was not told yet. A browser that cannot keep it (its storage is full) would move them on
+  // each visit, so the draft stays.
+  const mark = theirs ? "0" : "1";
+  writeStored(checkedKey(org, site), mark);
+  return theirs && readStored(checkedKey(org, site)) === mark ? old : null;
+}
+/** Forgets the draft of `oldPick`: only together with its notice, so nobody is moved without a word. */
+export function forgetOldPick(org: string, site: string): void {
   writeStored(checkedKey(org, site), "1");
-  if (!canWrite || !old.createdBy || old.createdBy === me.userId) return null;
-  if (!old.name.startsWith(`${prefix}-`) && !old.name.startsWith("sites-")) return null;
-  if (readStored(journalKey(org, site, old.name)) !== null) return null;
   try {
     localStorage.removeItem(storeKey(org, site));
-  } catch {
-    return null;
-  }
-  return old;
+  } catch {}
 }
 
 /**
@@ -492,6 +497,7 @@ export function EditorProvider({
           switching.current = undefined;
           hostOpened.current = null;
           beforeHost.current = null;
+          setWasIn(null);
         }
         const keep = sameSite ? draftRef.current : null;
         const wanted = hostDraftRef.current !== followed.current ? hostDraftRef.current : null;
@@ -509,7 +515,7 @@ export function EditorProvider({
         const added = wanted && !list.some((d) => d.name === wanted) ? await fetchHostDraft(wanted, ahead) : null;
         if (!live) return;
         if (added) list = [...list, added];
-        const old = forgetOldPick(org, site, list, me, prefix, canWrite);
+        const old = oldPick(org, site, list, me, prefix, canWrite);
         if (old) stored = null;
         const fromHost = wanted ? list.find((d) => d.name === wanted) : undefined;
         if (fromHost) {
@@ -520,10 +526,13 @@ export function EditorProvider({
         // No draft yet: one is created only when the person opens Content (ensureDraft), not on every visit.
         const res = added ?? (pick ? await (ahead && pick.name === first ? ahead.catch(() => client.getDraft(pick.name)) : client.getDraft(pick.name)) : null);
         if (!live) return;
+        if (old && old.name !== res?.name) {
+          forgetOldPick(org, site);
+          setWasIn(old);
+        }
         setDrafts(list);
         setLabels(labelsOfRows(list));
         if (res) setDraft(res);
-        if (old && old.name !== res?.name) setWasIn(old);
         setPicked(true);
       } catch (e) {
         if (live) setError(e instanceof Error ? e.message : String(e));
@@ -1090,6 +1099,13 @@ export function EditorProvider({
       removeEventListener("online", online);
     };
   }, [flush]);
+  // The editor closes and its page stays (another site, in the MCP app): what is not saved stays in this browser. An
+  // autosave that waits still runs.
+  const leaves = useRef(() => {});
+  leaves.current = () => {
+    if (hasUnsaved()) writeJournal();
+  };
+  useEffect(() => () => leaves.current(), []);
 
   /** Saves what waits; throws when an edit is still not saved (a failed save, a conflict), so nothing goes without it. */
   const settle = useCallback(async () => {
@@ -1178,6 +1194,8 @@ export function EditorProvider({
   const [draftFailed, setDraftFailed] = useState<string | null>(null);
   /** Another object for each site, and after the editor closes: a creation that waits for its next try stops. */
   const place = useRef({});
+  /** The name of the person's draft while it is not created. */
+  const newName = useRef<{ at: string; name: string } | null>(null);
   useEffect(
     () => () => {
       place.current = {};
@@ -1288,8 +1306,10 @@ export function EditorProvider({
         const at = place.current;
         setDraftFailed(null);
         await creatingDraft(async () => {
-          // One name for all the tries: a try whose answer was lost made that draft, not one more.
-          const name = nextDraftName(prefix);
+          // One name until it is there, also for "Try again": a try whose answer was lost made that draft, not one more.
+          const of = `${org}/${site}`;
+          if (newName.current?.at !== of) newName.current = { at: of, name: nextDraftName(prefix) };
+          const { name } = newName.current;
           let res: DraftResource | null = null;
           for (let i = 0; !res; i++) {
             try {
@@ -1307,6 +1327,7 @@ export function EditorProvider({
               if (place.current !== at || intent.current !== my) return;
             }
           }
+          newName.current = null;
           if (place.current !== at) return;
           setDrafts([...list, res]);
           personOpens(my, res);

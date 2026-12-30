@@ -65,6 +65,7 @@ test("three tries of the same draft, with longer pauses; then the reason, and no
   await act(async () => m.again()!.click());
   await tick(50);
   expect(m.names.length).toBe(4);
+  expect(m.names[3]).toBe(m.names[0]!); // a try whose answer was lost made this draft, not another
   expect(m.ed().draft?.name).toBe(m.names[3]!);
   expect(m.again()).toBeUndefined();
   await m.close();
@@ -99,4 +100,22 @@ test("the tries stop when the editor closes", async () => {
   await m.close();
   await new Promise((r) => setTimeout(r, 800));
   expect(m.names.length).toBe(1);
+});
+
+test("edits that are not saved stay in this browser when the editor closes (another site)", async () => {
+  const cms = new FakeCms({ home: { __resolveType: "page", name: "Home", path: "/", sections: [] } }, null);
+  const client = Object.assign(Object.create(null), cms.client(), {
+    save: async () => {
+      throw new Error("offline");
+    },
+  }) as CmsClient;
+  let ed!: EditorState;
+  const Grab = () => ((ed = useEditor()), null);
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana"><Grab /></EditorProvider>));
+  await tick(50);
+  await act(async () => ed.edit("home", { __resolveType: "page", name: "Changed" }));
+  await act(async () => root.unmount());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(localStorage.getItem("editor:unsaved:acme/shop/ana-draft001")).toContain("Changed");
 });

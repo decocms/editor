@@ -19,7 +19,11 @@ const LONG = {
 const page = (section: object) => ({ __resolveType: "page", name: "Home", path: "/", sections: [section] });
 
 let end: () => Promise<void>;
-afterEach(() => end());
+afterEach(async () => {
+  await end();
+  // An edit that a test left unsaved comes back in the next one.
+  localStorage.clear();
+});
 
 async function open(fields = 60) {
   const cms = new FakeCms({ home: page(LONG) }, longMeta(fields));

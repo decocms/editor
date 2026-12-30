@@ -135,8 +135,11 @@ export function WasInNotice() {
   const back = ed.draft?.name === wasIn?.name;
   const open = useRef(selectDraft);
   open.current = selectDraft;
+  // Said once: not again when they leave that draft later.
+  const over = useRef<typeof wasIn>(null);
   useEffect(() => {
-    if (!wasIn || back) return;
+    if (back) over.current = wasIn;
+    if (!wasIn || over.current === wasIn) return;
     toast.info(name ? tr("draftBar.wasInDraftOf", { name }) : tr("draftBar.wasInDraftOfSomeone"), {
       id: WAS_IN_TOAST,
       description: tr("draftBar.wasInDetail"),
