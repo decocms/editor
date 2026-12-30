@@ -2,7 +2,7 @@
 // into the system prompt of the chat next to the app ("App Context"), so the chat edits content in the draft that the
 // person has open instead of in the repository's `.deco/blocks` files. The chat does not write the draft itself: it hands
 // each change to this editor with `edit_open_draft` (web/handoff.ts), which saves it as the person.
-import { HANDOFF_TOOL, READ_TOOL } from "../src/handoff";
+import { HANDOFF_TOOL, READ_TOOL, VISIBLE_CALL_RULE } from "../src/handoff";
 
 export interface OpenDraft {
   org: string;
@@ -87,7 +87,8 @@ export function draftModelContext(o: OpenDraft): { text: string; structured: Rec
       lines.push(
         `Content changes (texts, images, sections, pages) go to this draft through the open editor: call the editor tool \`${HANDOFF_TOOL}\` with { org: "${o.org}", site: "${o.site}", draft: "${o.draft}", summary, changes: [{ block, path, value }] }. \`path\` is a JSON Pointer in the block's body, taken from the body below: a section's fields sit on the section itself ("/sections/0/title", no \`props\`; a multivariate page's sections are at "/sections/variants/0/value/value/0/title"), "" for a whole body.`,
         `If the person means another draft than \`${o.draft}\`, do not call it: tell them to open that draft in the editor first.`,
-        "The editor applies the change as the person, saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: you tell the person. After the call, say in your own words what you changed and in which draft. The editor's answer comes in this context (\"The last change handed from the chat …\"): when it says the change was not applied or waits for the person, tell them plainly why and what to do; do not retry another way.",
+        `The tool's answer does not mean the change was saved: the editor applies it as the person, saves it and shows it in its form and preview only when the chat shows the call. ${VISIBLE_CALL_RULE}`,
+        "Nothing in the chat shows the result: you tell the person. After the call, say in your own words what you sent and to which draft. Do not say it is saved or done until this context says so: the editor's answer comes here (\"The last change handed from the chat …\", with your summary). When it says the change was not applied or waits for the person, tell them plainly why and what to do; do not retry another way. If no such line names your change, nothing was applied.",
         "Do not write the draft with `content_rpc`, `create_draft`, `update_draft` or `delete_draft`, and do not edit `.deco/blocks` files in the repository for content: this site's content lives in the editor's drafts.",
         `To check a change or see a block that is not open, call \`${READ_TOOL}\` with { org: "${o.org}", site: "${o.site}", draft: "${o.draft}", blocks: [names] }: the open editor reads them as the person, and their bodies come in this context on the next turn. Do not read the draft with \`content_rpc\` or \`get_draft\` from the chat: deco Studio gives them no deco Editor token there, so they answer 401 even when the edit worked.`,
       );

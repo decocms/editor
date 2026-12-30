@@ -1694,3 +1694,13 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place and asks the person to check it.
 - Undo: Revert the pull request. Its links then open the page in the person's own draft.
 - Status: open
+
+### 2026-12-30 · fix/edit-open-draft-honest-answer · Honest answer, no terminal check on the server
+
+- Agent: claude-opus-5-5
+- Context: An agent called `edit_open_draft` from a sandbox terminal in a pipe. No card showed, so nothing was applied, but the answer said "Handed to the deco Editor". Thais approved an honest answer only: no new credential, no relay.
+- Decision: The answer of `edit_open_draft` and `read_open_draft` says "Not applied yet" (or "Not read yet") and tells the model to wait for the editor's outcome line. It stays `isError: false`. The server does not try to detect a terminal call: Studio's proxy (`CONNECTION_TOOL_CALL`) sends the same request as a chat call. The rule for the model allows one plain `decocms tools call CONNECTION_TOOL_CALL` command with inline JSON, because Studio shows that command as the tool and its card. It forbids pipes, redirects, heredocs, `-d @file` and scripts.
+- Other options: `isError: true` for calls through an OAuth grant (other hosts can possibly show the card, so this can refuse good calls; not verified); a guess from headers or `_meta` (no field tells the paths apart); "never from a terminal" (Studio itself tells sandbox runs to use the plain CLI command, so the two rules would conflict).
+- Risk: low
+- Undo: revert the commit; the old text of `handoffText` and `readText` comes back.
+- Status: open
