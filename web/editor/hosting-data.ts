@@ -41,6 +41,8 @@ export interface DeployEvent {
   env: string;
   commit: string | null;
   label: string;
+  /** Only content went live: the code did not change. */
+  contentOnly: boolean;
   status: EventStatus;
   actor: string | null;
   at: string | null;
@@ -138,12 +140,37 @@ export function toDeployments(data: unknown): Deployment[] {
   return out.sort((a, b) => rank(b) - rank(a) || (Date.parse(b.at ?? "") || 0) - (Date.parse(a.at ?? "") || 0));
 }
 
+const isProduction = (d: Deployment) => d.env !== "preview" && (d.production || d.env === "production");
+/** The production deployment: the one that serves, else the newest. A preview never is. */
+export const productionDeployment = (ds: Deployment[]) => ds.find(isProduction) ?? null;
+
+/** What a deploy of the "current" code publishes: the code of the newest production build. It is not always the code that
+ * is live: the build may have failed, or still run. `live`: the code that is live, when it is another one. */
+export function deploysNext(ds: Deployment[], history: DeployEvent[]): { commit: string; build: "failed" | "running" | null; live: string | null } | null {
+  const production = productionDeployment(ds);
+  if (!production) return null;
+  const tones: Partial<Record<Tone, "failed" | "running">> = { destructive: "failed", warning: "running" };
+  const time = (at: string | null) => Date.parse(at ?? "") || 0;
+  const newest = [
+    ...history.filter((e) => e.env === "production").map((e) => ({ commit: e.commit, at: e.at, contentOnly: e.contentOnly && e.status !== "failed" && e.status !== "pending", build: tones[EVENT_STATUS[e.status]?.tone ?? "secondary"] ?? null })),
+    // The one that is live counts when its own build failed or still runs: its date can be after a newer build's start.
+    ...ds.filter(isProduction).map((d) => ({ commit: d.commit ?? d.shortCommit, at: d.at, contentOnly: false, up: d.up, build: tones[phaseStatus(d).tone] ?? null })).filter((b) => !b.up || b.build),
+  ]
+    .filter((b) => b.commit)
+    .sort((a, b) => time(b.at) - time(a.at))[0];
+  const live = production.up ? (production.shortCommit ?? production.id) : null;
+  const commit = newest?.commit?.slice(0, 7) ?? production.shortCommit ?? production.id;
+  return { commit, build: newest?.build ?? null, live: live === commit || newest?.contentOnly ? null : live };
+}
+
 /** The deployment serving the site (Studio's "Live in production"), if any. */
 export const liveDeployment = (ds: Deployment[]) => ds.find((d) => d.up) ?? null;
 
 /** A deployment's state as a pill. */
 export function deploymentStatus(d: Deployment): { label: string; tone: Tone } {
-  if (d.up) return { label: tr("common.live"), tone: "success" };
+  return d.up ? { label: tr("common.live"), tone: "success" } : phaseStatus(d);
+}
+function phaseStatus(d: Deployment): { label: string; tone: Tone } {
   const p = (d.phase ?? "").toLowerCase();
   if (/fail|error/.test(p)) return { label: tr("hosting.failed"), tone: "destructive" };
   if (/build|pend|progress|queue/.test(p)) return { label: tr("hosting.building"), tone: "warning" };
@@ -171,7 +198,7 @@ export function toDeployEvents(data: unknown, servingCommit: string | null): Dep
     const outcome = (str(e.outcome) ?? "").toLowerCase();
     const status: EventStatus =
       outcome === "failure" ? "failed" : outcome === "pending" ? "pending" : servingCommit && commit === servingCommit ? "live" : outcome === "success" ? "ready" : "unknown";
-    return [{ id, env: (str(e.env) ?? "production").toLowerCase(), commit, label: eventLabel(e), status, actor: str(e.actor), at: str(e.createdAt) }];
+    return [{ id, env: (str(e.env) ?? "production").toLowerCase(), commit, label: eventLabel(e), contentOnly: (str(e.type) ?? "").toLowerCase() === "fast-deploy", status, actor: str(e.actor), at: str(e.createdAt) }];
   });
 }
 
@@ -193,9 +220,14 @@ export const EVENT_STATUS: Record<EventStatus, { label: string; tone: Tone } | n
 
 const scopeOf = (v: unknown): EnvScope => (v === "build" ? "build" : "runtime");
 
-/** GET env → the variables set in Studio (`vars`, editable) and the ones the site's code declares (`codeVars`). */
+/** GET env → the variables set in Studio (`vars`, editable) and the ones the site's code declares (`codeVars`). `vars` is
+ * saved whole, so what is not understood here would be deleted, or saved as empty: it throws. A number or a boolean is an old value
+ * that nobody checked: the site gets it as a text. */
 export function toEnv(data: unknown): { vars: EnvVar[]; codeVars: EnvVar[] } {
-  const map = (rows: Record<string, unknown>[]) => rows.flatMap((v) => (str(v.name) ? [{ name: v.name as string, value: typeof v.value === "string" ? v.value : "", scope: scopeOf(v.scope) }] : []));
+  const saved = obj(data).vars;
+  const known = (v: unknown) => !!str(obj(v).name) && ["string", "number", "boolean"].includes(typeof obj(v).value) && [undefined, null, "runtime", "build"].includes(obj(v).scope as string);
+  if (!Array.isArray(saved) || !saved.every(known)) throw new Error(tr("hosting.theVariablesCouldNotBeRead"));
+  const map = (rows: Record<string, unknown>[]) => rows.flatMap((v) => (str(v.name) ? [{ name: v.name as string, value: v.value === undefined || v.value === null || typeof v.value === "object" ? "" : String(v.value), scope: scopeOf(v.scope) }] : []));
   return { vars: map(listOf(obj(data).vars)), codeVars: map(listOf(obj(data).codeVars)) };
 }
 

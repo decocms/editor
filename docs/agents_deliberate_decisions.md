@@ -1455,6 +1455,22 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert the pull request.
 - Status: open
 
+### 2026-12-30 · phone-hosting · Hosting on a phone: one drawer, and a question before the live site changes
+
+- Agent: claude-opus-5-6
+- Context: Hosting has no mock. The rows had a "⋯" menu of 28 px, and the forms were dialogs of the desktop.
+- Decision:
+  - A row opens the drawer, with the actions of its old menu. A secret does not open: nothing more is known about it.
+  - "Redeploy" asks first, and only the production deployment has it. A deploy publishes the newest production code, which is not always the code that is live: the question names that code, says when its build failed or still runs, and says what is live. The desktop does not ask and still shows it on each deployment that is up.
+  - After "Add domain" the drawer shows the DNS records of the new domain. A tap copies a name or a value.
+  - Studio saves the variables as one list. On a phone, the list is read again just before it is saved: a page that was open for hours would delete what a colleague added. If that read fails, or answers something that is not a list of variables, nothing is saved. When a colleague changed or deleted the same variable, the person says whose value stays.
+  - `toEnv` refuses an answer that it does not understand, on the desktop too. Before, it was an empty list, and the next save would delete all the variables.
+  - A form with a text asks before it closes.
+- Other options: Keep the menus and make them larger (two ways to open a row in the same app).
+- Risk: medium. The actions change domains and variables of a live site. Each one that deletes names what it deletes.
+- Undo: Revert the pull request.
+- Status: open
+
 ### 2026-12-30 · phone-grip-sort · A grip puts the rows of a phone in another order
 
 - Agent: claude-opus-5-6
