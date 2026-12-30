@@ -1743,3 +1743,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. A refresh that takes from 5 s to about 6.6 s now ends a little later, with a reload, and the page loses its client state (its scroll, for example).
 - Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_MS` to another value.
 - Status: open
+
+### 2026-12-30 · fix/phone-preview-tap · The page on screen stays usable during a reload
+
+- Agent: claude-opus-5-6
+- Context: A reload loads a second frame behind the page on screen, for up to 15 s. The editor then heard only the second frame: a tap on the page on screen painted its section but opened no form. The second frame was also on top (transparent, with no pointer events). In Chromium, a touch swipe sometimes scrolled that hidden frame. Both defects are older than today. The 5 s deadline of a router refresh (#333) made this reload start on sites whose refresh takes from 5 s to 15 s.
+- Decision:
+  - The channel also hears `wireframe:select` and `wireframe:link` from the page on screen, at the origin where its wireframe loaded. The wireframe messages of the editor go to both pages. Only the newest document gets the scroll to the section of a link, and only that document says that it landed.
+  - The second frame is under the page on screen (`-z-10`).
+- Other options: revert #333 (a hung refresh waits 15 s again, and the reload after it has the same defects); `visibility: hidden` on the second frame (it also corrected the scroll, but the browser can skip its drawing until it comes on screen).
+  - Only a page on screen that was loaded for the open page (the same block and the same path, kept with the frame) is heard. When another page opens, the old one gets `wireframe:deactivate`.
+  - After a delete, a move or another variant, the old document can have another section at the same index. A pick from it is dropped when its `manifestKey` is not one of the keys of the open section with that index. `wireframe:link` now has that key too.
+- Known limit: two sections of the same type have the same key. During a reload after such a change, a tap on one of them can open the other one.
+- Risk: medium, only while a frame loads.
+- Undo: Revert the pull request.
+- Status: open

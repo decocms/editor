@@ -1613,7 +1613,12 @@ export function DesktopFrame({ fit, full, children }: { fit: ReturnType<typeof d
 }
 
 /** One preview frame: what it loads, and its React key (a new key is a new document). */
-export type PreviewFrame = { url: string; key: string };
+export type PreviewFrame = { url: string; key: string; of?: PreviewOf };
+/** The page a frame was asked for: its block (null: not known yet) and its path. The address alone can't tell. */
+export type PreviewOf = { page: string | null; path: string };
+/** Whether `frame` was loaded for the page that is `open`. */
+export const isFrameOf = (frame: PreviewFrame | null, open: PreviewOf): boolean =>
+  !!frame?.of && frame.of.path === open.path && (frame.of.page === null || frame.of.page === open.page);
 /** The frame on screen, and the one loading behind it (it replaces the shown one once loaded). */
 export type PreviewFrames = { shown: PreviewFrame | null; incoming: PreviewFrame | null };
 /** A frame that never says it loaded still replaces the shown one after this long. */
@@ -1975,6 +1980,7 @@ export function DraftPreview({
   useEffect(mount.on, [mount]);
   const draftNow = useRef(draftName);
   draftNow.current = draftName;
+  const openPage = (): PreviewOf => ({ page: live.current.page ?? null, path: live.current.path });
   const hostRef = useRef<StudioChannelHost | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
@@ -2022,7 +2028,7 @@ export function DraftPreview({
   const arriving = useRef<number | null>(null);
   const sync = () => {
     const host = hostRef.current;
-    if (!host?.has("wireframe")) return;
+    if (!host) return;
     const { sections: wire, editing: on } = live.current;
     if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
@@ -2046,9 +2052,14 @@ export function DraftPreview({
       build: process.env.EDITOR_BUILD ?? "",
       // The newest document: a frame loading behind the shown one says deco:ready first, so its modules load.
       frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
+      // The person still uses the page on screen meanwhile: its taps select, and it gets the outlines. Not when another
+      // page was opened: its sections are not the ones of the form.
+      shown: () => (isFrameOf(framesNow.current.shown, openPage()) ? (frameRef.current?.contentWindow ?? null) : null),
       onWireframeReady: sync,
-      onWireframe: (m) => {
-        const { focus: open, onPick: pick, onLink: follow } = live.current;
+      onWireframe: (m, old) => {
+        const { focus: open, onPick: pick, onLink: follow, sections: wire } = live.current;
+        // The page from before a delete, a move or another variant: its section with this index can be another one.
+        if (old && (m.type === "wireframe:select" || m.type === "wireframe:link") && m.sectionIndex !== null && !(m.manifestKey && wire?.keys[m.sectionIndex]?.includes(m.manifestKey))) return;
         if (m.type === "wireframe:hover") return;
         if (m.type === "wireframe:landed") {
           if (arriving.current === m.sectionIndex) arriving.current = null;
@@ -2155,11 +2166,16 @@ export function DraftPreview({
   ]), edit);
   editingRef.current = pageEdit.editing;
   const wantUrl = frameSrc ?? src;
-  const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
+  const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}`, of: openPage() } : null;
   useEffect(() => {
     render.frameLoad();
     setFrames((f) => requestFrame(f, want));
   }, [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another page loads behind this one: this one stops its outlines.
+  useEffect(() => {
+    const win = frameRef.current?.contentWindow;
+    if (win && frames.incoming && !isFrameOf(frames.shown, openPage())) hostRef.current?.leave(win);
+  }, [frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], () => ({ ...flowProps(), ...mount.props }), {
     page: () => previewPageProps(live.current.page, live.current.path),
   });
@@ -2246,7 +2262,7 @@ export function DraftPreview({
   const frameClass = cn("size-full bg-white", size || phone ? "" : "rounded-lg border border-border");
   const frame = (
     src && frames.shown ? (
-      <div className="relative size-full">
+      <div className="relative isolate size-full">
         <iframe
           ref={frameRef}
           key={frames.shown.key}
@@ -2287,7 +2303,8 @@ export function DraftPreview({
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
-            className={cn(frameClass, "pointer-events-none absolute inset-0 opacity-0")}
+            // Under the page on screen: over it, a swipe could scroll this one, also with no pointer events.
+            className={cn(frameClass, "pointer-events-none absolute inset-0 -z-10 opacity-0")}
           />
         )}
       </div>
