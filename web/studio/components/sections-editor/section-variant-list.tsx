@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { GripVertical } from "lucide-react";
 import { SORTABLE_DROP_ANIMATION } from "@/lib/dnd-drop-animation.ts";
+import { LIFTED_ROW, useGripSort, useSortHost } from "@/lib/grip-sort";
 import { Button } from "@decocms/ui/components/button.tsx";
 import {
   Tooltip,
@@ -44,7 +45,14 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
 import { useT } from "@/i18n/use-t.ts";
-import { EditorRowActionsTrigger, editorRowClassName } from "./editor-list-row";
+import {
+  EditorRowActionsTrigger,
+  EditorRowMoves,
+  PHONE_MENU_ITEM,
+  editorRowClassName,
+  phoneRow,
+  type PhoneRow,
+} from "./editor-list-row";
 
 const VARIANT_ICON_COLOR = "oklch(0.65 0.15 160)";
 export const VARIANT_MENU_ITEM_CLASS =
@@ -124,9 +132,11 @@ function VariantRowContent({
   onRename,
   onDuplicate,
   onDelete,
+  phone,
 }: {
   label: string;
   rule?: string;
+  phone?: PhoneRow;
   canDelete: boolean;
   dragging?: boolean;
   onRename?: () => void;
@@ -141,7 +151,7 @@ function VariantRowContent({
       {compact ? (
         /* One slot for both: variant icon at rest, drag grip on hover or
            keyboard focus, and the grip alone on the dragging clone. */
-        <span className="relative size-4 shrink-0">
+        <span className={cn("relative size-4 shrink-0", phone && "hidden")}>
           <LayersThree01
             className={cn(
               "absolute inset-0 size-4 text-muted-foreground transition-opacity",
@@ -192,8 +202,12 @@ function VariantRowContent({
             classicClassName="size-6 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 data-[state=open]:opacity-100"
           />
           <DropdownMenuContent align="end">
+            {phone && (
+              <EditorRowMoves onUp={phone.onUp} onDown={phone.onDown} />
+            )}
             {onRename && (
               <DropdownMenuItem
+                className={cn(phone && PHONE_MENU_ITEM)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRename();
@@ -204,6 +218,7 @@ function VariantRowContent({
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
+              className={cn(phone && PHONE_MENU_ITEM)}
               onClick={(e) => {
                 e.stopPropagation();
                 onDuplicate?.();
@@ -214,6 +229,7 @@ function VariantRowContent({
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
+              className={cn(phone && PHONE_MENU_ITEM)}
               disabled={!canDelete}
               onClick={(e) => {
                 e.stopPropagation();
@@ -238,8 +254,10 @@ function SortableVariantRow({
   onRename,
   onDuplicate,
   onDelete,
+  phone,
 }: {
   entry: SortableVariantEntry;
+  phone?: PhoneRow;
   selected: boolean;
   canDelete: boolean;
   onSelect: () => void;
@@ -263,7 +281,8 @@ function SortableVariantRow({
       ref={setNodeRef}
       style={style}
       {...attributes}
-      {...listeners}
+      {...(phone ? undefined : listeners)}
+      data-sort-row={phone ? "" : undefined}
       onClick={onSelect}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -275,8 +294,13 @@ function SortableVariantRow({
       className={cn(
         editorRowClassName({ tone: compact ? "default" : "variant", selected }),
         isDragging ? "cursor-grabbing" : "cursor-grab",
+        phone && "min-h-11 cursor-pointer pl-11",
+        phone?.lifted && LIFTED_ROW,
       )}
     >
+      {phone && (
+        <span className="absolute inset-y-0 left-0 flex">{phone.grip}</span>
+      )}
       <VariantRowContent
         label={entry.label}
         rule={entry.rule}
@@ -284,6 +308,7 @@ function SortableVariantRow({
         onRename={onRename}
         onDuplicate={onDuplicate}
         onDelete={onDelete}
+        phone={phone}
       />
     </div>
   );
@@ -355,6 +380,19 @@ export function SectionVariantList({
   );
 
   const entryIds = entries.map((entry) => entry.id);
+
+  // On a phone the grip of a row drags it, and dnd-kit has no listener.
+  const onPhone = useSortHost() !== null;
+  const sort = useGripSort({
+    items: variants,
+    nameOf: (index) => variants[index]?.label ?? "",
+    onMove: (from, to) => {
+      setEntries((current) =>
+        remapEntryIndices(arrayMove([...current], from, to)),
+      );
+      onReorder(from, to);
+    },
+  });
 
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
@@ -449,7 +487,10 @@ export function SectionVariantList({
           items={entryIds}
           strategy={verticalListSortingStrategy}
         >
-          <div className={cn(compact ? "space-y-1" : "space-y-0.5")}>
+          <div
+            ref={sort.list as RefObject<HTMLDivElement | null>}
+            className={cn(compact ? "space-y-1" : "space-y-0.5")}
+          >
             {entries.map((entry) => (
               <SortableVariantRow
                 key={entry.id}
@@ -460,10 +501,16 @@ export function SectionVariantList({
                 onRename={onRename ? () => onRename(entry.index) : undefined}
                 onDuplicate={() => onDuplicate(entry.index)}
                 onDelete={() => onDelete(entry.index)}
+                phone={
+                  onPhone
+                    ? phoneRow(sort, entry.index, entries.length)
+                    : undefined
+                }
               />
             ))}
           </div>
         </SortableContext>
+        {onPhone && sort.status}
 
         {/* Portal to body so the overlay's `position: fixed` resolves against
             the viewport, not the workspace Panel's `transform:

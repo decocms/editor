@@ -1,13 +1,24 @@
 import type { ReactNode } from "react";
 import { Button } from "@decocms/ui/components/button.tsx";
-import { DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
-import { ChevronRight, DotsHorizontal, Plus } from "@untitledui/icons";
+import {
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@decocms/ui/components/dropdown-menu.tsx";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  DotsHorizontal,
+  Plus,
+} from "@untitledui/icons";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@decocms/ui/components/tooltip.tsx";
 import { useNewBlocksEditor } from "@/hooks/use-new-blocks-editor";
+import { useT } from "@/i18n/use-t.ts";
+import { type GripSort, useSortHost } from "@/lib/grip-sort";
 import { cn } from "@decocms/ui/lib/utils.ts";
 
 /**
@@ -40,7 +51,7 @@ export function editorRowClassName({
   className?: string;
 } = {}) {
   return cn(
-    "group relative flex touch-none select-none items-center gap-2 rounded-[var(--studio-control-radius,var(--radius-md))] px-2 py-2.5 transition-colors",
+    "group relative flex touch-none select-none in-data-[phone-frame]:touch-auto items-center gap-2 rounded-[var(--studio-control-radius,var(--radius-md))] px-2 py-2.5 transition-colors",
     selected ? TONE[tone].selected : TONE[tone].rest,
     className,
   );
@@ -112,22 +123,80 @@ export function EditorRowActionsTrigger({
   classicClassName?: string;
 }) {
   const compact = useNewBlocksEditor();
+  const phone = useSortHost() !== null;
   return (
     <DropdownMenuTrigger asChild>
       <Button
         type="button"
-        variant={compact ? "outline" : "ghost"}
+        variant={compact && !phone ? "outline" : "ghost"}
         size="icon"
         aria-label={label}
-        className={cn(compact ? REVEAL : classicClassName)}
+        // A finger does not hover: on a phone it is always in sight.
+        className={cn(
+          phone
+            ? "-my-2.5 -mr-1.5 size-11 shrink-0 rounded-full text-muted-foreground"
+            : compact
+              ? REVEAL
+              : classicClassName,
+        )}
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <DotsHorizontal className="h-3.5 w-3.5" />
+        <DotsHorizontal className={phone ? "size-5" : "h-3.5 w-3.5"} />
       </Button>
     </DropdownMenuTrigger>
   );
 }
+
+/** "Up" and "Down" in the menu of a row that a grip drags (a phone): the same moves with no drag. */
+export function EditorRowMoves({
+  onUp,
+  onDown,
+}: {
+  onUp?: () => void;
+  onDown?: () => void;
+}) {
+  const t = useT();
+  const item = (label: string, Icon: typeof ArrowUp, run?: () => void) => (
+    <DropdownMenuItem
+      className={PHONE_MENU_ITEM}
+      disabled={!run}
+      onClick={(e) => {
+        e.stopPropagation();
+        run?.();
+      }}
+    >
+      <Icon size={14} />
+      {label}
+    </DropdownMenuItem>
+  );
+  return (
+    <>
+      {item(t("pill.up"), ArrowUp, onUp)}
+      {item(t("pill.down"), ArrowDown, onDown)}
+    </>
+  );
+}
+/** A row of a menu that a finger can hit. */
+export const PHONE_MENU_ITEM = "min-h-11 text-[15px]";
+
+/** The grip and the moves of a row on a phone. */
+export interface PhoneRow {
+  grip: ReactNode;
+  lifted: boolean;
+  onUp?: () => void;
+  onDown?: () => void;
+}
+export const phoneRow = (
+  sort: GripSort,
+  index: number,
+  count: number,
+): PhoneRow => ({
+  grip: sort.grip(index),
+  lifted: sort.lifted === index,
+  onUp: index > 0 ? () => sort.move(index, index - 1) : undefined,
+  onDown: index < count - 1 ? () => sort.move(index, index + 1) : undefined,
+});
 
 /**
  * The last row of a list: add one more. A row rather than a block below the

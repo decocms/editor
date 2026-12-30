@@ -1454,3 +1454,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. In a frame of another site, the page is almost covered while someone types. A real iPhone was not tested.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-grip-sort · A grip puts the rows of a phone in another order
+
+- Agent: claude-opus-5-6
+- Context: Gimenes tried a mock where a long touch on a row lifts it. They asked for a grip icon to drag instead. In the lists of a form, a swipe on a row moved the row, and the form did not scroll.
+- Decision:
+  - The sections, the items of a list and the variants of a section have a grip on a phone. A finger on it lifts the row at once. The rest of the row opens it with a tap and scrolls with a swipe. There is no hint text.
+  - The options of a section open with a "⋯" button, not with the word "Options". Each menu has "Up" and "Down", so no person must drag. On the grip, the arrow keys move the row.
+  - Near the foot, the panel grows first, and then the list scrolls. A panel that grew stays tall.
+  - When someone else changes the order during a drag, the drag ends, nothing moves and a screen reader says so. When they change only the content of a row, the drag goes on.
+  - The phone has its own small code for this (`web/studio/lib/grip-sort.tsx`). dnd-kit measures the rows at the start and corrects only for a scroll, and here the panel grows under the finger. Desktop keeps dnd-kit, with no change.
+- Other options: A long touch on the row (hidden, and it needs a hint); dnd-kit on the phone too (the row leaves the finger when the panel grows).
+- Risk: medium. A move of a list item has no "Undo" notice, as on desktop. A real iPhone was not tested.
+- Undo: Revert the pull request.
+- Status: open

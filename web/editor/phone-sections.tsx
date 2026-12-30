@@ -1,6 +1,7 @@
 // The sections of a page on a phone: the same actions as Studio's SectionList (a drag, a row's icons and its menu), each
-// one a button with its name. Nothing drags, so the list scrolls under a finger.
+// one a button with its name. Only a row's grip drags it, so the list scrolls under a finger.
 import { tr } from "@/i18n/use-t.ts";
+import { LIFTED_ROW, useGripSort } from "@/lib/grip-sort";
 import { canMakeSectionReusable } from "@/components/sections-editor/page-sections";
 import type { SectionList } from "@/components/sections-editor/section-list";
 import { getSectionPreviewImageSrc } from "@/components/sections-editor/section-preview-image";
@@ -9,8 +10,8 @@ import { sectionDisplayLabel } from "@/components/sections-editor/section-title"
 import { canAddSectionVariant } from "@/components/sections-editor/section-variants";
 import { MissingRequiredMarker } from "@/components/sections-editor/missing-required-marker";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ArrowDown, ArrowUp, ChevronRight, Copy01, Cube01, Eye, EyeOff, Globe01, LayersThree01, Link01, Trash01 } from "@untitledui/icons";
-import { useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronRight, Copy01, Cube01, DotsHorizontal, Eye, EyeOff, Globe01, LayersThree01, Link01, Trash01 } from "@untitledui/icons";
+import { useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type RefObject } from "react";
 import { followItem } from "./conflict";
 
 type Icon = ComponentType<{ size?: number; className?: string }>;
@@ -46,7 +47,9 @@ export function PhoneSectionList({
     if (to !== open) setOpen(to);
   }
   // The options are in sight, also in a low panel; after a move the finger, or the focus, goes on with the same section.
-  const list = useRef<HTMLUListElement>(null);
+  const nameAt = (i: number) => sectionDisplayLabel(sections[i]!, rawSections[i], meta);
+  const sort = useGripSort({ items: rawSections, nameOf: nameAt, onMove: (from, to) => onReorder?.(from, to), onLift: () => setOpen(null) });
+  const { list, lifted } = sort;
   const moved = useRef<"up" | "down" | null>(null);
   useEffect(() => {
     const row = open === null ? null : list.current?.children[open];
@@ -59,10 +62,11 @@ export function PhoneSectionList({
   if (sections.length === 0) return <p className="pill-scale px-1 py-3 text-[15px] text-muted-foreground">{tr("sectionsEditor.sectionList.noSections")}</p>;
   const last = sections.length - 1;
   return (
-    <ul ref={list} className="pill-scale flex flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)]">
+    <>
+    <ul ref={list as RefObject<HTMLUListElement | null>} className={cn("pill-scale flex flex-col divide-y divide-border rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)]", lifted === null && "overflow-hidden")}>
       {sections.map((s, i) => {
         const raw = rawSections[i];
-        const name = sectionDisplayLabel(s, raw, meta);
+        const name = nameAt(i);
         const image = raw && meta ? getSectionPreviewImageSrc(raw, meta) : undefined;
         const Kind = s.isSavedBlock ? Globe01 : s.isMultivariate ? LayersThree01 : Cube01;
         const sub = [s.isHidden && tr("pill.hidden"), s.isSavedBlock ? tr("publishDialog.globalSection") : s.isMultivariate && tr("pill.withVariants")].filter(Boolean).join(" · ");
@@ -77,9 +81,10 @@ export function PhoneSectionList({
           onReorder?.(i, to);
         };
         return (
-          <li key={i} data-section-row={i}>
+          <li key={i} data-section-row={i} data-sort-row className={cn(lifted === i && LIFTED_ROW)}>
             <div className="flex min-h-15 items-center">
-              <button type="button" onClick={() => onSelect(i)} className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-2 pl-3.5 text-left active:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+              {!readOnly && sort.grip(i)}
+              <button type="button" onClick={() => onSelect(i)} className={cn("flex min-w-0 flex-1 items-center gap-3 self-stretch py-2 text-left active:bg-accent focus-visible:bg-accent focus-visible:outline-none", readOnly && "pl-3.5")}>
                 {image ? (
                   <img src={image} alt="" referrerPolicy="no-referrer" className="h-9 w-12 shrink-0 rounded-md object-cover shadow-[0_0_0_1px_var(--border)]" />
                 ) : (
@@ -99,9 +104,9 @@ export function PhoneSectionList({
                   onClick={() => setOpen(options ? null : i)}
                   aria-expanded={options}
                   aria-label={tr("pill.optionsOf", { name })}
-                  className="mr-1 h-11 shrink-0 rounded-xl px-2.5 text-[15px] text-muted-foreground active:bg-accent focus-ring"
+                  className={cn("mr-1.5 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-accent focus-ring", options && "bg-accent text-foreground")}
                 >
-                  {options ? tr("pill.less") : tr("pill.options")}
+                  <DotsHorizontal size={20} />
                 </button>
               )}
             </div>
@@ -126,6 +131,8 @@ export function PhoneSectionList({
         );
       })}
     </ul>
+    {sort.status}
+    </>
   );
 }
 
