@@ -10,7 +10,7 @@ import { ChevronLeft, ChevronRight, Trash01 } from "@untitledui/icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addMonths, buildMonthWeeks, calendarCampaigns, CAMPAIGN_GROUPS, campaignColors, groupCampaigns, placeWeekSegments, startOfDay, startOfMonth, weekdays, type CalendarCampaign } from "./campaign-calendar";
 import { Empty } from "./empty";
-import { BigButton, Group, Label, PillOver, Row, SearchField, useFocusBack } from "./pill";
+import { BigButton, Group, Label, PillOver, Row, SearchField } from "./pill";
 import { Gauge, ShareRing } from "./ui/gauge";
 import { Settled } from "./ui/settled";
 
@@ -39,7 +39,6 @@ function OpenDrawer({ name, exists, onClose, onDelete, canWrite, children }: { n
   // It can open with a button under the finger that opened it: the second tap of a double tap must not change the share.
   const opened = useRef({ on: false, times: 0 });
   if (opened.current.on !== on) opened.current = { on, times: opened.current.times + (on ? 1 : 0) };
-  useFocusBack(on);
   return (
     <PillOver open={on} onClose={onClose} title={name ?? ""} subtitle={tr(canWrite ? "pill.savedAsYouGo" : "draftBar.viewOnly")} end={{ label: tr("common.done"), go: onClose }} size="fit">
       <Settled at={String(opened.current.times)}>
