@@ -7,7 +7,7 @@
 // ETag, so an open revalidates them (304) instead of downloading them, and V8 reuses its compiled code, which an
 // inline script never gets.
 import bundledHtml from "../dist-mcp/index.html";
-import { APP_ASSETS_PATH } from "./app-assets";
+import { ANALYTICS_COLLECT, ANALYTICS_SCRIPT, APP_ASSETS_PATH } from "./app-assets";
 import type { Env } from "./env";
 import { withEditorOrigin } from "./mcp";
 import { studioOrigin } from "./studio";
@@ -61,16 +61,18 @@ async function appShell(): Promise<string> {
  * Scripts may also come from this origin's /studio-modules/: the video encoder the app imports on the first video upload
  * (web/editor/optimized-assets.ts); without it the upload skips the compression.
  */
-export function appPageCsp(ancestors: string[], origin: string): string {
+export function appPageCsp(ancestors: string[], origin: string, analytics = false): string {
   const assets = `${origin}${APP_ASSETS_PATH}`;
+  // The editor's own Deco Analytics, only when the shell was built with its key (src/app-assets.ts withAnalytics).
+  const [dqScript, dqCollect] = analytics ? [` ${ANALYTICS_SCRIPT}`, ` ${ANALYTICS_COLLECT}`] : ["", ""];
   return [
     "default-src 'none'",
-    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${assets} ${origin}${STUDIO_MODULES_PREFIX}`,
+    `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${assets} ${origin}${STUDIO_MODULES_PREFIX}${dqScript}`,
     `style-src 'unsafe-inline' ${assets}`,
     "img-src * data: blob:",
     "media-src * data: blob:",
     "font-src data:",
-    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}`,
+    `connect-src ${origin.replace(/^http/, "ws")} ${origin}${RUM_PATH}${dqCollect}`,
     `frame-src ${APP_FRAME_SRC}`,
     "worker-src blob:",
     "form-action 'none'",
@@ -83,12 +85,13 @@ export async function appPage(request: Request, env: Pick<Env, "STUDIO_ORIGIN">)
   const ancestors = studioOrigins(env);
   const origin = new URL(request.url).origin;
   const meta = `<meta name="${STUDIO_ORIGINS_META}" content="${ancestors.join(" ").replace(/[^a-z0-9:/.\-\[\] ]/gi, "")}">`;
-  const html = withEditorOrigin(await appShell(), origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
+  const page = await appShell();
+  const html = withEditorOrigin(page, origin).replace(/<head(\s[^>]*)?>/i, (m) => `${m}${meta}`);
   // The page changes with a deploy that changes web/mcp.html and with the origins written into it: its ETag is its hash.
   const etag = `"${await sha256Hex(html)}"`;
   const headers = {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": appPageCsp(ancestors, origin),
+    "content-security-policy": appPageCsp(ancestors, origin, page.includes(ANALYTICS_SCRIPT)),
     "cache-control": "no-cache",
     etag,
     "x-content-type-options": "nosniff",

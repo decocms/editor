@@ -2,7 +2,7 @@
 // dist-mcp/index.html (imported by the Worker as text and served as ui://sites/editor).
 // CSS: Tailwind 4 over web/app.css, which imports deco Studio's design system (web/ui, vendored).
 import { cp, mkdir, rm } from "node:fs/promises";
-import { APP_ASSETS_PATH, APP_CSS_PATH, APP_JS_PATH, mcpAppPages } from "../src/app-assets";
+import { APP_ASSETS_PATH, APP_CSS_PATH, APP_JS_PATH, mcpAppPages, withAnalytics } from "../src/app-assets";
 
 const root = new URL("..", import.meta.url).pathname;
 // The build id goes into the Studio module URLs (`?build=`), so a deploy reaches framed pages at once.
@@ -23,7 +23,10 @@ await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { 
 
 const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
-await Bun.write(`${root}dist/index.html`, Bun.file(`${root}web/index.html`));
+// The editor's own analytics tag (only with EDITOR_ANALYTICS_SITE): the standalone page and the /app shell, never the
+// srcdoc resource nor the site's preview frame.
+const analytics = process.env.EDITOR_ANALYTICS_SITE?.trim();
+await Bun.write(`${root}dist/index.html`, withAnalytics(await Bun.file(`${root}web/index.html`).text(), analytics));
 // Static files served as-is at the root: the favicon and the og:image (both from deco Studio's apps/web/public).
 await cp(`${root}web/public`, `${root}dist`, { recursive: true });
 
@@ -60,7 +63,7 @@ const { bundle: html, shell } = mcpAppPages(template, js, mcpCss);
 await Bun.write(`${root}dist-mcp/index.html`, html);
 await Bun.write(`${root}dist${APP_JS_PATH}`, js);
 await Bun.write(`${root}dist${APP_CSS_PATH}`, mcpCss);
-await Bun.write(`${root}dist-mcp/app.html`, shell);
+await Bun.write(`${root}dist-mcp/app.html`, withAnalytics(shell, analytics));
 console.log(
   `dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${APP_JS_PATH} ${(js.length / 1024).toFixed(0)} KB + ${APP_CSS_PATH} ${(mcpCss.length / 1024).toFixed(0)} KB`,
 );
