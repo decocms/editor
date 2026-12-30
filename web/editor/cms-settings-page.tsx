@@ -34,7 +34,7 @@ import {
   readCmsSettingsField,
 } from "@/components/sandbox/content/cms-settings";
 import { DraftFailed } from "./draft-bar";
-import { useEditor } from "./store";
+import { lockedByLink, useEditor } from "./store";
 import { useEffect } from "react";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { hasCmsSettingsType, readCmsSettingsBlock } from "@/components/sandbox/content/cms-settings";
@@ -117,7 +117,7 @@ function CmsSettingsPageForm({ block, onOpenForm }: Props) {
     const rowProps: RowProps = {
       label: t(`sandbox.cmsSettingsPage.${id}.label`),
       help: t(`sandbox.cmsSettingsPage.${id}.help`),
-      disabled,
+      disabled: disabled || !ed.canWrite,
     };
     if (state.kind === "locked") {
       return (
@@ -158,6 +158,7 @@ function CmsSettingsPageForm({ block, onOpenForm }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t("sandbox.cmsSettingsPage.intro")}</p>
         <SaveStatus isPending={isPending} isError={ed.save.kind === "error"} />
+        {lockedByLink(ed) && <p role="note" className="w-full text-sm text-muted-foreground">{tr("linked.settingsLocked")}</p>}
       </div>
           <SettingsSection
             title={t("sandbox.cmsSettingsPage.telemetry.title")}

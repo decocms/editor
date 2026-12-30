@@ -1,5 +1,5 @@
 // The person's draft cannot be created: some tries with a pause, then the reason and a button. Never a loop.
-import { createRoot, useDom } from "./dom";
+import { createRoot, skip, useDom } from "./dom";
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { TooltipProvider } from "@decocms/ui/components/tooltip.tsx";
@@ -50,16 +50,16 @@ test("three tries of the same draft, with longer pauses; then the reason, and no
     if (!ok) throw new CmsError("The server is busy", 503);
     return row(name);
   });
-  await tick(1000);
+  await skip(1000);
   expect(m.names.length).toBe(2);
   expect(m.ed().draftStatus).toBe("creating");
-  await tick(2200);
+  await skip(2200);
   expect(m.names.length).toBe(3);
   expect(new Set(m.names).size).toBe(1);
   expect(m.at[2]! - m.at[1]!).toBeGreaterThan(m.at[1]! - m.at[0]!);
   expect(m.host.textContent).toContain("We couldn't create your draft");
   expect(m.host.textContent).toContain("The server is busy");
-  await tick(1200);
+  await skip(1200);
   expect(m.names.length).toBe(3);
   ok = true;
   await act(async () => m.again()!.click());
@@ -69,13 +69,13 @@ test("three tries of the same draft, with longer pauses; then the reason, and no
   expect(m.ed().draft?.name).toBe(m.names[3]!);
   expect(m.again()).toBeUndefined();
   await m.close();
-}, 15_000);
+});
 
 test("a refusal is not tried again", async () => {
   const m = await mount(async () => {
     throw new CmsError("Your role cannot do this", 403);
   });
-  await tick(900);
+  await skip(900);
   expect(m.names.length).toBe(1);
   expect(m.host.textContent).toContain("Your role cannot do this");
   await m.close();
@@ -86,7 +86,7 @@ test("one failure is not shown: the next try opens the draft", async () => {
     if (n === 1) throw new Error("network");
     return row(name);
   });
-  await tick(900);
+  await skip(900);
   expect(m.names.length).toBe(2);
   expect(m.ed().draft?.name).toBe(m.names[0]!);
   await m.close();
@@ -98,7 +98,7 @@ test("the tries stop when the editor closes", async () => {
   });
   await tick(50);
   await m.close();
-  await new Promise((r) => setTimeout(r, 800));
+  await skip(800);
   expect(m.names.length).toBe(1);
 });
 
@@ -118,4 +118,6 @@ test("edits that are not saved stay in this browser when the editor closes (anot
   await act(async () => root.unmount());
   await new Promise((r) => setTimeout(r, 20));
   expect(localStorage.getItem("editor:unsaved:acme/shop/ana-draft001")).toContain("Changed");
+  // The save that waits runs before the next file takes the window away.
+  await skip(400);
 });

@@ -204,6 +204,7 @@ export class StudioChannelHost {
       case "wireframe:hover":
       case "wireframe:select":
       case "wireframe:link":
+      case "wireframe:landed":
         this.options.onWireframe?.(message);
         return true;
       case "html-swap:start":

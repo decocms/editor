@@ -24,7 +24,7 @@ function LiveDot({ live }: { live: boolean }) {
 }
 
 /** The header's outline pill: "+ variant" and "SEO" share it. */
-const PILL_OUTLINE = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground";
+const PILL_OUTLINE = "inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
 
 /** The header's "⋯" in the same outline, as a round icon button. */
 export const PILL_ICON_OUTLINE = "size-7 rounded-full border border-border bg-background text-muted-foreground hover:border-foreground/30 hover:bg-background hover:text-foreground";
@@ -40,11 +40,12 @@ export function SeoPill({ title, onOpen }: { title?: string; onOpen(): void }) {
 }
 
 /** "+ variant": the slot's control when the page or section has no variants. */
-export function AddVariantPill({ onAdd }: { onAdd(): void }) {
+export function AddVariantPill({ onAdd, disabled }: { onAdd(): void; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onAdd}
+      disabled={disabled}
       className={PILL_OUTLINE}
     >
       <Plus className="size-3.5" />
@@ -61,7 +62,9 @@ export function VariantPill({
   onAdd,
   onManage,
   onRemoveAll,
+  readOnly,
 }: {
+  readOnly?: boolean;
   entries: VariantEntry[];
   active: number;
   onSelect(index: number): void;
@@ -70,7 +73,7 @@ export function VariantPill({
   onRemoveAll(): void;
 }) {
   const a = entries[active];
-  if (!a) return <AddVariantPill onAdd={onAdd} />;
+  if (!a) return <AddVariantPill onAdd={onAdd} disabled={readOnly} />;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -97,14 +100,14 @@ export function VariantPill({
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={onAdd}>
+        <DropdownMenuItem disabled={readOnly} onSelect={onAdd}>
           <Plus className="size-3.5" /> {tr("variantPill.variant")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onManage}>
           <Settings01 className="size-3.5" /> {tr("variantPill.manageVariants")}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={onRemoveAll}>
+        <DropdownMenuItem variant="destructive" disabled={readOnly} onSelect={onRemoveAll}>
           <Trash01 className="size-3.5" /> {tr("variantPill.removeAll")}
         </DropdownMenuItem>
       </DropdownMenuContent>

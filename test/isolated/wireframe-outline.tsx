@@ -24,6 +24,7 @@ const proto = HTMLElement.prototype;
 const realRect = proto.getBoundingClientRect;
 const realInterval = globalThis.setInterval;
 let send: (m: WireframeIn) => void = () => {};
+const said: WireframeOut[] = [];
 
 beforeAll(async () => {
   proto.getBoundingClientRect = function (this: HTMLElement) {
@@ -44,7 +45,7 @@ beforeAll(async () => {
   await wireframe({
     studioOrigin: "https://editor.decocms.com",
     url: "https://editor.decocms.com/studio-modules/v1/wireframe.js",
-    send: (_: WireframeOut) => {},
+    send: (m: WireframeOut) => void (m.type === "wireframe:landed" && said.push(m)),
     on: (l) => (listeners.push(l), () => {}),
   });
   send = (m) => listeners.forEach((l) => l(m));
@@ -100,6 +101,25 @@ describe("the wireframe's hover outline", () => {
     expect(document.querySelector("[data-deco-wireframe=outline]")?.parentElement).toBe(document.documentElement);
     // The swap holds the scroll offset for a second, each frame: a scroll-to (to no section) lets it go now.
     send({ type: "wireframe:scroll-to", sectionIndex: 99 });
+  });
+
+  test("the section of a link is outlined for a moment, and gets its own style back", async () => {
+    const section = document.querySelector<HTMLElement>("[data-manifest-key]")!;
+    section.style.outline = "1px dotted red";
+    const was = section.style.outline;
+    section.scrollIntoView = () => {};
+    send({ type: "wireframe:sections", labels: [""], kinds: ["normal"], keys: [["site/sections/Hero.tsx"]] });
+    send({ type: "wireframe:scroll-to", sectionIndex: 0 });
+    expect(section.style.outline).toBe(was);
+    send({ type: "wireframe:scroll-to", sectionIndex: 0, flash: true });
+    send({ type: "wireframe:scroll-to", sectionIndex: 0, flash: true });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(section.style.outline).toContain("4px");
+    await new Promise((r) => setTimeout(r, 2_100));
+    expect(section.style.outline).toBe(was);
+    // It holds the page there for some seconds; a key is the person's.
+    dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    expect(said).toEqual([{ type: "wireframe:landed", sectionIndex: 0 }]);
   });
 
   test("deactivate removes the outline from <html>", () => {

@@ -6,6 +6,8 @@ describe("where login goes back to", () => {
   test("a path, and a path with a content link's query", () => {
     expect(safeNext("/acme/shop/content")).toBe("/acme/shop/content");
     expect(safeNext("/acme/shop/content?block=pages-Home-1&section=0&field=slides.2.cta.label")).toBe("/acme/shop/content?block=pages-Home-1&section=0&field=slides.2.cta.label");
+    const place = "/acme/shop/editor?block=pages-Home-1&section=2-hero-banner.1abc&variant=1&path=%2Fshoes%2Fp&view=mobile&draft=bia-bbbbbbbb";
+    expect(safeNext(place)).toBe(place);
     expect(safeNext("/acme/shop/content?block=Footer%20principal")).toBe("/acme/shop/content?block=Footer%20principal");
   });
   test("Site data in Settings, from its query or a #", () => {

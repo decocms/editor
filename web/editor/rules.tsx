@@ -28,7 +28,7 @@ import { useFocus } from "./focus";
 import { useCallback, useEffect, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { PhoneCampaigns, PhoneExperiments, PhoneRulesSkeleton } from "./phone-rules";
-import { BigButton, PillOver, useFocusBack } from "./pill";
+import { BigButton, PillOver } from "./pill";
 import { useEditor } from "./store";
 import { List, ListSkeleton, Row } from "./ui/list";
 import type { BarAction } from "./bar-says";
@@ -287,7 +287,6 @@ function NewNameDialog({ open, onOpenChange, kind, taken, onAdd }: { open: boole
   const n = name.trim();
   const bad = !n || taken(n);
   const phone = useFocus().on;
-  useFocusBack(phone && open);
   if (phone)
     return (
       <PillOver open={open} onClose={() => onOpenChange(false)} title={COPY[kind].newLabel} size="fit">

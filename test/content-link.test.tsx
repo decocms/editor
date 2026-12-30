@@ -1,46 +1,53 @@
-// Content links in this editor's address (web/editor/content-link.tsx): built, read back, taken once.
+// "Copy link" (web/editor/content-link.tsx): the address of what is open, with the same draft; also from a host's frame.
 import { createRoot, useDom } from "./dom";
 import { describe, expect, test } from "bun:test";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { EDITOR_ORIGIN_META } from "../web/studio-modules-origin";
-import { LinkSiteProvider, useContentLink, contentLinkUrl, parseContentLink, resetContentLink, takeContentLink } from "../web/editor/content-link";
+import { LinkPlaceProvider, LinkScopeProvider, LinkSiteProvider, SavedBlockScope, useContentLink, useLinkScope, type ContentLink, type LinkPlace } from "../web/editor/content-link";
 
 useDom();
 
+const linkIn = async (link: ContentLink | null, wrap: (c: ReactNode) => ReactNode, site: { org: string; site: string } | null = { org: "acme", site: "shop" }) => {
+  let url: string | null = "";
+  const Copy = () => {
+    const of = useContentLink();
+    const scope = useLinkScope();
+    url = of ? of(link ?? scope!) : null;
+    return null;
+  };
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<LinkSiteProvider value={site}>{wrap(<Copy />)}</LinkSiteProvider>));
+  await act(async () => root.unmount());
+  return url;
+};
+const preview: LinkPlace = { tab: "editor", open: () => ({ block: "pages-Home-1", variant: 1, mobile: true, path: "/x", draft: "ana-aaaaaaaa" }), section: (i) => ({ index: i, type: "hero", mark: "1" }) };
+const inside = (view: LinkPlace) => (c: ReactNode) => <LinkPlaceProvider value={view}>{c}</LinkPlaceProvider>;
+
 describe("content links", () => {
-  test("a section field, a block and a block field read back as they were built", () => {
-    for (const link of [{ block: "pages-Home-1", section: 2, field: "slides.2.cta.label" }, { block: "Footer principal" }, { block: "Header", field: "nav.0.href" }]) {
-      const url = contentLinkUrl("https://editor.decocms.com", "acme", "shop", link);
-      expect(url.startsWith("https://editor.decocms.com/acme/shop/content?block=")).toBe(true);
-      expect(parseContentLink(new URL(url).search)).toEqual(link);
-    }
+  test("a field of a section, with the open page's variant, address, device and draft", async () => {
+    expect(await linkIn({ block: "pages-Home-1", section: 2, field: "slides.0.label" }, inside(preview))).toBe(
+      "http://localhost/acme/shop/editor?block=pages-Home-1&section=2-hero.1&field=slides.0.label&variant=1&path=%2Fx&view=mobile&draft=ana-aaaaaaaa",
+    );
   });
-
-  test("no block: no link; a section that is not a whole number is left out", () => {
-    expect(parseContentLink("?field=a")).toBeNull();
-    expect(parseContentLink("?block=x&section=-1&field=")).toEqual({ block: "x" });
-    expect(parseContentLink("?block=x&section=1.5")).toEqual({ block: "x" });
+  test("another block than the open page: only the draft is the same", async () => {
+    expect(await linkIn({ block: "Header", field: "nav" }, inside({ ...preview, tab: "content" }))).toBe("http://localhost/acme/shop/content?block=Header&field=nav&draft=ana-aaaaaaaa");
   });
-
-  test("taken once, and the address keeps the rest of its query", () => {
-    history.replaceState(null, "", "/acme/shop/content?block=pages-Home-1&section=0&field=title&x=1#h");
-    resetContentLink();
-    expect(takeContentLink()).toEqual({ block: "pages-Home-1", section: 0, field: "title" });
-    expect(location.pathname + location.search + location.hash).toBe("/acme/shop/content?x=1#h");
-    history.replaceState(null, "", "/acme/shop/content?block=b");
-    expect(takeContentLink()).toBeNull();
+  test("a saved block's form: in Preview its link names the page and the section, in Content the block", async () => {
+    const form = (view: LinkPlace) => (c: ReactNode) => inside(view)(<LinkScopeProvider block="pages-Home-1" section={0}><SavedBlockScope name="Header">{c}</SavedBlockScope></LinkScopeProvider>);
+    expect(await linkIn(null, form(preview))).toContain("/editor?block=pages-Home-1&section=0-hero.1&");
+    expect(await linkIn(null, form({ ...preview, tab: "content" }))).toContain("/content?block=Header&");
   });
-
-  test("in a host's frame, a link goes to the editor's address, not to the frame's", async () => {
+  test("no site: no link", async () => {
+    expect(await linkIn({ block: "Header" }, (c) => c, null)).toBeNull();
+  });
+  test("in a host's frame, a link goes to the editor's address, with the same query", async () => {
     const meta = document.head.appendChild(document.createElement("meta"));
     meta.name = EDITOR_ORIGIN_META;
     meta.content = "https://editor.example.com";
-    let url = "";
-    const Copy = () => ((url = useContentLink()!({ block: "Header" })), null);
-    const root = createRoot(document.createElement("div"));
-    await act(async () => root.render(<LinkSiteProvider value={{ org: "acme", site: "shop" }}><Copy /></LinkSiteProvider>));
-    expect(url).toBe("https://editor.example.com/acme/shop/content?block=Header");
-    await act(async () => root.unmount());
+    const link = { block: "pages-Home-1", section: 2 };
+    const there = await linkIn(link, inside(preview));
     meta.remove();
+    expect(there).toBe((await linkIn(link, inside(preview)))!.replace("http://localhost", "https://editor.example.com"));
+    expect(there).toStartWith("https://editor.example.com/acme/shop/editor?");
   });
 });

@@ -1661,6 +1661,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
   - The tries stop when the person opens another draft, changes the site or closes the editor.
 - Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · phone-focus-back · A drawer gives the focus back to the button that was pressed
+
+- Agent: claude-opus-5-6
+- Context: Safari gives no focus to a button that is tapped or clicked. A drawer or a question that closed gave the focus to the page, not to the button that opened it. A person who uses a keyboard or a screen reader lost their place.
+- Decision:
+  - The frame of the editor notes the last button or link that was pressed (`web/editor/ui/opener.ts`). A drawer (`PillOver`) or a question (`Ask`) that opens in the next second gives the focus back to it. If there was no press in that second, it gives the focus back to the element that had it.
+  - The shared drawer does this. A screen does not have to do it.
+  - If the button is gone (its row was deleted), the title of the screen takes the focus.
+  - In Hosting, "Cancel" on a question over a form gives the focus back to the field, not to the button that asked.
+  - After a "yes", the field does not take the focus. While a form of Hosting saves, its fields are read-only. If not, the text that a person types at that time is lost.
+  - The bar is visible at once when a drawer closes, and only its opacity changes slowly. A hidden button cannot take the focus.
+- Other options: Give the focus to each button when it is pressed (each screen must do it, and a new screen can forget it).
 - Risk: low.
 
 ### 2026-12-30 · fix/preview-no-swap-after-own-publish · No HTML swap for the pointer of this tab's own publish
@@ -1674,5 +1689,42 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The read after the publish now sets the draft only when that draft is still open (before, a late answer could show the previous draft again).
 - Other options: A time window after any publish (a review found that a pointer of another person could be kept back when the publish's own pointer was not: `up-to-date`, a failed read, a pointer seen as a save's). Do not read the draft again after a publish (a change in the store, which other parts of the editor read). Put a timeout in the page's swap (blocks; not this repository).
 - Risk: medium. If a save of another person lands in the draft between the publish and the read after it, the recorded pointer has it. The preview then shows it only at the next pointer change or reload.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · feat/links-to-a-place · A link names the draft, and another person's draft opens for reading only
+
+- Agent: claude-opus-5-6
+- Context: A person could not show a colleague what they were looking at: a link opened the page in the colleague's own draft. Until now a link named no draft. Gimenes reversed that on 2026-12-30.
+- Decision:
+  - The address has the page, its section, its variant, its real path, the device and the name of the draft. Not the slug and not the preview address: with those, anyone can read the draft with no login.
+  - The editor saves by itself. A person who opens a link to look must not change a colleague's draft by accident, so that draft is for reading only until "Edit this draft". The store refuses the writes, not only the buttons.
+  - A draft picked in the selector works as before: people already edit one draft together. Only the link starts locked.
+  - "Edit this draft" and a pick hold for the tab, also after a reload, until the person opens another draft. A link to the draft used last starts unlocked, with the strip. The link's draft is never the draft used last.
+  - A section is named by its place, its type and 32 bits of a hash of its content. The hash finds it after a move while nobody edits it.
+- Other options: open the link in the person's own draft (they see another thing); let them edit at once (accidents); a stable id in each section (a change of the site's content).
+- Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place and asks the person to check it.
+- Undo: Revert the pull request. Its links then open the page in the person's own draft.
+- Status: open
+
+### 2026-12-30 · fix/edit-open-draft-honest-answer · Honest answer, no terminal check on the server
+
+- Agent: claude-opus-5-5
+- Context: An agent called `edit_open_draft` from a sandbox terminal in a pipe. No card showed, so nothing was applied, but the answer said "Handed to the deco Editor". Thais approved an honest answer only: no new credential, no relay.
+- Decision: The answer of `edit_open_draft` and `read_open_draft` says "Not applied yet" (or "Not read yet") and tells the model to wait for the editor's outcome line. It stays `isError: false`. The server does not try to detect a terminal call: Studio's proxy (`CONNECTION_TOOL_CALL`) sends the same request as a chat call. The rule for the model allows one plain `decocms tools call CONNECTION_TOOL_CALL` command with inline JSON, because Studio shows that command as the tool and its card. It forbids pipes, redirects, heredocs, `-d @file` and scripts.
+- Other options: `isError: true` for calls through an OAuth grant (other hosts can possibly show the card, so this can refuse good calls; not verified); a guess from headers or `_meta` (no field tells the paths apart); "never from a terminal" (Studio itself tells sandbox runs to use the plain CLI command, so the two rules would conflict).
+- Risk: low
+- Undo: revert the commit; the old text of `handoffText` and `readText` comes back.
+- Status: open
+
+### 2026-12-30 · perf/section-open-tanstack · A closed block select draws one item
+
+- Agent: claude-opus-5-5
+- Context: The select of a union's blocks (a loader or a section field) is a Radix Select. Closed, Radix still draws every item into a detached fragment, to find the label of the selected one. A `Product[]` field of a site with many apps can have hundreds of loaders, so each open of a form drew hundreds of items per field. In a local benchmark, a form with 400 loaders opened in about 48 ms, and in about 12 ms with this change. RUM: `section_open` is about 150 ms on two commerce sites and 15-25 ms on the others; this change is a hypothesis for a part of that gap.
+- Decision:
+  - `RefSelect` (`fields/any-of-field.tsx`) controls `open`. Closed, it draws only the selected item (the trigger keeps its label). Open, it draws all of them.
+  - Only this select changes. The enum and inline union selects have few items.
+- Other options: a Combobox that searches (a larger change of the UI); keep the Select and accept the cost.
+- Risk: low. A key typed on the closed trigger no longer jumps to an item that starts with it: the trigger opens the list with Enter, Space or an arrow, and the typeahead works in the open list.
 - Undo: Revert the pull request.
 - Status: open

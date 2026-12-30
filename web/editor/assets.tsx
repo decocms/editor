@@ -332,7 +332,7 @@ function Gallery({ api, upload, onPick, compact, only, zone, children }: { api: 
 
 export function AssetsView() {
   const api = useAssets();
-  const { canWrite } = useEditor();
+  const { canWrite, linked } = useEditor();
   if (!api)
     return (
       <>
@@ -340,7 +340,8 @@ export function AssetsView() {
         <Empty kind="setup" title={tr("assets.noAssetsHere")} body={tr("assets.assetsAreNotAvailableInThis")} />
       </>
     );
-  return <AssetsGallery api={api} canUpload={canWrite} />;
+  // Files are not part of a draft: a link that opened another person's for reading only changes nothing here.
+  return <AssetsGallery api={api} canUpload={canWrite || !!linked?.canEdit} />;
 }
 
 /** A URL the field takes: an image field refuses what can't be an image's `src`; a file field takes any text. */

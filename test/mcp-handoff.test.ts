@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { handleMcp } = await import("../src/mcp");
-const { HANDOFF_KIND, HANDOFF_TOOL, READ_TOOL } = await import("../src/handoff");
+const { HANDOFF_KIND, HANDOFF_TOOL, READ_TOOL, VISIBLE_CALL_RULE } = await import("../src/handoff");
 
 const objectCalls: string[] = [];
 const env = { STUDIO_ORIGIN: "https://studio.test", CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async (url: string) => (objectCalls.push(url), Response.json({})) }) } } as never;
@@ -51,11 +51,47 @@ describe(HANDOFF_TOOL, () => {
     expect(h).toMatchObject({ kind: HANDOFF_KIND, org: "acme", site: "docs", draft: "ana-bta0bjsm", summary: "Home title: Summer sale", changes: change.changes });
     expect(h.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(typeof h.issuedAt).toBe("number");
-    expect(out.result.content[0].text).toContain("no card in the chat shows the result");
-    expect(out.result.content[0].text).toContain("Tell the person in your own words what you sent and to which draft, and do not say it is saved yet");
+    expect(out.result.content[0].text).toContain("no card shows the result");
     expect(out.result.content[0].text).toContain("do not publish");
     expect(objectCalls).toEqual([]);
     expect(fetched).toEqual([]);
+  });
+
+  // A call from a terminal pipe (no card renders) reaches this server the same way as a chat call: Studio's proxy sends
+  // the same headers and no sign of the host. So the answer never claims a delivery, whatever the path.
+  test("never claims the change was handed over or saved: it says nothing is applied yet, and where the outcome comes", async () => {
+    const out = await call(change);
+    const text: string = out.result.content[0].text;
+    expect(text.startsWith("Not applied yet: this call changed nothing.")).toBe(true);
+    expect(text).not.toContain("Handed to");
+    expect(text).toContain("applied only if the deco Editor's card for this call shows in the deco Studio chat");
+    expect(text).toContain("Do not tell the person that it is saved or done.");
+    // The outcome line names the summary as the card writes it (web/handoff.ts outcomeLine), so the model can match it.
+    expect(text).toContain('"The last change handed from the chat ("Home title: Summer sale") …"');
+    expect(text).toContain("If that line does not come, nothing was applied: tell the person so.");
+    expect(text).toContain(VISIBLE_CALL_RULE);
+  });
+
+  test("the same honest answer through an OAuth grant (a client outside Studio, or a terminal)", async () => {
+    const withGrant = (await (
+      await handleMcp(
+        new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: HANDOFF_TOOL, arguments: { ...change, org: "acme" } } }) }),
+        env,
+        { bearer: "oauth-token" },
+      )
+    ).json()) as any;
+    expect(withGrant.result.isError).toBe(false);
+    expect(withGrant.result.content[0].text.startsWith("Not applied yet")).toBe(true);
+  });
+
+  test("its description and the server's instructions say: a call the chat shows, never a terminal pipe, never 'saved' on the answer alone", async () => {
+    const list = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), env, null)).json()) as any;
+    const t = list.result.tools.find((x: any) => x.name === HANDOFF_TOOL);
+    expect(t.description).toContain("This call applies nothing by itself");
+    expect(t.description).toContain("Never call it in a pipe (`| head`, `| jq`)");
+    const init = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) }), env, null)).json()) as any;
+    expect(init.result.instructions).toContain("never in a terminal pipe, a redirect or a script");
+    expect(init.result.instructions).toContain("never tell the person a change is saved or done until the editor's App Context says it was saved");
   });
 
   test("each call has its own id", async () => {
@@ -106,6 +142,9 @@ describe(READ_TOOL, () => {
     expect(out.result.isError).toBe(false);
     expect(out.result.structuredContent).toMatchObject({ kind: HANDOFF_KIND, org: "acme", site: "docs", draft: "ana-bta0bjsm", changes: [], read: ["pages-home"] });
     expect(out.result.content[0].text).toContain("The bodies come in the App Context");
+    expect(out.result.content[0].text.startsWith("Not read yet: this call read nothing.")).toBe(true);
+    expect(out.result.content[0].text).toContain("if nothing comes, nothing was read");
+    expect(out.result.content[0].text).toContain(VISIBLE_CALL_RULE);
     expect(objectCalls).toEqual([]);
     expect(fetched).toEqual([]);
   });
