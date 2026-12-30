@@ -1,18 +1,21 @@
 // The two ends of a chat's content change in the MCP app (web/handoff.ts): the card frame that Studio mounts for an
 // `edit_open_draft` call (it shows nothing), and the open editor that applies it.
 import { useEffect, useRef } from "react";
-import type { Handoff } from "../src/handoff";
-import { applyHandoff, deliver, listenForHandoffs, localLedger, openBus, reportsOutcome, type HandoffEditor, type Outcome } from "./handoff";
+import { cardMayDeliver, type Handoff } from "../src/handoff";
+import { applyHandoff, deliver, listenForHandoffs, localLedger, openBus, reportsOutcome, takeHandoff, type HandoffEditor, type Outcome } from "./handoff";
 import { versionNow } from "./editor/stale";
 import { useEditor, type EditorState } from "./editor/store";
 
 /**
  * The card of an `edit_open_draft` call in the chat. It shows nothing (no text, no border, no focusable element; with
- * no content the App SDK reports a height of 0 to the host): it hands the change to the open editor once and gives the
- * outcome to `report`, which tells the host's model (outcomeLine), so the chat says it in its own words.
+ * no content the App SDK reports a height of 0 to the host). When the tool's answer says that the site's channel took
+ * the change to an editor (`relay.delivered`), the card does nothing more: that editor applied it, and the tool's answer
+ * told the model the outcome. Only when the channel reached no editor does the card hand the change to an open editor of
+ * this page, once, and give the outcome to `report`, which tells the host's model (outcomeLine).
  */
 export function HandoffCard({ handoff, report }: { handoff: Handoff; report?: (h: Handoff, o: Outcome) => void }) {
   useEffect(() => {
+    if (!cardMayDeliver(handoff.relay)) return;
     let live = true;
     const known = localLedger.get(handoff.id);
     void deliver(handoff, { bus: openBus(), ledger: localLedger }).then((o) => {
@@ -49,6 +52,15 @@ export function storeHandoffEditor(get: () => EditorState): HandoffEditor {
   };
 }
 
+/** The editor's side of a change, as the person: the same checks for a card's change and a relayed one. */
+const editorTake = (org: string, site: string, ref: { current: EditorState }, told: { current: (h: Handoff, o: Outcome) => void }) => ({
+  // A draft counts once its index is read: the change is checked against it.
+  open: () => ({ org, site, draft: ref.current.index ? (ref.current.draft?.name ?? null) : null, canWrite: ref.current.canWrite }),
+  ledger: localLedger,
+  onOutcome: (h: Handoff, o: Outcome) => told.current(h, o),
+  apply: (h: Handoff) => applyHandoff(h, storeHandoffEditor(() => ref.current)),
+});
+
 /**
  * Where this frame is for the person: drawn in the viewport (IntersectionObserver sees through the parent frames; a
  * frame scrolled away in the chat, or hidden, is not), and when they last used it (the time it opened, at first).
@@ -74,8 +86,9 @@ export function watchAttention(win: Window = window): { onScreen(): boolean; act
 }
 
 /**
- * The open editor's end: while it is mounted, it takes the changes that a chat's card hands to this site and draft,
- * and applies them as the person, through the store (the same save, guard and conflict dialog as the form).
+ * The open editor's end: while it is mounted, it takes the changes for this site and draft that the site's channel
+ * relays from an agent (the store's `relay` desk) or that a chat's card hands over, and applies them as the person,
+ * through the store (the same save, guard and conflict dialog as the form). A change id is applied once.
  */
 export function useHandoffReceiver(org: string, site: string, onOutcome: (h: Handoff, o: Outcome) => void) {
   const ed = useEditor();
@@ -85,20 +98,21 @@ export function useHandoffReceiver(org: string, site: string, onOutcome: (h: Han
     ref.current = ed;
     told.current = onOutcome;
   });
+  const desk = ed.relay;
+  useEffect(() => {
+    const take = editorTake(org, site, ref, told);
+    return desk.serve((h) => takeHandoff(h, take));
+  }, [org, site, desk]);
   useEffect(() => {
     const bus = openBus();
     if (!bus) return;
     const seen = watchAttention();
     const stop = listenForHandoffs(bus, {
-      // A draft counts once its index is read: the change is checked against it.
-      open: () => ({ org, site, draft: ref.current.index ? (ref.current.draft?.name ?? null) : null, canWrite: ref.current.canWrite }),
+      ...editorTake(org, site, ref, told),
       visible: () => document.visibilityState === "visible",
       // In one Studio page every editor frame is visible: the one on screen, then the one used last, takes the change.
       onScreen: seen.onScreen,
       activeAt: seen.activeAt,
-      ledger: localLedger,
-      onOutcome: (h, o) => told.current(h, o),
-      apply: (h) => applyHandoff(h, storeHandoffEditor(() => ref.current)),
     });
     return () => {
       stop();

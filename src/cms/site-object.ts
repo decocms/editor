@@ -17,7 +17,8 @@
 //
 // Open tabs watch the site through WebSockets that this object holds with the hibernation API (./watch.ts): after a save,
 // a publish or a rollback, each one is told what changed. A tab says where its person is, and the others are told. With no
-// tab open, nothing is done.
+// tab open, nothing is done. An agent's change for the person's open editor (`edit_open_draft`, ./relay.ts) goes to one
+// tab of that person here, and its answer goes back to the tool's call: the object applies nothing itself.
 //
 // While a site is held on Studio's routes (CMS_EDITOR_SITES, see direct.ts) the Worker still sends its checked saves
 // here as a job on `/rpc` (./legacy.ts).
@@ -36,7 +37,9 @@ import { bareEtag, CACHE_SCHEMA, deliveryKeys, type DeliveryStore } from "./stud
 import { createCmsRoutes, type CmsEnv, type CmsSite as CmsSiteContext } from "./studio/routes-cms";
 import type { CmsVia } from "./studio/shared";
 import { changeOf, tabMessage, WATCH_HEADER } from "./watch";
-import { WATCH_PROTOCOL, WATCH_RENEW, type Place, type Presence, type WatchMessage } from "./watch-messages";
+import { MAX_RELAY_REPLY, WATCH_PROTOCOL, WATCH_RENEW, type Place, type Presence, type RelayMessage, type WatchMessage } from "./watch-messages";
+import { isHandoff, RELAY_WAIT_MS, type Outcome } from "../handoff";
+import { pickTab, RELAY_HEADER, RELAYS_AT_ONCE, RELAYS_PER_MINUTE } from "./relay";
 
 /** What the Worker proved from the app token before it called the object (header `x-editor-ctx`, URI-encoded JSON). */
 export interface EditorContext {
@@ -99,6 +102,8 @@ interface Watcher {
   /** Its ticket, used once; it is also the socket's name for the other tabs (it opens nothing any more). */
   ticket: string;
   writes: boolean;
+  /** The tab applies the changes an agent sends to its person (./relay.ts). */
+  relay?: boolean;
   /** Where the tab is, when it said so, and when its person last did something (unix seconds). */
   place?: Place;
   active?: number;
@@ -115,6 +120,10 @@ export class CmsSite {
   /** When this instance started (ms) and the requests it took since: its age in each answer's `x-do-timing`. */
   private readonly started = Date.now();
   private requests = 0;
+  /** The changes sent to a tab that has not answered yet, by id: the tab's ticket, its person and draft, and the versions its saves made meanwhile. */
+  private readonly relays = new Map<string, { ticket: string; user: string; draft: string; versions: Record<string, string>; done(o: Outcome | null): void }>();
+  /** Changes sent per person in the running minute. */
+  private relayRate = { minute: 0, count: new Map<string, number>() };
 
   constructor(
     private readonly state: DurableObjectState,
@@ -158,13 +167,16 @@ export class CmsSite {
     const text = method === "GET" || method === "HEAD" ? null : await request.text();
     entry.body = performance.now() - arriving;
     entry.sent = text?.length ?? 0;
-    const owner = this.table.checkOwner({ ...ctx.owner, projectId: ctx.projectId }, WRITE_METHODS.has(method));
+    // A relayed change writes nothing here (the tab saves it with its own token): it records no owner.
+    const relaying = method === "POST" && request.headers.get(RELAY_HEADER) === "1" && url.pathname.endsWith("/relay");
+    const owner = this.table.checkOwner({ ...ctx.owner, projectId: ctx.projectId }, WRITE_METHODS.has(method) && !relaying);
     if (!owner.ok) {
       console.warn(JSON.stringify({ event: "cms.owner_refused", site, org: ctx.owner.id, user: ctx.userId }));
       return Response.json({ error: "This site's drafts belong to another organization.", code: "site_owner_changed" }, { status: 409 });
     }
     if (owner.event) console.log(JSON.stringify({ event: `cms.owner_${owner.event}`, site, org: ctx.owner.id, slug: ctx.owner.slug, project: ctx.projectId, user: ctx.userId }));
     if (request.headers.has(WATCH_HEADER)) return this.watch(request.headers.get(WATCH_HEADER)!, ctx);
+    if (relaying) return this.relay(text, ctx);
     const settings = this.siteSettings(ctx);
     const name = lockName(method, url.pathname, text);
     const asked = performance.now();
@@ -190,6 +202,66 @@ export class CmsSite {
     return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": WATCH_PROTOCOL } });
   }
 
+  /**
+   * An agent's change (or read) for `ctx.userId`'s open editor (./relay.ts; the Worker verified who it is). It goes to
+   * one tab of that person only, and the answer is that tab's outcome, or null when it did not answer in time.
+   */
+  private async relay(text: string | null, ctx: EditorContext): Promise<Response> {
+    let h: unknown = null;
+    try {
+      h = JSON.parse(text ?? "null");
+    } catch {}
+    if (!isHandoff(h)) return Response.json({ error: "Not a change for the editor.", code: "bad_request" }, { status: 400 });
+    const minute = Math.floor(Date.now() / 60_000);
+    if (this.relayRate.minute !== minute) this.relayRate = { minute, count: new Map() };
+    const sent = (this.relayRate.count.get(ctx.userId) ?? 0) + 1;
+    const waiting = [...this.relays.values()].filter((r) => r.user === ctx.userId).length;
+    if (sent > RELAYS_PER_MINUTE || waiting >= RELAYS_AT_ONCE) return Response.json({ error: "Too many changes sent to the editor at once. Wait a minute, then send one change at a time.", code: "too_many" }, { status: 429 });
+    this.relayRate.count.set(ctx.userId, sent);
+    const tabs = (this.state.getWebSockets?.(ctx.userId) ?? []).flatMap((socket) => {
+      const tab = watcherOf(socket);
+      return tab ? [{ tab, socket }] : [];
+    });
+    const pick = pickTab(tabs, ctx.userId, h, Math.floor(Date.now() / 1000));
+    if (!("socket" in pick)) return Response.json(pick);
+    const ticket = watcherOf(pick.socket)!.ticket;
+    const id = crypto.randomUUID();
+    try {
+      pick.socket.send(JSON.stringify({ t: "relay", id, handoff: h } satisfies RelayMessage));
+    } catch {
+      return Response.json({ delivered: false, reason: "no-editor" });
+    }
+    const draft = h.draft;
+    const outcome = await new Promise<Outcome | null>((resolve) => {
+      const timer = setTimeout(() => done(null), RELAY_WAIT_MS);
+      const done = (o: Outcome | null) => {
+        clearTimeout(timer);
+        this.relays.delete(id);
+        resolve(o);
+      };
+      this.relays.set(id, { ticket, user: ctx.userId, draft, versions: {}, done });
+    });
+    console.log(JSON.stringify({ event: "cms.relay", user: ctx.userId, draft, read: !!h.read, outcome: outcome ? (outcome.status === "refused" ? `refused:${outcome.reason}` : outcome.status) : "no_answer" }));
+    return Response.json({ delivered: true, outcome });
+  }
+
+  /** A tab's answer to a relayed change: only from the tab it was sent to. The versions come from the saves seen here. */
+  private relayed(ws: WebSocket, raw: string) {
+    let m: { id?: unknown; outcome?: unknown } = {};
+    try {
+      m = JSON.parse(raw) as typeof m;
+    } catch {
+      return;
+    }
+    const pending = typeof m.id === "string" ? this.relays.get(m.id) : undefined;
+    if (!pending || watcherOf(ws)?.ticket !== pending.ticket) return;
+    const o = relayOutcome(m.outcome);
+    if (o?.status === "saved") {
+      const versions = Object.fromEntries(o.blocks.flatMap((b) => (pending.versions[b] ? [[b, pending.versions[b]]] : [])));
+      pending.done(Object.keys(versions).length ? { ...o, versions } : o);
+    } else pending.done(o ?? { status: "refused", reason: "error", detail: "The editor's answer was not readable." });
+  }
+
   /** Tells the open tabs what a successful call changed; the answer goes on as it is. Never fails the call. */
   private async announce(res: Response, method: string, path: string, text: string | null, ctx: EditorContext): Promise<Response> {
     // An answer without a body (204) can't be rebuilt with one, and says nothing: it goes on as it is.
@@ -200,6 +272,10 @@ export class CmsSite {
     try {
       const change = changeOf(method, path, text, JSON.parse(body), ctx.userId);
       if (change) for (const ws of open) tell(ws, change);
+      // A save of the person whose editor applies a relayed change: its versions go into the tool's answer.
+      if (change?.t === "saved" && change.blocks)
+        for (const r of this.relays.values())
+          if (r.user === ctx.userId && r.draft === change.draft) for (const [b, v] of Object.entries(change.blocks)) if (v) r.versions[b] = v;
     } catch (e) {
       console.warn(JSON.stringify({ event: "cms.watch.failed", path, error: e instanceof Error ? e.message : String(e) }));
     }
@@ -217,15 +293,18 @@ export class CmsSite {
     if (count > MAX_MESSAGES_PER_MINUTE) return ws.close(1008, "too many messages");
     // Its token ended: it must prove its access again before it is heard.
     if (w.until * 1000 <= Date.now()) return ws.close(WATCH_RENEW, "renew");
+    if (typeof raw === "string" && raw.startsWith('{"t":"relayed"') && raw.length <= MAX_RELAY_REPLY) return this.relayed(ws, raw);
     const m = tabMessage(raw);
     if (!m) return;
-    const next: Watcher = { ...w, place: { draft: m.draft, page: m.page, section: m.section }, active: Math.floor(Date.now() / 1000) - m.idle };
+    const next: Watcher = { ...w, place: { draft: m.draft, page: m.page, section: m.section }, active: Math.floor(Date.now() / 1000) - m.idle, relay: m.relay === true };
     ws.serializeAttachment(next);
     const here = presenceOf(next);
     if (here) this.tellOthers(ws, { t: "here", ...here });
   }
   webSocketClose(ws: WebSocket) {
     const w = watcherOf(ws);
+    // A tab that closes before it answered: the tool says that nobody confirmed the change.
+    for (const r of this.relays.values()) if (r.ticket === w?.ticket) r.done(null);
     if (w?.place) this.tellOthers(ws, { t: "gone", id: w.ticket });
   }
   webSocketError(ws: WebSocket) {
@@ -524,6 +603,21 @@ function withEntry(res: Response, entered: number, entry: Entry): Response {
 }
 
 const watcherOf = (ws: WebSocket) => ws.deserializeAttachment() as Watcher | null;
+
+const REASONS = new Set(["no-editor", "other-site", "no-draft", "other-draft", "read-only", "expired", "unsaved-edits", "invalid", "error"]);
+const names = (v: unknown): string[] | null => (Array.isArray(v) && v.every((n) => typeof n === "string") ? (v as string[]) : null);
+
+/** A tab's outcome, with only the known fields; null when it is not one. */
+export function relayOutcome(v: unknown): Outcome | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const draft = typeof o.draft === "string" ? o.draft : null;
+  if ((o.status === "saved" || o.status === "conflict") && draft && names(o.blocks)) return { status: o.status, draft, blocks: names(o.blocks)! };
+  if (o.status === "read" && draft && o.blocks && typeof o.blocks === "object" && !Array.isArray(o.blocks)) return { status: "read", draft, blocks: o.blocks as Record<string, unknown> };
+  if (o.status === "refused" && typeof o.reason === "string" && REASONS.has(o.reason))
+    return { status: "refused", reason: o.reason as Extract<Outcome, { status: "refused" }>["reason"], ...(typeof o.detail === "string" ? { detail: o.detail.slice(0, 500) } : {}), ...(typeof o.openDraft === "string" ? { openDraft: o.openDraft.slice(0, 255) } : {}) };
+  return null;
+}
 
 const presenceOf = (w: Watcher | null): Presence | null =>
   w?.place ? { id: w.ticket, user: w.user, writes: w.writes, ...w.place, idle: Math.max(0, Math.floor(Date.now() / 1000) - (w.active ?? 0)) } : null;

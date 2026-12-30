@@ -1,8 +1,8 @@
 // A chat's change handed to the open editor (src/handoff.ts, web/handoff.ts): the checks, the JSON Pointer, the
 // protocol between the card and the open editors over a channel, and how the open editor applies a change.
 import { describe, expect, test } from "bun:test";
-import { HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, parseReadArgs, setAt, type Handoff } from "../src/handoff";
-import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, reportsOutcome, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
+import { cardMayDeliver, HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, parseReadArgs, relayAnswer, setAt, type Handoff } from "../src/handoff";
+import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, RelayDesk, relayReply, reportsOutcome, takeHandoff, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
 
 const handoff = (over: Partial<Handoff> = {}): Handoff => ({
   kind: HANDOFF_KIND,
@@ -387,5 +387,90 @@ describe("a read handed to the open editor (read_open_draft)", () => {
     const no = outcomeLine(h, { status: "refused", reason: "no-editor" });
     expect(no).toContain("did not happen: no deco Editor of this site is open");
     expect(no).not.toContain("NOT applied");
+  });
+});
+
+// edit_open_draft through the site's channel (src/cms/relay.ts): the person's open editor takes the change from the
+// channel (RelayDesk, takeHandoff); the chat's card of the same call hands it over only when the channel reached no
+// editor. Both carry the same id, so a change is saved once.
+describe("a change relayed through the site's channel", () => {
+  const where: OpenEditor = { org: "acme", site: "docs", draft: "d1", canWrite: true };
+  const take = (ledger: Ledger, applied: Handoff[], at: OpenEditor | null = where) => ({
+    open: () => at,
+    ledger,
+    apply: async (h: Handoff): Promise<Outcome> => (applied.push(h), { status: "saved", draft: h.draft, blocks: ["home"] }),
+  });
+
+  test("the channel and the card both deliver the same change: it is saved once", async () => {
+    const bus = network();
+    const ledger = memoryLedger();
+    const applied: Handoff[] = [];
+    const desk = new RelayDesk();
+    desk.serve((h) => takeHandoff(h, take(ledger, applied)));
+    const stop = listenForHandoffs(bus(), { ...take(ledger, applied), visible: () => true });
+    const h = handoff();
+    // The channel first (the tool waits for it), then an older card that delivers anyway.
+    expect(await desk.handle(h)).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    expect(await deliver(h, { bus: bus(), ledger, answerMs: 50 })).toEqual({ status: "saved", draft: "d1", blocks: ["home"] });
+    // At the same time: the second one finds it being applied.
+    const h2 = handoff();
+    const [a, b] = await Promise.all([desk.handle(h2), desk.handle(h2)]);
+    expect([a.status, b.status].sort()).toEqual(["refused", "saved"]);
+    expect(applied.map((x) => x.id)).toEqual([h.id, h2.id]);
+    stop();
+  });
+
+  test("the card hands a change over only when the channel reached no editor", () => {
+    expect(cardMayDeliver(undefined)).toBe(true); // an older tool answer
+    expect(cardMayDeliver({ delivered: false, reason: "no-editor" })).toBe(true);
+    expect(cardMayDeliver({ delivered: false, reason: "other-draft", openDraft: "d2" })).toBe(false);
+    expect(cardMayDeliver({ delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"] } })).toBe(false);
+    // Not confirmed in time: the editor may still be applying it; another frame must not apply it too.
+    expect(cardMayDeliver({ delivered: true, outcome: null })).toBe(false);
+  });
+
+  test("the desk: refused when no editor serves it; served while mounted, and it says so", async () => {
+    const desk = new RelayDesk();
+    const seen: boolean[] = [];
+    desk.onChange((o) => seen.push(o));
+    expect(await desk.handle(handoff())).toEqual({ status: "refused", reason: "no-editor" });
+    const stop = desk.serve(async (h) => ({ status: "saved", draft: h.draft, blocks: [] }));
+    expect(desk.open).toBe(true);
+    expect((await desk.handle(handoff())).status).toBe("saved");
+    stop();
+    expect(desk.open).toBe(false);
+    expect(seen).toEqual([true, false]);
+  });
+
+  test("the editor's checks hold for a relayed change: another draft, a person who may only read", async () => {
+    const applied: Handoff[] = [];
+    expect(await takeHandoff(handoff(), take(memoryLedger(), applied, { ...where, draft: "d2" }))).toEqual({ status: "refused", reason: "other-draft", openDraft: "d2" });
+    expect(await takeHandoff(handoff(), take(memoryLedger(), applied, { ...where, canWrite: false }))).toEqual({ status: "refused", reason: "read-only" });
+    expect(applied).toEqual([]);
+  });
+
+  test("the tab's answer: a read too large for the channel is refused, not cut", () => {
+    const small = relayReply("r1", { status: "saved", draft: "d1", blocks: ["home"] }, 1_000);
+    expect(small.startsWith('{"t":"relayed"')).toBe(true);
+    expect(JSON.parse(small)).toEqual({ t: "relayed", id: "r1", outcome: { status: "saved", draft: "d1", blocks: ["home"] } });
+    const big = JSON.parse(relayReply("r2", { status: "read", draft: "d1", blocks: { home: "x".repeat(2_000) } }, 1_000));
+    expect(big.outcome).toMatchObject({ status: "refused", reason: "invalid" });
+  });
+
+  test("the tool's answer never says 'saved' unless the editor saved it", () => {
+    const h = handoff();
+    expect(relayAnswer(h, { delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"], versions: { home: "v9" } } })).toEqual({ text: expect.stringContaining('"home" (version v9)'), isError: false });
+    for (const r of [
+      { delivered: false, reason: "no-editor" },
+      { delivered: false, reason: "read-only" },
+      { delivered: true, outcome: null },
+      { delivered: true, outcome: { status: "conflict", draft: "d1", blocks: ["home"] } },
+      { delivered: true, outcome: { status: "refused", reason: "expired" } },
+    ] as const) {
+      const a = relayAnswer(h, r as never);
+      expect(a.isError).toBe(true);
+      expect(a.text).not.toContain("Saved in");
+      expect(a.text).toMatch(/NOT/);
+    }
   });
 });

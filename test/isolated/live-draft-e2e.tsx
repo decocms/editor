@@ -85,7 +85,7 @@ test("the open draft gets its pushed schema and its new preview address over the
   expect((await s.openSocket()).status).toBe(200);
 
   const ref: { ed: EditorState | null } = { ed: null };
-  const watch: Watch = (h) => ((on = h), { close: () => void (on = null), say: () => {} });
+  const watch: Watch = (h) => ((on = h), { close: () => void (on = null), say: () => {}, reply: () => {} });
   const Grab = () => ((ref.ed = useEditor()), null);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

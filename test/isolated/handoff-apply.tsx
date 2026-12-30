@@ -82,3 +82,59 @@ test("the card in the chat shows nothing, in every outcome, and tells the model 
     b.root.unmount();
   });
 });
+
+// edit_open_draft through the site's channel (src/cms/relay.ts): the store's channel hands the change to the open
+// editor (useHandoffReceiver serves the store's relay desk), which saves it as a form edit and answers on the socket.
+test("a change relayed on the channel is saved once, answered on the socket, and the card then does nothing", async () => {
+  const { EditorProvider, useEditor } = await import("../../web/editor/store");
+  const { ContentView } = await import("../../web/editor/content");
+  const { useHandoffReceiver } = await import("../../web/handoff-ui");
+  const cms = new FakeCms({ home: structuredClone(page) }, longMeta(4));
+  let on: import("../../web/editor/watch").WatchHandlers | null = null;
+  const said: unknown[] = [];
+  const replies: string[] = [];
+  const watch: import("../../web/editor/watch").Watch = (h) => ((on = h), { close: () => void (on = null), say: (m) => void said.push(m), reply: (t) => void replies.push(t) });
+  const told: Outcome[] = [];
+  const ref: { ed: ReturnType<typeof useEditor> | null } = { ed: null };
+  function Receiver() {
+    ref.ed = useEditor();
+    useHandoffReceiver("acme", "shop", (_h, o) => void told.push(o));
+    return null;
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      createElement(EditorProvider, { org: "acme", site: "shop", client: cms.client(), person: "ana@example.com", userId: "ana", watch, children: [createElement(Receiver, { key: "r" }), createElement(ContentView, { key: "c" })] }),
+    ),
+  );
+  for (let i = 0; i < 10 && !ref.ed?.index; i++) await tick(50);
+  end = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  };
+  // The channel opens: the tab says where it is, and that it takes changes.
+  await act(async () => on!.onOpen("ana"));
+  await tick(500);
+  expect(said.some((m) => (m as { relay?: boolean }).relay === true)).toBe(true);
+  const draft = ref.ed!.draft!.name;
+  const h: Handoff = { kind: HANDOFF_KIND, id: "relay-1", issuedAt: Date.now(), org: "acme", site: "shop", draft, summary: "s", changes: [{ block: "home", path: "/sections/0/field3", value: "From a terminal" }] };
+  await act(async () => on!.onRelay!({ t: "relay", id: "r1", handoff: h }));
+  for (let i = 0; i < 40 && !replies.length; i++) await tick(50);
+  expect(JSON.parse(replies[0]!)).toEqual({ t: "relayed", id: "r1", outcome: { status: "saved", draft, blocks: ["home"] } });
+  expect(cms.saves).toEqual([{ home: { ...page, sections: [{ ...LONG, field3: "From a terminal" }] } }]);
+  expect(told).toEqual([{ status: "saved", draft, blocks: ["home"] }]);
+  // The same change again (the channel, then a card of the chat that hands it over anyway): nothing is saved again.
+  await act(async () => on!.onRelay!({ t: "relay", id: "r2", handoff: h }));
+  for (let i = 0; i < 40 && replies.length < 2; i++) await tick(50);
+  expect(JSON.parse(replies[1]!).outcome).toEqual({ status: "saved", draft, blocks: ["home"] });
+  const reports: Outcome[] = [];
+  const el = document.body.appendChild(document.createElement("div"));
+  const card = createRoot(el);
+  await act(async () => card.render(createElement(HandoffCard, { handoff: { ...h, relay: { delivered: true, outcome: { status: "saved", draft, blocks: ["home"] } } }, report: (_h: Handoff, o: Outcome) => void reports.push(o) })));
+  await tick(1_200);
+  expect(reports).toEqual([]);
+  expect(cms.saves).toHaveLength(1);
+  act(() => card.unmount());
+  el.remove();
+});

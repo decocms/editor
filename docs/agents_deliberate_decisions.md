@@ -1664,3 +1664,22 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/edit-open-draft-reaches-open-editor · edit_open_draft reaches the open editor through the channel
+
+- Agent: claude-opus-5-5
+- Context: Agents in deco Studio sometimes call `edit_open_draft` from the sandbox terminal (`decocms tools call CONNECTION_TOOL_CALL`). Then no card renders, nothing is applied, and the tool answered "Handed to the deco Editor". The product owner chose an editor-only fix: the change goes to the person's open editor through the site's watch channel, and the tool answers the real outcome. Studio gives chat runs no app token (2026-12-05), and Studio does not change.
+- Decision:
+  - Who calls comes from a verified identity only. An app token or an OAuth grant is verified as for every CMS call (a change needs `editor:draft.write`). Studio's generic token (`x-studio-token`, HS256 with Studio's secret) cannot be verified here, so the Worker sends it to Studio's projects list as that person. The call goes on only if Studio accepts it and the site is one of the org's projects; then its user id and org are Studio's. Kept 60 s per token.
+  - The site's object sends the change only to a socket of the same user id (its ticket came from that person's app token), on this site, in the draft that the change names, that may write and that said it takes changes. One tab: the one used last. It takes the answer only from that tab.
+  - Not a second way in (`AGENTS.md`, rule 4): the tool reaches no CMS route and holds no CMS credential. Only the person's own open editor writes, with its own app token, its permissions, the same version check and the same conflict dialog as a form edit. The chat's card already did this (2026-12-05 decision); the channel is a second road to the same editor, not a new writer. This needs Gimenes' sign-off.
+  - The tool waits at most 8 s (`RELAY_WAIT_MS`): a save of one block takes about 1 to 2 s, and a block that the tab did not load needs one more read. Longer waits keep the chat's turn open; a shorter one says "not confirmed" for normal saves.
+  - Answers: saved (draft, blocks, versions) is the only answer without `isError`. No editor, another draft, read-only, a refusal, a conflict and no answer in time are `isError`, say that nothing changed (or that it is not known), and what the person can do.
+  - The card hands the change over only when the channel reached no editor. The same change id and the origin's localStorage ledger make a second delivery a no-op.
+  - Limits: 3 changes at once and 30 a minute per person and site, in the site's object.
+  - Only the MCP app's editor takes changes from the channel (where `useHandoffReceiver` is mounted). The standalone app does not, as before.
+  - Without a live editor, `read_open_draft` answers "not read". It does not read the draft on the server: the caller has no CMS credential.
+- Other options: write the draft on the server with Studio's generic token (a second way in, against rule 4); ask Studio for app tokens in chat runs (a Studio change, refused by the product owner); keep only the card and make the text honest (terminal calls still do nothing).
+- Risk: medium-high. A chat's change now reaches the person's open editor from any caller of that person. An API key or a scoped OAuth token of the same person that may read only cannot send a change (it needs `editor:draft.write`). A chat run can, as with the card before. If Studio stops accepting its generic token on the projects list, the call is refused (401) and nothing is sent. A tab of the person on another device can take the change if it is the one used last.
+- Undo: Revert the pull request. Tabs then say nothing about relays, and the card works as before.
+- Status: open

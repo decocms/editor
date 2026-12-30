@@ -119,3 +119,15 @@ test("this tab's place: a new object after each move, told to who listens (the m
   room.setPage("about", null);
   expect(moved).toEqual(["home", "none"]);
 });
+
+test("a tab says that it takes an agent's changes while an editor serves them, and no longer after", () => {
+  room.setRelay(true);
+  expect(said.at(-1)).toMatchObject({ t: "here", draft: "d1", relay: true });
+  room.setRelay(true);
+  expect(said).toHaveLength(1);
+  room.setRelay(false);
+  expect(said.at(-1)).not.toHaveProperty("relay");
+  room.setDraft("d2");
+  jest.advanceTimersByTime(1_000);
+  expect(said.at(-1)).not.toHaveProperty("relay");
+});
