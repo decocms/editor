@@ -449,6 +449,14 @@ export function swapEndProps(info: SwapEndParts | null | undefined): EditorFlowP
   return out;
 }
 
+/** What asked for a swap (`trigger` of `preview_render`, content.tsx swapTrigger). */
+const SWAP_TRIGGERS = new Set(["save", "variant", "pointer", "other"]);
+
+/** The props of a swap a newer ask replaced: `superseded`, and `superseded_by` the newer ask's `trigger` when known. */
+export function supersededProps(trigger: EditorFlowProps[string] | undefined): EditorFlowProps {
+  return typeof trigger === "string" && SWAP_TRIGGERS.has(trigger) ? { superseded: true, superseded_by: trigger } : { superseded: true };
+}
+
 /** How long a `no_start` error of `preview_render` waits for the page's late `start` (`late_start_ms`) before it is sent. */
 export const LATE_START_WAIT_MS = 10_000;
 
@@ -463,6 +471,10 @@ export const LATE_START_WAIT_MS = 10_000;
  * `html-swap:start` in time) waits up to `lateStartWaitMs` for that `start` to arrive after all (`lateStart`): then
  * `late_start_ms` says the page was busy, not gone; null when it never came. Its duration still ends at the failure.
  * `timeout` and `abandoned` rows also carry `frame_reloads`: the frame loads asked (`frameLoad`) while it ran.
+ *
+ * An `abandoned` row of a swap a newer one replaced also says `superseded: true` and `superseded_by` (the newer ask's
+ * `trigger`): the expected end of a swap during a burst of saves, not a slow page. A swap abandoned because the preview
+ * went away (`dispose`) has neither. The outcome stays `abandoned`, so older queries keep counting the same rows.
  */
 export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateStartWaitMs?: number } = {}) {
   const lateStartWaitMs = opts.lateStartWaitMs ?? LATE_START_WAIT_MS;
@@ -491,9 +503,10 @@ export function previewRenderTracker(props: () => EditorFlowProps, opts: { lateS
     return true;
   };
   return {
-    /** A swap was asked for: one still running is replaced (`abandoned`, with `replaced`: where it had stopped). */
+    /** A swap was asked for: one still running is replaced (`abandoned`, with `replaced`: where it had stopped, and
+     *  `superseded`: what asked for the newer one). */
     asked(extra: EditorFlowProps = {}, replaced: EditorFlowProps = {}) {
-      end("abandoned", replaced);
+      end("abandoned", { ...replaced, ...supersededProps(extra.trigger) });
       asked = { at: performance.now(), extra, reloads: 0 };
     },
     /** The preview asked its frame to load (a reload or another address) while a swap may be running. */

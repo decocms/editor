@@ -635,3 +635,77 @@ describe("preview_render: where an ended swap's time went", () => {
     expect(bad?.props).toEqual({ apply_ms: 7 });
   });
 });
+
+// RUM, one day: 48 of 566 `preview_render` rows were `abandoned`, and in 30 of them a newer save had replaced the swap
+// (the expected end during a burst of saves). They now say so, so the rest (unmount, navigation) can be told apart.
+describe("preview_render: a swap a newer one replaced says superseded", () => {
+  test("replaced by a new save: abandoned, superseded true, superseded_by save", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.asked({ trigger: "save" }, swapStageProps({ startMs: 120, endedElsewhere: false }));
+    r.ended("ok");
+    expect(sent.map((e) => [e.outcome, e.superseded, e.superseded_by])).toEqual([
+      ["abandoned", true, "save"],
+      ["ok", undefined, undefined],
+    ]);
+    expect(sent[0]).toMatchObject({ trigger: "save", swap_stage: "started", start_ms: 120, frame_reloads: 0 });
+  });
+
+  test("superseded_by is the newer ask's trigger (variant, pointer); left out when unknown", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.asked({ trigger: "variant" });
+    r.asked({ trigger: "pointer" });
+    r.asked({});
+    r.ended("ok");
+    expect(sent.map((e) => [e.outcome, e.superseded, e.superseded_by])).toEqual([
+      ["abandoned", true, "variant"],
+      ["abandoned", true, "pointer"],
+      ["abandoned", true, undefined],
+      ["ok", undefined, undefined],
+    ]);
+  });
+
+  test("abandoned because the preview went away (unmount, navigation): no superseded", () => {
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.dispose(swapStageProps(null));
+    const r2 = previewRenderTracker(props);
+    r2.asked({ trigger: "save" });
+    r2.ended("abandoned");
+    expect(sent.map((e) => e.outcome)).toEqual(["abandoned", "abandoned"]);
+    for (const e of sent) {
+      expect("superseded" in e).toBe(false);
+      expect("superseded_by" in e).toBe(false);
+    }
+  });
+
+  test("ok, error and timeout rows are unchanged: no superseded", () => {
+    jest.useFakeTimers();
+    try {
+      capture();
+      const r = previewRenderTracker(props, { lateStartWaitMs: 10 });
+      r.asked({ trigger: "save" });
+      r.ended("ok");
+      r.asked({ trigger: "save" });
+      r.ended("error", { error_kind: "fetch" });
+      r.asked({ trigger: "save" });
+      r.ended("timeout");
+      expect(sent.map((e) => e.outcome)).toEqual(["ok", "error", "timeout"]);
+      for (const e of sent) expect("superseded" in e || "superseded_by" in e).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("the RUM schema keeps superseded / superseded_by; malformed ones are dropped", () => {
+    const ok = rumEvent({ flow: "preview_render", outcome: "abandoned", duration_ms: 900, props: { trigger: "save", superseded: true, superseded_by: "save" } });
+    expect(ok?.props).toEqual({ trigger: "save", superseded: true, superseded_by: "save" });
+    const bad = rumEvent({ flow: "preview_render", outcome: "abandoned", duration_ms: 900, props: { superseded: "yes", superseded_by: "typing" } });
+    expect(bad?.props).toEqual({});
+    expect(rumEvent({ flow: "preview_render", outcome: "abandoned", duration_ms: 1, props: { superseded: false } })?.props).toEqual({});
+  });
+});
