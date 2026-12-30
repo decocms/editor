@@ -311,7 +311,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         setVisited(null);
         setScreen({ kind: "list" });
         // After "Open in my draft", the empty preview says it, with the way back (PageNotHere).
-        if (ed.leftFrom) focus.send({ type: "close" });
+        focus.setPage(null);
+        if (ed.leftFrom) focus.send({ type: "done" });
         else {
           if (focused) focus.open("pages");
           sayLost("pageNotHere");

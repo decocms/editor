@@ -56,6 +56,9 @@ export function PageNotHere() {
   return <Empty kind="none" title={tr("linked.pageNotHere")} actions={back ? [back] : []} className="min-h-0 flex-1" />;
 }
 
+/** In dark, the usual edge is lost on the strip. */
+const EDGE = "dark:[--shadow-edge:0_0_0_var(--border-hairline)_rgb(255_255_255/0.24)]";
+
 /** The strip while another person's draft, opened by a link, is open; nothing otherwise. `show`: the screen that is
  * open works on the draft. */
 export function LinkedDraftStrip({ show = true }: { show?: boolean }) {
@@ -100,14 +103,14 @@ export function LinkedDraftStrip({ show = true }: { show?: boolean }) {
       {linked.canEdit && (
         <span className={cn("flex shrink-0 items-center gap-2", phone && "w-full [&>button]:min-h-11 [&>button]:flex-1 [&>button]:px-2")}>
           {!linked.editing && (
-            <Button type="button" size={size} variant="outline" onClick={ed.editLinked}>
+            <Button type="button" size={size} variant="outline" className={EDGE} onClick={ed.editLinked}>
               {tr("linked.edit")}
             </Button>
           )}
           <Button
             type="button"
             size={size}
-            variant="outline"
+            variant="outline" className={EDGE}
             disabled={leaving}
             onClick={() => {
               setLeaving(true);

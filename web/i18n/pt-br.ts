@@ -224,6 +224,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "linked.notOpened": "Não foi possível abrir esse rascunho",
   "linked.edit": "Editar este rascunho",
   "linked.openMine": "Abrir no meu rascunho",
+  "linked.settingsLocked": "Estas configurações são do rascunho aberto, que é de outra pessoa. Para mudar, clique antes em “Editar este rascunho” na Visualização.",
   "linked.readOnly": "Este rascunho é de outra pessoa e está aberto só para leitura. Clique antes em “Editar este rascunho”.",
   "linked.notSavedYet": "Suas mudanças ainda não foram salvas, então mantivemos este rascunho aberto.",
   "linked.mineNotOpened": "Não foi possível abrir seu rascunho",

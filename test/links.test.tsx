@@ -6,10 +6,12 @@ import { answerOffer, applyHandoff, outcomeLine } from "../web/handoff";
 import { storeHandoffEditor } from "../web/handoff-ui";
 import { createRoot, useDom } from "./dom";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { TooltipProvider } from "@decocms/ui/components/tooltip.tsx";
 import { AddressProvider, browserAddress } from "../web/editor/address";
 import { CmsError, type CmsClient } from "../web/editor/cms";
+import { AssetsProvider, AssetsView } from "../web/editor/assets";
+import { CmsSettings } from "../web/editor/cms-settings-page";
 import { ContentBrowser } from "../web/editor/content-browser";
 import { ContentView } from "../web/editor/content";
 import { LinkedDraftStrip } from "../web/editor/linked-draft";
@@ -58,13 +60,15 @@ interface Opts {
   cms?: FakeCms;
   host?: boolean;
   tab?: "editor" | "content";
+  /** Another screen in place of them. */
+  screen?: ReactNode;
   fail?: () => boolean;
   /** The site has a preview address. */
   preview?: boolean;
   /** Runs before a draft is read or created: the time the network takes. */
   wait?: (what: string) => Promise<void> | void;
 }
-async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, preview = false, fail, wait, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
+async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, preview = false, fail, wait, screen, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
   await close?.();
   go(at);
   const calls: string[] = [];
@@ -112,7 +116,7 @@ async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")]
               <MonitorProvider call={people as never}>
                 <Grab />
                 <LinkedDraftStrip />
-                {tab === "content" ? <ContentBrowser /> : <ContentView mode="editor" />}
+                {screen ? screen : tab === "content" ? <ContentBrowser /> : <ContentView mode="editor" />}
               </MonitorProvider>
               <OneToaster />
             </EditorProvider>
@@ -425,6 +429,37 @@ describe("a link to another person's draft", () => {
   });
 });
 
+describe("the tab remembers its draft only while that draft is the one open", () => {
+  const EDITOR = "/acme/shop/editor";
+  const LINK = `${EDITOR}?block=home&draft=${BIA}`;
+  const locked = async () => {
+    const t = await open(LINK);
+    expect(strip()).not.toBeNull();
+    expect(t.ed().linked?.editing).toBe(false);
+    expect(t.ed().canWrite).toBe(false);
+    await act(async () => t.ed().edit("home", { ...HOME, name: "x" }));
+    await tick(400);
+    expect(t.calls).toEqual([]);
+  };
+  test("after Edit this draft, the plain address opens one's own: the next link is locked", async () => {
+    localStorage.setItem(KEY, MINE);
+    await open(LINK);
+    await click(buttonNamed("Edit this draft"));
+    expect((await open(EDITOR)).ed().draft?.name).toBe(MINE);
+    await locked();
+  });
+  test("after a pick, and another tab that changed the draft used last: the next link is locked", async () => {
+    const t = await open(EDITOR);
+    await act(async () => t.ed().selectDraft(BIA));
+    for (let i = 0; i < 4; i++) await tick();
+    expect((await open(EDITOR)).ed().draft?.name).toBe(BIA);
+    expect(sessionStorage.getItem("sites:tab-draft:acme/shop")).toContain(BIA);
+    localStorage.setItem(KEY, MINE);
+    expect((await open(EDITOR)).ed().draft?.name).toBe(MINE);
+    await locked();
+  });
+});
+
 describe("what is typed while another draft is on its way", () => {
   const typed = { ...HOME, name: "typed meanwhile" };
   /** Holds the read or the creation of the other draft, types in the open one, and lets it go. */
@@ -585,5 +620,32 @@ describe("a change that does not come from the form (a chat's card, a live chann
     expect(answerOffer(where(), edit)).toEqual({ ok: true });
     expect(await asked(edit)).toMatchObject({ status: "saved", draft: BIA });
     expect(t.calls).toEqual([`save ${BIA}`]);
+  });
+});
+
+describe("what is not the draft's, while a link's draft is read only", () => {
+  const LINK = `/acme/shop/assets?draft=${BIA}`;
+  const files = { list: async () => ({ storage: { id: "s", name: "shop", publicUrlBase: null }, items: [], next: null }) } as never;
+  test("files are uploaded as usual, but not by a person who may only read", async () => {
+    const screen = <AssetsProvider api={files}><AssetsView /></AssetsProvider>;
+    const t = await open(LINK, { screen });
+    expect(t.ed().canWrite).toBe(false);
+    // "Upload" is over the list, in a box that is hidden for who may not.
+    const upload = () => [...document.querySelectorAll("button")].some((b) => b.textContent === "Upload" && !b.closest(".hidden"));
+    expect(upload()).toBe(true);
+    await open(LINK, { screen, canWrite: false });
+    expect(upload()).toBe(false);
+  });
+  test("the settings that are the draft's cannot be changed until Edit this draft, and say so", async () => {
+    const cms = new FakeCms({ ...BLOCKS(), CMS: { __resolveType: "cms-settings" } } as never, longMeta(3));
+    const t = await open(LINK, { screen: <CmsSettings />, cms });
+    const off = () => [...document.querySelectorAll<HTMLButtonElement>('[role="switch"]')].map((s) => s.disabled);
+    expect(off().length).toBeGreaterThan(0);
+    expect(off()).not.toContain(false);
+    expect(texts()).toContain("These are the settings of the open draft");
+    await click(buttonNamed("Edit this draft"));
+    expect(off()[0]).toBe(false);
+    expect(texts()).not.toContain("These are the settings of the open draft");
+    expect(t.calls).toEqual([]);
   });
 });

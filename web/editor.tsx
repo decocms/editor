@@ -16,7 +16,7 @@ import { Releases, ReleasesSkeleton } from "./editor/releases";
 import { usePill } from "./editor/pill";
 import { SectionHeader, type PhoneHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
-import { EditorProvider, useEditor } from "./editor/store";
+import { EditorProvider, lockedByLink, useEditor } from "./editor/store";
 import { watchOf } from "./editor/watch";
 import { OneToaster } from "./editor/toaster";
 import { ConflictDialog } from "./editor/conflict-dialog";
@@ -272,6 +272,8 @@ function useGeneralSettings({ access, host, onSaved }: { access: SiteAccess; hos
 function GeneralSettings({ access, host, general, views }: { access: SiteAccess; host: Host; general: ReturnType<typeof useGeneralSettings>; views: ReactNode }) {
   const { initial, url, setUrl, production, setProduction, inPlace, setInPlace, canEdit, status, dirty, save } = general;
   const phone = usePill() !== null;
+  // Most settings are the site's, not the draft's: the card that is the draft's says it (CmsSettings).
+  const locked = lockedByLink(useEditor());
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -299,7 +301,7 @@ function GeneralSettings({ access, host, general, views }: { access: SiteAccess;
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} phone={general.phone} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={locked ? undefined : <DraftBar />} phone={general.phone} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection

@@ -22,7 +22,7 @@ import { PhoneReview } from "./phone-review";
 import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField, Tile } from "./pill";
 import { nextNav, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { DraftPeople, RowPeople } from "./presence-ui";
-import { editCycleRunning, useEditor } from "./store";
+import { editCycleRunning, lockedByLink, useEditor } from "./store";
 
 type Icon = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
 export type FocusViewport = "desktop" | "mobile";
@@ -51,7 +51,8 @@ interface FocusState {
   viewport: FocusViewport;
   setViewport(v: FocusViewport): void;
   page: PhonePage | null;
-  setPage(p: PhonePage): void;
+  /** null: the page of a link is not in the draft, so none is open. */
+  setPage(p: PhonePage | null): void;
   /** The page's screen is there and draws its panels (pages, sections, forms). */
   pageHere: boolean;
   setPageHere(v: boolean): void;
@@ -371,6 +372,8 @@ function BarNow({ section, name, site, onPage }: { section: string; name: string
   const { ed, saving, loading, line } = useDraftState();
   const { nav, send } = f;
   const says = useSaid();
+  // The settings of the site are not the draft's: "View only" is not theirs.
+  const ofDraft = DRAFT_SECTIONS.has(section) && !(section === "settings" && lockedByLink(ed));
   if (f.publishing !== null)
     return (
       <div className={cn(BAR, "grid-cols-[44px_minmax(0,1fr)_44px]")} role="status">
@@ -393,7 +396,7 @@ function BarNow({ section, name, site, onPage }: { section: string; name: string
       <div className={BAR}>
         {menu}
         {/* A save that failed is more urgent than what the screen says. */}
-        <Middle title={says?.title || name} line={(ed.save.kind !== "error" && says?.line) || (DRAFT_SECTIONS.has(section) ? (line ?? site) : site)} />
+        <Middle title={says?.title || name} line={(ed.save.kind !== "error" && says?.line) || (ofDraft ? (line ?? site) : site)} />
         {says?.action ? <ActionButton action={says.action} /> : <MainButton onClick={onPage}>{tr("common.page")}</MainButton>}
       </div>
     );

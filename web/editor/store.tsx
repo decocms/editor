@@ -388,6 +388,9 @@ function guardClient(client: CmsClient, locked: () => string | null): CmsClient 
   return guarded;
 }
 
+/** The draft is read only just because a link opened another person's: the person may write on the site. */
+export const lockedByLink = (ed: Pick<EditorState, "canWrite" | "linked">) => !ed.canWrite && !!ed.linked?.canEdit;
+
 export function EditorProvider({
   org,
   site,
@@ -655,6 +658,8 @@ export function EditorProvider({
         }
         setDrafts(list);
         setLabels(labelsOfRows(list));
+        // Another draft opened than the one this tab picked or unlocked: the next link to that one asks again.
+        if (tabDraft(org, site)?.name !== res?.name) keepTabDraft(org, site, null);
         if (res) setDraft(res);
         setPicked(true);
       } catch (e) {

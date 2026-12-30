@@ -223,6 +223,7 @@ export const editorEn = {
   "linked.notOpened": "We couldn't open that draft",
   "linked.edit": "Edit this draft",
   "linked.openMine": "Open in my draft",
+  "linked.settingsLocked": "These are the settings of the open draft, which is another person's. To change them, first press “Edit this draft” in Preview.",
   "linked.readOnly": "This is another person's draft, open for reading only. Press “Edit this draft” first.",
   "linked.notSavedYet": "Your changes aren't saved yet, so we kept this draft open.",
   "linked.mineNotOpened": "We couldn't open your draft",
