@@ -1552,6 +1552,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The live release is a card at the top. The other releases are rows, in groups by day, with the whole title.
   - A row opens a drawer with the identifier, what is live now, and "Roll back". "Roll back" asks first, as before. "Cancel" goes back to the drawer.
   - If the open release goes live in the meantime, the drawer and the question close.
+  - The drawer has no "Roll back" for a release that cannot be read, or for a person without the right to roll back. One line says why. A wide screen shows the button to a person without the right, as before, and the server refuses.
+  - If the live release is not in the loaded part of the list, the card shows its identifier.
+  - For 600 ms after a question or the drawer of a list closes, the screen and the bar under it ignore a tap in the same place (40 px). A tap in another place counts at once. The panels of the bar (sections, menu, review) do not do this, because people go fast from one to the next. The second tap of a double tap must not press what was under the drawer.
   - At 640 px or less, the status colours of text in light are darker, for the 4.5:1 of WCAG AA. A wide screen keeps its colours, because nobody asked to change the desktop look.
 - Other options: "Roll back" on each row with a larger target (still near the finger that scrolls).
 - Risk: low. A wide screen has no change.

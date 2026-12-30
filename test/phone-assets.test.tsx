@@ -109,7 +109,7 @@ describe("delete on a phone", () => {
     expect(calls).toEqual([]);
   });
   test("a yes deletes once: the drawer says so and closes when the file is gone", async () => {
-    const calls = await show();
+    const calls = await show({ removeMs: () => 400 });
     await open("boot.png");
     await click(inFront("Delete"));
     await tick(SETTLE_MS + 20);
@@ -118,7 +118,7 @@ describe("delete on a phone", () => {
     await click(yes);
     expect(front()!.textContent).toContain("Deleting…");
     expect(inFront("Delete")!.disabled).toBe(true);
-    await tick(60);
+    await tick(450);
     for (let i = 0; i < 4; i++) await tick();
     expect(calls).toEqual(["remove boot.png"]);
     expect(front()).toBeNull();

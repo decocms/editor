@@ -15,6 +15,7 @@ import { Empty } from "./empty";
 import { useEditor } from "./store";
 import { CmsError } from "./cms";
 import { Ask, type Question } from "./ui/ask";
+import { Settled } from "./ui/settled";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { BigButton, Facts, Group, Label, PillOver, Row, useFocusBack, usePill } from "./pill";
 
@@ -71,7 +72,8 @@ export function withLive(page: ReleasesPage, live: string | null): ReleasesPage 
 const titleOf = (r: Release) => r.meta?.message || (r.status === "unreadable" ? tr("releases.unreadableRelease") : tr("releases.noMessage"));
 const timeOf = (r: Release) => (r.meta ? new Date(r.meta.publishedAt).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" }) : null);
 
-export function Releases({ load: fetchPage }: { load(cursor: string | null): Promise<ReleasesPage> }) {
+/** `canRollback`: the person has the right to change the live release. A phone says so; the server decides. */
+export function Releases({ load: fetchPage, canRollback = true }: { load(cursor: string | null): Promise<ReleasesPage>; canRollback?: boolean }) {
   const ed = useEditor();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -173,7 +175,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
       >
         {phone ? (
           <div className="px-4 pt-1 pb-4">
-            {t.live && <LiveCard release={t.live} />}
+            {state.live && <LiveCard id={state.live} release={t.live} />}
             {t.days.map((g) => (
               <section key={g.day ?? "none"} aria-label={dayLabel(g.day)} className="pt-3">
                 <Label>{dayLabel(g.day)}</Label>
@@ -214,7 +216,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
           </div>
         )}
       </SectionBody>
-      {phone && <ReleaseDrawer release={openedIsLive ? null : opened} live={t.live} busy={busy !== null} onClose={() => setOpened(null)} onRollback={setAsked} />}
+      {phone && <ReleaseDrawer release={openedIsLive ? null : opened} live={t.live ? titleOf(t.live) : state.live?.slice(0, 10)} canRollback={canRollback} asked={!!question} busy={busy !== null} onClose={() => setOpened(null)} onRollback={setAsked} />}
       <Ask
         question={question}
         onClose={() => setAsked(null)}
@@ -232,21 +234,21 @@ const lineOf = (r: Release, day = false) => (r.meta ? tr("releases.via", { day: 
 
 const LIVE_CARD = "flex min-h-26 flex-col items-start justify-center gap-0.5 rounded-[18px] p-4";
 
-/** What visitors see now, on a phone. */
-function LiveCard({ release: r }: { release: Release }) {
+/** What visitors see now, on a phone. `release` null: it is not in the part of the list that is loaded. */
+function LiveCard({ id, release: r }: { id: string; release: Release | null }) {
   return (
     <section aria-label={tr("releases.liveRelease")} className={cn(LIVE_CARD, "bg-success/10")}>
       <Badge size="sm" variant="success" className="mb-1">
         {tr("common.live")}
       </Badge>
-      <b className="text-[19px] leading-6 font-semibold [overflow-wrap:anywhere]">{titleOf(r)}</b>
-      <span className="text-[15px] leading-5 text-foreground/75">{lineOf(r, true)}</span>
+      <b className="text-[19px] leading-6 font-semibold [overflow-wrap:anywhere]">{r ? titleOf(r) : id.slice(0, 10)}</b>
+      <span className="text-[15px] leading-5 text-foreground/75">{r ? lineOf(r, true) : tr("releases.identifier")}</span>
     </section>
   );
 }
 
 /** One release on a phone: what is known about it, and Roll back, which asks first. */
-function ReleaseDrawer({ release: r, live, busy, onClose, onRollback }: { release: Release | null; live: Release | null; busy: boolean; onClose(): void; onRollback(r: Release): void }) {
+function ReleaseDrawer({ release: r, live, canRollback, asked, busy, onClose, onRollback }: { release: Release | null; live: string | undefined; canRollback: boolean; asked: boolean; busy: boolean; onClose(): void; onRollback(r: Release): void }) {
   useFocusBack(!!r);
   return (
     <PillOver open={!!r} onClose={onClose} title={r ? titleOf(r) : ""} subtitle={r?.meta ? lineOf(r, true) : undefined} size="fit">
@@ -255,13 +257,18 @@ function ReleaseDrawer({ release: r, live, busy, onClose, onRollback }: { releas
           <Facts
             items={[
               [tr("releases.identifier"), <code key="id" className="font-mono text-[15px]">{r.id.slice(0, 10)}</code>],
-              ...(live ? ([[tr("calendar.liveNow"), titleOf(live)]] as [string, string][]) : []),
+              ...(live ? ([[tr("calendar.liveNow"), live]] as [string, string][]) : []),
             ]}
           />
-          {r.status !== "unreadable" && (
-            <BigButton disabled={busy} onClick={() => onRollback(r)}>
-              {tr("releases.rollBack")}
-            </BigButton>
+          {r.status === "unreadable" || !canRollback ? (
+            <p className="px-1 pt-3 pb-1 text-[15px] leading-[21px] text-muted-foreground">{tr(r.status === "unreadable" ? "releases.unreadableNoRollBack" : "releases.noRightToRollBack")}</p>
+          ) : (
+            // The question opens and closes over this button, under the same finger.
+            <Settled at={`${r.id} ${asked}`}>
+              <BigButton disabled={busy} onClick={() => onRollback(r)}>
+                {tr("releases.rollBack")}
+              </BigButton>
+            </Settled>
           )}
         </>
       )}
