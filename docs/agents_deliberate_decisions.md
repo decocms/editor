@@ -1536,6 +1536,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert the pull request.
 - Status: open
 
+### 2026-12-30 · drop-outline · The outline of a file drop is over the whole dialog, not over its list
+
+- Agent: claude-opus-5-6
+- Context: The outline of a drop was under the files and the upload bar, and the list cut it. Gimenes asked for an outline that nothing covers or cuts.
+- Decision:
+  - One piece, `web/editor/ui/file-drop.tsx`, draws the outline in Assets and in the picker of a field. It is the last thing in the box and outside the part that scrolls.
+  - In the picker, the box is the dialog. A drop on the title or on "Cancel" also sends the file. Before, the browser opened the file in the place of the editor.
+  - The content under the outline is paler while a file is over it.
+- Other options: A higher `z-index` on the old outline (the list still cuts it).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open
+
 ### 2026-12-30 · phone-assets · A replace on a phone is asked by its comparison
 
 - Agent: claude-opus-5-6
