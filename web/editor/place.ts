@@ -154,16 +154,17 @@ export function sectionRef(sections: readonly unknown[], index: number): Section
 
 /**
  * Where the section of a link is now. "moved": it can be one of some sections, so none is taken; "gone": the page has
- * none of its type. The mark says which one it is. After an edit no section has the mark: then the place it had counts
- * if a section of its type is there, else the only section of its type. Two sections of one type that changed places and
- * were edited too are not told apart.
+ * none of its type. The mark says which one it is. After an edit no section has the mark: then it is the one in
+ * its place if the type is the same, else the only one of its type. `sure` is false when it can be another one: the
+ * person is asked to look.
  */
-export function findSection(ref: SectionRef, sections: readonly unknown[]): number | "moved" | "gone" {
-  if (!ref.type) return ref.index < sections.length ? ref.index : "gone";
+export function findSection(ref: SectionRef, sections: readonly unknown[]): { index: number; sure: boolean } | "moved" | "gone" {
+  if (!ref.type) return ref.index < sections.length ? { index: ref.index, sure: true } : "gone";
   const of = sections.flatMap((s, i) => (sectionType(s) === ref.type ? [i] : []));
   if (!of.length) return "gone";
   const marked = ref.mark ? of.filter((i) => sectionMark(sections[i]) === ref.mark) : [];
-  const found = marked.length ? marked : of;
-  if (found.includes(ref.index)) return ref.index;
-  return found.length === 1 ? found[0]! : "moved";
+  if (marked.includes(ref.index)) return { index: ref.index, sure: true };
+  if (marked.length) return marked.length === 1 ? { index: marked[0]!, sure: true } : "moved";
+  if (of.includes(ref.index)) return { index: ref.index, sure: !ref.mark || of.length === 1 };
+  return of.length === 1 ? { index: of[0]!, sure: false } : "moved";
 }

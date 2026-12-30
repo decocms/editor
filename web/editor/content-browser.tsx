@@ -141,6 +141,15 @@ export function ContentBrowser() {
     here.current = { ...hereBase(), ...(section ? { section } : {}) };
     say(here.current);
   }, [sayable, openKey, openSection, ed.draft?.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Once an edit is saved, the address has the new mark of the open section: a reload and a link still find it.
+  const savedAt = ed.save.kind === "saved" ? ed.save.at : 0;
+  useEffect(() => {
+    const was = here.current;
+    const section = openSection !== null ? linkNow.current.section(openSection) : undefined;
+    if (!savedAt || !sayable || !section || was.section?.index !== section.index || was.section.mark === section.mark) return;
+    here.current = { ...was, section };
+    say(here.current);
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (addressed && ed.leftLinked) setArrival({ place: here.current, by: "draft" });
   }, [ed.leftLinked]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -172,9 +181,12 @@ export function ContentBrowser() {
     }
     if (openKey !== place.block || body === undefined) return;
     const to = findSection(place.section!, sections ?? []);
-    setScreen(typeof to === "number" ? { kind: "section", index: to } : { kind: "list" });
-    if (typeof to === "number") setField(place.field ?? null);
-    else sayLost(to === "moved" ? "sectionMoved" : "sectionGone");
+    setScreen(typeof to === "string" ? { kind: "list" } : { kind: "section", index: to.index });
+    if (typeof to === "string") sayLost(to === "moved" ? "sectionMoved" : "sectionGone");
+    else {
+      setField(place.field ?? null);
+      if (!to.sure && by !== "back") sayLost("sectionChanged");
+    }
     settle(phone);
   }, [arrival, !!tree, ed.indexReady, openKey, body]); // eslint-disable-line react-hooks/exhaustive-deps
 

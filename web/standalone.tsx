@@ -61,7 +61,7 @@ import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
 import { LOADING_SELECTOR, SiteGrid, SiteSwitcher, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { SCHEMA_SECTIONS, sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -1204,7 +1204,7 @@ function SitePage({ org, site, section, go, person, name, topBar, sites, account
       {/* 640px or less: focus mode, as in the MCP app. */}
       <FocusProvider on={narrow}>
         <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} site={name} sites={sites} account={account}>
-          <LinkedDraftStrip />
+          <LinkedDraftStrip show={SCHEMA_SECTIONS.has(section)} />
           <SectionView
             access={state.access}
             host={host}

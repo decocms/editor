@@ -5,6 +5,9 @@ import { Toaster } from "@decocms/ui/components/sonner.tsx";
 import { useEffect, useState } from "react";
 import { useNarrow } from "./focus";
 
+/** The height of the strip over the screen (linked-draft.tsx), while it is there. */
+export const STRIP_HEIGHT = "--linked-strip-height";
+
 let toasters = 0;
 export function OneToaster() {
   const [first, setFirst] = useState(false);
@@ -16,5 +19,5 @@ export function OneToaster() {
       toasters--;
     };
   }, []);
-  return first ? <Toaster position={phone ? "top-center" : "bottom-right"} containerAriaLabel={tr("ui.notifications")} /> : null;
+  return first ? <Toaster position={phone ? "top-center" : "bottom-right"} mobileOffset={{ top: `calc(16px + var(${STRIP_HEIGHT}, 0px))` }} containerAriaLabel={tr("ui.notifications")} /> : null;
 }

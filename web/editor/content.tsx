@@ -17,7 +17,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Code01, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, Link01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
 import { LinkPlaceProvider, LinkScopeProvider, PendingFieldProvider, SavedBlockScope, useContentLink, type LinkPlace } from "./content-link";
 import { useArrival } from "./address";
-import { useSayLost } from "./linked-draft";
+import { PageNotHere, useSayLost, type LostPlace } from "./linked-draft";
 import { findSection, sectionRef, type Place } from "./place";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, DraftFailed, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
@@ -270,7 +270,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   linkNow.current = { open: hereBase, section: (i) => (active ? sectionRef(active.raw, i) : undefined) };
   /** The place that the address has, or the one that this draft does not have. */
   const placeNow = useRef<Place>({});
-  // The address says what is open. It follows where the person goes, never what they write: a save changes nothing here.
+  // The address says what is open.
   const hereKey = `${selected}\n${herePath}\n${openSection}\n${hereVariant}\n${viewport}\n${ed.draft?.name}\n${lost}`;
   const sayable = addressed && withPreview && ed.indexReady && !arrival && !lost && (openSection === null || !!active);
   useEffect(() => {
@@ -279,6 +279,16 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     placeNow.current = { ...hereBase(), ...(section ? { section } : {}) };
     say(placeNow.current);
   }, [sayable, hereKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => void (focus.link.current = null), [focus.link]);
+  // Once an edit is saved, the address has the new mark of the open section: a reload and a link still find it.
+  const savedAt = ed.save.kind === "saved" ? ed.save.at : 0;
+  useEffect(() => {
+    const was = placeNow.current;
+    const section = openSection !== null ? linkNow.current.section(openSection) : undefined;
+    if (!savedAt || !sayable || !section || was.section?.index !== section.index || was.section.mark === section.mark) return;
+    placeNow.current = { ...was, section };
+    say(placeNow.current);
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   // The person's own draft took the place of a link's: the same place, in it.
   const { leftLinked } = ed;
   useEffect(() => {
@@ -300,8 +310,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         setLost(true);
         setVisited(null);
         setScreen({ kind: "list" });
-        if (focused) focus.open("pages");
-        sayLost("pageNotHere");
+        // After "Open in my draft", the empty preview says it, with the way back (PageNotHere).
+        if (ed.leftFrom) focus.send({ type: "close" });
+        else {
+          if (focused) focus.open("pages");
+          sayLost("pageNotHere");
+        }
         return settle();
       }
       // An address that another page answers is not this page's: the page opens as itself.
@@ -322,7 +336,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     }
     if (selected !== place.block || !selected || pageBody === undefined) return;
     const sections = isObj(pageBody) ? pageBody.sections : undefined;
-    const stop = (what?: "sectionMoved" | "sectionGone" | "variantGone") => {
+    const stop = (what?: LostPlace) => {
       setScreen({ kind: "list" });
       if (what) sayLost(what);
       settle();
@@ -335,11 +349,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     const to = findSection(place.section, pageSectionsAt(sections, pageVariant) ?? []);
     if (focused) focus.open("edit");
     else setDock(true);
-    if (typeof to !== "number") return stop(to === "moved" ? "sectionMoved" : "sectionGone");
+    if (typeof to === "string") return stop(to === "moved" ? "sectionMoved" : "sectionGone");
+    if (!to.sure && by !== "back") sayLost("sectionChanged");
     setJson(false);
-    setScreen({ kind: "section", index: to });
+    setScreen({ kind: "section", index: to.index });
     setField(place.field ?? null);
-    if (by !== "back") setArrived({ section: to });
+    if (by !== "back") setArrived({ section: to.index });
     settle(focused);
   }, [arrival, ed.indexReady, selected, pageBody]); // eslint-disable-line react-hooks/exhaustive-deps
   // The picker's rows: again when a page or the changes do, not on each edit (a site can have thousands of pages).
@@ -500,6 +515,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       : selected && pageBody === undefined
         ? forcedVariantsBeforeBody(selected, ed.client.hasPageVariants(versionNow(ed.index, selected), selected), variantSel)
         : [];
+  // The pill's menu copies the same.
+  focus.link.current = withPreview && linkOf && page ? () => linkOf({ block: page.name, ...(openSection !== null ? { section: openSection } : {}) }) : null;
   /** Copies the address of what is open: the page, or the section with its form. */
   const copyHere = (size: string) =>
     withPreview &&
@@ -746,7 +763,10 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {focused ? selected && !inEdit && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} /> : topbar}
           {lost ? (
-            <Empty kind="none" title={tr("linked.pageNotHere")} className="min-h-0 flex-1" />
+            <PageNotHere />
+          ) : arrival?.by === "link" && !arrival.inBlock ? (
+            // The page of the link is chosen in a moment: no other page loads before it.
+            <div className="min-h-0 flex-1" />
           ) : (
           <DraftPreview
             path={previewPath}
@@ -1111,16 +1131,17 @@ function BlockPanel({
     listed.map((p, i) => sectionDisplayLabel(p, raw?.[i], ed.meta)),
   );
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
-  // Someone else's sections were merged in (added, moved, removed): the open section is followed to its new place.
-  const lastRaw = useRef({ rev: loaded?.rev ?? 0, raw });
+  // Someone else's sections were merged in, or the page was read again (added, moved,
+  // removed): the open section is followed to its new place.
+  const lastRaw = useRef({ reads, raw });
   useEffect(() => {
     const was = lastRaw.current;
-    lastRaw.current = { rev: loaded?.rev ?? 0, raw };
-    if (was.rev === (loaded?.rev ?? 0) || screen.kind !== "section" || !was.raw || !raw) return;
+    lastRaw.current = { reads, raw };
+    if (was.reads === reads || screen.kind !== "section" || !was.raw || !raw) return;
     const to = followItem(was.raw, raw, screen.index);
     if (to === null) setScreen({ kind: "list" });
     else if (to !== screen.index) setScreen({ ...screen, index: to });
-  }, [loaded?.rev, raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reads, raw]); // eslint-disable-line react-hooks/exhaustive-deps
   // What the page's empty SEO fields inherit: the global SEO block, read here (never written to the page).
   const globalSeoName = globalSeoBlock(savedBlocks, body.seo);
   const globalSeoBody = globalSeoName ? ed.blocks[globalSeoName]?.body : undefined;
@@ -1172,9 +1193,10 @@ function BlockPanel({
       save({ ...body, sections: res.sections });
       setVariant(pageVariantKey(name), res.newVariantIndex);
     };
-    if (!pageMv) return <AddVariantPill onAdd={add} />;
+    if (!pageMv) return <AddVariantPill onAdd={add} disabled={!ed.canWrite} />;
     return (
       <VariantPill
+        readOnly={!ed.canWrite}
         entries={variantEntries(pageMv, decofile, meta)}
         active={pv}
         onSelect={(i) => setVariant(pageVariantKey(name), i)}
@@ -1202,9 +1224,10 @@ function BlockPanel({
       replace(i, res.section);
       setVariant(key, res.newVariantIndex);
     };
-    if (!mv) return canAddSectionVariant(x.p) ? <AddVariantPill onAdd={add} /> : null;
+    if (!mv) return canAddSectionVariant(x.p) ? <AddVariantPill onAdd={add} disabled={!ed.canWrite} /> : null;
     return (
       <VariantPill
+        readOnly={!ed.canWrite}
         entries={variantEntries(mv, decofile, meta)}
         active={sv}
         onSelect={(n) => setVariant(key, n)}

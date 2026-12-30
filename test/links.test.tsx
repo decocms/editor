@@ -28,6 +28,7 @@ const BLOCKS = () => structuredClone({ home: HOME, shoes: SHOES, two: VARIANTS, 
 
 const MINE = "ana-aaaaaaaa";
 const BIA = "bia-bbbbbbbb";
+const CARLA = "carla-cccccccc";
 const KEY = "sites:draft:acme/shop";
 const row = (name: string, createdBy: string) => ({ name, slug: `secret-${name}`, createdBy, via: "studio", createdAt: "2026-01-01T00:00:00Z", previewUrl: null, etag: null, pointer: null });
 
@@ -55,8 +56,12 @@ interface Opts {
   host?: boolean;
   tab?: "editor" | "content";
   fail?: () => boolean;
+  /** The site has a preview address. */
+  preview?: boolean;
+  /** Runs before a draft is read or created: the time the network takes. */
+  wait?: (what: string) => Promise<void> | void;
 }
-async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, fail, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
+async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, preview = false, fail, wait, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
   await close?.();
   go(at);
   const calls: string[] = [];
@@ -69,6 +74,7 @@ async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")]
   const client = Object.assign(Object.create(null), base, {
     listDrafts: async () => rows,
     getDraft: async (name: string) => {
+      await wait?.(`get ${name}`);
       const d = rows.find((r) => r.name === name);
       if (!d) throw new CmsError("no draft", 404);
       return d;
@@ -77,9 +83,13 @@ async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")]
     apply: write("apply", async () => ({})),
     discard: write("discard", async () => ({})),
     publish: write("publish", async () => ({})),
-    deleteDraft: write("delete", async () => ({})),
+    deleteDraft: write("delete", async (...[name]: never[]) => {
+      await wait?.(`delete ${name}`);
+      return {};
+    }),
     labelDraft: write("label", async () => ({ labels: [] })),
     createDraft: write("create", async (...[name]: never[]) => {
+      await wait?.("create");
       const d = row(name as string, "u-ana");
       rows.push(d);
       return d;
@@ -95,7 +105,7 @@ async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")]
       <TooltipProvider>
         <AddressProvider value={address}>
           <LinkSiteProvider value={{ org: "acme", site: "shop" }}>
-            <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId={userId} canWrite={canWrite} linkDraft={host ? null : (parsePlace(location.search).draft ?? null)}>
+            <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId={userId} canWrite={canWrite} previewFromSettings={preview} linkDraft={host ? null : (parsePlace(location.search).draft ?? null)}>
               <MonitorProvider call={people as never}>
                 <Grab />
                 <LinkedDraftStrip />
@@ -224,14 +234,16 @@ describe("Back and Forward", () => {
     await forward();
     expect(parsePlace(location.search).section?.index).toBe(0);
   });
-  test("a save does not write the address", async () => {
+  test("a save gives the address the new mark of the open section, and is no step", async () => {
     const t = await open(`/acme/shop/editor?block=home&section=${refOf(HOME, 0)}`);
     const at = url();
     const n = history.length;
     await act(async () => t.ed().edit("home", { ...HOME, sections: [long("one, changed"), ...HOME.sections.slice(1)] }));
     await tick(500);
     expect(t.calls).toEqual([`save ${MINE}`]);
-    expect(url()).toBe(at);
+    const now = { ...HOME, sections: [long("one, changed"), ...HOME.sections.slice(1)] };
+    expect(url()).not.toBe(at);
+    expect(new URLSearchParams(location.search).get("section")).toBe(refOf(now, 0));
     expect(history.length).toBe(n);
   });
 });
@@ -277,11 +289,12 @@ describe("a link to another person's draft", () => {
     await act(async () => t.ed().edit("home", { ...HOME, name: "x" }));
     await tick(500);
     expect(t.calls).toEqual([`save ${BIA}`]);
-    expect(strip()?.textContent).toContain("Your edits change it too.");
+    expect(strip()?.textContent).toContain("What you edit changes Bia Lima's draft.");
     expect(localStorage.getItem(KEY)).toBe(MINE);
     const again = await open(LINK);
     expect(again.ed().canWrite).toBe(true);
     sessionStorage.clear();
+    localStorage.setItem(KEY, MINE);
     expect((await open(LINK)).ed().canWrite).toBe(false);
   });
   test("Open in my draft: the same place in it", async () => {
@@ -351,11 +364,195 @@ describe("a link to another person's draft", () => {
     expect(t.calls).toEqual([]);
     expect(url()).toBe(LINK.replace(BIA, MINE));
   });
-  test("one's own draft, or the one that is open here anyway: no strip", async () => {
+  test("one's own draft: no strip; another person's that was the last one used: not locked, and the strip says whose it is", async () => {
     expect((await open(LINK.replace(BIA, MINE))).ed().linked).toBeNull();
     localStorage.setItem(KEY, BIA);
     const t = await open(LINK);
-    expect(t.ed().linked).toBeNull();
+    expect(t.ed().linked?.editing).toBe(true);
     expect(t.ed().canWrite).toBe(true);
+    expect(strip()?.textContent).toContain("What you edit changes Bia Lima's draft.");
+    expect((await open(LINK, { canWrite: false })).ed().canWrite).toBe(false);
+  });
+  test("Open in my draft never opens a third person's draft that was the last one used", async () => {
+    localStorage.setItem(KEY, CARLA);
+    const three = [row(MINE, "u-ana"), row(BIA, "u-bia"), row(CARLA, "u-carla")];
+    const t = await open(LINK, { rows: three });
+    await click(buttonNamed("Open in my draft"));
+    for (let i = 0; i < 6; i++) await tick();
+    expect(t.ed().draft?.name).toBe(MINE);
+    localStorage.setItem(KEY, CARLA);
+    const none = await open(LINK, { rows: three.slice(1) });
+    await click(buttonNamed("Open in my draft"));
+    for (let i = 0; i < 6; i++) await tick();
+    expect(none.ed().draft?.name).toMatch(/^ana-[a-z0-9]{8}$/);
+  });
+  test("a draft that was picked or unlocked, and left, is locked for the next link", async () => {
+    const lockedAgain = async () => {
+      localStorage.setItem(KEY, MINE);
+      const t = await open(LINK);
+      expect(t.ed().canWrite).toBe(false);
+      expect(t.ed().linked?.editing).toBe(false);
+      await act(async () => t.ed().edit("home", { ...HOME, name: "x" }));
+      await tick(400);
+      expect(t.calls).toEqual([]);
+      expect(localStorage.getItem(KEY)).toBe(MINE);
+    };
+    const picked = async () => {
+      sessionStorage.clear();
+      const t = await open("/acme/shop/editor");
+      await act(async () => t.ed().selectDraft(BIA));
+      for (let i = 0; i < 4; i++) await tick();
+      expect(t.ed().draft?.name).toBe(BIA);
+      return t;
+    };
+    let t = await picked();
+    await act(() => t.ed().newDraft());
+    await lockedAgain();
+    t = await open(LINK);
+    await click(buttonNamed("Edit this draft"));
+    await act(() => t.ed().newDraft());
+    await lockedAgain();
+    const rows = [row(MINE, "u-ana"), row(BIA, "u-bia")];
+    t = await open("/acme/shop/editor", { rows });
+    await act(async () => t.ed().selectDraft(BIA));
+    for (let i = 0; i < 4; i++) await tick();
+    await act(() => t.ed().deleteDraft(BIA));
+    expect(t.ed().draft?.name).toBe(MINE);
+    expect(sessionStorage.getItem("sites:tab-draft:acme/shop")).toBeNull();
+  });
+});
+
+describe("what is typed while another draft is on its way", () => {
+  const typed = { ...HOME, name: "typed meanwhile" };
+  /** Holds the read or the creation of the other draft, types in the open one, and lets it go. */
+  const during = async (at: string, start: (ed: EditorState) => unknown, o: Opts = {}, offline = false) => {
+    let go = () => {};
+    let on = false;
+    let down = false;
+    const t = await open(at, { ...o, fail: () => down, wait: () => (on ? new Promise<void>((r) => (go = r)) : undefined) });
+    on = true;
+    await act(async () => void Promise.resolve(start(t.ed())).catch(() => {}));
+    await tick();
+    await act(async () => t.ed().edit("home", typed));
+    down = offline;
+    on = false;
+    await act(async () => go());
+    for (let i = 0; i < 8; i++) await tick();
+    await tick(500);
+    return t;
+  };
+  const saves = (calls: string[]) => calls.filter((c) => c.startsWith("save"));
+
+  const EDITOR = "/acme/shop/editor";
+  const LINK = `${EDITOR}?block=home&draft=${BIA}`;
+  test("is saved in the draft it was typed in: another draft, a new one, one's own", async () => {
+    let t = await during(EDITOR, (ed) => ed.selectDraft(BIA));
+    expect(t.ed().draft?.name).toBe(BIA);
+    expect(saves(t.calls)).toEqual([`save ${MINE}`]);
+    localStorage.clear();
+    t = await during(EDITOR, (ed) => ed.newDraft());
+    expect(t.ed().draft?.name).not.toBe(MINE);
+    expect(saves(t.calls)).toEqual([`save ${MINE}`]);
+    localStorage.clear();
+    sessionStorage.setItem("sites:tab-draft:acme/shop", JSON.stringify({ name: BIA, by: "edit" }));
+    t = await during(LINK, (ed) => ed.leaveLinked());
+    expect(t.ed().draft?.name).toBe(MINE);
+    expect(saves(t.calls)).toEqual([`save ${BIA}`]);
+  });
+  test("when it cannot be saved, the draft it was typed in stays open, with it", async () => {
+    for (const start of [(ed: EditorState) => ed.selectDraft(BIA), (ed: EditorState) => ed.newDraft()]) {
+      localStorage.clear();
+      const t = await during(EDITOR, start, {}, true);
+      expect(t.ed().draft?.name).toBe(MINE);
+      expect((t.ed().blocks.home!.body as { name: string }).name).toBe("typed meanwhile");
+      expect(t.ed().unsaved).toBe(true);
+      expect(saves(t.calls).every((c) => c === `save ${MINE}`)).toBe(true);
+    }
+  });
+  test("an old form that says its text late says it to nobody", async () => {
+    const t = await open(EDITOR);
+    const old = t.ed();
+    await act(async () => old.selectDraft(BIA));
+    for (let i = 0; i < 4; i++) await tick();
+    await act(async () => old.edit("home", typed));
+    await tick(500);
+    expect(t.calls).toEqual([]);
+  });
+  test("a deleted draft: its edits go once it is deleted, and never into the next one; a delete that fails keeps them", async () => {
+    let t = await during(EDITOR, (ed) => ed.deleteDraft(MINE), { rows: [row(MINE, "u-ana"), row("ana-dddddddd", "u-ana")] });
+    expect(t.ed().draft?.name).toBe("ana-dddddddd");
+    expect(saves(t.calls)).toEqual([]);
+    let down = true;
+    t = await open(EDITOR, { fail: () => down });
+    await act(async () => t.ed().edit("home", typed));
+    await act(() => t.ed().deleteDraft(MINE).catch(() => {}));
+    expect(t.ed().unsaved).toBe(true);
+    down = false;
+    await act(async () => void dispatchEvent(new Event("online")));
+    await tick(400);
+    expect(saves(t.calls).length).toBeGreaterThan(0);
+    expect(t.ed().unsaved).toBe(false);
+  });
+});
+
+describe("a section that changed", () => {
+  const LINK = `/acme/shop/editor?block=home&section=${refOf(HOME, 2)}`;
+  const inputs = () => [...document.querySelectorAll("input")].map((i) => i.value);
+  test("with others of its type, the one in its place opens, and it says to check", async () => {
+    const cms = new FakeCms({ ...BLOCKS(), home: { ...HOME, sections: [HOME.sections[0], HOME.sections[1], long("edited")] } } as never, longMeta(3));
+    await open(LINK, { cms });
+    expect(texts()).toContain("This section changed after the link.");
+    expect(inputs()).toContain("edited");
+  });
+  test("one's own edit, and a reload: the same section", async () => {
+    const t = await open(LINK);
+    await act(async () => t.ed().edit("home", { ...HOME, sections: [HOME.sections[0], HOME.sections[1], long("edited")] }));
+    await tick(500);
+    const again = await open(location.pathname + location.search, { cms: t.cms });
+    expect(inputs()).toContain("edited");
+    expect(again.ed().draft?.name).toBe(MINE);
+  });
+  test("a reader's open section is followed when the owner adds one above it", async () => {
+    const t = await open(`${LINK}&draft=${BIA}`);
+    expect(inputs()).toContain("three");
+    t.cms.saveAsOther("home", { ...HOME, sections: [long("new"), ...HOME.sections] } as never);
+    await act(() => t.ed().refresh());
+    for (let i = 0; i < 4; i++) await tick();
+    expect(inputs()).toContain("three");
+    expect(parsePlace(location.search).section?.index).toBe(3);
+  });
+});
+
+describe("what the screen shows meanwhile", () => {
+  const LINK = `/acme/shop/editor?block=shoes&draft=${BIA}`;
+  test("the first page that loads is the link's", async () => {
+    const seen: string[] = [];
+    const see = () => document.querySelectorAll("iframe").forEach((f) => f.src && !seen.includes(f.src) && seen.push(f.src));
+    const watch = new MutationObserver(see);
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    await open("/acme/shop/editor?block=two", { rows: [{ ...row(MINE, "u-ana"), previewUrl: "https://shop.example.com/?__draft=p" } as never], preview: true });
+    see();
+    watch.disconnect();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.map((u) => new URL(u).pathname)).toEqual(seen.map(() => "/two"));
+  });
+  test("a page that only the other draft has: the way back to that draft, locked again", async () => {
+    const t = await open(LINK.replace("shoes", "nope"));
+    await click(buttonNamed("Open in my draft"));
+    for (let i = 0; i < 6; i++) await tick();
+    expect(t.ed().draft?.name).toBe(MINE);
+    expect(texts()).toContain("isn't in this draft");
+    await click(buttonNamed("Back to Bia Lima's draft"));
+    for (let i = 0; i < 6; i++) await tick();
+    expect(t.ed().draft?.name).toBe(BIA);
+    expect(t.ed().canWrite).toBe(false);
+    expect(t.ed().leftFrom).toBeNull();
+    expect(localStorage.getItem(KEY)).toBe(MINE);
+    expect(parsePlace(location.search)).toMatchObject({ block: "nope", draft: BIA });
+    expect(t.calls).toEqual([]);
+  });
+  test("no new variant in a draft that is read only", async () => {
+    await open(LINK);
+    expect((buttonNamed("variant") as HTMLButtonElement).disabled).toBe(true);
   });
 });

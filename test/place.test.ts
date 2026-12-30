@@ -4,6 +4,8 @@ import { findSection, parsePlace, placeQuery, placeUrl, sectionRef, sectionType,
 
 const sec = (type: string, title: string) => ({ __resolveType: `site/sections/${type}.tsx`, title });
 
+const found = (f: ReturnType<typeof findSection>) => (typeof f === "string" ? f : f.sure && f.index);
+
 describe("the query of a place", () => {
   test("each place reads back as it was written", () => {
     for (const place of [
@@ -70,21 +72,24 @@ describe("a section that is found again", () => {
   });
   test("where it was, after a move, and two of one type that changed places", () => {
     const at = page.map((_, i) => sectionRef(page, i)!);
-    expect(at.map((r) => findSection(r, page))).toEqual([0, 1, 2, 3]);
+    expect(at.map((r) => found(findSection(r, page)))).toEqual([0, 1, 2, 3]);
     const swapped = [page[0], page[2], page[1], page[3]];
-    expect(at.map((r) => findSection(r, swapped))).toEqual([0, 2, 1, 3]);
-    expect(findSection(at[3]!, [page[3], ...page.slice(0, 3)])).toBe(0);
+    expect(at.map((r) => found(findSection(r, swapped)))).toEqual([0, 2, 1, 3]);
+    expect(findSection(at[3]!, [page[3], ...page.slice(0, 3)])).toEqual({ index: 0, sure: true });
   });
-  test("edited since: its place if the type is there, else the only one of its type", () => {
+  test("edited since: its place if the type is there, else the only one of its type; not sure when it can be another", () => {
     const ref = sectionRef(page, 1)!;
-    expect(findSection(ref, [page[0], sec("Shelf", "new"), page[2]])).toBe(1);
-    expect(findSection(ref, [sec("Shelf", "new"), page[0]])).toBe(0);
+    expect(findSection(ref, [page[0], sec("Shelf", "new"), page[2]])).toEqual({ index: 1, sure: false });
+    expect(findSection(ref, [page[0], sec("Shelf", "new")])).toEqual({ index: 1, sure: true });
+    expect(findSection(ref, [sec("Shelf", "new"), page[0]])).toEqual({ index: 0, sure: false });
+    expect(findSection(ref, [page[1], page[1], page[1]])).toEqual({ index: 1, sure: true });
+    expect(findSection(ref, [page[1], page[0], page[1]])).toBe("moved");
     expect(findSection(ref, [sec("Shelf", "new"), page[0], sec("Shelf", "other")])).toBe("moved");
     expect(findSection(ref, [page[0]])).toBe("gone");
     expect(findSection(ref, [])).toBe("gone");
   });
   test("an older link has the place only", () => {
-    expect(findSection({ index: 1 }, page)).toBe(1);
+    expect(findSection({ index: 1 }, page)).toEqual({ index: 1, sure: true });
     expect(findSection({ index: 9 }, page)).toBe("gone");
     expect(sectionRef(page, 9)).toBeUndefined();
   });

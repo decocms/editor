@@ -32,7 +32,7 @@ import type { DraftRow } from "./cms";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { displayDrafts, dotClass, draftMatches } from "./draft-names";
-import { editCycleRunning, useEditor } from "./store";
+import { editCycleRunning, NotSavedError, useEditor } from "./store";
 import { useFocus } from "./focus";
 import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
@@ -83,10 +83,14 @@ export function ViewOnlyPill() {
 
 /** Above a form or a page's sections, for a person who may only read: why nothing there can be changed. */
 export function ViewOnlyNotice({ className }: { className?: string }) {
+  const why = useWhyReadOnly();
+  const phone = useFocus().on;
+  // A phone has little room, and the strip over the screen says it (linked-draft.tsx).
+  if (useEditor().linked && phone) return null;
   return (
     <p role="note" className={cn("flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground", className)}>
       <Eye size={14} className="mt-px shrink-0" />
-      <span>{useWhyReadOnly()}</span>
+      <span>{why}</span>
     </p>
   );
 }
@@ -96,6 +100,9 @@ export function ViewOnlyNotice({ className }: { className?: string }) {
 export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
+
+/** A new draft that did not open: the open one stays. */
+export const sayNotNew = (e: unknown) => void toast.error(tr(e instanceof NotSavedError ? "linked.notSavedYet" : "linked.newNotOpened"), { description: errText(e) });
 
 /** In place of a section's content when the person's draft could not be created. The store tried some times (`ensureDraft`). */
 export function DraftFailed({ size = "page" }: { size?: "page" | "inline" }) {
@@ -383,7 +390,7 @@ function WritableDraftBar() {
           {others.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{needle ? tr("common.noneMatch") : tr("draftBar.noneYet")}</p>}
           {others.map((d) => row(d, draftLine(d, people)))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void ed.newDraft()}>
+          <DropdownMenuItem onSelect={() => void ed.newDraft().catch(sayNotNew)}>
             <Plus size={14} /> {tr("common.newDraft")}
           </DropdownMenuItem>
         </DropdownMenuContent>

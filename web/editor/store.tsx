@@ -8,6 +8,7 @@
 import { tr } from "@/i18n/use-t.ts";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { displayDrafts, dotClass, DRAFT_COLORS, labelsOfRows, nextDraftColor, nextDraftName as nextDraftLabel, type DraftLabel } from "./draft-names";
 import { blockLabel, CmsClient, CmsError, type Change, type ContentIndex, type DraftResource, type DraftRow } from "./cms";
 import { differences, sameValue, type Difference } from "./conflict";
@@ -107,6 +108,10 @@ export interface EditorState {
   /** Opens the person's own draft in place of the one a link opened (a new one when they have none). Throws when edits
    * are not saved: then the open draft stays. */
   leaveLinked(): Promise<void>;
+  /** The draft of a link that the person left with `leaveLinked`, until they open another one; and the way back to it, locked as
+   * it was. Throws as `leaveLinked`. */
+  leftFrom: DraftRow | null;
+  backToLinked(): Promise<void>;
   /** Moves when the person's own draft takes the place of a link's: the view opens the same place in it. */
   leftLinked: number;
   /** `index` is the open draft's (after a draft opens it is the last one's for a moment). */
@@ -255,9 +260,10 @@ const tabDraft = (org: string, site: string): TabDraft | null => {
     return null;
   }
 };
-const keepTabDraft = (org: string, site: string, d: TabDraft) => {
+const keepTabDraft = (org: string, site: string, d: TabDraft | null) => {
   try {
-    sessionStorage.setItem(tabKey(org, site), JSON.stringify(d));
+    if (d) sessionStorage.setItem(tabKey(org, site), JSON.stringify(d));
+    else sessionStorage.removeItem(tabKey(org, site));
   } catch {}
 };
 const writeStored = (k: string, v: string) => {
@@ -356,6 +362,15 @@ function metaOf(body: unknown): { type?: string; path?: string } | undefined {
   return typeof type === "string" ? { type, ...(typeof path === "string" ? { path } : {}) } : undefined;
 }
 
+/** A field of a form can keep its text until the focus leaves: it says it now. */
+function leaveField() {
+  const field = document.activeElement as HTMLElement | null;
+  if (field?.closest?.("[data-form-block]")) flushSync(() => field.blur());
+}
+
+/** The open draft has edits that are not saved, so it stays open. */
+export class NotSavedError extends Error {}
+
 /** The client, with every write to the draft that `locked` names refused before it is sent: whatever part of the editor
  * asks for it, a draft that a link opened stays as it was. */
 function guardClient(client: CmsClient, locked: () => string | null): CmsClient {
@@ -416,6 +431,7 @@ export function EditorProvider({
   const [linked, setLinked] = useState<EditorState["linked"]>(null);
   const [linkGone, setLinkGone] = useState(false);
   const [leftLinked, setLeftLinked] = useState(0);
+  const [leftFrom, setLeftFrom] = useState<DraftRow | null>(null);
   /** A draft that a link opened: it is not kept as the draft used last. */
   const linkOpened = useRef<string | null>(null);
   const linkRef = useRef(linkDraft);
@@ -501,6 +517,8 @@ export function EditorProvider({
   const [unsavedTick, setUnsavedTick] = useState(0);
   const hasUnsaved = () => pending.current.size > 0 || sending.current.size > 0 || Object.keys(conflictsRef.current).length > 0;
   const unsaved = pending.current.size > 0 || sending.current.size > 0 || Object.keys(conflicts).length > 0;
+  /** The open draft is being deleted: nothing is saved in it. */
+  const deleting = useRef<string | null>(null);
   const touch = () => setUnsavedTick((n) => n + 1);
 
   const hostDraftRef = useRef(hostDraft);
@@ -570,6 +588,7 @@ export function EditorProvider({
           lock.current = null;
           linkOpened.current = null;
           setLinked(null);
+          setLeftFrom(null);
         }
         const keep = sameSite ? draftRef.current : null;
         const wanted = hostDraftRef.current !== followed.current ? hostDraftRef.current : null;
@@ -620,12 +639,12 @@ export function EditorProvider({
         setLinkGone(gone);
         if (link && !gone) {
           linkOpened.current = link;
-          // The one that this browser has open anyway is not news: the person picked it.
+          // The one that this browser used last was the person's pick: it is not locked, and the strip still says whose it is.
           const here = tabDraft(org, site);
           const picked = here?.name === link && here.by === "pick";
           if (picked) linkOpened.current = null;
-          if (!isOwnDraft(fromLink!, me) && link !== stored && !picked) {
-            const editing = mayWrite && here?.name === link;
+          if (!isOwnDraft(fromLink!, me) && !picked) {
+            const editing = mayWrite && (here?.name === link || link === stored);
             lock.current = editing ? null : link;
             setLinked({ draft: fromLink!, editing, canEdit: mayWrite });
           }
@@ -804,7 +823,7 @@ export function EditorProvider({
       const waitMs = performance.now() - asked;
       const name = draftRef.current;
       const ready = [...pending.current.keys()].filter((k) => !conflictsRef.current[k]);
-      if (!name || ready.length === 0) return ended(saveEnd.current);
+      if (!name || ready.length === 0 || deleting.current === name) return ended(saveEnd.current);
       startedAt ??= performance.now();
       blocks = Math.max(blocks, ready.length);
       rounds++;
@@ -1157,13 +1176,15 @@ export function EditorProvider({
     (name: string, body: unknown) => {
       // View only: the form's fields are disabled; nothing else may write either (the server refuses it too).
       if (!canWrite || (lock.current && lock.current === draftRef.current)) return;
+      // A form of the draft that was open (a field that says its text when it goes): never into the new one.
+      if (draftName !== draftRef.current) return;
       setBlocks((b) => ({ ...b, [name]: { ...b[name], body, version: b[name]?.version ?? "" } }));
       pending.current.set(name, body);
       touch();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
     },
-    [flush, canWrite],
+    [flush, canWrite, draftName],
   );
 
   /** The edits this tab has not saved, kept in this browser until they are (a closed tab, a lost network). */
@@ -1220,10 +1241,20 @@ export function EditorProvider({
   /** Saves what waits; throws when an edit is still not saved (a failed save, a conflict), so nothing goes without it. */
   const settle = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
-    await flush();
-    if (Object.keys(conflictsRef.current).length) throw new Error(tr("conflict.chooseFirst"));
-    if (pending.current.size || sending.current.size) throw new Error(tr("conflict.notSavedYetTryAgain"));
+    try {
+      await flush();
+    } catch (e) {
+      throw new NotSavedError(e instanceof Error ? e.message : String(e));
+    }
+    if (Object.keys(conflictsRef.current).length) throw new NotSavedError(tr("conflict.chooseFirst"));
+    if (pending.current.size || sending.current.size) throw new NotSavedError(tr("conflict.notSavedYetTryAgain"));
   }, [flush]);
+  /** `settle`, right before another draft takes the place of the open one: with the field that has the focus, which can
+   * keep its text until the focus leaves. No edit comes between its end and the code after it. */
+  const settleForm = useCallback(async () => {
+    leaveField();
+    await settle();
+  }, [settle]);
 
   // The host names another draft while the editor is open (a coding session starts): open it as a pick in the selector
   // does, after the edits that wait are saved. When the host's draft goes away (the session ends), open again the draft
@@ -1258,6 +1289,10 @@ export function EditorProvider({
     const my = ++intent.current;
     switching.current = want;
     const listed = !!drafts?.some((d) => d.name === name);
+    const stays = (e: unknown) => {
+      if (switching.current === want) switching.current = undefined;
+      setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
+    };
     void settle().then(
       async () => {
         const d = want ? await fetchHostDraft(name) : await client.getDraft(name).catch(() => null);
@@ -1266,6 +1301,15 @@ export function EditorProvider({
         if (my !== intent.current) {
           if (hostDraftRef.current === want) followed.current = want;
           return;
+        }
+        if (d) {
+          // What was typed while the other draft was read is this draft's.
+          try {
+            await settleForm();
+          } catch (e) {
+            return stays(e);
+          }
+          if (my !== intent.current) return;
         }
         followed.current = want;
         if (!d) return;
@@ -1280,29 +1324,39 @@ export function EditorProvider({
           setDrafts((ds) => (ds && !ds.some((r) => r.name === name) ? [...ds, d] : ds));
           takeLabel(d);
         }
-        setDraft(d);
+        flushSync(() => setDraft(d));
       },
-      (e) => {
-        if (switching.current === want) switching.current = undefined;
-        setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) });
-      },
+      stays,
     );
-  }, [picked, hostDraft, drafts, unsaved, conflictCount, settle, fetchHostDraft, takeLabel, client, org, site, me, mayWrite]);
+  }, [picked, hostDraft, drafts, unsaved, conflictCount, settle, settleForm, fetchHostDraft, takeLabel, client, org, site, me, mayWrite]);
 
   /**
    * Opens a draft that the person asked for (`my`: their `intent`), unless a newer request came since. The host's value
-   * is then taken: a switch to it that waits does not run over this pick.
+   * is then taken: a switch to it that waits does not run over this pick. What the person typed while `d` was read or
+   * created is saved first, in the draft it was typed in; when it is not, this throws (`NotSavedError`) and that draft
+   * stays open. `link`: it opens as the draft of a link. `left`: the draft of a link that it takes the place of.
    */
-  const personOpens = useCallback((my: number, d: DraftResource) => {
-    if (my !== intent.current) return false;
-    followed.current = hostDraftRef.current;
-    lock.current = null;
-    linkOpened.current = null;
-    setLinked(null);
-    setLinkGone(false);
-    setDraft(d);
-    return true;
-  }, []);
+  const personOpens = useCallback(
+    async (my: number, d: DraftResource, { link = null, left = null }: { link?: EditorState["linked"]; left?: DraftRow | null } = {}) => {
+      if (my !== intent.current) return false;
+      await settleForm();
+      if (my !== intent.current) return false;
+      followed.current = hostDraftRef.current;
+      lock.current = link && !link.editing ? d.name : null;
+      linkOpened.current = link ? d.name : null;
+      // The next link to the draft that was open asks again.
+      keepTabDraft(org, site, null);
+      // At once: a key pressed before a later render would edit the old form, and be saved in the new draft.
+      flushSync(() => {
+        setLinked(link);
+        setLeftFrom(left);
+        setLinkGone(false);
+        setDraft(d);
+      });
+      return true;
+    },
+    [settleForm, org, site],
+  );
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
   const [draftFailed, setDraftFailed] = useState<string | null>(null);
@@ -1394,20 +1448,25 @@ export function EditorProvider({
         const my = ++intent.current;
         await settle();
         const list = (drafts ?? []).filter((d) => d.name !== linked.draft.name);
-        const own = usualDraft(list, { stored: storedDraft(org, site), me, canWrite: true });
-        const open = (d: DraftResource) => {
-          if (!personOpens(my, d)) return;
-          // The next link to that draft asks again.
-          keepTabDraft(org, site, { name: d.name, by: "pick" });
-          setLeftLinked((n) => n + 1);
+        // The one used last can be another person's that they picked: not theirs.
+        const own = usualDraft(list.filter((d) => isOwnDraft(d, me)), { stored: storedDraft(org, site), me, canWrite: true });
+        const open = async (d: DraftResource) => {
+          if (await personOpens(my, d, { left: linked.draft })) setLeftLinked((n) => n + 1);
         };
         if (own) return open(await client.getDraft(own.name));
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...(drafts ?? []), res]);
-          open(res);
           nameNew(res.name, drafts ?? []);
+          await open(res);
         });
+      },
+      leftFrom,
+      async backToLinked() {
+        if (!leftFrom) return;
+        const my = ++intent.current;
+        await settle();
+        if (await personOpens(my, await client.getDraft(leftFrom.name), { link: { draft: leftFrom, editing: false, canEdit: mayWrite } })) setLeftLinked((n) => n + 1);
       },
       drafts,
       isMine: (d) => isOwnDraft(d, me),
@@ -1432,15 +1491,16 @@ export function EditorProvider({
         // Another draft only once this one's edits are saved: they would be lost, or saved into the other draft.
         void settle().then(
           () =>
-            client.getDraft(name).then((d) => {
-              if (!personOpens(my, d)) return;
+            client.getDraft(name).then(async (d) => {
+              const same = name === draftRef.current;
+              if (!(await personOpens(my, d))) return;
               // Picked by hand, the draft that a link opened is one like any other.
-              if (name === draftRef.current) restoreEdits(name);
+              if (same) restoreEdits(name);
               // The person's pick is the draft used last, also the host's draft (already open: no new draft name).
               hostOpened.current = null;
               writeStored(storeKey(org, site), name);
               keepTabDraft(org, site, { name, by: "pick" });
-            }, (e) => setError(String(e))),
+            }).catch((e) => (e instanceof NotSavedError ? setSave({ kind: "error", message: e.message }) : setError(String(e)))),
           (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
         );
       },
@@ -1479,8 +1539,8 @@ export function EditorProvider({
           newName.current = null;
           if (place.current !== at) return;
           setDrafts([...list, res]);
-          personOpens(my, res);
           nameNew(res.name, list);
+          await personOpens(my, res);
         });
       },
       async newDraft() {
@@ -1490,8 +1550,8 @@ export function EditorProvider({
         await creatingDraft(async () => {
           const res = await client.createDraft(nextDraftName(prefix));
           setDrafts([...list.filter((d) => d.name !== res.name), res]);
-          personOpens(my, res);
           nameNew(res.name, list);
+          await personOpens(my, res);
         });
       },
       labels,
@@ -1512,37 +1572,61 @@ export function EditorProvider({
       },
       async deleteDraft(name) {
         const open = draftRef.current === name;
-        if (open) {
+        /** What waits to be saved goes with the draft, once it is deleted; also what is typed until another one opens. */
+        const forget = () => {
+          if (draftRef.current !== name) return;
+          leaveField();
+          if (timer.current) clearTimeout(timer.current);
           pending.current.clear();
           conflictsRef.current = {};
           setConflicts({});
-          if (timer.current) clearTimeout(timer.current);
           clearJournal(org, site, name);
+        };
+        // No save goes out beside the delete.
+        if (open) {
+          if (timer.current) clearTimeout(timer.current);
+          deleting.current = name;
+          await inflight.current?.catch(() => {});
         }
-        await client.deleteDraft(name);
-        const list = (drafts ?? []).filter((d) => d.name !== name);
-        setDrafts(list);
-        // The label goes with the row.
-        setLabels((ls) => ls.filter((l) => l.branch !== name));
-        if (!open) return;
-        const my = ++intent.current;
-        const mine = list.filter((d) => opensByItself(d, me)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        if (mine[0]) {
-          personOpens(my, await client.getDraft(mine[0].name));
-          return;
+        try {
+          await client.deleteDraft(name);
+        } catch (e) {
+          if (deleting.current === name) deleting.current = null;
+          if (open && draftRef.current === name && pending.current.size) void flush().catch(() => {});
+          throw e;
         }
-        await creatingDraft(async () => {
-          const res = await client.createDraft(nextDraftName(prefix));
-          setDrafts([...list, res]);
-          personOpens(my, res);
-          nameNew(res.name, list);
-        });
+        if (open) forget();
+        try {
+          const list = (drafts ?? []).filter((d) => d.name !== name);
+          setDrafts(list);
+          // The label goes with the row.
+          setLabels((ls) => ls.filter((l) => l.branch !== name));
+          if (!open) return;
+          const my = ++intent.current;
+          const mine = list.filter((d) => opensByItself(d, me)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          if (mine[0]) {
+            const next = await client.getDraft(mine[0].name);
+            forget();
+            await personOpens(my, next);
+            return;
+          }
+          await creatingDraft(async () => {
+            const res = await client.createDraft(nextDraftName(prefix));
+            setDrafts([...list, res]);
+            nameNew(res.name, list);
+            forget();
+            await personOpens(my, res);
+          });
+        } finally {
+          if (deleting.current === name) deleting.current = null;
+        }
       },
       load,
       edit,
       async put(name, body) {
         // View only: the server refuses it too.
         if (!canWrite) throw new Error("This person may only read the draft that is open.");
+        if (draftName !== draftRef.current) throw new Error("Another draft is open now.");
         show(name, body, undefined, true);
         pending.current.set(name, body);
         touch();
@@ -1787,7 +1871,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, mayWrite, canWrite, linked, linkGone, leftLinked, indexOf, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, mayWrite, canWrite, linked, linkGone, leftLinked, leftFrom, indexOf, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
