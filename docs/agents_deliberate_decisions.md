@@ -1543,5 +1543,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision: On a phone the comparison is a drawer over the file. It says that the live site changes at once, and "Replace" is off until a file is chosen. There is no second question. The drawer of a file also shows its whole address, which the mock does not have: a long name is cut in the title, and a browser can refuse the clipboard.
 - Other options: `Ask` after the comparison (two questions for one action); keep the sheet of the desktop (its columns do not fit).
 - Risk: low.
+
+### 2026-12-30 · phone-releases · On a phone, a release opens before it can roll back
+
+- Agent: claude-opus-5-6
+- Context: In Releases on a phone, a small "Roll back" button was on each row, near the finger that scrolls. The live release looked like the others. Gimenes approved a mock of this screen.
+- Decision:
+  - The live release is a card at the top. The other releases are rows, in groups by day, with the whole title.
+  - A row opens a drawer with the identifier, what is live now, and "Roll back". "Roll back" asks first, as before. "Cancel" goes back to the drawer.
+  - If the open release goes live in the meantime, the drawer and the question close.
+- Other options: "Roll back" on each row with a larger target (still near the finger that scrolls).
+- Risk: low. A wide screen has no change.
 - Undo: Revert the pull request.
 - Status: open

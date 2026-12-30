@@ -755,6 +755,7 @@ export const editorEn = {
   "releases.couldntLoadMoreReleases": "Couldn't load more releases",
   "releases.couldntLoadReleases": "Couldn't load releases",
   "releases.description": "Published versions of the site. Roll back to any of them.",
+  "releases.identifier": "Identifier",
   "releases.liveRelease": "Live release",
   "releases.loading": "Loading",
   "releases.noDate": "No date",

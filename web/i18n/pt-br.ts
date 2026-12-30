@@ -756,6 +756,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "releases.couldntLoadMoreReleases": "Não foi possível carregar mais releases",
   "releases.couldntLoadReleases": "Não foi possível carregar as releases",
   "releases.description": "Versões publicadas do site. Volte para qualquer uma delas.",
+  "releases.identifier": "Identificador",
   "releases.liveRelease": "Release no ar",
   "releases.loading": "Carregando",
   "releases.noDate": "Sem data",

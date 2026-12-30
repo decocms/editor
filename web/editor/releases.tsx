@@ -1,12 +1,14 @@
 // Releases: the published versions of the site as a timeline. The live release sits at the top, highlighted; the
 // others follow grouped by day, newest first. Each one can be made live again (Roll back), after a question: it changes
-// the live site at once.
+// the live site at once. On a phone the live release is a card, and a row opens a drawer that has Roll back: away from the
+// finger that scrolls.
 import { localeTag, tr } from "@/i18n/use-t.ts";
 import { toast } from "sonner";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
+import { ChevronRight } from "@untitledui/icons";
 import { useEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
@@ -14,6 +16,7 @@ import { useEditor } from "./store";
 import { CmsError } from "./cms";
 import { Ask, type Question } from "./ui/ask";
 import { SectionBody, SectionHeader } from "./ui/section";
+import { BigButton, Facts, Group, Label, PillOver, Row, useFocusBack, usePill } from "./pill";
 
 export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
 
@@ -74,6 +77,9 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   const [note, setNote] = useState<string | null>(null);
   /** The release the person asked to roll back to, until they answer. */
   const [asked, setAsked] = useState<Release | null>(null);
+  const phone = usePill() !== null;
+  /** On a phone: the release in the drawer. */
+  const [opened, setOpened] = useState<Release | null>(null);
   const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
   const seq = useRef(0);
   /** `expect`: the release a rollback or publish just made live; until a listing names it, refetch a few times. */
@@ -134,6 +140,10 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   useEffect(() => {
     if (moot) setAsked(null);
   }, [moot]);
+  const openedIsLive = !!opened && opened.id === state.live;
+  useEffect(() => {
+    if (openedIsLive) setOpened(null);
+  }, [openedIsLive]);
   const question: Question | null =
     asked && !moot
       ? {
@@ -161,32 +171,101 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         skeleton={<TimelineSkeleton />}
         empty={state.rows.length === 0 && <Empty kind="none" title={tr("releases.noReleasesYet")} body={tr("releases.publishADraftToMakeThe")} />}
       >
-        <div className="px-4 py-4">
-          {t.live && <ol aria-label={tr("releases.liveRelease")}>{item(t.live, true)}</ol>}
-          {t.days.map((g) => (
-            <section key={g.day ?? "none"} aria-label={dayLabel(g.day)}>
-              <h2 className="relative py-2 pl-7 text-xs font-medium text-muted-foreground">
-                <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
-                {dayLabel(g.day)}
-              </h2>
-              <ol>{g.items.map((r) => item(r, false))}</ol>
-            </section>
-          ))}
-          {state.next && (
-            <div className="pt-2 pl-7">
-              <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
+        {phone ? (
+          <div className="px-4 pt-1 pb-4">
+            {t.live && <LiveCard release={t.live} />}
+            {t.days.map((g) => (
+              <section key={g.day ?? "none"} aria-label={dayLabel(g.day)} className="pt-3">
+                <Label>{dayLabel(g.day)}</Label>
+                <Group>
+                  {g.items.map((r) => (
+                    <Row key={r.id} whole onClick={() => setOpened(r)} sub={busy === r.id ? tr("releases.rollingBack") : lineOf(r)} end={<ChevronRight size={18} className="shrink-0 text-muted-foreground" />}>
+                      {titleOf(r)}
+                    </Row>
+                  ))}
+                </Group>
+              </section>
+            ))}
+            {state.next && (
+              <BigButton quiet disabled={state.loading} onClick={() => load(state.next)} className="mt-4">
                 {state.loading ? tr("common.loading") : tr("common.loadMore")}
-              </Button>
-            </div>
-          )}
-        </div>
+              </BigButton>
+            )}
+          </div>
+        ) : (
+          <div className="px-4 py-4">
+            {t.live && <ol aria-label={tr("releases.liveRelease")}>{item(t.live, true)}</ol>}
+            {t.days.map((g) => (
+              <section key={g.day ?? "none"} aria-label={dayLabel(g.day)}>
+                <h2 className="relative py-2 pl-7 text-xs font-medium text-muted-foreground">
+                  <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
+                  {dayLabel(g.day)}
+                </h2>
+                <ol>{g.items.map((r) => item(r, false))}</ol>
+              </section>
+            ))}
+            {state.next && (
+              <div className="pt-2 pl-7">
+                <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
+                  {state.loading ? tr("common.loading") : tr("common.loadMore")}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </SectionBody>
+      {phone && <ReleaseDrawer release={openedIsLive ? null : opened} live={t.live} busy={busy !== null} onClose={() => setOpened(null)} onRollback={setAsked} />}
       <Ask
         question={question}
         onClose={() => setAsked(null)}
-        onYes={() => asked && void rollback(asked.id)}
+        onYes={() => {
+          setOpened(null);
+          if (asked) void rollback(asked.id);
+        }}
       />
     </>
+  );
+}
+
+/** "14:40 · via web". `day`: with its day before it. */
+const lineOf = (r: Release, day = false) => (r.meta ? tr("releases.via", { day: day ? dayLabel(dayOf(r)) + ", " : "", time: timeOf(r)!, via: viaLabel(r.meta.via) }) : r.id);
+
+const LIVE_CARD = "flex min-h-26 flex-col items-start justify-center gap-0.5 rounded-[18px] p-4";
+
+/** What visitors see now, on a phone. */
+function LiveCard({ release: r }: { release: Release }) {
+  return (
+    <section aria-label={tr("releases.liveRelease")} className={cn(LIVE_CARD, "bg-success/10")}>
+      <Badge size="sm" variant="success" className="mb-1">
+        {tr("common.live")}
+      </Badge>
+      <b className="text-[19px] leading-6 font-semibold [overflow-wrap:anywhere]">{titleOf(r)}</b>
+      <span className="text-[15px] leading-5 text-foreground/75">{lineOf(r, true)}</span>
+    </section>
+  );
+}
+
+/** One release on a phone: what is known about it, and Roll back, which asks first. */
+function ReleaseDrawer({ release: r, live, busy, onClose, onRollback }: { release: Release | null; live: Release | null; busy: boolean; onClose(): void; onRollback(r: Release): void }) {
+  useFocusBack(!!r);
+  return (
+    <PillOver open={!!r} onClose={onClose} title={r ? titleOf(r) : ""} subtitle={r?.meta ? lineOf(r, true) : undefined} size="fit">
+      {r && (
+        <>
+          <Facts
+            items={[
+              [tr("releases.identifier"), <code key="id" className="font-mono text-[15px]">{r.id.slice(0, 10)}</code>],
+              ...(live ? ([[tr("calendar.liveNow"), titleOf(live)]] as [string, string][]) : []),
+            ]}
+          />
+          {r.status !== "unreadable" && (
+            <BigButton disabled={busy} onClick={() => onRollback(r)}>
+              {tr("releases.rollBack")}
+            </BigButton>
+          )}
+        </>
+      )}
+    </PillOver>
   );
 }
 
@@ -209,7 +288,7 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
           <span className="truncate text-sm font-medium text-foreground">{titleOf(r)}</span>
           {live && <Badge size="sm" variant="success">{tr("common.live")}</Badge>}
         </span>
-        <span className="truncate text-xs text-muted-foreground">{r.meta ? tr("releases.via", { day: live ? dayLabel(dayOf(r)) + ", " : "", time: timeOf(r)!, via: viaLabel(r.meta.via) }) : r.id}</span>
+        <span className="truncate text-xs text-muted-foreground">{lineOf(r, live)}</span>
       </div>
       <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:block">{r.id.slice(0, 10)}</code>
       {canRollback && (
@@ -218,8 +297,7 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
           size="xs"
           disabled={busy !== null}
           className={cn(
-            // The row is 56 px high: on a phone the button answers in 44 px of it.
-            "relative shrink-0 transition-opacity after:absolute after:-inset-2.5 sm:after:hidden [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+            "shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
             busy === r.id && "opacity-100",
           )}
           aria-label={tr("releases.rollBackTo", { title: titleOf(r) })}
@@ -234,6 +312,27 @@ function Item({ release: r, live, busy, onRollback }: { release: Release; live: 
 
 /** The loading timeline, in the boxes of the loaded one: the live release, then a day heading and its releases. */
 function TimelineSkeleton() {
+  if (usePill() !== null)
+    return (
+      <div aria-busy="true" aria-label={tr("releases.loading")} className="px-4 pt-1 pb-4">
+        <div className={cn(LIVE_CARD, "gap-2.5 bg-muted/60")}>
+          <Skeleton className="h-4 w-14 rounded-full" />
+          <Skeleton className="h-4 w-44 max-w-full" />
+          <Skeleton className="h-3 w-32" />
+        </div>
+        <Label>
+          <Skeleton className="my-[3px] h-[12px] w-20" />
+        </Label>
+        <Group>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex h-13 flex-col justify-center gap-2 px-3.5">
+              <Skeleton className="h-3.5 w-2/5" />
+              <Skeleton className="h-3 w-24" />
+            </div>
+          ))}
+        </Group>
+      </div>
+    );
   const row = (i: number, live: boolean) => (
     <div key={i} className={cn("relative flex min-h-14 items-center gap-3 py-2.5 pl-7", live && "mb-1 rounded-lg bg-muted/50 pr-3")}>
       <span aria-hidden className={cn("absolute left-[7px] w-px bg-border", live ? "top-1/2 bottom-0" : "top-0 bottom-0")} />

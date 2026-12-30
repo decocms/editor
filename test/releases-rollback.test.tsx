@@ -67,11 +67,21 @@ const question = () => [...document.querySelectorAll<HTMLElement>("[role=alertdi
 const answer = (name: string) => [...question()!.querySelectorAll("button")].find((b) => b.textContent === name)!;
 const live = () => document.querySelector('[aria-label="Live release"]')!.textContent;
 
+/** The button of the drawer of a release, on a phone. */
+const opener = () => [...document.querySelectorAll<HTMLElement>("[data-pill] [data-front] button")].find((b) => b.textContent === "Roll back");
+/** The way to the question: the button of the row, or on a phone the row and then the button of its drawer. */
+const open = async (phone: boolean, title = "Boots") => {
+  if (!phone) return void (await click(buttonNamed(`Roll back to ${title}`)));
+  await click([...document.querySelectorAll("section button")].find((b) => !b.closest("[data-pill]") && b.textContent!.startsWith(title))!);
+  await tick();
+  await click(opener()!);
+};
+
 for (const phone of [false, true])
   describe(phone ? "on a phone" : "on a desktop", () => {
     test("the button only asks, and says which release comes back", async () => {
       const calls = await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick();
       expect(question()!.textContent).toContain("“Boots”");
       expect(calls).toEqual([]);
@@ -79,24 +89,29 @@ for (const phone of [false, true])
     });
     test("Cancel and Escape change nothing, and give the focus back", async () => {
       const calls = await show(phone);
-      buttonNamed("Roll back to Boots")!.focus();
-      await click(buttonNamed("Roll back to Boots"));
+      if (!phone) buttonNamed("Roll back to Boots")!.focus();
+      await open(phone);
       await tick();
       await click(answer("Cancel"));
       await tick();
+      await tick(20);
       expect(question()).toBeNull();
-      await click(buttonNamed("Roll back to Boots"));
+      // On a phone "no" goes back to the release, which is still open.
+      if (phone) {
+        opener()!.focus();
+        await click(opener()!);
+      } else await open(phone);
       await tick();
       await act(async () => void question()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       await tick();
       await tick(20);
       expect(question()).toBeNull();
-      expect(document.activeElement).toBe(buttonNamed("Roll back to Boots"));
+      expect(document.activeElement === (phone ? opener() : buttonNamed("Roll back to Boots"))).toBe(true);
       expect(calls).toEqual([]);
     });
     test("the answer rolls back once, and the release is live", async () => {
       const calls = await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick();
       await tick(SETTLE_MS);
       const yes = answer("Roll back");
@@ -109,7 +124,7 @@ for (const phone of [false, true])
     });
     test("a double tap on the button of the row does not answer; the question stays", async () => {
       const calls = await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick();
       const yes = answer("Roll back");
       await tap(yes);
@@ -125,14 +140,14 @@ for (const phone of [false, true])
     });
     test("a key answers, after the wait", async () => {
       const calls = await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick(SETTLE_MS + 20);
       await click(answer("Roll back"));
       expect(calls).toEqual(["rel2"]);
     });
     test("a release that goes live meanwhile closes the question for good", async () => {
       const calls = await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick();
       await calls.goesLive("rel2");
       expect(question()).toBeNull();
@@ -142,14 +157,42 @@ for (const phone of [false, true])
     });
     test("a screen reader gets the text with the release", async () => {
       await show(phone);
-      await click(buttonNamed("Roll back to Boots"));
+      await open(phone);
       await tick();
       expect(document.getElementById(question()!.getAttribute("aria-describedby")!)!.textContent).toContain("“Boots”");
     });
     test("a release with no message is named by its id", async () => {
       await show(phone);
-      await click(buttonNamed("Roll back to No message"));
+      await open(phone, "No message");
       await tick();
       expect(question()!.textContent).toContain("“rel1”");
     });
   });
+
+describe("the list of a phone", () => {
+  test("a row does not roll back: it opens the release, and closing gives the focus back", async () => {
+    const calls = await show(true);
+    expect(document.querySelectorAll('[aria-label^="Roll back to"]').length).toBe(0);
+    const row = [...document.querySelectorAll<HTMLElement>("section button")].find((b) => b.textContent!.startsWith("Boots"))!;
+    row.focus();
+    await click(row);
+    await tick();
+    const drawer = document.querySelector("[data-pill] [data-front]")!;
+    expect(drawer.getAttribute("aria-label")).toBe("Boots");
+    expect(drawer.textContent).toContain("rel2");
+    expect(drawer.textContent).toContain("Winter");
+    await click([...drawer.querySelectorAll("button")].find((b) => b.textContent === "Close")!);
+    await tick(20);
+    expect(document.activeElement === row).toBe(true);
+    expect(calls).toEqual([]);
+  });
+  test("a release that goes live elsewhere closes its drawer", async () => {
+    const calls = await show(true);
+    await click([...document.querySelectorAll("section button")].find((b) => b.textContent!.startsWith("Boots"))!);
+    await tick();
+    await calls.goesLive("rel2");
+    expect(document.querySelector("[data-pill] [data-front]")).toBeNull();
+    await calls.goesLive("rel3");
+    expect(document.querySelector("[data-pill] [data-front]")).toBeNull();
+  });
+});
