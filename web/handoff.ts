@@ -1,14 +1,19 @@
-// A chat's content change reaches the deco Editor open on the person's screen (src/handoff.ts). Inside deco Studio the
-// tool `edit_open_draft` writes nothing; Studio shows this app as the card of that call, with the change as its tool
-// result. The card hands the change to the open editor over a BroadcastChannel: both frames are this app's page (/app)
-// in the same Studio page, so they share an origin. The open editor applies it with its own session (the person's app
-// token, as for a form edit), saves it with the usual guard and answers. Nothing here holds or adds a credential.
-// The card shows nothing in the chat: the outcome goes to the host's model (outcomeLine), which tells the person.
+// A chat's content change reaches the deco Editor open on the person's screen (src/handoff.ts). The tool
+// `edit_open_draft` writes nothing itself. When the call proves who it is (for a Studio chat: the draft key that this
+// editor put in the App Context, `RelayDesk`), the tool sends the change through the site's watch channel to this
+// person's open editor (src/cms/relay.ts; this editor's end is `takeHandoff`, called by the store's channel) and answers
+// its outcome. Inside deco Studio, Studio also shows this app as the card of that call, with the tool's answer as its
+// result. The card hands the change over only when the channel reached no editor (`cardMayDeliver`): then over a
+// BroadcastChannel (both frames are this app's page (/app) in the same Studio page, so they share an origin). Either way
+// the open editor applies it with its own session (the person's app token, as for a form edit), saves it with the usual
+// guard and answers. The card shows nothing in the chat: the outcome goes to the host's model (outcomeLine).
 //
 // The protocol: the card offers the change (`offer`); each open editor answers whether it can take it (`answer`); the
 // card picks one (the one the person looks at: see pickAnswer) and sends it the change (`apply`); that editor answers
 // with the outcome (`done`). A change is applied at most once: its id is kept in this origin's localStorage.
 import { HANDOFF_TTL_MS, HandoffPathError, setAt, type Handoff, type HandoffChange, type Outcome, type RefuseReason } from "../src/handoff";
+
+import { draftKeyHash, KEY_ROTATE_S, newDraftKey, type KeyClaim } from "../src/cms/draft-keys";
 
 export { outcomeLine, READ_MAX_CHARS, type Outcome, type RefuseReason } from "../src/handoff";
 
@@ -31,7 +36,6 @@ export interface OpenEditor {
   draft: string | null;
   canWrite: boolean;
 }
-
 
 /**
  * `visible`: the page (tab) is visible. `onScreen`: this frame is drawn in the viewport (not scrolled away or hidden).
@@ -180,32 +184,142 @@ export function listenForHandoffs(
       return;
     }
     if (m.t !== "apply" || m.rx !== rx) return;
-    void (async () => {
-      const h = m.handoff;
-      const send = (outcome: Outcome) => {
-        deps.onOutcome?.(h, outcome);
-        bus.postMessage({ t: "done", id: h.id, rx, outcome } satisfies Message);
-      };
-      const known = deps.ledger.get(h.id);
-      if (known) return send(known === "applying" ? { status: "refused", reason: "error", detail: "This change is being applied already." } : known);
-      // Checked again: the person may have switched drafts since the offer.
-      const a = answerOffer(deps.open(), h);
-      if (!a.ok) return send({ status: "refused", reason: a.reason, ...(a.openDraft ? { openDraft: a.openDraft } : {}) });
-      deps.ledger.set(h.id, "applying");
-      let outcome: Outcome;
-      try {
-        outcome = await deps.apply(h);
-      } catch (err) {
-        outcome = { status: "refused", reason: "error", detail: err instanceof Error ? err.message : String(err) };
-      }
-      deps.ledger.set(h.id, kept(outcome));
-      send(outcome);
-    })();
+    const h = m.handoff;
+    void takeHandoff(h, deps).then((outcome) => bus.postMessage({ t: "done", id: h.id, rx, outcome } satisfies Message));
   };
   return () => {
     bus.onmessage = null;
     bus.close();
   };
+}
+
+/**
+ * This editor takes a change (from a card, or from the site's channel): at most once per change id (the ledger is this
+ * origin's, so every editor frame of this browser shares it), only on the draft it has open, and as the person.
+ */
+export async function takeHandoff(h: Handoff, deps: { open(): OpenEditor | null; apply(h: Handoff): Promise<Outcome>; ledger: Ledger; onOutcome?(h: Handoff, o: Outcome): void }): Promise<Outcome> {
+  const told = (outcome: Outcome) => (deps.onOutcome?.(h, outcome), outcome);
+  const known = deps.ledger.get(h.id);
+  if (known) return told(known === "applying" ? { status: "refused", reason: "error", detail: "This change is being applied already." } : known);
+  // Checked again: the person may have switched drafts since the offer.
+  const a = answerOffer(deps.open(), h);
+  if (!a.ok) return told({ status: "refused", reason: a.reason, ...(a.openDraft ? { openDraft: a.openDraft } : {}) });
+  deps.ledger.set(h.id, "applying");
+  let outcome: Outcome;
+  try {
+    outcome = await deps.apply(h);
+  } catch (err) {
+    outcome = { status: "refused", reason: "error", detail: err instanceof Error ? err.message : String(err) };
+  }
+  deps.ledger.set(h.id, kept(outcome));
+  return told(outcome);
+}
+
+/**
+ * The draft key of this tab (src/cms/draft-keys.ts): what the chat may pass as `draftKey`, for which draft. Only `hash`
+ * and `since` (unix seconds: when this tab made it) leave the tab, over its watch socket; the key goes only into the App
+ * Context.
+ */
+export interface ChatKey {
+  draft: string;
+  key: string;
+  hash: string;
+  since: number;
+}
+/** `on`: the chat may edit this draft (a key is live); `off`: the person turned it off; `none`: no key (yet). */
+export type ChatKeyState = { kind: "on"; key: ChatKey } | { kind: "off" } | { kind: "none" };
+
+const nowS = () => Math.floor(Date.now() / 1000);
+
+/**
+ * Where the store's channel hands an agent's change (web/editor/store.tsx `relay`): the editor that can apply it
+ * (useHandoffReceiver) takes the desk while it is mounted. A tab says on the channel that it takes changes only then.
+ * It also keeps this tab's draft key (`keyFor`, web/handoff-ui.tsx useChatKey): made here, never sent anywhere but in
+ * the App Context; its hash goes with the tab's place (`claim`).
+ */
+export class RelayDesk {
+  private take: ((h: Handoff) => Promise<Outcome>) | null = null;
+  private listeners = new Set<(open: boolean) => void>();
+  private keyState: ChatKeyState = { kind: "none" };
+  private keyListeners = new Set<() => void>();
+  /** The person turned the chat's edits off in this tab (until they turn them on). */
+  private turnedOff = false;
+  /** Counts the calls of keyFor: an older call that ends later does not win. */
+  private asked = 0;
+  /** Takes the desk; the answer gives it back. */
+  serve(take: (h: Handoff) => Promise<Outcome>): () => void {
+    this.take = take;
+    for (const f of this.listeners) f(true);
+    return () => {
+      if (this.take !== take) return;
+      this.take = null;
+      for (const f of this.listeners) f(false);
+    };
+  }
+  get open(): boolean {
+    return this.take !== null;
+  }
+  onChange(f: (open: boolean) => void): () => void {
+    this.listeners.add(f);
+    return () => void this.listeners.delete(f);
+  }
+  /** The outcome of a change sent to this tab: refused when no editor of this tab takes changes now. */
+  handle(h: Handoff): Promise<Outcome> {
+    return this.take ? this.take(h) : Promise.resolve({ status: "refused", reason: "no-editor" });
+  }
+  /** The key's state, for the indicator and the App Context (`useSyncExternalStore`). */
+  chatKey = (): ChatKeyState => this.keyState;
+  onChatKey = (f: () => void) => {
+    this.keyListeners.add(f);
+    return () => void this.keyListeners.delete(f);
+  };
+  get off(): boolean {
+    return this.turnedOff;
+  }
+  /**
+   * This tab's key for `draft` (null: no key). The same key while it is for that draft and younger than KEY_ROTATE_S;
+   * else a new one (a rotation, or another draft: the old key ends when the tab says the new one). Made in the browser:
+   * no network, so nothing can fail but Web Crypto.
+   */
+  async keyFor(draft: string | null, now: number = nowS()): Promise<void> {
+    const n = ++this.asked;
+    if (!draft || this.turnedOff) return this.setKey(null);
+    const k = this.keyState.kind === "on" ? this.keyState.key : null;
+    if (k && k.draft === draft && now - k.since < KEY_ROTATE_S) return;
+    const key = newDraftKey();
+    const hash = await draftKeyHash(key);
+    if (n === this.asked) this.setKey({ draft, key, hash, since: now });
+  }
+  /** When the key must be made again (unix seconds), or null without a key. */
+  get rotateAt(): number | null {
+    return this.keyState.kind === "on" ? this.keyState.key.since + KEY_ROTATE_S : null;
+  }
+  /** What the tab says with its place in `draft`: the key's hash and start, or nothing. */
+  claim(draft: string | null): KeyClaim | null {
+    const k = this.keyState.kind === "on" ? this.keyState.key : null;
+    return k && draft && k.draft === draft ? { hash: k.hash, since: k.since } : null;
+  }
+  /** The person turns the chat's edits off (the key ends: the tab says no key) or on again. */
+  setOff(off: boolean) {
+    if (off === this.turnedOff) return;
+    this.turnedOff = off;
+    this.asked++;
+    this.setKey(null, true);
+  }
+  private setKey(key: ChatKey | null, force = false) {
+    const next: ChatKeyState = this.turnedOff ? { kind: "off" } : key ? { kind: "on", key } : { kind: "none" };
+    const was = this.keyState;
+    if (!force && was.kind === next.kind && (was.kind !== "on" || (next.kind === "on" && was.key.key === next.key.key && was.key.draft === next.key.draft))) return;
+    this.keyState = next;
+    for (const f of this.keyListeners) f();
+  }
+}
+
+/** A tab's answer goes back on the channel: a read too large for it is refused, not cut. */
+export function relayReply(id: string, o: Outcome, max: number): string {
+  const text = JSON.stringify({ t: "relayed", id, outcome: o });
+  if (text.length <= max) return text;
+  return JSON.stringify({ t: "relayed", id, outcome: { status: "refused", reason: "invalid", detail: "The blocks are too large to send at once; ask for fewer blocks." } satisfies Outcome });
 }
 
 /** What applyHandoff needs of the editor (web/editor/store.tsx). */
@@ -215,8 +329,11 @@ export interface HandoffEditor {
   /** The block's body as this tab has it, after `load` (undefined: not loaded). */
   body(name: string): Promise<unknown>;
   editsWaiting(name: string): boolean;
-  put(name: string, body: unknown): Promise<"saved" | "conflict">;
+  /** "saved" only when the save confirmed the block; `notSaved`: it waits in the editor, not saved (why). */
+  put(name: string, body: unknown): Promise<"saved" | "conflict" | { notSaved: string }>;
   create(name: string, body: unknown): Promise<void>;
+  /** The version of the block that this tab saved last (after `put` or `create`); undefined when it does not know. */
+  version?(name: string): string | null | undefined;
 }
 
 const resolveTypeOf = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as { __resolveType?: unknown }).__resolveType : undefined);
@@ -249,16 +366,33 @@ export async function applyHandoff(h: Handoff, ed: HandoffEditor): Promise<Outco
     next.set(name, { body, isNew });
   }
   const saved: string[] = [];
-  let conflict = false;
+  const waiting: string[] = [];
+  const unsaved: string[] = [];
+  let why = "";
   for (const [name, { body, isNew }] of next) {
-    if (isNew) await ed.create(name, body);
-    else if ((await ed.put(name, body)) === "conflict") {
-      conflict = true;
+    if (isNew) {
+      await ed.create(name, body);
+      saved.push(name);
       continue;
     }
-    saved.push(name);
+    const r = await ed.put(name, body);
+    if (r === "saved") saved.push(name);
+    else if (r === "conflict") waiting.push(name);
+    else {
+      unsaved.push(name);
+      why ||= r.notSaved;
+    }
   }
-  return conflict ? { status: "conflict", draft: h.draft, blocks: [...next.keys()] } : { status: "saved", draft: h.draft, blocks: saved };
+  // The versions of this tab's own saves: the site's object keeps one only if it saw that save (src/cms/site-object.ts).
+  const versions: Record<string, string> = {};
+  for (const name of saved) {
+    const v = ed.version?.(name);
+    if (typeof v === "string" && v) versions[name] = v;
+  }
+  const v = Object.keys(versions).length ? { versions } : {};
+  // A save that failed (a 503, no network): applied in this tab, not saved. Never "saved".
+  if (unsaved.length) return { status: "pending", draft: h.draft, blocks: [...unsaved, ...waiting], saved, ...v, ...(why ? { detail: why.slice(0, 200) } : {}) };
+  return waiting.length ? { status: "conflict", draft: h.draft, blocks: waiting, saved, ...v } : { status: "saved", draft: h.draft, blocks: saved, ...v };
 }
 
 /**
@@ -274,7 +408,6 @@ async function readHandoff(h: Handoff, names: string[], ed: HandoffEditor): Prom
   }
   return { status: "read", draft: h.draft, blocks };
 }
-
 
 /**
  * Whether the card tells the model this outcome: only a change it handed now. A chat read again shows the outcome kept

@@ -119,3 +119,33 @@ test("this tab's place: a new object after each move, told to who listens (the m
   room.setPage("about", null);
   expect(moved).toEqual(["home", "none"]);
 });
+
+test("a tab that takes an agent's changes says so with its key's hash (only in that key's draft), also alone, and when it leaves its draft", () => {
+  const key = { hash: "a".repeat(64), since: 100, draft: "d1" };
+  room.setRelay(true, key);
+  expect(said.at(-1)).toMatchObject({ t: "here", draft: "d1", relay: true, key: { hash: key.hash, since: 100 } });
+  expect(said.at(-1)!.key.draft).toBeUndefined();
+  said = [];
+  // Alone: its activity is still told (at most once a minute), so the object picks the tab used last.
+  jest.advanceTimersByTime(ACTIVE_EVERY_MS + 1);
+  room.active();
+  expect(said).toHaveLength(1);
+  // Another draft: the key of d1 is not said there.
+  room.setDraft("d2");
+  jest.advanceTimersByTime(1_000);
+  expect(said.at(-1)).toMatchObject({ draft: "d2", relay: true });
+  expect(said.at(-1)!.key).toBeUndefined();
+  room.setDraft(null);
+  jest.advanceTimersByTime(1_000);
+  expect(said.at(-1)).toMatchObject({ draft: null, relay: true });
+  // A new socket (a reconnect, a renewal) hears the key again.
+  room.setDraft("d1");
+  jest.advanceTimersByTime(1_000);
+  room.lost();
+  said = [];
+  room.open("usr_ana", (m) => said.push(m));
+  expect(said.at(-1)).toMatchObject({ draft: "d1", relay: true, key: { hash: key.hash, since: 100 } });
+  room.setRelay(false, key);
+  expect(said.at(-1)!.relay).toBeUndefined();
+  expect(said.at(-1)!.key).toBeUndefined();
+});

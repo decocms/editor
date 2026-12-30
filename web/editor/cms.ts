@@ -252,7 +252,7 @@ export class CmsClient {
   }
 
   /** A one-use ticket of the site's watch channel (./watch.ts). */
-  watchTicket = () => this.json<{ ticket: string }>("watch_site");
+  watchTicket = () => this.json<{ ticket: string; until?: number }>("watch_site");
   listDrafts = () => this.json<{ drafts: DraftRow[] }>("list_drafts").then((r) => r.drafts);
   createDraft = (name: string) => this.json<DraftResource & { created: boolean }>("create_draft", { draft: name });
   getDraft = (name: string) => this.json<DraftResource>("get_draft", { draft: name });

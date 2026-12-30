@@ -33,7 +33,8 @@ test("saved as the person's edit, and the open form shows it", async () => {
   const { cms, ed } = await open();
   const o = await applyHandoff(handoff([{ block: "home", path: "/sections/0/field3", value: "From the chat" }]), ed);
   await tick(50);
-  expect(o).toEqual({ status: "saved", draft: "ana-draft001", blocks: ["home"] });
+  // The version of the tab's own save, for the tool's answer (the site's object keeps it only if it saw that save).
+  expect(o).toEqual({ status: "saved", draft: "ana-draft001", blocks: ["home"], versions: { home: expect.any(String) } });
   expect(cms.saves).toEqual([{ home: { ...page, sections: [{ ...LONG, field3: "From the chat" }] } }]);
   expect(byId("field3")?.value).toBe("From the chat");
 });
@@ -43,9 +44,21 @@ test("someone else changed the block: the editor's conflict flow asks the person
   cms.saveAsOther("home", { ...page, sections: [{ ...LONG, field1: "Theirs" }] });
   const o = await applyHandoff(handoff([{ block: "home", path: "/sections/0/field3", value: "From the chat" }]), ed);
   await tick(50);
-  expect(o).toEqual({ status: "conflict", draft: "ana-draft001", blocks: ["home"] });
+  expect(o).toEqual({ status: "conflict", draft: "ana-draft001", blocks: ["home"], saved: [] });
   expect(view.ed().conflicts.map((c) => c.name)).toEqual(["home"]);
   expect(cms.saves).toEqual([]);
+});
+
+test("a save that fails (HTTP 503): pending in the tab, never saved; the edit stays to be saved again", async () => {
+  const { cms, view, ed } = await open();
+  cms.unavailable = 100;
+  const o = await applyHandoff(handoff([{ block: "home", path: "/sections/0/field3", value: "From the chat" }]), ed);
+  expect(o).toMatchObject({ status: "pending", draft: "ana-draft001", blocks: ["home"], saved: [] });
+  expect((o as { detail?: string }).detail).toContain("503");
+  expect(cms.saves).toEqual([]);
+  expect(view.ed().editsWaiting("home")).toBe(true);
+  expect(byId("field3")?.value).toBe("From the chat");
+  cms.unavailable = 0;
 });
 
 test("the person's unsaved typing in the block wins: nothing is written", async () => {

@@ -330,6 +330,15 @@ export const editorEn = {
   "deletePage.variantsGo": "Its variants go with it; the campaigns and experiments they use stay.",
   "deletePage.willBeRemoved": "\"{name}\" ({path}) will be removed from your draft.",
 
+  // chatKey
+  "chatKey.on": "Chat can edit this draft",
+  "chatKey.onDetail": "The deco Studio chat next to this editor can change this draft as you, while this editor is open. This editor saves each change, as if you typed it.",
+  "chatKey.off": "Chat edits off",
+  "chatKey.offDetail": "The chat no longer reaches this editor directly. A change it sends can still come through its message in the chat.",
+  "chatKey.turnOff": "Turn off",
+  "chatKey.turnOn": "Turn on",
+  "chatKey.tileOn": "Chat edits: on",
+  "chatKey.tileOff": "Chat edits: off",
   // draftBar
   "draftBar.conflict": "Conflict",
   "draftBar.couldNotDeleteTheDraft": "Could not delete the draft",

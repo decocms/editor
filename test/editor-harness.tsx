@@ -48,6 +48,8 @@ export class FakeCms {
   versions: Record<string, string> = {};
   saves: Record<string, unknown>[] = [];
   reads: string[][] = [];
+  /** The next saves that fail with HTTP 503 (the server unavailable): nothing is written. */
+  unavailable = 0;
   private n = 0;
   /** Versions this browser already read with page variants (CmsClient.hasPageVariants). */
   pageVariantHints = new Set<string>();
@@ -96,6 +98,10 @@ export class FakeCms {
       },
       save: async (_: string, { set, ifMatch }: { set: Record<string, Obj>; ifMatch: Record<string, string | null> }) => {
         await later();
+        if (this.unavailable > 0) {
+          this.unavailable--;
+          throw new CmsError("HTTP 503: the service is unavailable", 503, "unavailable");
+        }
         const refused = Object.keys(set).filter((k) => (this.versions[k] ?? null) !== ifMatch[k]);
         if (refused.length)
           throw new CmsError("a precondition failed", 200, -32002, {
