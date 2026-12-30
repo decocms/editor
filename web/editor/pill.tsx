@@ -630,6 +630,8 @@ export interface PanelProps {
   footer?: ReactNode;
   /** The body lays itself out and scrolls by itself. */
   bare?: boolean;
+  /** The id of the text that says what the panel is about, for a screen reader. */
+  describedBy?: string;
   /** What the panel shows: when it changes and the focus went with the old content, the panel takes it. */
   view?: string;
   children: ReactNode;
@@ -656,7 +658,7 @@ export function PillOver({ open, onClose, ...p }: Omit<PanelProps, "end"> & { op
   return <Layer id={id} shown={open} {...p} end={p.end === undefined ? (p.back ? null : { label: tr("common.close"), go: onClose }) : p.end} />;
 }
 
-function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, bare, view, children }: PanelProps & { id: string; shown: boolean }) {
+function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, bare, describedBy, view, children }: PanelProps & { id: string; shown: boolean }) {
   const pill = usePill();
   const el = useRef<HTMLDivElement>(null);
   // What a closing panel showed stays, and answers nothing, until the pill is small again.
@@ -705,6 +707,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
       ref={el}
       role="dialog"
       aria-label={c.title}
+      aria-describedby={describedBy}
       aria-modal={front && size !== "form" ? true : undefined}
       tabIndex={-1}
       data-layer={size}
