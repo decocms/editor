@@ -37,11 +37,12 @@ const POSTS = { "collections/blog/posts/a": post("Wool", "2026-12-03"), "collect
 
 async function show(section: "content" | "blog", { phone = true, canWrite = true } = {}) {
   const cms = new FakeCms({ "pages-Home": page("Home", "/"), "pages-A sale with a long name that is shown whole": page("A sale with a long name that is shown whole", "/sale"), ...POSTS }, meta());
-  const now: { section: string; ed: ReturnType<typeof useEditor>; focus: ReturnType<typeof useFocus> } = { section, ed: null!, focus: null! };
+  const now: { section: string; ed: ReturnType<typeof useEditor>; focus: ReturnType<typeof useFocus>; go(s: string): void } = { section, ed: null!, focus: null!, go: () => {} };
   const Grab = () => ((now.ed = useEditor()), (now.focus = useFocus()), null);
   const Screen = () => {
     const [at, setAt] = useState<string>(section);
     now.section = at;
+    now.go = setAt;
     return (
       <FocusFrame sections={SECTIONS} section={at} onSection={setAt} site={{ title: "Acme store", org: "Acme" }}>
         <Grab />
@@ -66,7 +67,7 @@ const row = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("
 const bar = () => [...document.querySelectorAll('[data-pill] [role=group][aria-label="Editor"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent);
 const search = (v: string) =>
   act(async () => {
-    const el = [...document.querySelectorAll<HTMLInputElement>("input")].find((i) => !i.closest("[inert], .hidden") && /search/i.test(i.placeholder))!;
+    const el = [...document.querySelectorAll<HTMLInputElement>("input")].find((i) => !i.closest("[inert], .hidden, .invisible") && /search/i.test(i.placeholder))!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -80,6 +81,26 @@ describe("content", () => {
     expect(now.section).toBe("editor");
     expect(now.focus.page).toEqual({ name: "pages-A sale with a long name that is shown whole", visited: null, label: "A sale with a long name that is shown whole" });
     expect(now.focus.nav.panel).toBe("edit");
+  });
+  test("back from a page: the same list, with its search and its place; another screen forgets it", async () => {
+    const now = await show("content");
+    await click(row("Pages"));
+    await search("a");
+    const box = () => row("A sale with").closest<HTMLElement>(".overflow-y-auto")!;
+    box().scrollTop = 120;
+    await click(row("A sale with"));
+    expect(now.section).toBe("editor");
+    await act(async () => now.go("content"));
+    await tick();
+    expect(document.querySelector("h1")!.textContent).toBe("Pages");
+    // The search of a wide screen is there too, hidden.
+    expect([...document.querySelectorAll("input")].filter((i) => i.value === "a").length).toBe(2);
+    expect(box().scrollTop).toBe(120);
+    await click(row("A sale with"));
+    await act(async () => now.go("blog"));
+    await act(async () => now.go("content"));
+    await tick();
+    expect(document.querySelector("h1")!.textContent).toBe("Content");
   });
   test("another way to the page opens no drawer", async () => {
     const now = await show("content");

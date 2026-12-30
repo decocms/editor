@@ -1611,6 +1611,6 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Blog has the title of the open record at the top, with the way back and a "⋯" menu. The group of its fields is open.
   - On a phone, a deleted record of Blog shows "Undo" in the bar. A wide screen deletes as before.
 - Other options: Keep the form in Content and add a "See the page" button (two ways to edit one page on a small screen).
-- Risk: low. When a person goes back to Content from the page, Content starts at the list of types.
+- Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to another screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open

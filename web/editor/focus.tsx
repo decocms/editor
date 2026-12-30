@@ -7,7 +7,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { BarSaysProvider, useSaid, type BarAction } from "./bar-says";
@@ -158,8 +158,16 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   );
 }
 
-/** Opens a page of the site on the screen "Page", with its sections in the drawer. Null: not on a phone. */
-const OpenPage = createContext<((p: PhonePage) => void) | null>(null);
+/** A list of Content as the person left it. `V`: its view, which only Content reads. */
+export interface ListPlace<V = unknown> {
+  view: V;
+  atTypes: boolean;
+  query: string;
+  scroll: number;
+}
+/** Opens a page of the site on the screen "Page", with its sections in the drawer. `place`: the list it was opened from,
+ * kept until Content shows it again or the person goes to another screen. Null: not on a phone. */
+const OpenPage = createContext<{ open(p: PhonePage, from: ListPlace): void; place: RefObject<ListPlace | null> } | null>(null);
 export const useOpenPage = () => useContext(OpenPage);
 
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
@@ -198,19 +206,22 @@ export function FocusFrame({
   const was = useRef(section);
   /** The next screen opens with the sections of its page. */
   const withSections = useRef(false);
+  const place = useRef<ListPlace | null>(null);
   useEffect(() => {
     if (was.current !== section) {
       send({ type: "screen" });
       if (section === "editor" && withSections.current) send({ type: "open", panel: "edit" });
     }
     withSections.current = false;
+    if (section !== "editor" && section !== "content") place.current = null;
     was.current = section;
   }, [section, send]);
   const go = (id: string) => {
     send({ type: "screen" });
     if (id !== section) onSection(id);
   };
-  const openPage = (p: PhonePage) => {
+  const openPage = (p: PhonePage, from: ListPlace) => {
+    place.current = from;
     f.setPage(p);
     withSections.current = true;
     go("editor");
@@ -240,7 +251,7 @@ export function FocusFrame({
       problem={problem}
       panels={panels}
     >
-      <OpenPage.Provider value={f.on ? openPage : null}>{children}</OpenPage.Provider>
+      <OpenPage.Provider value={f.on ? { open: openPage, place } : null}>{children}</OpenPage.Provider>
     </PillFrame>
   );
 }

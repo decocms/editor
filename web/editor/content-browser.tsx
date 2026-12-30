@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
-import { useFocus, useOpenPage } from "./focus";
+import { useFocus, useOpenPage, type ListPlace } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -22,7 +22,7 @@ import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { Says } from "./bar-says";
@@ -60,17 +60,20 @@ const STATUS_TEXT: Record<ContentEntry["status"], string> = {
 export function ContentBrowser() {
   const ed = useEditor();
   const label = useTypeLabel();
-  const [view, setView] = useState<ContentTypesView>({ kind: "type", id: "page" });
+  const openPage = useOpenPage();
+  // Back from a page that was opened here: the same list, with its search, where it was.
+  const [from] = useState(() => (openPage?.place.current ?? null) as ListPlace<ContentTypesView> | null);
+  const [view, setView] = useState<ContentTypesView>(from?.view ?? { kind: "type", id: "page" });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(from?.query ?? "");
   const phone = useFocus().on;
-  const openPage = useOpenPage();
+  const list = useRef<HTMLDivElement>(null);
   // A phone has one column at a time: the types, a type's entries, an entry. The three stay drawn, so that a list keeps
   // its place and a turn of the phone keeps the form.
-  const [atTypes, setAtTypes] = useState(true);
+  const [atTypes, setAtTypes] = useState(from?.atTypes ?? true);
   const at = openKey ? 2 : atTypes ? 0 : 1;
   const column = (n: number) => phone && cn("absolute inset-0 w-auto border-r-0 transition-[translate,opacity,visibility] duration-250 ease-out motion-reduce:transition-none", n !== at && cn("invisible opacity-0", n < at ? "-translate-x-1/4" : "translate-x-full"));
   // The row that was tapped is gone: the focus goes to the title, which says where we are.
@@ -99,6 +102,13 @@ export function ContentBrowser() {
     }
     return buildContentTypes({ blocks, meta: ed.meta, changes: ed.changes ?? null });
   }, [ed.index, ed.blocks, ed.meta, ed.changes]);
+
+  const drawn = !!tree;
+  useLayoutEffect(() => {
+    if (!drawn || !from) return;
+    if (list.current) list.current.scrollTop = from.scroll;
+    if (openPage) openPage.place.current = null;
+  }, [drawn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A content link (./content-link.tsx) in the address: its block opens once the tree is there; its field once the form
   // that holds it draws (PendingFieldProvider). A key the site does not have leaves the list as it is.
@@ -150,9 +160,11 @@ export function ContentBrowser() {
   const { shown, total } = picked;
   const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
   const isPage = !!openRow && openRow.type.id === tree.pages?.id;
+  const showPage = (key: string, search = query) =>
+    openPage?.open({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) }, { view, atTypes, query: search, scroll: list.current?.scrollTop ?? 0 });
   const open = (key: string, seo = false) => {
     // On a phone a page opens as itself, with its sections. Its SEO, and what has no page to show, open as a form.
-    if (openPage && !seo && tree.pages?.entries.some((e) => e.key === key && !e.orphan)) return openPage({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) });
+    if (openPage && !seo && tree.pages?.entries.some((e) => e.key === key && !e.orphan)) return showPage(key);
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
   };
@@ -174,7 +186,7 @@ export function ContentBrowser() {
     setCreating(null);
     setQuery("");
     // The tree does not have it yet.
-    if (openPage && createKind === "page") return openPage({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) });
+    if (openPage && createKind === "page") return showPage(key, "");
     open(key);
   };
   const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
@@ -363,7 +375,7 @@ export function ContentBrowser() {
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
           </div>
           {phone && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
+            <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
               {shown.length > 0 && (
                 <Group>
                   {shown.map((r) => {
