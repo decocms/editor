@@ -8,7 +8,7 @@ import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
 import { BigButton, PillOver, usePill } from "./pill";
@@ -129,6 +129,11 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
       setBusy(null);
     }
   };
+  // A release that went live in the meantime needs no answer, and the question must not come back when another one does.
+  const moot = !!asked && asked.id === state.live;
+  useEffect(() => {
+    if (moot) setAsked(null);
+  }, [moot]);
   const t = releaseTimeline(state.rows, state.live);
   const item = (r: Release, isLive: boolean) => (
     <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => setAsked(r)} />
@@ -169,8 +174,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         </div>
       </SectionBody>
       <AskRollback
-        // A release that went live in the meantime needs no answer.
-        release={asked?.id === state.live ? null : asked}
+        release={moot ? null : asked}
         onClose={() => setAsked(null)}
         onConfirm={(id) => {
           setAsked(null);
@@ -181,9 +185,38 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
   );
 }
 
+/** The button that says yes does nothing for this long after the question opened. */
+export const ANSWER_AFTER_MS = 600;
+
+/** Around that button: the drawer can open with it under the finger that asked, and then a double tap answers too. A
+ * press counts only when it starts here after the wait; a key has no press, only the wait. */
+function AfterReading({ open, children }: { open: boolean; children: ReactNode }) {
+  const since = useRef(Infinity);
+  const pressed = useRef(false);
+  useLayoutEffect(() => {
+    since.current = open ? performance.now() : Infinity;
+    pressed.current = false;
+  }, [open]);
+  const ready = () => performance.now() - since.current >= ANSWER_AFTER_MS;
+  return (
+    <div
+      className="contents"
+      onPointerDownCapture={() => void (pressed.current = ready())}
+      onClickCapture={(e) => {
+        if (ready() && (pressed.current || e.detail === 0)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** The question before a rollback: a dialog, or the pill's drawer on a phone. `release` null: closed. */
 function AskRollback({ release, onClose, onConfirm }: { release: Release | null; onClose(): void; onConfirm(id: string): void }) {
   const phone = usePill() !== null;
+  const textId = useId();
   // The text stays while it closes.
   const last = useRef(release);
   if (release) last.current = release;
@@ -211,11 +244,13 @@ function AskRollback({ release, onClose, onConfirm }: { release: Release | null;
   };
   if (phone)
     return (
-      <PillOver open={open} onClose={onClose} title={title} end={null} size="fit">
+      <PillOver open={open} onClose={onClose} title={title} describedBy={textId} end={null} size="fit">
         <h2 className="px-1 pt-2 text-xl leading-[26px] font-bold tracking-[-0.015em]">{title}</h2>
-        <p className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{text}</p>
+        <p id={textId} className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{text}</p>
         <div className="flex flex-col gap-2">
-          <BigButton onClick={confirm}>{tr("releases.rollBack")}</BigButton>
+          <AfterReading open={open}>
+            <BigButton onClick={confirm}>{tr("releases.rollBack")}</BigButton>
+          </AfterReading>
           <BigButton quiet onClick={onClose}>
             {tr("common.cancel")}
           </BigButton>
@@ -236,7 +271,9 @@ function AskRollback({ release, onClose, onConfirm }: { release: Release | null;
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
-          <AlertDialogAction onClick={confirm}>{tr("releases.rollBack")}</AlertDialogAction>
+          <AfterReading open={open}>
+            <AlertDialogAction onClick={confirm}>{tr("releases.rollBack")}</AlertDialogAction>
+          </AfterReading>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

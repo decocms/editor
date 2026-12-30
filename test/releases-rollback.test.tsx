@@ -7,8 +7,8 @@ import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import type { CmsClient } from "../web/editor/cms";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
-import { Releases, type ReleasesPage } from "../web/editor/releases";
-import { EditorProvider } from "../web/editor/store";
+import { ANSWER_AFTER_MS, Releases, type ReleasesPage } from "../web/editor/releases";
+import { EditorProvider, useEditor } from "../web/editor/store";
 
 useDom();
 let root: Root | null = null;
@@ -32,12 +32,15 @@ async function show(phone: boolean) {
     },
   } as unknown as CmsClient;
   const load = async () => ({ ...page });
+  let editor!: ReturnType<typeof useEditor>;
+  const Grab = () => ((editor = useEditor()), null);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
       <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite>
         <FocusProvider on={phone}>
           <FocusFrame sections={SECTIONS} section="releases" onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>
+            <Grab />
             <Releases load={load} />
           </FocusFrame>
         </FocusProvider>
@@ -45,8 +48,20 @@ async function show(phone: boolean) {
     ),
   );
   for (let i = 0; i < 6; i++) await tick();
-  return calls;
+  /** Someone publishes or rolls back elsewhere, and the list is read again. */
+  const goesLive = async (id: string) => {
+    page.live = id;
+    await act(async () => editor.releasesChanged());
+    for (let i = 0; i < 4; i++) await tick();
+  };
+  return Object.assign(calls, { goesLive });
 }
+/** A finger: the press, then the click it makes. */
+const tap = (el: Element) =>
+  act(async () => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  });
 const question = () => [...document.querySelectorAll<HTMLElement>("[role=alertdialog], [role=dialog]:not([inert])")].find((d) => d.textContent!.includes("Roll back the site?")) ?? null;
 const answer = (name: string) => [...question()!.querySelectorAll("button")].find((b) => b.textContent === name)!;
 const live = () => document.querySelector('[aria-label="Live release"]')!.textContent;
@@ -82,13 +97,53 @@ for (const phone of [false, true])
       const calls = await show(phone);
       await click(buttonNamed("Roll back to Boots"));
       await tick();
+      await tick(ANSWER_AFTER_MS);
       const yes = answer("Roll back");
-      await click(yes);
-      await click(yes);
+      await tap(yes);
+      await tap(yes);
       for (let i = 0; i < 4; i++) await tick();
       expect(calls).toEqual(["rel2"]);
       expect(question()).toBeNull();
       expect(live()).toContain("Boots");
+    });
+    test("a double tap on the button of the row does not answer; the question stays", async () => {
+      const calls = await show(phone);
+      await click(buttonNamed("Roll back to Boots"));
+      await tick();
+      const yes = answer("Roll back");
+      await tap(yes);
+      await click(yes);
+      // Pressed too early, and let go after the wait.
+      await act(async () => void yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+      await tick(ANSWER_AFTER_MS);
+      await act(async () => void yes.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+      expect(calls).toEqual([]);
+      expect(question()).not.toBeNull();
+      await tap(yes);
+      expect(calls).toEqual(["rel2"]);
+    });
+    test("a key answers, after the wait", async () => {
+      const calls = await show(phone);
+      await click(buttonNamed("Roll back to Boots"));
+      await tick(ANSWER_AFTER_MS + 20);
+      await click(answer("Roll back"));
+      expect(calls).toEqual(["rel2"]);
+    });
+    test("a release that goes live meanwhile closes the question for good", async () => {
+      const calls = await show(phone);
+      await click(buttonNamed("Roll back to Boots"));
+      await tick();
+      await calls.goesLive("rel2");
+      expect(question()).toBeNull();
+      await calls.goesLive("rel3");
+      expect(question()).toBeNull();
+      expect(calls).toEqual([]);
+    });
+    test("a screen reader gets the text with the release", async () => {
+      await show(phone);
+      await click(buttonNamed("Roll back to Boots"));
+      await tick();
+      expect(document.getElementById(question()!.getAttribute("aria-describedby")!)!.textContent).toContain("“Boots”");
     });
     test("a release with no message is named by its id", async () => {
       await show(phone);
