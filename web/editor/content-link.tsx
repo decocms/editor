@@ -1,14 +1,13 @@
-// Content links (decocms/studio#8721 and #8724, in this editor's address): a URL that opens Content on a block, a section
-// of a page and a field inside it, scrolls the field into view and outlines it for a moment.
+// "Copy link": a URL that opens the same place for someone else, with the same draft (./place.ts has its format).
 //
-//   /<org>/<site>/content?block=<block key>[&section=<index>][&field=<path>]
+//   /<org>/<site>/editor?block=<page>…   from Preview: the page, its section and a field in it
+//   /<org>/<site>/content?block=<key>…   from Content: a page, or a saved block (a singleton such as the header)
 //
-// `block` is a page or a saved block (a section saved to reuse, a singleton such as the header). `section` is the index
-// of a page's section (its first variant: what a link opens). `field` is the path the form writes in its fields' ids,
-// e.g. `slides.2.cta.label`, relative to the section's or the block's value. A link names no draft: whoever opens it
-// gets their own. The address keeps nothing of it once it is open.
+// The view that is open says what its links have besides the block (`LinkPlaceProvider`). They always go to the editor's
+// own address, also from a host's frame.
 import { createContext, useContext, type ReactNode } from "react";
 import { editorOrigin } from "../studio-modules-origin";
+import { placeUrl, type Place, type SectionRef } from "./place";
 
 export interface ContentLink {
   block: string;
@@ -20,12 +19,30 @@ export interface ContentLink {
 const LinkSite = createContext<{ org: string; site: string } | null>(null);
 export const LinkSiteProvider = LinkSite.Provider;
 
+/** The open view, for its links. Functions, so that a link has what is open when it is copied. */
+export interface LinkPlace {
+  tab: "editor" | "content";
+  /** What a link to the open block has besides it: the draft, and in Preview the variant, the address and the device. */
+  open(): Place;
+  /** How a link names the section at `index` of the open block. */
+  section(index: number): SectionRef | undefined;
+}
+const LinkPlaceCtx = createContext<LinkPlace | null>(null);
+export const LinkPlaceProvider = LinkPlaceCtx.Provider;
+
 /** Where the open form is: what a link to one of its fields names besides the field. Unset where no link opens it. */
 const LinkScope = createContext<{ block: string; section?: number } | null>(null);
 export function LinkScopeProvider({ block, section, children }: { block: string; section?: number; children: ReactNode }) {
   return <LinkScope.Provider value={{ block, section }}>{children}</LinkScope.Provider>;
 }
 export const useLinkScope = () => useContext(LinkScope);
+
+/** The scope of a saved block's own form. Preview opens it from its page, so there a link names the page and the section. */
+export function SavedBlockScope({ name, children }: { name: string; children: ReactNode }) {
+  const inPage = useContext(LinkScope);
+  const preview = useContext(LinkPlaceCtx)?.tab === "editor";
+  return <LinkScopeProvider {...(preview && inPage ? inPage : { block: name })}>{children}</LinkScopeProvider>;
+}
 
 /** The field a link asked for, still to show: taken by the first form that shows it. */
 export interface PendingField {
@@ -37,48 +54,18 @@ const Pending = createContext<PendingField | null>(null);
 export const PendingFieldProvider = Pending.Provider;
 export const usePendingField = () => useContext(Pending);
 
-/** The absolute address of a content link. */
-export function contentLinkUrl(origin: string, org: string, site: string, link: ContentLink): string {
-  const q = new URLSearchParams({ block: link.block });
-  if (link.section !== undefined) q.set("section", String(link.section));
-  if (link.field) q.set("field", link.field);
-  return `${origin}/${encodeURIComponent(org)}/${encodeURIComponent(site)}/content?${q}`;
-}
-
-/** The link in an address's query, or null. A section that is not a whole number ≥ 0 is left out. */
-export function parseContentLink(search: string): ContentLink | null {
-  const q = new URLSearchParams(search);
-  const block = q.get("block");
-  if (!block) return null;
-  const s = q.get("section");
-  const section = s !== null && /^\d+$/.test(s) ? Number(s) : undefined;
-  const field = q.get("field")?.trim() || undefined;
-  return { block, ...(section !== undefined ? { section } : {}), ...(field ? { field } : {}) };
-}
-
-/** Builds links to this site's content; null outside a site (nothing to link to). A link goes to the editor's own
- * address, also from a host's frame, whose address opens nothing. */
-export function useContentLink(): ((link: ContentLink) => string) | null {
+/** Builds links to this site's content; null outside a site (nothing to link to). `own`: for the view itself, over its
+ * provider. */
+export function useContentLink(own?: LinkPlace): ((link: ContentLink) => string) | null {
   const at = useContext(LinkSite);
+  const over = useContext(LinkPlaceCtx);
+  const view = own ?? over;
   if (!at || typeof location === "undefined") return null;
-  return (link) => contentLinkUrl(editorOrigin(), at.org, at.site, link);
-}
-
-let taken = false;
-/** The link in this page's address, once (the first Content that opens takes it), and the address without it. */
-export function takeContentLink(): ContentLink | null {
-  if (taken || typeof location === "undefined") return null;
-  taken = true;
-  const link = parseContentLink(location.search);
-  if (!link) return null;
-  const q = new URLSearchParams(location.search);
-  for (const k of ["block", "section", "field"]) q.delete(k);
-  const rest = q.toString();
-  history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
-  return link;
-}
-
-/** For tests: the next takeContentLink reads the address again. */
-export function resetContentLink() {
-  taken = false;
+  return ({ block, section, field }) => {
+    const open: Place = view?.open() ?? {};
+    // Another block than the open one (a saved block's form): only the draft is the same.
+    const base: Place = open.block === block ? open : { draft: open.draft };
+    const ref = section === undefined ? undefined : (view?.section(section) ?? { index: section });
+    return placeUrl(editorOrigin(), at.org, at.site, view?.tab ?? "content", { ...base, block, section: ref, field });
+  };
 }

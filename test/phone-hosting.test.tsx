@@ -311,9 +311,17 @@ describe("a variable", () => {
     await click(inFront("Cancel")!);
     await settle();
     expect(front()!.querySelector("textarea")!.value).toBe("mine");
+    expect(document.activeElement === front()!.querySelector("textarea")).toBe(true);
     await click(inFront("Save")!);
     await settle();
+    let saved!: () => void;
+    w.gate = new Promise((done) => (saved = done));
     await click(inFront("Save mine")!);
+    await settle();
+    // While it saves, the field takes nothing: it would be lost.
+    const field = front()!.querySelector("textarea")!;
+    expect([field.readOnly, document.activeElement === field]).toEqual([true, false]);
+    saved();
     for (let i = 0; i < 6; i++) await tick();
     expect(w.vars.map((v) => v.value)).toEqual(["mine", "other"]);
   });
@@ -332,12 +340,15 @@ describe("a variable", () => {
     await show();
     await edit("mine");
     for (const leave of ["Close", "Back to API_URL"].filter((n) => inFront(n))) {
+      await act(async () => front()!.querySelector("textarea")!.focus());
       await click(inFront(leave)!);
       await settle();
       expect(front()!.textContent).toContain("Discard what you typed?");
       await click(inFront("Cancel")!);
       await settle();
       expect(front()!.querySelector("textarea")!.value).toBe("mine");
+      // The field has the focus again, not the button that asked.
+      expect(document.activeElement === front()!.querySelector("textarea")).toBe(true);
     }
     await act(async () => void front()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await settle();
@@ -508,6 +519,8 @@ describe("a wide screen has the same questions", () => {
     await settle();
     expect(question()!.textContent).toContain("Deploy the site?");
     expect(w.writes).toEqual([]);
+    await press("Cancel");
+    expect(document.activeElement === buttonNamed("Deploy")).toBe(true);
   });
   test("an edit keeps what a colleague added meanwhile", async () => {
     const w = await wide(one());
@@ -526,8 +539,33 @@ describe("a wide screen has the same questions", () => {
     expect(dialog()!.querySelector("textarea")!.value).toBe("mine");
     expect(document.activeElement).toBe(dialog()!.querySelector("textarea"));
     await press("Save", dialog());
+    let saved!: () => void;
+    w.gate = new Promise((done) => (saved = done));
     await press("Save mine");
+    const field = dialog()!.querySelector("textarea")!;
+    expect([field.readOnly, document.activeElement === field]).toEqual([true, false]);
+    saved();
+    for (let i = 0; i < 6; i++) await tick();
     expect([w.vars.map((v) => v.value), !!dialog()]).toEqual([["mine"], false]);
+  });
+  test("a form with a text asks before Escape or Cancel closes it; one without does not", async () => {
+    const w = await wide(one());
+    const escape = async () => {
+      await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      await settle();
+    };
+    await menu("Actions for API_URL", "Edit");
+    await escape();
+    expect([!!dialog(), !!question()]).toEqual([false, false]);
+    await edit("mine");
+    await escape();
+    expect(question()!.textContent).toContain("Discard what you typed?");
+    await press("Cancel");
+    const field = dialog()!.querySelector("textarea")!;
+    expect([field.value, document.activeElement === field]).toEqual(["mine", true]);
+    await press("Cancel", dialog());
+    await press("Discard");
+    expect([!!dialog(), !!question(), w.writes]).toEqual([false, false, []]);
   });
   test("a list that cannot be read is said in the form, and nothing is written", async () => {
     const w = await wide(one());

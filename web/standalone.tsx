@@ -5,6 +5,9 @@ import { decimal, localeTag, tr, trn } from "@/i18n/use-t.ts";
 import { Empty } from "./editor/empty";
 import { cmsClient, httpAnswer, type CmsToolName } from "./editor/cms";
 import { pathParts } from "./route";
+import { AddressProvider, browserAddress } from "./editor/address";
+import { LinkedDraftStrip } from "./editor/linked-draft";
+import { parsePlace } from "./editor/place";
 import { storedDraft } from "./editor/store";
 import { chooseLocale, startBrowserLocale, useLocale } from "./i18n/locale-store";
 import { applyTheme, followSystemTheme, type Theme } from "./theme";
@@ -58,7 +61,7 @@ import { Wizard } from "./landing/wizard";
 import { readOnboarding, readRecent, rememberRecent } from "./landing/logic";
 import { LOADING_SELECTOR, SiteGrid, SiteSwitcher, SwitcherPopover, type SelectorApi } from "./selector";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
-import { sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
+import { SCHEMA_SECTIONS, sectionOf, SECTIONS, SectionSkeleton, SectionView, SiteEditor, type Host, type Section, type SiteAccess, type SiteSettings } from "./editor";
 
 interface Org {
   id: string;
@@ -114,11 +117,14 @@ async function postJson<T>(path: string, body: unknown, what: string): Promise<T
   return (await r.json()) as T;
 }
 
+/** The site is not there for this account: it has no access, or there is no such site (Studio does not say which). */
+class Refused extends Error {}
+
 /** A fetch answer as an Error with a person-readable message. */
 async function failure(r: Response, what: string): Promise<Error> {
   if (r.status === 401) return new Error("unauthenticated");
-  if (r.status === 403) return new Error(tr("standalone.youDoNotHavePermissionTo", { what }));
-  if (r.status === 404) return new Error(tr("standalone.siteNotFoundInThisOrganization"));
+  if (r.status === 403) return new Refused(tr("standalone.youDoNotHavePermissionTo", { what }));
+  if (r.status === 404) return new Refused(tr("standalone.siteNotFoundInThisOrganization"));
   const body = (await r.json().catch(() => null)) as {
     message?: string;
     /** A tool's error (`POST /api/:org/:site/tools/:name`). */
@@ -156,7 +162,9 @@ const pageSite = (() => {
 })();
 // The draft used last on the site: it is read too (the draft, and its boot batch below, once `host` exists), so the
 // editor does not wait for access before it starts them.
-const pageDraft = pageSite ? storedDraft(pageSite.org, pageSite.site) : null;
+// A link's draft comes first: the other one would load only to be replaced.
+const linkDraft = pageSite ? (parsePlace(location.search).draft ?? null) : null;
+const pageDraft = linkDraft ?? (pageSite ? storedDraft(pageSite.org, pageSite.site) : null);
 if (pageSite) {
   const { org, site } = pageSite;
   const access = fetch(`${base(org, site)}/access`);
@@ -243,7 +251,8 @@ const host: Host = {
   },
 };
 
-const login = () => location.assign(`/auth/studio/start?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
+/** The sign-in, and then this same address. `other`: Studio asks which account. */
+const login = (other = false) => location.assign(`/auth/studio/start?${other ? "switch=1&" : ""}next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
 const logout = () => fetch("/auth/logout", { method: "POST" }).then(() => location.assign("/"));
 
 interface Route {
@@ -252,14 +261,18 @@ interface Route {
   section: Section;
 }
 
-function readRoute(): Route {
-  const [org, site, section] = pathParts(location.pathname);
+function readRoute(pathname = location.pathname): Route {
+  const [org, site, section] = pathParts(pathname);
   return {
     org: org ?? null,
     site: site ?? null,
     section: sectionOf(section),
   };
 }
+
+/** The page's address, for the tab that is open (editor/address.ts). */
+const tabOf = (at: Route) => `${at.org}/${at.site}/${at.section}`;
+const address = browserAddress(() => tabOf(readRoute()));
 
 function useRoute(): [Route, (path: string) => void] {
   const [route, setRoute] = useState(readRoute);
@@ -269,6 +282,8 @@ function useRoute(): [Route, (path: string) => void] {
     return () => removeEventListener("popstate", on);
   }, []);
   const go = (path: string) => {
+    // The tab that is open (`/:org/:site` is the Preview too): what is open in it stays, with its address.
+    if (readRoute(path).site && tabOf(readRoute(path)) === address.tab()) return;
     if (path !== location.pathname) history.pushState(null, "", path);
     setRoute(readRoute());
   };
@@ -322,7 +337,7 @@ function SignIn() {
           <p className="text-sm text-muted-foreground">Crie e edite sites na deco.</p>
           <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CMS + {tr("common.monitoring")}</p>
         </div>
-        <Button className="w-full" onClick={login}>
+        <Button className="w-full" onClick={() => login()}>
           {tr("standalone.signInWithDecoStudio")}
         </Button>
       </div>
@@ -1158,14 +1173,23 @@ function SiteSkeleton({ section }: { section: Section }) {
 
 /** `topBar`: the way out when the site does not open, on a phone; else the pill has it (`sites`, `account`). */
 function SitePage({ org, site, section, go, person, name, topBar, sites, account }: { org: string; site: string; section: Section; go(path: string): void; person: string; name: PhoneSite; topBar: ReactNode; sites(close: () => void): ReactNode; account: ReactNode }) {
-  const [state, setState] = useState<{ access?: SiteAccess; error?: string }>({});
+  const [state, setState] = useState<{ access?: SiteAccess; error?: string; refused?: boolean }>({});
+  // The draft of the address, as it was when the site opened: afterwards the open draft writes the address.
+  const [linkDraft] = useState(() => address.read().draft ?? null);
   const narrow = useNarrow();
   useEffect(() => {
     host.access(org, site).then(
       (access) => setState({ access }),
-      (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message })),
+      (e: Error) => (e.message === "unauthenticated" ? login() : setState({ error: e.message, refused: e instanceof Refused })),
     );
   }, [org, site]);
+  if (state.refused)
+    return (
+      <>
+        {narrow && topBar}
+        <Empty kind="error" title={tr("linked.noAccess")} body={tr("linked.noAccessBody", { email: person, org: name.org ?? org })} actions={[{ label: tr("linked.switchAccount"), primary: true, onClick: () => login(true) }, { label: tr("common.retry"), onClick: () => location.reload() }]} />
+      </>
+    );
   if (state.error)
     return (
       <>
@@ -1175,10 +1199,12 @@ function SitePage({ org, site, section, go, person, name, topBar, sites, account
     );
   if (!state.access) return <SiteSkeleton section={section} />;
   return (
-    <SiteEditor access={state.access} host={host} person={person}>
+    <AddressProvider value={address}>
+    <SiteEditor access={state.access} host={host} person={person} linkDraft={linkDraft}>
       {/* 640px or less: focus mode, as in the MCP app. */}
       <FocusProvider on={narrow}>
         <FocusFrame sections={SECTIONS} section={section} onSection={(s) => go(`/${org}/${site}/${s}`)} site={name} sites={sites} account={account}>
+          <LinkedDraftStrip show={SCHEMA_SECTIONS.has(section)} />
           <SectionView
             access={state.access}
             host={host}
@@ -1189,6 +1215,7 @@ function SitePage({ org, site, section, go, person, name, topBar, sites, account
         </FocusFrame>
       </FocusProvider>
     </SiteEditor>
+    </AddressProvider>
   );
 }
 

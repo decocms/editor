@@ -16,6 +16,9 @@ export class Changed extends Error {
   }
 }
 
+/** Before a form with a text closes. */
+export const discardQuestion = (yes: () => void): HostingQuestion => ({ title: tr("hosting.discardWhatYouTyped"), text: tr("hosting.itIsNotSaved"), action: tr("publishDialog.discard"), destructive: true, yes });
+
 /** `act` runs a change, and says how it goes: `doing` meanwhile, and what it throws. For a `Changed` it calls `ask`. */
 export function varActions({ get, write, ask, act }: { get: HostingGet; write: HostingWrite; ask(q: HostingQuestion): void; act(doing: string, change: () => Promise<void>): Promise<void> }) {
   /** The list of the variables is saved whole. It is read again first: the page can be hours old, and an old list would
@@ -74,12 +77,12 @@ export function varActions({ get, write, ask, act }: { get: HostingGet; write: H
 }
 
 /** Asks before a deploy of the whole site. It says which code goes live: not always the one that is. */
-export function AskDeploy({ open, deployments, history, onClose, onYes }: { open: boolean; deployments: Deployment[]; history: DeployEvent[]; onClose(): void; onYes(): void }) {
+export function AskDeploy({ open, deployments, history, backTo, onClose, onYes }: { open: boolean; backTo?: Question["backTo"]; deployments: Deployment[]; history: DeployEvent[]; onClose(): void; onYes(): void }) {
   const next = deploysNext(deployments, history);
   const text = next
     ? [tr("hosting.theLiveCodeIsPublishedAgain", { commit: next.commit }), next.build && tr(next.build === "failed" ? "hosting.theLastBuildFailed" : "hosting.aBuildIsRunning"), next.live && tr("hosting.liveNow", { commit: next.live })].filter(Boolean).join(" ")
     : tr("hosting.theCodeOfTheSiteGoesLive");
-  return <Ask question={open ? { title: tr(next ? "hosting.redeployTheSite" : "hosting.deployTheSite"), text, action: tr(next ? "hosting.redeploy" : "hosting.deploy") } : null} onClose={onClose} onYes={onYes} />;
+  return <Ask question={open ? { title: tr(next ? "hosting.redeployTheSite" : "hosting.deployTheSite"), text, action: tr(next ? "hosting.redeploy" : "hosting.deploy"), backTo } : null} onClose={onClose} onYes={onYes} />;
 }
 /** The write of that deploy. */
 export const deploy = (write: HostingWrite) => write("POST", "deploy", { mode: "current" }, tr("hosting.redeployStarted"));

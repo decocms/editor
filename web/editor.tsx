@@ -16,7 +16,7 @@ import { Releases, ReleasesSkeleton } from "./editor/releases";
 import { usePill } from "./editor/pill";
 import { SectionHeader, type PhoneHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
-import { EditorProvider, useEditor } from "./editor/store";
+import { EditorProvider, lockedByLink, useEditor } from "./editor/store";
 import { watchOf } from "./editor/watch";
 import { OneToaster } from "./editor/toaster";
 import { ConflictDialog } from "./editor/conflict-dialog";
@@ -59,9 +59,10 @@ export interface Host {
 
 /**
  * The editing state (draft, schema, content) shared by every section of one site. `hostDraft`: the draft that an MCP
- * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes.
+ * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes. `linkDraft`: the one that
+ * the page's address names (./editor/place.ts).
  */
-export function SiteEditor({ access, host, person, hostDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; children: ReactNode }) {
+export function SiteEditor({ access, host, person, hostDraft = null, linkDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; linkDraft?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
   const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
@@ -71,7 +72,7 @@ export function SiteEditor({ access, host, person, hostDraft = null, children }:
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} userId={access.userId} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} userId={access.userId} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft} linkDraft={linkDraft}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}
@@ -271,6 +272,8 @@ function useGeneralSettings({ access, host, onSaved }: { access: SiteAccess; hos
 function GeneralSettings({ access, host, general, views }: { access: SiteAccess; host: Host; general: ReturnType<typeof useGeneralSettings>; views: ReactNode }) {
   const { initial, url, setUrl, production, setProduction, inPlace, setInPlace, canEdit, status, dirty, save } = general;
   const phone = usePill() !== null;
+  // Most settings are the site's, not the draft's: the card that is the draft's says it (CmsSettings).
+  const locked = lockedByLink(useEditor());
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
     const field = takeSettingsFocus();
@@ -298,7 +301,7 @@ function GeneralSettings({ access, host, general, views }: { access: SiteAccess;
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} phone={general.phone} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={locked ? undefined : <DraftBar />} phone={general.phone} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection

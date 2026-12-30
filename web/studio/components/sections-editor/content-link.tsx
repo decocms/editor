@@ -10,7 +10,7 @@ export function useCopyContentLink(): (url: string) => void {
   return (url) => {
     void copyText(url).then((copied) =>
       copied
-        ? toast.success(t("sectionsEditor.contentLink.copied"))
+        ? toast.success(t("linked.copied"))
         : toast.error(t("sectionsEditor.contentLink.copyFailed")),
     );
   };

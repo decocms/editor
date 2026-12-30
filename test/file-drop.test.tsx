@@ -161,3 +161,14 @@ test("a file that no part takes is stopped; a text and a file input keep their o
   expect(await stopped(input)).toEqual([false, false]);
   expect(uploads).toEqual([]);
 });
+test("who may not upload has no Upload, with files or with none", async () => {
+  const shown = () => [...document.querySelectorAll("button")].filter((b) => b.textContent!.trim() === "Upload" && !b.closest(".hidden")).length;
+  await show("screen", undefined, false);
+  expect(shown()).toBe(0);
+  await act(async () => root!.unmount());
+  await show("screen", [], false);
+  expect([shown(), document.body.textContent!.includes("Drop files")]).toEqual([0, false]);
+  await act(async () => root!.unmount());
+  await show("screen", []);
+  expect(shown()).toBeGreaterThan(0);
+});

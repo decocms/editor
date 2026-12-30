@@ -71,8 +71,9 @@ export type WireframeIn =
    * A section picked in the Blocks panel: scroll it smoothly to the top of
    * the frame, its start aligned with the frame's. Indexed like
    * `wireframe:sections`; a section the page doesn't render is ignored.
+   * `flash`: also outline it for a moment (deco Editor, a link to a section).
    */
-  | { type: "wireframe:scroll-to"; sectionIndex: number }
+  | { type: "wireframe:scroll-to"; sectionIndex: number; flash?: boolean }
   /**
    * deco Editor on a phone, where nothing hovers: while the page is edited,
    * every section has an outline with its name (indexed like

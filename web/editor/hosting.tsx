@@ -39,7 +39,7 @@ import {
   type Tone,
 } from "./hosting-data";
 import { useBuildLogs } from "./build-logs";
-import { AskDeploy, Changed, deploy, varActions, type HostingQuestion } from "./hosting-actions";
+import { AskDeploy, Changed, deploy, discardQuestion, varActions, type HostingQuestion } from "./hosting-actions";
 import { useFocus } from "./focus";
 import { PhoneHosting, PhoneHostingDrawer, PhoneHostingSkeleton, type HostingData, type HostingOpen } from "./phone-hosting";
 import { usePill } from "./pill";
@@ -185,10 +185,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
 
   const production = data ? productionDeployment(data.deployments.data) : null;
   const [asks, setAsks] = useState<HostingQuestion | null>(null);
-  // What asked is gone when a menu asks, and is off when a form does: `Ask` cannot give the focus back to it.
+  // What asked is gone when a menu asks, and is off when a form does: `Ask` gives the focus back to this (`backTo`).
   const asker = useRef<HTMLElement | null>(null);
-  const rememberAsker = () => void (asker.current = document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value"));
-  const focusAsker = () => void setTimeout(() => asker.current?.isConnected && asker.current.focus({ preventScroll: true }));
+  const rememberAsker = () => {
+    const field = document.activeElement?.closest<HTMLElement>("[role=dialog] :is(input,textarea)");
+    asker.current = field ?? document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value");
+  };
   const askDeploy = () => {
     rememberAsker();
     setAsksDeploy(true);
@@ -215,14 +217,15 @@ export function HostingView({ call }: { call: HostingTransport }) {
     form.setError(null);
     setDialog({ kind: "var", was });
   };
+  const ask = (q: HostingQuestion) => {
+    rememberAsker();
+    setAsks(q);
+  };
   const { saveVar, deleteVar } = varActions({
     get,
     write,
     act,
-    ask: (q) => {
-      rememberAsker();
-      setAsks(q);
-    },
+    ask,
   });
   const addDomainButton = canWrite && (
     <Button size="sm" onClick={() => setDialog({ kind: "add-domain" })}>
@@ -263,12 +266,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
               body={tr("hosting.thisSiteHasNoDeploymentsDomains")}
               docs={HOSTING_DOCS}
               task={HOSTING_TASK}
-              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => setAsksDeploy(true) }] : []}
+              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: askDeploy }] : []}
             />
           )
         }
       >
-        {data && phone && <PhoneHosting data={data} onOpen={setOpen} onRetry={() => void load()} onDeploy={() => setAsksDeploy(true)} />}
+        {data && phone && <PhoneHosting data={data} onOpen={setOpen} onRetry={() => void load()} onDeploy={askDeploy} />}
         {data && !phone && (
           <div className="pb-6">
             <Group label={tr("hosting.domains")}>
@@ -321,7 +324,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                 !data.deployments.error &&
                 data.deployments.data.length > 0 &&
                 !production && (
-                  <Button variant="ghost" size="sm" className="h-7" onClick={() => setAsksDeploy(true)}>
+                  <Button variant="ghost" size="sm" className="h-7" onClick={askDeploy}>
                     {tr("hosting.deploy")}
                   </Button>
                 )
@@ -336,7 +339,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                   body={tr("hosting.theSiteHasNoDeploymentServing")}
                   docs={HOSTING_DOCS}
                   task={HOSTING_TASK}
-                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: () => setAsksDeploy(true) }] : []}
+                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: askDeploy }] : []}
                 />
               ) : (
                 <List label={tr("hosting.deployments")}>
@@ -546,19 +549,14 @@ export function HostingView({ call }: { call: HostingTransport }) {
         <VarDialog
           vars={data.env.data.vars}
           was={dialog.was}
-          onClose={() => setDialog(null)}
+          // While it is saved, a toast says how it ends.
+          onClose={(typed) => (typed && !form.busy ? ask(discardQuestion(() => setDialog(null))) : setDialog(null))}
           submit={form}
           onSave={(next, was) => void saveVar(next, was)}
         />
       )}
-      {!phone && <Ask question={asks} onClose={() => {
-            setAsks(null);
-            focusAsker();
-          }} onYes={() => asks?.yes()} />}
-      {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => {
-            setAsksDeploy(false);
-            focusAsker();
-          }} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
+      {!phone && <Ask question={asks && { ...asks, backTo: asker.current }} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />}
+      {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} backTo={asker.current} onClose={() => setAsksDeploy(false)} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
       {dialog?.kind === "logs" && <LogsDialog get={get} commit={dialog.commit} env={dialog.env} onClose={() => setDialog(null)} />}
     </>
   );
@@ -610,7 +608,7 @@ function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: st
           }}
         >
           <Label htmlFor="hosting-domain">{tr("hosting.domain")}</Label>
-          <Input id="hosting-domain" autoFocus placeholder="www.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
+          <Input id="hosting-domain" autoFocus readOnly={s.busy} placeholder="www.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
@@ -649,12 +647,13 @@ function ConfirmDialog({ title, body, action, onClose, onConfirm }: { title: str
   );
 }
 
-function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; onClose(): void; onSave(next: EnvVar, was?: EnvVar): void }) {
+function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; /** `typed`: with a text that is not saved. */ onClose(typed: boolean): void; onSave(next: EnvVar, was?: EnvVar): void }) {
   // As it was when the form opened: the page can read the list again under it.
   const [was] = useState(opened);
   const [name, setName] = useState(was?.name ?? "");
   const [value, setValue] = useState(was?.value ?? "");
   const [scope, setScope] = useState<EnvScope>(was?.scope ?? "runtime");
+  const close = () => onClose(value !== (was?.value ?? "") || (!was && !!name.trim()));
   const submit = () => {
     if (s.busy) return;
     const next = { name: name.trim(), value, scope };
@@ -663,7 +662,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
     onSave(next, was);
   };
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{was ? tr("hosting.edit", { name: was.name }) : tr("hosting.addVariable")}</DialogTitle>
@@ -678,7 +677,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
         >
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="hosting-var-name">{tr("common.name")}</Label>
-            <Input id="hosting-var-name" className="font-mono" autoFocus={!was} disabled={!!was} placeholder="API_URL" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="hosting-var-name" className="font-mono" autoFocus={!was} readOnly={s.busy} disabled={!!was} placeholder="API_URL" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="hosting-var-value">{tr("hosting.value")}</Label>
@@ -687,6 +686,8 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
               selects={!!was}
               className={cn(inputVariants(), "block resize-none font-mono whitespace-pre py-[calc((var(--studio-control-height,2.25rem)-1.25rem)/2)] leading-5 data-[lines=many]:h-auto data-[lines=one]:overflow-hidden")}
               autoFocus={!!was}
+              // What is typed while it saves would be lost.
+              readOnly={s.busy}
               value={value}
               onChange={setValue}
             />
@@ -702,7 +703,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
                   aria-checked={scope === sc}
                   size="sm"
                   variant={scope === sc ? "secondary" : "ghost"}
-                  disabled={!!was}
+                  disabled={!!was || s.busy}
                   onClick={() => setScope(sc)}
                   className={cn(scope === sc && "font-medium")}
                 >
@@ -714,7 +715,7 @@ function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: En
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close}>
             {tr("common.cancel")}
           </Button>
           <Button disabled={s.busy} onClick={submit}>

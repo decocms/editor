@@ -1661,8 +1661,38 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
   - The tries stop when the person opens another draft, changes the site or closes the editor.
 - Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · phone-focus-back · A drawer gives the focus back to the button that was pressed
+
+- Agent: claude-opus-5-6
+- Context: Safari gives no focus to a button that is tapped or clicked. A drawer or a question that closed gave the focus to the page, not to the button that opened it. A person who uses a keyboard or a screen reader lost their place.
+- Decision:
+  - The frame of the editor notes the last button or link that was pressed (`web/editor/ui/opener.ts`). A drawer (`PillOver`) or a question (`Ask`) that opens in the next second gives the focus back to it. If there was no press in that second, it gives the focus back to the element that had it.
+  - The shared drawer does this. A screen does not have to do it.
+  - If the button is gone (its row was deleted), the title of the screen takes the focus.
+  - In Hosting, "Cancel" on a question over a form gives the focus back to the field, not to the button that asked.
+  - After a "yes", the field does not take the focus. While a form of Hosting saves, its fields are read-only. If not, the text that a person types at that time is lost.
+  - The bar is visible at once when a drawer closes, and only its opacity changes slowly. A hidden button cannot take the focus.
+- Other options: Give the focus to each button when it is pressed (each screen must do it, and a new screen can forget it).
 - Risk: low.
 - Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · feat/links-to-a-place · A link names the draft, and another person's draft opens for reading only
+
+- Agent: claude-opus-5-6
+- Context: A person could not show a colleague what they were looking at: a link opened the page in the colleague's own draft. Until now a link named no draft. Gimenes reversed that on 2026-12-30.
+- Decision:
+  - The address has the page, its section, its variant, its real path, the device and the name of the draft. Not the slug and not the preview address: with those, anyone can read the draft with no login.
+  - The editor saves by itself. A person who opens a link to look must not change a colleague's draft by accident, so that draft is for reading only until "Edit this draft". The store refuses the writes, not only the buttons.
+  - A draft picked in the selector works as before: people already edit one draft together. Only the link starts locked.
+  - "Edit this draft" and a pick hold for the tab, also after a reload, until the person opens another draft. A link to the draft used last starts unlocked, with the strip. The link's draft is never the draft used last.
+  - A section is named by its place, its type and 32 bits of a hash of its content. The hash finds it after a move while nobody edits it.
+- Other options: open the link in the person's own draft (they see another thing); let them edit at once (accidents); a stable id in each section (a change of the site's content).
+- Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place and asks the person to check it.
+- Undo: Revert the pull request. Its links then open the page in the person's own draft.
 - Status: open
 
 ### 2026-12-30 · fix/edit-open-draft-reaches-open-editor · edit_open_draft reaches the open editor through the channel

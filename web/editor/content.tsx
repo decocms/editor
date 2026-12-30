@@ -14,8 +14,11 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronLeft, ChevronRight, Code01, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
-import { LinkScopeProvider, useContentLink } from "./content-link";
+import { ChevronLeft, ChevronRight, Code01, Plus, EyeOff, Settings01, File06, Globe01, LayoutAlt01, Laptop01, Link01, LinkExternal01, List, Monitor01, Phone01, RefreshCw01, SearchMd, XClose } from "@untitledui/icons";
+import { LinkPlaceProvider, LinkScopeProvider, PendingFieldProvider, SavedBlockScope, useContentLink, type LinkPlace } from "./content-link";
+import { useArrival } from "./address";
+import { PageNotHere, useSayLost, type LostPlace } from "./linked-draft";
+import { findSection, sectionRef, type Place } from "./place";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { DraftBar, DraftBarSkeleton, DraftFailed, ViewOnlyNoDraft, ViewOnlyNotice } from "./draft-bar";
 import { JsonPanel } from "./json-panel";
@@ -156,7 +159,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // (`page: null`) for an address the store answers by itself, without one in the CMS.
   const [visited, setVisited] = useState<{ page: string | null; path: string } | null>(kept?.visited ?? null);
   const offCms = visited?.page === null ? visited.path : null;
-  const selected = offCms ? null : chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
+  /** A link's page that is not in this draft: no page is open, and never the home page in its place. */
+  const [lost, setLost] = useState(false);
+  const selected = offCms || lost ? null : chosen ?? (pages.find((p) => p.path === "/") ?? pages[0])?.name ?? null;
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"pages" | "blocks">("pages");
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
@@ -167,8 +172,6 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
   const [openedAt] = useState(() => performance.now());
-  const linkOf = useContentLink();
-  const copyLink = useCopyContentLink();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<PageToDelete | null>(null);
   const [dock, setDock] = useState(true);
@@ -198,7 +201,21 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     const names = parsed.map((p, i) => sectionDisplayLabel({ ...p, label: sectionListLabel(p, raw[i]!) }, raw[i], ed.meta));
     return { wire, raw, parsed, names };
   }, [pageBody, pageVariant, !ed.index, decofile, ed.meta]);
+  const { on: addressed, arrival, setArrival, settle, cancel, say } = useArrival();
+  const sayLost = useSayLost();
+  const linkNow = useRef<Pick<LinkPlace, "open" | "section">>(null!);
+  const linkPlace = useMemo<LinkPlace>(() => ({ tab: "editor", open: () => linkNow.current.open(), section: (i) => linkNow.current.section(i) }), []);
+  const linkOf = useContentLink(linkPlace);
+  const copyLink = useCopyContentLink();
+  /** The field of a link, for the form that opens. */
+  const [field, setField] = useState<string | null>(null);
+  const pendingField = useMemo(() => (field ? { path: field, done: () => setField(null) } : null), [field]);
+  /** The section that a link opened, for the preview to scroll to and outline. */
+  const [arrived, setArrived] = useState<{ section: number } | null>(null);
   const open = (n: string, path: string | null = null) => {
+    cancel();
+    setLost(false);
+    setArrived(null);
     setSelected(n);
     setVisited(path ? { page: n, path } : null);
     setScreen({ kind: "list" });
@@ -237,6 +254,110 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       draftNow: () => draftNow.current,
     });
   }, [editIndex, selected, pageBody, active, pageVariant, variantSel, decofile, ed.meta, ed.draft?.name, ed.blocks, ed.edit]);
+  // What is open, for the address and for a copied link.
+  const openPage = pages.find((p) => p.name === selected);
+  const herePath = offCms ?? (visited && visited.page === selected && visited.path !== openPage?.path ? visited.path : null);
+  const pageKey = selected ? pageVariantKey(selected) : null;
+  const hereVariant = pageKey ? (variantSel[pageKey] ?? 0) : 0;
+  const hereBase = (): Place => ({
+    ...(selected ? { block: selected } : {}),
+    ...(hereVariant && pageVariant === hereVariant ? { variant: hereVariant } : {}),
+    ...(herePath ? { path: herePath } : {}),
+    ...(viewport === "mobile" ? { mobile: true } : {}),
+    ...(ed.draft ? { draft: ed.draft.name } : {}),
+  });
+  const openSection = screen.kind === "section" && !offCms ? screen.index : null;
+  linkNow.current = { open: hereBase, section: (i) => (active ? sectionRef(active.raw, i) : undefined) };
+  /** The place that the address has, or the one that this draft does not have. */
+  const placeNow = useRef<Place>({});
+  // The address says what is open.
+  const hereKey = `${selected}\n${herePath}\n${openSection}\n${hereVariant}\n${viewport}\n${ed.draft?.name}\n${lost}`;
+  const sayable = addressed && withPreview && ed.indexReady && !arrival && !lost && (openSection === null || !!active);
+  useEffect(() => {
+    if (!sayable) return;
+    const section = openSection !== null && active ? sectionRef(active.raw, openSection) : undefined;
+    placeNow.current = { ...hereBase(), ...(section ? { section } : {}) };
+    say(placeNow.current);
+  }, [sayable, hereKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => void (focus.link.current = null), [focus.link]);
+  // Once an edit is saved, the address has the new mark of the open section: a reload and a link still find it.
+  const savedAt = ed.save.kind === "saved" ? ed.save.at : 0;
+  useEffect(() => {
+    const was = placeNow.current;
+    const section = openSection !== null ? linkNow.current.section(openSection) : undefined;
+    if (!savedAt || !sayable || !section || was.section?.index !== section.index || was.section.mark === section.mark) return;
+    placeNow.current = { ...was, section };
+    say(placeNow.current);
+  }, [savedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The person's own draft took the place of a link's: the same place, in it.
+  const { leftLinked } = ed;
+  useEffect(() => {
+    if (addressed && withPreview && leftLinked) setArrival({ place: placeNow.current, by: "draft" });
+  }, [leftLinked]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opens the place of a link (or of Back): its page, once the index of the open draft is here; then its variant and its
+  // section, once the page's body is.
+  useEffect(() => {
+    if (!arrival || !withPreview || !ed.indexReady) return;
+    const { place, by, inBlock } = arrival;
+    if (!inBlock) {
+      if (by === "link" && place.mobile) {
+        setViewport("mobile");
+        focus.setViewport("mobile");
+      }
+      setArrived(null);
+      if (place.block && !pages.some((p) => p.name === place.block)) {
+        placeNow.current = place;
+        setLost(true);
+        setVisited(null);
+        setScreen({ kind: "list" });
+        // After "Open in my draft", the empty preview says it, with the way back (PageNotHere).
+        focus.setPage(null);
+        if (ed.leftFrom) focus.send({ type: "done" });
+        else {
+          if (focused) focus.open("pages");
+          sayLost("pageNotHere");
+        }
+        return settle();
+      }
+      // An address that another page answers is not this page's: the page opens as itself.
+      const at = place.path ? pageAt(pages, place.path)?.name : undefined;
+      const name = place.block ?? at ?? null;
+      setLost(false);
+      setSelected(name);
+      setVisited(!place.path ? null : at && at === name ? { page: name, path: place.path } : place.block ? null : { page: null, path: place.path });
+      // Back keeps the variant that is picked now.
+      if (name && place.variant && by !== "back") setVariant(pageVariantKey(name), place.variant);
+      if (name && (place.section || (place.variant && by !== "back"))) {
+        if (name !== selected) setScreen({ kind: "list" });
+        return setArrival({ place: { ...place, block: name }, by, inBlock: true });
+      }
+      setScreen({ kind: "list" });
+      if (focused && by === "back") focus.send({ type: "close" });
+      return settle();
+    }
+    if (selected !== place.block || !selected || pageBody === undefined) return;
+    const sections = isObj(pageBody) ? pageBody.sections : undefined;
+    const stop = (what?: LostPlace) => {
+      setScreen({ kind: "list" });
+      if (what) sayLost(what);
+      settle();
+    };
+    if (place.variant && by !== "back" && place.variant >= (pageMultivariate(sections)?.variants.length ?? 1)) {
+      setVariant(pageVariantKey(selected), 0);
+      return stop("variantGone");
+    }
+    if (!place.section) return stop();
+    const to = findSection(place.section, pageSectionsAt(sections, pageVariant) ?? []);
+    if (focused) focus.open("edit");
+    else setDock(true);
+    if (typeof to === "string") return stop(to === "moved" ? "sectionMoved" : "sectionGone");
+    if (!to.sure && by !== "back") sayLost("sectionChanged");
+    setJson(false);
+    setScreen({ kind: "section", index: to.index });
+    setField(place.field ?? null);
+    if (by !== "back") setArrived({ section: to.index });
+    settle(focused);
+  }, [arrival, ed.indexReady, selected, pageBody]); // eslint-disable-line react-hooks/exhaustive-deps
   // The picker's rows: again when a page or the changes do, not on each edit (a site can have thousands of pages).
   const openName = blockLabel(selected ?? "", pageBody);
   const pickerPages = useMemo(
@@ -325,13 +446,15 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // until a link is pasted in the page picker or followed in the preview (Gimenes, deco.chat message 3431).
   const previewPath = offCms ?? visitedHere ?? (!page || isTemplatePath(page.path) ? "/" : page.path);
   const barPath = offCms ?? visitedHere ?? page?.path ?? "/";
-  const src = ed.previewFromSettings ? ed.previewOf(previewPath) : null;
+  const src = ed.previewFromSettings && !lost ? ed.previewOf(previewPath) : null;
   // A link followed in the preview: the panel opens the page that answers it, and the preview goes to the link's address.
   const followLink = (href: string) => {
     const path = sitePathOf(href, [ed.previewOf("/"), ed.productionUrl]);
     const target = path ? pageAt(pages, path) : null;
     if (path && target) return open(target.name, path);
     if (path) {
+      cancel();
+      setLost(false);
       setVisited({ page: null, path });
       return setScreen({ kind: "list" });
     }
@@ -393,6 +516,23 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       : selected && pageBody === undefined
         ? forcedVariantsBeforeBody(selected, ed.client.hasPageVariants(versionNow(ed.index, selected), selected), variantSel)
         : [];
+  // The pill's menu copies the same.
+  focus.link.current = withPreview && linkOf && page ? () => linkOf({ block: page.name, ...(openSection !== null ? { section: openSection } : {}) }) : null;
+  /** Copies the address of what is open: the page, or the section with its form. */
+  const copyHere = (size: string) =>
+    withPreview &&
+    linkOf &&
+    page && (
+      <button
+        type="button"
+        onClick={() => copyLink(linkOf({ block: page.name, ...(openSection !== null ? { section: openSection } : {}) }))}
+        aria-label={tr("contentLink.copyLink")}
+        title={tr("contentLink.copyLink")}
+        className={cn(PILL_ICON_OUTLINE, "inline-flex shrink-0 items-center justify-center px-0", size)}
+      >
+        <Link01 className="size-3.5" />
+      </button>
+    );
   const paneHeader = (
     <header className={TOPBAR}>
       <nav aria-label={tr("content.breadcrumb")} className="flex min-w-20 flex-1 items-center gap-1 text-sm">
@@ -411,6 +551,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
         {current && <span className="truncate px-1 font-semibold" title={path.map((p) => p.label).join(" › ")}>{current.label}</span>}
       </nav>
       {!json && <HeaderSlotTarget />}
+      {copyHere("size-7")}
       {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} className={PILL_ICON_OUTLINE} />}
     </header>
   );
@@ -491,6 +632,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {focused ? (
         <div className="pill-scale hidden shrink-0 items-center justify-end gap-2 px-4 pb-2 has-[button]:flex [&_button]:min-h-11">
           {!json && <HeaderSlotTarget />}
+          {openSection !== null && copyHere("size-11")}
           {page && !json && screen.kind === "list" && crumbs.length === 0 && (
             <PageMenu
               page={{ name: page.name, label: title ?? page.name, path: page.path }}
@@ -527,7 +669,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             />
           </>
         ) : (
-          <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} variants={variantSel} setVariant={setVariant} />
+          <PendingFieldProvider value={pendingField}>
+            <BlockEditor key={selected} name={selected} isPage={!!page} screen={screen} setScreen={setScreen} onTrail={setTrail} variants={variantSel} setVariant={setVariant} />
+          </PendingFieldProvider>
         )}
       </div>
       </FormCrumbs.Provider>
@@ -614,10 +758,17 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   // One tree for both layouts: the page's frame would load again in another place, and the form would start again.
   if (withPreview)
     return (
+      <LinkPlaceProvider value={linkPlace}>
       <div className="flex min-h-0 min-w-0 flex-1">
         {!focused && dock && home.slot}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {focused ? selected && !inEdit && <PreviewNotice name={selected} isPage={!!page} variants={variantSel} /> : topbar}
+          {lost ? (
+            <PageNotHere />
+          ) : arrival?.by === "link" && !arrival.inBlock ? (
+            // The page of the link is chosen in a moment: no other page loads before it.
+            <div className="min-h-0 flex-1" />
+          ) : (
           <DraftPreview
             path={previewPath}
             page={selected}
@@ -628,12 +779,15 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             sections={active?.wire ?? null}
             editing={focused ? focus.nav.editing : dock}
             focus={(focused ? inEdit : true) && screen.kind === "section" ? screen.index : null}
+            arrived={arrived}
             edit={previewEdit}
             phone={focused ? { names: active?.names ?? null, foot: focus.nav.mini ? 64 : inEdit && pill ? pill.sizes.form + 32 : PILL_FOOT } : null}
             onPick={(index) => {
               // The second tap of the double tap that opened this screen lands in the page, before the drawer covers it.
               if (focused && performance.now() - openedAt < SETTLE_MS) return;
               reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
+              cancel();
+              setArrived(null);
               setJson(false);
               setScreen({ kind: "section", index });
               if (focused) focus.open("edit");
@@ -642,10 +796,12 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             // On a phone, while editing, a tap on a link picks its section, and a link outside the sections does nothing.
             onLink={focused && focus.nav.editing ? undefined : followLink}
           />
+          )}
         </div>
         {focused && panels()}
         {(paneOpen || (focused && lingers)) && home.draw(pane)}
       </div>
+      </LinkPlaceProvider>
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -724,9 +880,9 @@ function SavedBlockForm({ name, savedBlocks, meta, assetBase }: { name: string; 
   return (
     <div className="contents" inert={reading}>
       <FormPanel block={name} reads={reads}>
-        <LinkScopeProvider block={name}>
+        <SavedBlockScope name={name}>
           <BlockForm block={name} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} value={block.body} omit={["name"]} onChange={(v) => !reading && ed.edit(name, v)} />
-        </LinkScopeProvider>
+        </SavedBlockScope>
       </FormPanel>
     </div>
   );
@@ -976,16 +1132,17 @@ function BlockPanel({
     listed.map((p, i) => sectionDisplayLabel(p, raw?.[i], ed.meta)),
   );
   useEffect(() => onTrail({ label, global: !!sharedKey, fields: !!raw, key: sharedKey }), [label, sharedKey, !!raw]);
-  // Someone else's sections were merged in (added, moved, removed): the open section is followed to its new place.
-  const lastRaw = useRef({ rev: loaded?.rev ?? 0, raw });
+  // Someone else's sections were merged in, or the page was read again (added, moved,
+  // removed): the open section is followed to its new place.
+  const lastRaw = useRef({ reads, raw });
   useEffect(() => {
     const was = lastRaw.current;
-    lastRaw.current = { rev: loaded?.rev ?? 0, raw };
-    if (was.rev === (loaded?.rev ?? 0) || screen.kind !== "section" || !was.raw || !raw) return;
+    lastRaw.current = { reads, raw };
+    if (was.reads === reads || screen.kind !== "section" || !was.raw || !raw) return;
     const to = followItem(was.raw, raw, screen.index);
     if (to === null) setScreen({ kind: "list" });
     else if (to !== screen.index) setScreen({ ...screen, index: to });
-  }, [loaded?.rev, raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reads, raw]); // eslint-disable-line react-hooks/exhaustive-deps
   // What the page's empty SEO fields inherit: the global SEO block, read here (never written to the page).
   const globalSeoName = globalSeoBlock(savedBlocks, body.seo);
   const globalSeoBody = globalSeoName ? ed.blocks[globalSeoName]?.body : undefined;
@@ -1037,9 +1194,10 @@ function BlockPanel({
       save({ ...body, sections: res.sections });
       setVariant(pageVariantKey(name), res.newVariantIndex);
     };
-    if (!pageMv) return <AddVariantPill onAdd={add} />;
+    if (!pageMv) return <AddVariantPill onAdd={add} disabled={!ed.canWrite} />;
     return (
       <VariantPill
+        readOnly={!ed.canWrite}
         entries={variantEntries(pageMv, decofile, meta)}
         active={pv}
         onSelect={(i) => setVariant(pageVariantKey(name), i)}
@@ -1067,9 +1225,10 @@ function BlockPanel({
       replace(i, res.section);
       setVariant(key, res.newVariantIndex);
     };
-    if (!mv) return canAddSectionVariant(x.p) ? <AddVariantPill onAdd={add} /> : null;
+    if (!mv) return canAddSectionVariant(x.p) ? <AddVariantPill onAdd={add} disabled={!ed.canWrite} /> : null;
     return (
       <VariantPill
+        readOnly={!ed.canWrite}
         entries={variantEntries(mv, decofile, meta)}
         active={sv}
         onSelect={(n) => setVariant(key, n)}
@@ -1099,9 +1258,9 @@ function BlockPanel({
         : null;
   const slot = control && <HeaderSlotPortal>{control}</HeaderSlotPortal>;
 
-  // A section's form links to its fields only where a link opens it: the page's and the section's first variant.
+  // A section's form links to its fields only where a link opens it: the section's first variant.
   const linkable = (i: number, sv: number, form: ReactNode) =>
-    pv === 0 && sv === 0 ? (
+    sv === 0 ? (
       <LinkScopeProvider block={name} section={i}>
         {form}
       </LinkScopeProvider>
@@ -1121,7 +1280,7 @@ function BlockPanel({
       return (
         <>
           <GlobalNote />
-          <SavedBlockForm key={sharedKey} name={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />
+          {linkable(i, 0, <SavedBlockForm key={sharedKey} name={sharedKey} meta={meta} assetBase={assetBase} savedBlocks={savedBlocks} />)}
         </>
       );
     const r = raw[i]!;
@@ -1290,7 +1449,7 @@ function BlockPanel({
                   replace(index, (x.p.isLazy ? { ...x.r, section: inline } : inline) as RawSection);
                 }}
                 onAddSection={() => setAdding(true)}
-                onCopyLink={linkOf && pv === 0 ? (index) => copyLink(linkOf({ block: name, section: index })) : undefined}
+                onCopyLink={linkOf ? (index) => copyLink(linkOf({ block: name, section: index })) : undefined}
                 readOnly={!ed.canWrite}
                 markOf={(index) => {
                   const others = inSections.get(index);
@@ -1724,6 +1883,9 @@ export function editFrames(pairs: [HTMLIFrameElement | null, PreviewFrame | null
   return out;
 }
 
+/** For how long a page that loads still goes to the section of a link. */
+const ARRIVE_MS = 3_000;
+
 /** The draft preview. A v8 page that trusts our origin loads Studio's modules from us through its Studio channel: the
  * wireframe (outlines on hover; a click picks the section; the page scrolls to the section picked in the panel) and
  * the HTML swap (a save shows in place, without reloading the frame). A page without the channel just loads. */
@@ -1741,8 +1903,11 @@ export function DraftPreview({
   edit = null,
   variantsPending = false,
   phone = null,
+  arrived = null,
 }: {
   path: string;
+  /** The section that a link opened: the page scrolls to it and outlines it for a moment, once it is there. */
+  arrived?: { section: number } | null;
   /** The open page's block name (RUM's `preview_load` and `preview_render` say which page); null: none. */
   page?: string | null;
   /** The page's variants are not known yet (its block has not arrived): `variants` may still change. */
@@ -1812,6 +1977,8 @@ export function DraftPreview({
   const flowProps = () => ({ surface: "draft", backend: EDITOR_BACKEND, viewport: live.current.viewport });
   // The `preview_render` flow (perf.ts): the HTML swap asked last.
   const [render] = useState(() => previewRenderTracker(flowProps));
+  const arriving = useRef<number | null>(null);
+  const landing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sync = () => {
     const host = hostRef.current;
     if (!host?.has("wireframe")) return;
@@ -1819,7 +1986,24 @@ export function DraftPreview({
     if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
     syncPhone.current();
+    if (wire && arriving.current !== null) {
+      host.wireframe({ type: "wireframe:scroll-to", sectionIndex: arriving.current, flash: true });
+      // A frame that loads again right after (its variants arrived) goes there too.
+      landing.current ??= setTimeout(() => {
+        arriving.current = null;
+        landing.current = null;
+      }, ARRIVE_MS);
+    }
   };
+  useEffect(() => {
+    arriving.current = arrived?.section ?? null;
+    if (landing.current) clearTimeout(landing.current);
+    landing.current = null;
+    if (arrived) sync();
+    return () => {
+      if (landing.current) clearTimeout(landing.current);
+    };
+  }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Inside Studio's sandboxed app iframe location.origin is "null": new URL() on it threw here and React unmounted
     // the whole app (a blank page). Without a usable origin the preview runs without the wireframe and HTML swap.
@@ -1880,7 +2064,8 @@ export function DraftPreview({
   };
   useEffect(() => syncPhone.current(), [foot, outlined, focus, fit?.scale]);
   useEffect(() => {
-    if (focus !== null) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
+    // The section of a link: `sync` scrolls to it, with its outline.
+    if (focus !== null && arriving.current !== focus) hostRef.current?.wireframe({ type: "wireframe:scroll-to", sectionIndex: focus });
   }, [focus]);
   // A new draft pointer for the same page (a save) or a variant picked: HTML swap shows it in place when the page has
   // it; anything else loads. `asking`: the address the frame was last asked to show (its load or a swap), so a variant
