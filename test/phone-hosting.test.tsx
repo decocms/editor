@@ -461,3 +461,88 @@ test("a wide screen keeps its menus", async () => {
   expect(buttonNamed("Actions for www.example.com")).not.toBeNull();
   expect(document.querySelector("[data-pill]")).toBeNull();
 });
+
+describe("a wide screen has the same questions", () => {
+  const wide = async (w: World) => (await show(w, false), w);
+  const menu = async (label: string, item: string) => {
+    const trigger = buttonNamed(label) as HTMLElement;
+    await act(async () => void trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await tick(20);
+    const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === item);
+    if (found) await click(found);
+    else await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await settle();
+    return !!found;
+  };
+  const question = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+  const press = async (name: string, within = question()) => {
+    await click([...within!.querySelectorAll("button")].find((b) => b.textContent === name)!);
+    for (let i = 0; i < 6; i++) await tick();
+    await settle();
+  };
+  const dialog = () => document.querySelector<HTMLElement>("[role=dialog]");
+  const edit = async (value: string) => {
+    await menu("Actions for API_URL", "Edit");
+    const field = dialog()!.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const one = (more: Partial<World> = {}) => world({ vars: [{ name: "API_URL", value: "old", scope: "runtime" }], ...more });
+
+  test("Redeploy asks, names the code, and a preview does not have it", async () => {
+    const w = await wide(world());
+    expect(await menu("Actions for deployment bbcdef1", "Redeploy")).toBe(false);
+    await menu("Actions for deployment abcdef1", "Redeploy");
+    expect([question()!.textContent!.includes("The newest production code (abcdef1) is published again"), w.writes]).toEqual([true, []]);
+    await press("Cancel");
+    expect(document.activeElement).toBe(buttonNamed("Actions for deployment abcdef1"));
+    await menu("Actions for deployment abcdef1", "Redeploy");
+    await press("Redeploy");
+    expect(w.writes).toEqual(['POST deploy {"mode":"current"}']);
+  });
+  test("with previews only, Deploy asks", async () => {
+    const w = await wide(world({ deployments: [{ id: "d2", env: "preview", commitSha: "bbcdef1234", up: true }] }));
+    await click(buttonNamed("Deploy")!);
+    await settle();
+    expect(question()!.textContent).toContain("Deploy the site?");
+    expect(w.writes).toEqual([]);
+  });
+  test("an edit keeps what a colleague added meanwhile", async () => {
+    const w = await wide(one());
+    await edit("mine");
+    w.vars = [...w.vars, { name: "THEIRS", value: "1", scope: "runtime" }];
+    await press("Save", dialog());
+    expect([w.vars.map((v) => v.value), !!dialog()]).toEqual([["mine", "1"], false]);
+  });
+  test("an edit over a value that a colleague changed asks; a no keeps the form, a yes saves", async () => {
+    const w = await wide(one());
+    await edit("mine");
+    w.vars = [{ name: "API_URL", value: "theirs", scope: "runtime" }];
+    await press("Save", dialog());
+    expect([w.writes, question()!.textContent!.includes("theirs")]).toEqual([[], true]);
+    await press("Cancel");
+    expect(dialog()!.querySelector("textarea")!.value).toBe("mine");
+    expect(document.activeElement).toBe(dialog()!.querySelector("textarea"));
+    await press("Save", dialog());
+    await press("Save mine");
+    expect([w.vars.map((v) => v.value), !!dialog()]).toEqual([["mine"], false]);
+  });
+  test("a list that cannot be read is said in the form, and nothing is written", async () => {
+    const w = await wide(one());
+    await edit("mine");
+    w.env = { body: {} };
+    await press("Save", dialog());
+    expect([w.writes, dialog()!.textContent!.includes("could not be read")]).toEqual([[], true]);
+  });
+  test("Delete takes away only its own, and asks again when the value changed", async () => {
+    const w = await wide(one());
+    await menu("Actions for API_URL", "Delete");
+    w.vars = [{ name: "API_URL", value: "theirs", scope: "runtime" }, { name: "THEIRS", value: "1", scope: "runtime" }];
+    await press("Delete");
+    expect([w.writes, question()!.textContent!.includes("API_URL has changed")]).toEqual([[], true]);
+    await press("Delete");
+    expect(w.vars.map((v) => v.name)).toEqual(["THEIRS"]);
+  });
+});

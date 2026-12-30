@@ -8,19 +8,15 @@ import { Check, ChevronRight, Copy01, Edit02, Eye, EyeOff, File02, LinkExternal0
 import { useEffect, useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { useBuildLogs, type HostingGet } from "./build-logs";
+import { AskDeploy, Changed, deploy, varActions, type HostingQuestion, type HostingWrite } from "./hosting-actions";
 import {
   DOMAIN_STATUS,
   EVENT_STATUS,
   deploymentStatus,
-  deploysNext,
   fmtDuration,
   hostError,
   productionDeployment,
-  sameVar,
-  removeVar,
   timeAgo,
-  toEnv,
-  upsertVar,
   varError,
   type Deployment,
   type DeployEvent,
@@ -31,19 +27,13 @@ import {
   type Tone,
 } from "./hosting-data";
 import { BigButton, Chips, Facts, Group, Label, PillOver, Row, Tile, useFocusBack } from "./pill";
-import { Ask, type Question } from "./ui/ask";
+import { Ask } from "./ui/ask";
 import { Settled } from "./ui/settled";
 import { ValueInput } from "./ui/value-input";
 
 /** History rows before "Show more". */
 const HISTORY_PAGE = 8;
 
-/** The variable is not what the person saw. `ask` puts the question. */
-class Changed extends Error {
-  constructor(readonly ask: () => void) {
-    super(tr("hosting.notSavedSomeoneChangedIt"));
-  }
-}
 
 type Part<T> = { data: T; error: string | null };
 export interface HostingData {
@@ -240,8 +230,8 @@ export interface PhoneHostingDrawerProps {
   asksDeploy: boolean;
   onAskDeploy(on: boolean): void;
   get: HostingGet;
-  /** Changes something, says `ok` at the top of the page and reads the page again. It throws what went wrong. */
-  write(method: "PUT" | "POST" | "DELETE", path: string, body: unknown, ok: string): Promise<void>;
+  /** Its `ok` is said at the top of the page. */
+  write: HostingWrite;
   /** Says it at the top of the page. */
   onNote(text: string): void;
 }
@@ -250,7 +240,7 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
   const [page, setPage] = useState<"logs" | "edit" | null>(null);
   const [doing, setDoing] = useState<{ of: HostingOpen | null; text: string } | null>(null);
   const [failed, setFailed] = useState<{ of: HostingOpen; text: string } | null>(null);
-  const [asks, setAsks] = useState<(Question & { yes(): void }) | null>(null);
+  const [asks, setAsks] = useState<HostingQuestion | null>(null);
   /** The form has a text that is not saved. */
   const typed = useRef(false);
   const now = useRef(open);
@@ -279,7 +269,6 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
   }, [on]);
 
   const production = data ? productionDeployment(data.deployments.data) : null;
-  const next = data ? deploysNext(data.deployments.data, data.history.data) : null;
   const busy = !!doing;
   const asking = !!asks || asksDeploy;
 
@@ -302,41 +291,8 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       setDoing(null);
     }
   };
-  /** The list of the variables is saved whole. It is read again first: the page can be hours old, and an old list would
-   * take away what a colleague added. */
-  const changeVars = async (change: (vars: EnvVar[]) => EnvVar[], ok: string) => write("PUT", "env", { vars: change(toEnv(await get("env")).vars) }, ok);
-
   const addDomain = (host: string) => act(tr("hosting.adding"), () => write("PUT", "domains", { host }, tr("hosting.addedSetItsDnsRecordsTo", { host })), { kind: "domain", host });
-  /** `was`: the variable as the form, or the drawer, showed it. When the list says another thing now, a colleague changed
-   * it: the person says whose value stays. A yes goes the same way, from what the list said. */
-  const saveVar = (next: EnvVar, was?: EnvVar) =>
-    act(tr("common.saving"), () =>
-      changeVars(
-        (vars) => {
-          const theirs = was && vars.find((v) => sameVar(v, was));
-          if (was && theirs?.value !== was.value && theirs?.value !== next.value)
-            throw new Changed(() =>
-              setAsks({
-                title: tr(theirs ? "hosting.changedMeanwhile" : "hosting.deletedMeanwhile", { name: was.name }),
-                text: theirs ? (
-                  <>
-                    {tr("hosting.someoneChangedIt")}
-                    <span className="mt-2 line-clamp-4 font-mono whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{theirs.value || tr("hosting.empty")}</span>
-                  </>
-                ) : (
-                  tr("hosting.someoneDeletedIt")
-                ),
-                action: tr(theirs ? "hosting.saveMine" : "hosting.addItAgain"),
-                yes: () => void saveVar(next, theirs),
-              }),
-            );
-          const invalid = varError(vars, next, was);
-          if (invalid) throw new Error(invalid);
-          return upsertVar(vars, next, was);
-        },
-        tr("hosting.savedItAppliesOnTheNext", { name: next.name }),
-      ),
-    );
+  const { saveVar, deleteVar } = varActions({ get, write, ask: setAsks, act });
   const removeDomain = (d: Domain) =>
     setAsks({
       title: tr("hosting.remove2", { host: d.host }),
@@ -344,24 +300,6 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
       action: tr("hosting.remove"),
       destructive: true,
       yes: () => void act(tr("hosting.removing"), () => write("DELETE", `domains/${encodeURIComponent(d.host)}`, undefined, tr("hosting.removed", { host: d.host }))),
-    });
-  const deleteVar = (v: EnvVar, changed = false) =>
-    setAsks({
-      title: tr(changed ? "hosting.changedMeanwhile" : "hosting.delete", { name: v.name }),
-      text: [changed && tr("hosting.someoneChangedItDelete"), tr("hosting.theVariableIsRemovedFromThe", { scope: v.scope })].filter(Boolean).join(" "),
-      action: tr("common.delete"),
-      destructive: true,
-      yes: () =>
-        void act(tr("hosting.deleting"), () =>
-          changeVars(
-            (vars) => {
-              const theirs = vars.find((x) => sameVar(x, v));
-              if (theirs && theirs.value !== v.value) throw new Changed(() => deleteVar(theirs, true));
-              return removeVar(vars, v);
-            },
-            tr("hosting.deleted", { name: v.name }),
-          ),
-        ),
     });
   /** Leaves a form. What was typed goes only after a yes; while it is saved, the page says how it ends. */
   const leaveForm = (to: () => void) => {
@@ -486,17 +424,10 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
         {body}
       </PillOver>
       <Ask question={asks} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />
-      <Ask
-        question={asksDeploy ? { title: tr(next ? "hosting.redeployTheSite" : "hosting.deployTheSite"), text: next ? deployText(next) : tr("hosting.theCodeOfTheSiteGoesLive"), action: tr(next ? "hosting.redeploy" : "hosting.deploy") } : null}
-        onClose={() => onAskDeploy(false)}
-        onYes={() => void act(tr("hosting.startingTheDeploy"), () => write("POST", "deploy", { mode: "current" }, tr("hosting.redeployStarted")))}
-      />
+      <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => onAskDeploy(false)} onYes={() => void act(tr("hosting.startingTheDeploy"), () => deploy(write))} />
     </>
   );
 }
-
-const deployText = (n: NonNullable<ReturnType<typeof deploysNext>>) =>
-  [tr("hosting.theLiveCodeIsPublishedAgain", { commit: n.commit }), n.build && tr(n.build === "failed" ? "hosting.theLastBuildFailed" : "hosting.aBuildIsRunning"), n.live && tr("hosting.liveNow", { commit: n.live })].filter(Boolean).join(" ");
 
 /** They come under the finger that opened the drawer, or that answered a question over it (`of` changes): the second tap
  * of a double tap is not for them. */
