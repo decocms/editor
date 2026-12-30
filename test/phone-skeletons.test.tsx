@@ -98,11 +98,11 @@ describe("section skeletons", () => {
     }
   });
 
-  test("the blog and the campaigns have their search on a phone; wider, they stay as they were", async () => {
-    for (const s of ["blog", "calendar"] as const) {
-      expect((await skeleton(s, true)).querySelectorAll("input").length).toBe(1);
+  test("the blog has its search on a phone, and the calendar its month; wider, they stay as they were", async () => {
+    for (const phone of [true, false]) {
+      expect((await skeleton("blog", phone)).querySelectorAll("input").length).toBe(phone ? 1 : 0);
       await act(async () => root!.unmount());
-      expect((await skeleton(s, false)).querySelectorAll("input").length).toBe(0);
+      expect(!!(await skeleton("calendar", phone)).querySelector("section h2")).toBe(phone);
       await act(async () => root!.unmount());
     }
   });

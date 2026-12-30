@@ -22,12 +22,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { DateTimePicker } from "@decocms/ui/components/date-time-picker.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
-import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@decocms/ui/components/popover.tsx";
 import { Calendar, ChevronDown, ChevronRight, DotsHorizontal, List as ListIcon, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { useFocus } from "./focus";
 import { useCallback, useEffect, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { PhoneCampaigns, PhoneExperiments, PhoneRulesSkeleton } from "./phone-rules";
+import { BigButton, PillOver, useFocusBack } from "./pill";
 import { useEditor } from "./store";
 import { List, ListSkeleton, Row } from "./ui/list";
 import type { BarAction } from "./bar-says";
@@ -150,7 +151,23 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
   const names = values ? Object.keys(values.values) : [];
   const taken = (n: string) => n === "__resolveType" || (!!values && Object.hasOwn(values.values, n));
   const save = (block: Record<string, unknown>) => ed.edit(key, block);
-  const addNow = (n: string) => values && !taken(n) && save(withNamedRuleEntry(values.block, kind, n, kind === "experiments" ? 50 : ({} as never)));
+  const { on: phone, notify } = useFocus();
+  /** On a phone: the one in the drawer. */
+  const [open, setOpen] = useState<string | null>(null);
+  const change = (n: string, v: unknown) => values && save(withNamedRuleEntry(values.block, kind, n, v as never));
+  /** On a phone the bar offers to undo it. */
+  const removeOnPhone = (n: string) => {
+    if (!values) return;
+    const after = withoutNamedRuleEntry(values.block, n);
+    setOpen(null);
+    save(after);
+    notify({ text: tr(kind === "experiments" ? "rules.experimentDeleted" : "rules.campaignDeleted", { name: n }), undo: { block: key, before: values.block, after } });
+  };
+  const addNow = (n: string) => {
+    if (!values || taken(n)) return;
+    if (phone) setOpen(n);
+    save(withNamedRuleEntry(values.block, kind, n, kind === "experiments" ? 50 : ({} as never)));
+  };
 
   // The draft that "New …" asked for is open and its block is read: add the queued name.
   useEffect(() => {
@@ -174,14 +191,14 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
   const canAdd = status !== "loading" && support !== "missing" && read?.kind !== "conflict";
   const [view, setView] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
   const toggleView = useCallback(() => setView(view === "list" ? "calendar" : "list"), [view]);
-  useKey("v", toggleView, kind === "campaigns" && !adding);
+  useKey("v", toggleView, kind === "campaigns" && !adding && !phone);
 
   return (
     <>
       <SectionHeader
         title={copy.title}
         description={copy.description}
-        views={kind === "campaigns" && <CampaignViews value={view} onChange={setView} />}
+        views={kind === "campaigns" && !phone && <CampaignViews value={view} onChange={setView} />}
         actions={
           <>
             <NewButton kind={kind} disabled={!canAdd || queued !== null} onClick={() => setAdding(true)} />
@@ -193,7 +210,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
       <SectionBody
         error={ed.error ?? failed}
         loading={loading || queued !== null}
-        skeleton={<BodySkeleton kind={kind} view={view} />}
+        skeleton={<BodySkeleton kind={kind} />}
         empty={
           status === "none" && !ed.canWrite ? (
             <ViewOnlyNoDraft />
@@ -215,13 +232,19 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
                 {tr("rules.thisSiteDefinesOrItselfSo", { resolveType: info.resolveType, matcher: info.matcher })}
               </p>
             )}
-            {kind === "campaigns" && names.length > 0 && view === "calendar" && (
+            {phone &&
+              (names.length === 0 ? null : kind === "experiments" ? (
+                <PhoneExperiments values={values.values as Record<string, number>} open={open} onOpen={setOpen} onChange={change} onDelete={removeOnPhone} canWrite={ed.canWrite} />
+              ) : (
+                <PhoneCampaigns values={values.values as Record<string, CampaignWindow>} open={open} onOpen={setOpen} onChange={change} onDelete={removeOnPhone} canWrite={ed.canWrite} />
+              ))}
+            {!phone && kind === "campaigns" && names.length > 0 && view === "calendar" && (
               <CampaignMonth
                 campaigns={calendarCampaigns(values.values)}
                 editor={(n) => <WindowEditor window={values.values[n] as CampaignWindow} onChange={(v) => save(withNamedRuleEntry(values.block, "campaigns", n, v))} />}
               />
             )}
-            {kind === "campaigns" ? (
+            {phone ? null : kind === "campaigns" ? (
               view === "list" && (
                 <CampaignList
                   label={copy.title}
@@ -263,6 +286,40 @@ function NewNameDialog({ open, onOpenChange, kind, taken, onAdd }: { open: boole
   }, [open]);
   const n = name.trim();
   const bad = !n || taken(n);
+  const phone = useFocus().on;
+  useFocusBack(phone && open);
+  if (phone)
+    return (
+      <PillOver open={open} onClose={() => onOpenChange(false)} title={COPY[kind].newLabel} size="fit">
+        <form
+          className="flex flex-col gap-2 px-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!bad) onAdd(n);
+          }}
+        >
+          <p className="text-[15px] leading-[21px] text-muted-foreground">{COPY[kind].emptyBody}</p>
+          <input
+            data-autofocus
+            enterKeyHint="done"
+            autoComplete="off"
+            placeholder={COPY[kind].placeholder}
+            aria-label={COPY[kind].placeholder}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="mt-1 h-12 w-full rounded-xl bg-background px-3.5 text-base shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_18%,transparent)] placeholder:text-muted-foreground focus-ring"
+          />
+          {n && taken(n) && (
+            <p role="alert" className="text-[15px] leading-[21px] text-destructive-text">
+              {tr("rules.thatNameIsAlreadyUsed")}
+            </p>
+          )}
+          <BigButton type="submit" disabled={bad} className="mt-1">
+            <Plus size={20} /> {tr("rules.add")}
+          </BigButton>
+        </form>
+      </PillOver>
+    );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -456,12 +513,13 @@ function NewButton({ kind, disabled, onClick }: { kind: NamedRuleKind; disabled?
 /** Experiments or Calendar before the site opens: the same header (draft pill, New) over the loading list. */
 export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
   const [view] = useStoredChoice<CampaignView>(CAMPAIGN_VIEW_KEY, CAMPAIGN_VIEWS, "list");
+  const phone = useFocus().on;
   return (
     <>
       <SectionHeader
         title={COPY[kind].title}
         description={COPY[kind].description}
-        views={kind === "campaigns" && <CampaignViews value={view} onChange={() => {}} disabled />}
+        views={kind === "campaigns" && !phone && <CampaignViews value={view} onChange={() => {}} disabled />}
         actions={
           <>
             <NewButton kind={kind} disabled />
@@ -470,30 +528,12 @@ export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
         }
         phone={{ bar: { action: { ...newAction(kind), disabled: true } } }}
       />
-      <SectionBody loading skeleton={<BodySkeleton kind={kind} view={view} />} />
+      <SectionBody loading skeleton={<BodySkeleton kind={kind} />} />
     </>
   );
 }
 
-/** The body while it loads: a list; on a phone, the campaigns in the view the person picked, with the search and the
- * first group's title of the list, or the empty month. */
-function BodySkeleton({ kind, view }: { kind: NamedRuleKind; view: CampaignView }) {
-  const phone = useFocus().on;
-  if (!phone || kind !== "campaigns") return <ListSkeleton />;
-  return (
-    <div inert aria-busy="true">
-      {view === "calendar" ? (
-        <CampaignMonth campaigns={[]} editor={() => null} />
-      ) : (
-        <>
-          <CampaignSearch value="" onChange={() => {}} />
-          <div className="flex items-center border-b border-border bg-muted/40 px-4 py-1.5 text-xs">
-            &nbsp;
-            <Skeleton className="h-3 w-16" />
-          </div>
-          <ListSkeleton />
-        </>
-      )}
-    </div>
-  );
+/** The body while it loads: a list; on a phone, the boxes of its own screen. */
+function BodySkeleton({ kind }: { kind: NamedRuleKind }) {
+  return useFocus().on ? <PhoneRulesSkeleton campaigns={kind === "campaigns"} /> : <ListSkeleton />;
 }
