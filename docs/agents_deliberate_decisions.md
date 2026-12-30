@@ -1502,6 +1502,23 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Undo: Revert the pull request.
 - Status: open
 
+### 2026-12-30 · phone-monitoring · The chart of a phone starts with the 5xx only
+
+- Agent: claude-opus-5-6
+- Context: On a phone the Overview of Monitoring has four numbers, the chart, and a row for each page. The approved mock shows only the 5xx in the chart. The desktop shows the 4xx and the 5xx on one scale.
+- Decision:
+  - The 4xx are off at first, and a tap on "4xx errors" shows them. There are so many more of them that a peak of 5xx was lost.
+  - The numbers of the axis have a column of their own and are round. Over the plot, the line went through the lowest one.
+  - A release of the chart opens in the drawer. Its card came with a mouse over it, and a finger has none.
+  - The change of a number is black, not green or red: on white those colours are less than 4.5:1. An icon with the colour says better or worse, and a word says it to a screen reader. A high 5xx or p95 says "high" in its row and its drawer, with the limits of the desktop.
+  - While the same period is read again, the last answer stays, also when the read fails (a toast says so). The skeleton closed the open page each minute. The desktop still shows its skeleton.
+  - With no data at all, the screen says so. The blocks hide, and a blank page was left.
+  - The controls of Logs are 44 px, because "See logs" goes there. Traffic is as it was.
+- Other options: Remove the 4xx from the phone (a person loses them); the whole table in a wide row that scrolls (the columns were out of sight).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open
+
 ### 2026-12-30 · phone-experiments-calendar · A half circle sets the share of an experiment, and the month and the list are one screen
 
 - Agent: claude-opus-5-6
