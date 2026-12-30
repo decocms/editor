@@ -7,11 +7,11 @@ import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@decocms/ui/components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
-import { Input } from "@decocms/ui/components/input.tsx";
+import { Input, inputVariants } from "@decocms/ui/components/input.tsx";
 import { Label } from "@decocms/ui/components/label.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { DotsHorizontal, LinkExternal01, Plus } from "@untitledui/icons";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 
 const HOSTING_DOCS = [DOCS.hosting, DOCS.deployment];
@@ -33,17 +33,18 @@ import {
   toSecrets,
   upsertVar,
   varError,
-  type Deployment,
-  type DeployEvent,
   type Domain,
   type EnvScope,
   type EnvVar,
-  type Secret,
   type Tone,
 } from "./hosting-data";
+import { useBuildLogs } from "./build-logs";
 import { useFocus } from "./focus";
+import { PhoneHosting, PhoneHostingDrawer, PhoneHostingSkeleton, type HostingData, type HostingOpen } from "./phone-hosting";
+import { usePill } from "./pill";
 import { List, ListSkeleton, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
+import { ValueInput } from "./ui/value-input";
 
 /** One call to the site's hosting routes (`path` after /hosting/<site>/), answered with Studio's status and JSON. */
 export type HostingTransport = (method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown, query?: Record<string, string>) => Promise<{ status: number; body: unknown }>;
@@ -52,14 +53,6 @@ export type HostingTransport = (method: "GET" | "PUT" | "POST" | "DELETE", path:
 const HISTORY_PAGE = 8;
 
 type Part<T> = { data: T; error: string | null };
-type Data = {
-  canWrite: boolean;
-  domains: Part<Domain[]>;
-  deployments: Part<Deployment[]>;
-  history: Part<DeployEvent[]>;
-  env: Part<{ vars: EnvVar[]; codeVars: EnvVar[] }>;
-  secrets: Part<Secret[]>;
-};
 
 const Pill = ({ tone, children }: { tone: Tone; children: ReactNode }) => (
   <Badge size="sm" variant={tone}>
@@ -103,7 +96,7 @@ function More({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function HostingView({ call }: { call: HostingTransport }) {
-  const [data, setData] = useState<Data | null>(null);
+  const [data, setData] = useState<HostingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState<string | null>(null);
   const [dialog, setDialog] = useState<
@@ -115,6 +108,9 @@ export function HostingView({ call }: { call: HostingTransport }) {
     | { kind: "logs"; commit: string; env: string }
     | null
   >(null);
+  const phone = usePill() !== null;
+  const [open, setOpen] = useState<HostingOpen | null>(null);
+  const [asksDeploy, setAsksDeploy] = useState(false);
   const [historyAll, setHistoryAll] = useState(false);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
 
@@ -137,8 +133,14 @@ export function HostingView({ call }: { call: HostingTransport }) {
       get("env"),
       get("secrets"),
     ]);
-    const part = <T,>(r: PromiseSettledResult<unknown>, map: (v: unknown) => T, empty: T): Part<T> =>
-      r.status === "fulfilled" ? { data: map(r.value), error: null } : { data: empty, error: r.reason instanceof Error ? r.reason.message : String(r.reason) };
+    const part = <T,>(r: PromiseSettledResult<unknown>, map: (v: unknown) => T, empty: T): Part<T> => {
+      try {
+        if (r.status === "rejected") throw r.reason;
+        return { data: map(r.value), error: null };
+      } catch (e) {
+        return { data: empty, error: e instanceof Error ? e.message : String(e) };
+      }
+    };
     const deps = part(deployments, toDeployments, []);
     const serving = liveDeployment(deps.data)?.commit ?? null;
     setData({
@@ -205,7 +207,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
             {addDomainButton}
           </>
         }
-        phone={{ note, bar: !data || canWrite ? { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, disabled: !data, onClick: () => setDialog({ kind: "add-domain" }) } } : null }}
+        phone={{ note, bar: !data || canWrite ? { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, disabled: !data, onClick: () => setOpen({ kind: "add-domain" }) } } : null }}
       />
       <SectionBody
         error={firstError}
@@ -220,12 +222,13 @@ export function HostingView({ call }: { call: HostingTransport }) {
               body={tr("hosting.thisSiteHasNoDeploymentsDomains")}
               docs={HOSTING_DOCS}
               task={HOSTING_TASK}
-              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => void redeploy() }] : []}
+              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => (phone ? setAsksDeploy(true) : void redeploy()) }] : []}
             />
           )
         }
       >
-        {data && (
+        {data && phone && <PhoneHosting data={data} onOpen={setOpen} onRetry={() => void load()} onDeploy={() => setAsksDeploy(true)} />}
+        {data && !phone && (
           <div className="pb-6">
             <Group label={tr("hosting.domains")}>
               {data.domains.error ? (
@@ -463,6 +466,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
         )}
       </SectionBody>
 
+      {phone && <PhoneHostingDrawer data={data} open={open} onOpen={setOpen} asksDeploy={asksDeploy} onAskDeploy={setAsksDeploy} get={get} write={write} onNote={setNote} />}
       {dialog?.kind === "add-domain" && (
         <AddDomainDialog
           onClose={() => setDialog(null)}
@@ -517,7 +521,11 @@ export function HostingView({ call }: { call: HostingTransport }) {
 function useSubmit() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Three quick Enters come before the button is drawn as busy.
+  const running = useRef(false);
   const run = async (fn: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -525,6 +533,7 @@ function useSubmit() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };
@@ -624,7 +633,14 @@ function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVa
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="hosting-var-value">{tr("hosting.value")}</Label>
-            <Input id="hosting-var-value" className="font-mono" autoFocus={!!was} value={value} onChange={(e) => setValue(e.target.value)} />
+            <ValueInput
+              id="hosting-var-value"
+              selects={!!was}
+              className={cn(inputVariants(), "block resize-none font-mono whitespace-pre py-[calc((var(--studio-control-height,2.25rem)-1.25rem)/2)] leading-5 data-[lines=many]:h-auto data-[lines=one]:overflow-hidden")}
+              autoFocus={!!was}
+              value={value}
+              onChange={setValue}
+            />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>{tr("hosting.usedAt")}</Label>
@@ -680,22 +696,7 @@ function DnsDialog({ domain, onClose }: { domain: Domain; onClose(): void }) {
 }
 
 function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Record<string, string>): Promise<unknown>; commit: string; env: string; onClose(): void }) {
-  const [state, setState] = useState<{ loading: boolean; error?: string; text?: string | null; url?: string | null; reason?: string | null; truncated?: boolean }>({ loading: true });
-  useEffect(() => {
-    get("deployments/logs", { commit, env }).then(
-      (b) => {
-        const o = (b ?? {}) as { configured?: boolean; available?: boolean; text?: string; url?: string; reason?: string; truncated?: boolean };
-        setState({
-          loading: false,
-          text: o.text ?? null,
-          url: o.url ?? null,
-          truncated: o.truncated === true,
-          reason: o.configured === false || o.available === false ? (o.reason ?? tr("hosting.noBuildLogsForThisDeployment")) : null,
-        });
-      },
-      (e: Error) => setState({ loading: false, error: e.message }),
-    );
-  }, [get, commit, env]);
+  const state = useBuildLogs(get, commit, env);
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-3xl">
@@ -738,19 +739,4 @@ export function HostingSkeleton() {
 }
 
 /** The body while it loads: a list; on a phone, a list under the title of each group. */
-function BodySkeleton() {
-  if (!useFocus().on) return <ListSkeleton />;
-  return (
-    <div className="pb-6">
-      <Group label={tr("hosting.domains")}>
-        <ListSkeleton rows={2} />
-      </Group>
-      <Group label={tr("hosting.deployments")}>
-        <ListSkeleton rows={1} />
-      </Group>
-      <Group label={tr("hosting.environmentVariables")}>
-        <ListSkeleton rows={2} />
-      </Group>
-    </div>
-  );
-}
+const BodySkeleton = () => (useFocus().on ? <PhoneHostingSkeleton /> : <ListSkeleton />);

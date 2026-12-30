@@ -11,6 +11,8 @@ import {
   toDeployments,
   toDomains,
   toEnv,
+  deploysNext,
+  productionDeployment,
   toSecrets,
   upsertVar,
   varError,
@@ -78,7 +80,7 @@ describe("hosting data", () => {
   });
 
   test("env: vars and code vars with scope; secrets by name only", () => {
-    expect(toEnv({ vars: [{ name: "A", value: "1" }, { name: "B", value: "2", scope: "build" }, { value: "x" }], codeVars: [{ name: "C" }] })).toEqual({
+    expect(toEnv({ vars: [{ name: "A", value: "1" }, { name: "B", value: "2", scope: "build" }], codeVars: [{ name: "C" }] })).toEqual({
       vars: [
         { name: "A", value: "1", scope: "runtime" },
         { name: "B", value: "2", scope: "build" },
@@ -89,6 +91,27 @@ describe("hosting data", () => {
       { name: "K", scope: "runtime", origin: "control-plane", missing: true },
       { name: "W", scope: "build", origin: "worker", missing: false },
     ]);
+  });
+
+  test("env: what is not understood would be lost by the next save, so it throws", () => {
+    for (const bad of [{}, null, [], { vars: null }, { vars: {} }, { vars: [{ value: "x" }] }, { vars: [{ name: "A" }] }, { vars: [{ name: "A", value: null }] }, { vars: [{ name: "A", value: {} }] }, { vars: [null] }, { vars: [{ name: "A", value: "1", scope: "edge" }] }]) expect(() => toEnv(bad)).toThrow("could not be read");
+    expect(toEnv({ vars: [{ name: "A", value: 3 }, { name: "B", value: false }] }).vars.map((v) => v.value)).toEqual(["3", "false"]);
+    expect(toEnv({ vars: [{ name: "A", value: "" }] }).vars).toEqual([{ name: "A", value: "", scope: "runtime" }]);
+  });
+
+  test("a deploy publishes the newest production code, live or not", () => {
+    const ds = toDeployments({ items: [{ id: "p", env: "preview", commitSha: "ppppppp1", up: true }, { id: "l", commitSha: "aaaaaaa1", up: true, production: true, finishedAt: "2026-12-29T10:00:00Z" }] });
+    const next = (items: unknown[]) => deploysNext(ds, toDeployEvents({ items }, "aaaaaaa1"));
+    expect(next([])).toEqual({ commit: "aaaaaaa", build: null, live: null });
+    expect(next([{ id: "1", commitSha: "bbbbbbb1", outcome: "pending", createdAt: "2026-12-30T10:00:00Z" }])).toEqual({ commit: "bbbbbbb", build: "running", live: "aaaaaaa" });
+    expect(next([{ id: "1", env: "preview", commitSha: "bbbbbbb1", outcome: "failure", createdAt: "2026-12-30T10:00:00Z" }])).toEqual({ commit: "aaaaaaa", build: null, live: null });
+    const fast = { id: "1", type: "fast-deploy", commitSha: "bbbbbbb1", createdAt: "2026-12-30T10:00:00Z" };
+    expect(next([{ ...fast, outcome: "success" }])!.live).toBeNull();
+    expect(next([{ ...fast, outcome: "failure" }])).toEqual({ commit: "bbbbbbb", build: "failed", live: "aaaaaaa" });
+    expect(deploysNext(ds.map((d) => ({ ...d, phase: "Building" })), [])).toEqual({ commit: "aaaaaaa", build: "running", live: null });
+    const failed = toDeployments({ items: [{ id: "f", commitSha: "ccccccc1", phase: "Failed", finishedAt: "2026-12-30T10:00:00Z" }] });
+    expect(deploysNext([...ds, ...failed], [])).toEqual({ commit: "ccccccc", build: "failed", live: "aaaaaaa" });
+    expect([productionDeployment(ds)?.id, productionDeployment(ds.slice(0, 0)), deploysNext(ds.filter((d) => d.env === "preview"), [])]).toEqual(["l", null, null]);
   });
 
   test("env writes replace the whole list; a name is unique per scope", () => {
