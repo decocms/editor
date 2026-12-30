@@ -29,9 +29,11 @@ import {
   type PageChannelMessage,
 } from "@/studio-modules/channel";
 import {
+  HTML_SWAP_ERROR_REASONS,
   HTML_SWAP_TIMING_FIELDS,
   STUDIO_MODULE_NAMES,
   studioModuleUrl,
+  type HtmlSwapErrorReason,
   type HtmlSwapIn,
   type HtmlSwapOut,
   type HtmlSwapTiming,
@@ -45,9 +47,18 @@ export const SWAP_START_TIMEOUT_MS = 2_000;
 
 /**
  * Why a swap failed: no `start` in {@link SWAP_START_TIMEOUT_MS} (`no_start`),
- * the page reported an error (`page`), or HTML swap failed to load (`module`).
+ * the page reported an error (`page`), or one with a known reason (HTML swap's
+ * {@link HtmlSwapErrorReason}: `router_refresh_timeout`, the page's router did
+ * not end its refresh in time), or HTML swap failed to load (`module`).
  */
-export type SwapFailure = "no_start" | "page" | "module";
+export type SwapFailure = "no_start" | "page" | "module" | HtmlSwapErrorReason;
+
+/** The page's `reason` (untrusted) as a {@link SwapFailure}: a known one, else `page`. */
+export function swapErrorReason(raw: unknown): SwapFailure {
+  return (HTML_SWAP_ERROR_REASONS as readonly unknown[]).includes(raw)
+    ? (raw as HtmlSwapErrorReason)
+    : "page";
+}
 
 export interface StudioChannelHostOptions {
   /** Studio's origin: where the modules are served from (`location.origin`). */
@@ -223,7 +234,9 @@ export class StudioChannelHost {
         return true;
       }
       case "html-swap:error":
-        if (this.pendingSwap?.id === message.id) this.failSwap("page", message.timing);
+        if (this.pendingSwap?.id === message.id) {
+          this.failSwap(swapErrorReason(message.reason), message.timing);
+        }
         return true;
       default:
         return false;

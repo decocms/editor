@@ -5,7 +5,7 @@ import { afterEach, describe, expect, jest, test } from "bun:test";
 import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapEndProps, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
 import { fromSaveNow, isOwnPublishPointer, onlyDraftVersionMoved, OWN_PUBLISH_TRIGGER_MS, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
-import { StudioChannelHost, SWAP_START_TIMEOUT_MS, swapTimingOf, type SwapEndInfo, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
+import { StudioChannelHost, SWAP_START_TIMEOUT_MS, swapErrorReason, swapTimingOf, type SwapEndInfo, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
 import { studioModuleUrl } from "../web/studio/studio-modules/messages";
 
 let sent: EditorFlowProps[] = [];
@@ -606,6 +606,33 @@ describe("preview_render: where an ended swap's time went", () => {
     h.host.refresh(`${SITE}/?__draft=c`);
     h.from({ type: "deco:ready" });
     expect(h.ends).toEqual([{ startMs: null }]);
+  });
+
+  test("host: the page's router refresh timed out: the failure says so (the preview reloads at once)", () => {
+    const h = setup();
+    h.host.refresh(`${SITE}/?__draft=b`);
+    h.from({ type: "html-swap:start", id: 1 });
+    h.from({ type: "html-swap:error", id: 1, message: "x", reason: "router_refresh_timeout", timing: { mode: "router", apply_ms: 5_003 } });
+    expect(h.fails).toHaveLength(1);
+    expect(h.fails[0]![0]).toBe("router_refresh_timeout");
+    expect(h.fails[0]![1].timing).toEqual({ mode: "router", apply_ms: 5_003 });
+    expect(h.host.swapProgress).toBeNull();
+    // Its row (content.tsx onSwapFailed): an `error` sent at once, not held like `no_start`, and a valid RUM prop.
+    capture();
+    const r = previewRenderTracker(props);
+    r.asked({ trigger: "save" });
+    r.ended("error", { ...swapEndProps(h.fails[0]![1]), error_kind: h.fails[0]![0], frame_loading: false });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "error", trigger: "save", error_kind: "router_refresh_timeout", swap_mode: "router", apply_ms: 5_003 });
+    expect(rumEvent({ flow: "preview_render", outcome: "error", duration_ms: 5_100, props: { error_kind: "router_refresh_timeout" } })?.props).toEqual({ error_kind: "router_refresh_timeout" });
+  });
+
+  test("swapErrorReason: only a known reason; anything else from the page is `page`", () => {
+    expect(swapErrorReason("router_refresh_timeout")).toBe("router_refresh_timeout");
+    expect(swapErrorReason(undefined)).toBe("page");
+    expect(swapErrorReason("no_start")).toBe("page");
+    expect(swapErrorReason("evil reason with spaces")).toBe("page");
+    expect(swapErrorReason({ toString: () => "router_refresh_timeout" })).toBe("page");
   });
 
   test("swapTimingOf: only known fields, finite numbers from 0 to an hour; nothing else from the page", () => {
