@@ -57,6 +57,8 @@ test("a save that fails (HTTP 503): pending in the tab, never saved; the edit st
   expect((o as { detail?: string }).detail).toContain("503");
   expect(cms.saves).toEqual([]);
   expect(view.ed().editsWaiting("home")).toBe(true);
+  // The form shows the change (it waits there to be saved again).
+  for (let i = 0; i < 20 && byId("field3")?.value !== "From the chat"; i++) await tick(50);
   expect(byId("field3")?.value).toBe("From the chat");
   cms.unavailable = 0;
 });
