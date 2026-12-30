@@ -6,10 +6,11 @@ import { getLocale } from "../i18n/locale-store";
 import { INDEX_STUB, INDEX_STUB_REFS } from "@/cms/block-body";
 import type { LiveMeta } from "@/components/sections-editor/resolve-schema";
 import type { CmsToolName } from "../../src/cms/tools";
+import type { ReleaseChanges } from "../../src/cms/release-changes";
 import { pageMultivariate } from "./variants";
 import { SERVER_TIMING_META } from "../../src/cms/names";
 
-export type { CmsToolName };
+export type { CmsToolName, ReleaseChanges };
 
 /**
  * How the editor calls a CMS tool of its site (the Host gives one per transport: `app.callServerTool` inside an MCP
@@ -264,6 +265,8 @@ export class CmsClient {
     this.json<{ result: "published" | "up-to-date"; revision: string | null; previous?: string; draftEmptied?: boolean; purge?: PurgeFailure }>("publish", { draft: name, message }, seen);
   rollback = (revision: string, message: string) => this.json<{ result: "published" | "up-to-date"; revision: string; purge?: PurgeFailure }>("rollback", { revision, message });
   releases = (cursor: string | null) => this.json<ReleasesPage>("list_releases", cursor ? { cursor } : {});
+  /** What a release changed from the one before it (immutable: the caller may keep it). */
+  releaseChanges = (revision: string) => this.json<ReleaseChanges>("release_changes", { revision });
 
   /** One content batch on a draft (`content_rpc`, at most 10 calls). Each answer is a result, or a CmsError. */
   async rpc(draft: string, calls: Array<{ method: string; params?: unknown }>, seen?: { timing?: string | null }): Promise<Array<unknown | CmsError>> {

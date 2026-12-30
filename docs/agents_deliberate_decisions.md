@@ -1747,3 +1747,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The rollback path does not change; only the layout of a wide screen and one menu item are new.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · feat/releases-table · Each release says what it changed, from its index
+
+- Agent: claude-opus-5-5
+- Context: The product owner chose proposal B (Studio's table, in a column of at most 1040 px, Roll back on hover) and asked that each release say, for the person who runs the site, what changed. A release's record has only its author, origin, date and message; most messages say little ("Fix typo on home").
+- Decision:
+  - What changed is computed, not written: a release's `index.json` (block name → content hash, with type and path) is compared with the index of the release before it (`meta.previous`). Every release has both, old ones too, so nothing changes in publish and nothing has to be backfilled. The bodies of at most 8 changed entries are read (pages first), so a changed page names the sections it changed, added and removed (a multivariate page's variants and lazy wrappers opened) and says when its SEO or its other settings changed. At most 40 changes are listed; the rest are counted.
+  - The Worker computes it (`GET releases/:id/changes`, the tool `release_changes`, `editor:site.read`), not the site's object: it only reads immutable objects (through the delivery CDN first), and it stays off the queue of the site's writes. A release never changes, so the answer is kept per isolate and in the colo's cache by release id. The table asks only for the rows on screen (and an open row), three at a time.
+  - The row's line is the summary ("Home: Hero Banner and SEO · Footer", "1 new page: /chuva", "First version of the site"); a rollback's line is "Same content as <title>". Until the summary is known, or when it can't be read, the line is the note's first line. An open row lists "What changed" above the note.
+  - Roll back shows on hover and when the focus is in the row (Tab reaches it), and always on touch screens and below 1024 px. Not copied from the mockup: the origin filter, the count of releases, "Preview this version" and the short id.
+- Other options: write a change summary into the release's message at publish time (only new releases would have it, and the publish path would change); compute it in the browser from `changes.list` (only works for a draft, not for a release).
+- Risk: low. Reads only; a failed read shows the note as before.
+- Undo: Revert the commit.
+- Status: open

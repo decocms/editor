@@ -26,7 +26,7 @@ const release = (id: string, message: string | null, publishedAt: string, extra:
 const people = async () => ({ status: 200, body: { people: { ana: { name: "Ana Souza", email: "ana@example.com", image: null } } } });
 
 /** A second tap must come in the wait of the page, also on a slow machine: only `skip` moves the clock. */
-async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollback?: boolean) {
+async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollback?: boolean, releaseChanges?: (id: string) => Promise<unknown>) {
   const reads: Array<string | null> = [];
   stopClock();
   const calls: string[] = [];
@@ -38,6 +38,7 @@ async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollbac
       page.live = id;
       return { result: "published", revision: id };
     },
+    ...(releaseChanges ? { releaseChanges } : {}),
   } as unknown as CmsClient;
   const load = async (cursor: string | null) => (reads.push(cursor), { ...page });
   let editor!: ReturnType<typeof useEditor>;
@@ -329,11 +330,48 @@ describe("the table of a desktop", () => {
 
   test("a release made from another says so, and opens that one", async () => {
     await show(false, { revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z", { reapplyOf: "rel1" }), release("rel2", "Boots", "2026-12-28T10:00:00Z"), release("rel1", "Autumn", "2026-12-27T10:00:00Z")] as never });
-    expect(rowOf("rel3").textContent).toContain("Same content as the release from");
+    expect(rowOf("rel3").querySelector("[data-release-summary]")!.textContent).toBe("Same content as Autumn");
     await click(opener("rel3"));
     const link = [...details("rel3")!.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Same content as"))!;
     await click(link);
     expect(details("rel1")).not.toBeNull();
+  });
+
+  test("each row says what its release changed, and the open row lists it; until then, or when it can't be read, the note's first line", async () => {
+    const asked: string[] = [];
+    // Every row is on screen.
+    const IO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly cb: IntersectionObserverCallback) {}
+      observe(el: Element) {
+        queueMicrotask(() => this.cb([{ isIntersecting: true, target: el } as never], this as never));
+      }
+      disconnect() {}
+    } as never;
+    try {
+      const changes = [
+        { name: "pages-home", status: "edited", kind: "page", path: "/", title: "Home", sections: { changed: ["site/sections/HeroBanner.tsx"], added: [], removed: [], moved: false }, fields: ["seo"] },
+        { name: "Footer", status: "edited", kind: "block" },
+      ];
+      const revisions = [release("rel3", "Winter\n- Hero for winter", "2026-12-29T10:00:00Z", { previous: "rel2" }), release("rel2", "Boots\n- Boots banner\n- Footer", "2026-12-28T10:00:00Z")];
+      await show(false, { revisions } as never, undefined, async (id) => {
+        asked.push(id);
+        if (id === "rel2") throw new Error("older server");
+        return { revision: id, previous: "rel2", reapplyOf: null, more: 0, changes };
+      });
+      for (let i = 0; i < 4; i++) await tick();
+      expect(asked.sort()).toEqual(["rel2", "rel3"]);
+      expect(rowOf("rel3").querySelector("[data-release-summary]")!.textContent).toBe("Home: Hero Banner and SEO · Footer");
+      expect(rowOf("rel2").querySelector("[data-release-summary]")!.textContent).toBe("Boots banner +1");
+      await click(opener("rel3"));
+      const list = details("rel3")!.querySelector("[data-release-changes]")!;
+      expect(list.textContent).toContain("What changed");
+      expect([...list.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["HomeChanged: Hero BannerSEO", "Footer"]);
+      // The note stays, under it.
+      expect(details("rel3")!.textContent).toContain("Hero for winter");
+    } finally {
+      globalThis.IntersectionObserver = IO;
+    }
   });
 
   test("Roll back on a row asks first and calls the same rollback, with the release's id", async () => {
