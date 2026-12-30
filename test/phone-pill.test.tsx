@@ -570,6 +570,17 @@ describe("the pages of a big site", () => {
     expect(listed()).toContain("Page 2");
   });
 
+  test("a low panel has New page after the results, not over them", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 315 });
+    try {
+      await phone({ blocks: many(9) });
+      await openPages();
+      expect(buttonNamed("New page")!.closest(".overflow-y-auto")).not.toBeNull();
+    } finally {
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    }
+  });
+
   test("a pasted link opens its page", async () => {
     await phone({ blocks: many(9) });
     await openPages();

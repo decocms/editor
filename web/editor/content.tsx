@@ -260,6 +260,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const phoneList = useMemo(() => (inPages ? phonePages(pickerPages, pq, manyPages ? selected : null, manyPages) : []), [inPages, pickerPages, pq, selected, manyPages]);
   const phoneTotal = phoneList.reduce((n, g) => n + g.pages.length, 0);
   const phoneRows = useGrowingRows(phoneTotal, pq);
+  // Over the keyboard of a small phone the button would take the room of the results: there it is after them.
+  const lowPages = manyPages && !!pill && pill.sizes.tall < 400;
+  const newPage = ed.canWrite && (
+    <BigButton quiet onClick={() => setCreating(true)}>
+      <Plus size={20} /> {tr("common.newPage")}
+    </BigButton>
+  );
   // What the pill says is open, also from another screen.
   const { setPage, setPageHere } = focus;
   const pageLabel = selected ? openName : offCms ? tr("content.notInTheCms") : null;
@@ -541,13 +548,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           title={tr("publishDialog.pages")}
           // One height: the field stays in its place while the results get fewer.
           size={manyPages ? "tall" : "fit"}
-          footer={
-            ed.canWrite && (
-              <BigButton quiet onClick={() => setCreating(true)}>
-                <Plus size={20} /> {tr("common.newPage")}
-              </BigButton>
-            )
-          }
+          footer={!lowPages && newPage}
         >
           {manyPages && (
             <div ref={pageSearch} className="sticky -top-1 z-10 -mx-4 -mt-1 bg-background px-4 pt-1">
@@ -590,6 +591,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
               </Group>
             </div>
           )}
+          {lowPages && newPage && <div className="mt-3">{newPage}</div>}
         </PillPanel>
         <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} back={focus.nav.panel === "pages" ? tr("publishDialog.pages") : tr("common.back")} />
       </>
