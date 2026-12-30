@@ -1,6 +1,9 @@
 // A link to a place, opened (web/editor/address.ts, linked-draft.tsx, store.tsx `linkDraft`): the address says what is open,
 // Back and Forward move in it, the receiver gets the same place, and another person's draft stays as it is until they
 // press "Edit this draft".
+import { HANDOFF_KIND, type Handoff } from "../src/handoff";
+import { answerOffer, applyHandoff, outcomeLine } from "../web/handoff";
+import { storeHandoffEditor } from "../web/handoff-ui";
 import { createRoot, useDom } from "./dom";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act } from "react";
@@ -554,5 +557,33 @@ describe("what the screen shows meanwhile", () => {
   test("no new variant in a draft that is read only", async () => {
     await open(LINK);
     expect((buttonNamed("variant") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("a change that does not come from the form (a chat's card, a live channel)", () => {
+  const LINK = `/acme/shop/editor?block=home&draft=${BIA}`;
+  const change = (block: string, path: string, value: unknown): Handoff => ({ kind: HANDOFF_KIND, id: crypto.randomUUID(), org: "acme", site: "shop", draft: BIA, summary: "A new name", changes: [{ block, path, value }], issuedAt: Date.now() }) as never;
+  test("is refused in a locked draft, says why, and leaves nothing to save; it is taken after Edit this draft", async () => {
+    const t = await open(LINK);
+    const where = () => ({ org: "acme", site: "shop", draft: t.ed().draft!.name, canWrite: t.ed().canWrite });
+    const edit = change("home", "/name", "From the chat");
+    expect(answerOffer(where(), edit)).toEqual({ ok: false, reason: "read-only" });
+    expect(outcomeLine(edit, { status: "refused", reason: "read-only" })).toContain("Edit this draft");
+    // Also past that check: the store itself refuses, for a block that is there and for a new one.
+    const asked = async (h: Handoff) => {
+      let end: unknown;
+      await act(async () => void (end = await applyHandoff(h, storeHandoffEditor(() => t.ed())).catch((e: unknown) => e)));
+      await tick(500);
+      return end;
+    };
+    expect(await asked(edit)).toBeInstanceOf(Error);
+    expect(await asked(change("New", "", { __resolveType: "page", name: "New", path: "/new", sections: [] }))).toBeInstanceOf(Error);
+    expect(t.calls).toEqual([]);
+    expect(t.ed().unsaved).toBe(false);
+    expect((t.ed().blocks.home!.body as { name: string }).name).toBe("Home");
+    await click(buttonNamed("Edit this draft"));
+    expect(answerOffer(where(), edit)).toEqual({ ok: true });
+    expect(await asked(edit)).toMatchObject({ status: "saved", draft: BIA });
+    expect(t.calls).toEqual([`save ${BIA}`]);
   });
 });

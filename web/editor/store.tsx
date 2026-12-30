@@ -1682,7 +1682,7 @@ export function EditorProvider({
         held.current.set(name, { body, guard: r.versions[name] ?? null });
         setBlocks((b) => ({ ...b, [name]: { body, version: r.versions[name] ?? "" } }));
         await refresh();
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       async publish(message) {
         const d = draftRef.current;
@@ -1718,7 +1718,7 @@ export function EditorProvider({
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
         void refresh().catch(() => {});
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
         return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false, timing };
       },
       async discardChanges(names) {
@@ -1748,7 +1748,7 @@ export function EditorProvider({
           return next;
         });
         await refresh();
-        client.getDraft(d).then(setDraft, () => {});
+        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       refresh,
       async retrySave() {
