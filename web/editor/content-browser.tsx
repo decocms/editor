@@ -107,8 +107,12 @@ export function ContentBrowser() {
   useLayoutEffect(() => {
     if (!drawn || !from) return;
     if (list.current) list.current.scrollTop = from.scroll;
-    if (openPage) openPage.place.current = null;
   }, [drawn]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Any way out to the page (a row, "Page", the browser's Forward) and back finds the list like this.
+  const keep = () => {
+    if (openPage && drawn) openPage.place.current = { view, atTypes, query, scroll: list.current?.scrollTop ?? 0 };
+  };
+  useEffect(keep, [view, atTypes, query, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A content link (./content-link.tsx) in the address: its block opens once the tree is there; its field once the form
   // that holds it draws (PendingFieldProvider). A key the site does not have leaves the list as it is.
@@ -375,7 +379,7 @@ export function ContentBrowser() {
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
           </div>
           {phone && (
-            <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
+            <div ref={list} onScroll={keep} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
               {shown.length > 0 && (
                 <Group>
                   {shown.map((r) => {

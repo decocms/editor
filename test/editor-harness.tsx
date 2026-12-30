@@ -72,6 +72,7 @@ export class FakeCms {
       Object.entries(this.blocks).map(([k, b]) => [k, { version: this.versions[k]!, meta: { type: b.__resolveType, ...(typeof b.path === "string" ? { path: b.path } : {}) } }]),
     );
     const draft = Object.fromEntries(Object.keys(this.blocks).map((k) => [k, { operation: "set", version: this.versions[k]!, editor: null }]));
+    for (const [k, v] of Object.entries(this.versions)) if (v === "tombstone") draft[k] = { operation: "delete", version: "", editor: null };
     return { revision: `r${this.n}`, resolvedRef: null, entries, draft };
   }
   client(): CmsClient {
@@ -110,7 +111,8 @@ export class FakeCms {
       for (const k of gone) {
         const { [k]: _, ...rest } = this.blocks;
         this.blocks = rest;
-        delete this.versions[k];
+        // The draft keeps a mark of the delete.
+        this.versions[k] = "tombstone";
         this.n++;
       }
       return r;

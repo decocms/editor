@@ -13,11 +13,12 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { ArrowLeft, ChevronRight, DotsHorizontal, Plus, SearchMd, Trash01 } from "@untitledui/icons";
 import { toast } from "sonner";
 import { useFocus } from "./focus";
-import { useEffect, useMemo, useState } from "react";
-import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CmsError } from "./cms";
+import { ViewOnlyNoDraft, ViewOnlyNotice, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
-import { Group, leave, Row as PhoneRow, SearchField } from "./pill";
+import { Group, leave, Row as PhoneRow, SearchField, usePill } from "./pill";
 import { List, ListSkeleton, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { Segmented } from "./ui/segmented";
@@ -45,6 +46,7 @@ function titleOf(kind: Kind, body: unknown): string {
 export function BlogView() {
   const ed = useEditor();
   const { on: phone, notify } = useFocus();
+  const pill = usePill();
   const [kind, setKind] = useState<Kind>("posts");
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -70,18 +72,40 @@ export function BlogView() {
     ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
     setOpen(key);
   };
+  /** The records whose delete is running. */
+  const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
+  const running = useRef(new Set<string>());
+  const mark = (key: string, on: boolean) => {
+    running.current[on ? "add" : "delete"](key);
+    setDeleting(new Set(running.current));
+  };
   /** On a phone the bar offers to undo it. */
   const remove = async (key: string) => {
+    if (running.current.has(key)) return;
     const before = ed.blocks[key]?.body;
+    // As the live site has it: the undo leaves no change in the draft.
+    const discard = !!ed.changes && !ed.changes[key] && !ed.editsWaiting(key);
     const text = tr(kind === "categories" ? "blog.categoryDeleted" : "blog.deleted", { name: titleOf(kind, before) });
+    mark(key, true);
     try {
       await ed.remove(key);
     } catch (e) {
-      return void toast.error(tr("blog.couldNotDelete"), { description: e instanceof Error ? e.message : String(e) });
+      const conflict = e instanceof CmsError && e.code === -32002;
+      return void toast.error(tr("blog.couldNotDelete"), {
+        description: conflict ? tr("blog.deleteConflict") : e instanceof Error ? e.message : String(e),
+        // The next delete takes what is there now.
+        action: conflict ? { label: tr("deletePage.deleteAnyway"), onClick: () => void removeNow.current(key) } : undefined,
+      });
+    } finally {
+      mark(key, false);
     }
-    setOpen(null);
-    if (phone) notify({ text, undo: { block: key, before, after: undefined } });
+    // Another record can be open by now.
+    setOpen((o) => (o === key ? null : o));
+    pill?.hold();
+    if (phone) notify({ text, undo: { block: key, before, after: undefined, discard } });
   };
+  const removeNow = useRef(remove);
+  removeNow.current = remove;
   const opened = open && ed.blocks[open] ? open : null;
   const header = (
     <SectionHeader
@@ -91,7 +115,7 @@ export function BlogView() {
       actions={
         <>
           <DraftBar />
-          {ready && !open && (
+          {ready && !open && ed.canWrite && (
             <Button size="sm" onClick={create} disabled={!ready}>
               <Plus size={14} /> {newLabel}
             </Button>
@@ -101,7 +125,7 @@ export function BlogView() {
       phone={{
         bar: !ready && !loading ? null : { title: tr(`blog.kind.${kind}`), action: ed.canWrite && !open ? { label: tr("common.new"), name: newLabel, icon: Plus, disabled: !ready, onClick: create } : null },
         back: ready && opened ? { label: tr(`blog.kind.${kind}`), go: () => leave(() => setOpen(null)) } : null,
-        end: ready && opened && ed.canWrite && <PostMenu name={titleOf(kind, ed.blocks[opened]!.body)} onDelete={() => void remove(opened)} />,
+        end: ready && opened && ed.canWrite && <PostMenu name={titleOf(kind, ed.blocks[opened]!.body)} deleting={deleting.has(opened)} onDelete={() => void remove(opened)} />,
         tools: !opened && (ready ? <SearchField value={q} onChange={setQ} placeholder={tr("common.search")} className="mb-0" /> : loading && waitingHeader().tools),
       }}
     />
@@ -138,12 +162,16 @@ export function BlogView() {
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{titleOf(kind, body)}</span>
           {ed.changes?.[open] && <Badge size="sm" variant="warning">{tr("common.changed")}</Badge>}
-          <Button variant="ghost" size="sm" onClick={() => void remove(open)}>
-            <Trash01 size={14} /> {tr("common.delete")}
-          </Button>
+          {ed.canWrite && (
+            <Button variant="ghost" size="sm" disabled={deleting.has(open)} onClick={() => void remove(open)}>
+              <Trash01 size={14} /> {tr("common.delete")}
+            </Button>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
           <div className={cn("mx-auto max-w-2xl p-6", phone && "px-4 pt-1 pb-4")}>
+            {!ed.canWrite && <ViewOnlyNotice className="mb-3" />}
+            <div inert={!ed.canWrite || deleting.has(open)}>
             <BlockForm
               block={open}
               meta={ed.meta}
@@ -155,6 +183,7 @@ export function BlogView() {
               expanded={phone ? [WRAP[kind]] : undefined}
               onChange={(v) => ed.edit(open, { ...v, name: open, __resolveType: RT[kind] })}
             />
+            </div>
           </div>
         </div>
       </div>
@@ -178,7 +207,7 @@ export function BlogView() {
           (q ? (
             <Empty kind="results" title={tr("common.nothingMatchesYourSearch")} />
           ) : (
-            <Empty kind="none" title={tr("blog.nothingHereYet")} actions={[{ label: newLabel, primary: true, onClick: create }]} />
+            <Empty kind="none" title={tr("blog.nothingHereYet")} actions={ed.canWrite ? [{ label: newLabel, primary: true, onClick: create }] : undefined} />
           ))
         }
       >
@@ -259,7 +288,7 @@ function lineOf(kind: Kind, body: unknown): { img: string | null; meta: string |
 }
 
 /** The rare actions of an open record, on a phone. */
-function PostMenu({ name, onDelete }: { name: string; onDelete(): void }) {
+function PostMenu({ name, deleting, onDelete }: { name: string; deleting: boolean; onDelete(): void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -268,8 +297,8 @@ function PostMenu({ name, onDelete }: { name: string; onDelete(): void }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem variant="destructive" onSelect={onDelete} className="min-h-11 min-w-36">
-          <Trash01 size={16} /> {tr("common.delete")}
+        <DropdownMenuItem variant="destructive" disabled={deleting} onSelect={onDelete} className="min-h-11 min-w-36">
+          <Trash01 size={16} /> {tr(deleting ? "deletePage.deleting" : "common.delete")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

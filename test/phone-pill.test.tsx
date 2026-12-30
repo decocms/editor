@@ -1,5 +1,5 @@
 // The phone's pill with the real editor in it, over a fake CMS (web/editor/focus.tsx, web/editor/phone-review.tsx).
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot, useDom } from "./dom";
@@ -8,12 +8,16 @@ import { AppFrame } from "../web/app-frame";
 import { SECTIONS } from "../web/editor";
 import { CmsError, type CmsClient } from "../web/editor/cms";
 import { ContentView } from "../web/editor/content";
+import { LinkSiteProvider } from "../web/editor/content-link";
 import { ContentBrowser } from "../web/editor/content-browser";
 import { FocusFrame, FocusProvider, useFocus } from "../web/editor/focus";
 import { KEYBOARD_WAIT_MS } from "../web/editor/pill";
 import { SETTLE_MS } from "../web/editor/ui/settled";
 import { EditorProvider, useEditor } from "../web/editor/store";
 import { toast } from "@decocms/ui/components/sonner.tsx";
+
+// Monaco loads from the site; here it never comes.
+mock.module("@monaco-editor/react", () => ({ default: () => null, loader: { config() {}, init: () => Object.assign(new Promise(() => {}), { cancel() {} }) } }));
 
 useDom();
 let root: Root | null = null;
@@ -70,12 +74,14 @@ async function phone({ section: at = "editor", onSection = () => {}, sites, acco
     act(async () =>
       root!.render(
         <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={canWrite}>
+          <LinkSiteProvider value={{ org: "acme", site: "shop" }}>
           <FocusProvider on={on}>
             <Grab />
             <FocusFrame sections={SECTIONS} section={now} onSection={onSection} site={{ title: "Acme store", org: "Acme" }} sites={sites} account={account}>
               {now === "editor" ? <ContentView mode="editor" /> : now === "content" ? <ContentBrowser /> : <p>screen</p>}
             </FocusFrame>
           </FocusProvider>
+          </LinkSiteProvider>
         </EditorProvider>,
       ),
     )
@@ -874,6 +880,24 @@ const openForm = async (p: Awaited<ReturnType<typeof phone>>, name: string) => {
   await tick(50);
   await p.turn(true);
 };
+
+test("the link and the JSON of a page are in the menu of its sections", async () => {
+  await phone();
+  await click(buttonNamed("Edit"));
+  await click(buttonNamed("Sections"));
+  const menu = async () => {
+    await act(async () => void document.querySelector("[data-front] button[aria-haspopup=menu]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await tick(30);
+    return [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+  };
+  const items = await menu();
+  expect(items.map((i) => i.textContent)).toEqual(["Page settings", "Copy link", "JSON", "DeleteThe site needs a home page."]);
+  await click(items[2]);
+  await tick(30);
+  expect(front()!.getAttribute("aria-label")).toBe("JSON");
+  await click(buttonNamed("Back to Sections"));
+  expect(front()!.getAttribute("aria-label")).toBe("Sections");
+});
 
 test("in Content, an opened form ends the offer to undo", async () => {
   const p = await phone({ section: "content" });

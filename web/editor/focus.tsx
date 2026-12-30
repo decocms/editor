@@ -36,7 +36,8 @@ export interface PhonePage {
 /** A change that can be undone for a few seconds: the block as it was before it and after it. */
 export interface PhoneNotice {
   text: string;
-  undo: { block: string; before: unknown; after: unknown };
+  /** `discard`: the block was as the live site has it, so the undo takes it out of the draft. */
+  undo: { block: string; before: unknown; after: unknown; discard?: boolean };
 }
 /** How long the pill offers to undo. */
 export const NOTICE_MS = 6_000;
@@ -166,7 +167,7 @@ export interface ListPlace<V = unknown> {
   scroll: number;
 }
 /** Opens a page of the site on the screen "Page", with its sections in the drawer. `place`: the list it was opened from,
- * kept until Content shows it again or the person goes to another screen. Null: not on a phone. */
+ * kept until the person goes to a third screen. Null: not on a phone. */
 const OpenPage = createContext<{ open(p: PhonePage, from: ListPlace): void; place: RefObject<ListPlace | null> } | null>(null);
 export const useOpenPage = () => useContext(OpenPage);
 
@@ -240,6 +241,7 @@ export function FocusFrame({
       nav={nav}
       send={send}
       locked={f.publishing !== null}
+      screen={section}
       over={section === "editor"}
       bar={<Bar section={section} name={name} site={site.title} onPage={() => go("editor")} />}
       chip={
@@ -457,7 +459,10 @@ export function Notice({ bar }: { bar?: boolean }) {
   if (!notice) return null;
   const undo = () => {
     notify(null);
-    if (JSON.stringify(ed.blocks[notice.undo.block]?.body) === JSON.stringify(notice.undo.after)) ed.edit(notice.undo.block, notice.undo.before);
+    const { block, before, after, discard } = notice.undo;
+    if (JSON.stringify(ed.blocks[block]?.body) !== JSON.stringify(after)) return;
+    if (discard) void ed.discardChanges([block]).catch((e) => toast.error(tr("pill.couldNotUndo"), { description: errText(e) }));
+    else ed.edit(block, before);
   };
   return bar ? (
     <div className={cn(BAR, "grid-cols-[minmax(0,1fr)_auto] pl-6")} role="status">

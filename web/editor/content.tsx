@@ -87,6 +87,7 @@ import { crumbLabel, type Crumb } from "@/components/sections-editor/schema-form
 import { editCycleRunning, type SaveState, useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
+import { SETTLE_MS } from "./ui/settled";
 import { Notice, useFocus } from "./focus";
 import { BigButton, Group, Label, PillOver, PillPanel, REST_HEIGHT, Row, SearchField as PillSearch, usePill } from "./pill";
 import { usePaneHome } from "./pane-home";
@@ -165,6 +166,9 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   const [pageQuery, setPageQuery] = useState("");
   const [nonce, setNonce] = useState(0);
   const [json, setJson] = useState(false);
+  const [openedAt] = useState(() => performance.now());
+  const linkOf = useContentLink();
+  const copyLink = useCopyContentLink();
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<PageToDelete | null>(null);
   const [dock, setDock] = useState(true);
@@ -486,7 +490,16 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
       {focused ? (
         <div className="pill-scale hidden shrink-0 items-center justify-end gap-2 px-4 pb-2 has-[button]:flex [&_button]:min-h-11">
           {!json && <HeaderSlotTarget />}
-          {page && screen.kind === "list" && crumbs.length === 0 && <PageMenu page={{ name: page.name, label: title ?? page.name, path: page.path }} onDelete={setDeleting} onSettings={() => setScreen({ kind: "settings" })} className={cn(PILL_ICON_OUTLINE, "size-11")} />}
+          {page && !json && screen.kind === "list" && crumbs.length === 0 && (
+            <PageMenu
+              page={{ name: page.name, label: title ?? page.name, path: page.path }}
+              onDelete={setDeleting}
+              onSettings={() => setScreen({ kind: "settings" })}
+              onCopyLink={linkOf ? () => copyLink(linkOf({ block: page.name })) : undefined}
+              onJson={() => setJson(true)}
+              className={cn(PILL_ICON_OUTLINE, "size-11")}
+            />
+          )}
         </div>
       ) : (
         paneHeader
@@ -533,11 +546,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           send={focus.send}
           size="form"
           bare
-          title={(inForm && current?.label) || tr("common.sections")}
-          subtitle={inForm ? saved : (title ?? undefined)}
-          back={inForm && back ? { label: parent, go: back } : null}
+          title={json ? "JSON" : (inForm && current?.label) || tr("common.sections")}
+          subtitle={json || inForm ? saved : (title ?? undefined)}
+          back={json ? { label: tr("common.sections"), go: () => setJson(false) } : inForm && back ? { label: parent, go: back } : null}
           end={{ label: tr("common.done"), go: closePanel }}
-          view={`${selected} ${JSON.stringify(screen)} ${crumbs.length}`}
+          view={`${selected} ${JSON.stringify(screen)} ${crumbs.length} ${json}`}
         >
           {home.slot}
         </PillPanel>
@@ -617,6 +630,8 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
             edit={previewEdit}
             phone={focused ? { names: active?.names ?? null, foot: focus.nav.mini ? 64 : inEdit && pill ? pill.sizes.form + 32 : PILL_FOOT } : null}
             onPick={(index) => {
+              // The second tap of the double tap that opened this screen lands in the page, before the drawer covers it.
+              if (focused && performance.now() - openedAt < SETTLE_MS) return;
               reportSectionOpen({ source: "preview", backend: EDITOR_BACKEND });
               setJson(false);
               setScreen({ kind: "section", index });
