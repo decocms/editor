@@ -67,7 +67,7 @@ export function DateTimePicker({
             aria-invalid={invalid || undefined}
             title={shown ? label : undefined}
             className={cn(
-              "min-w-0 flex-1 justify-start gap-2 font-normal tabular-nums",
+              "min-w-0 flex-1 justify-start gap-2 font-normal tabular-nums max-[640px]:min-h-11",
               size === "sm" ? "h-8 px-2.5 text-xs" : "h-[var(--studio-control-height,2.25rem)]",
               !parsed && "text-muted-foreground",
               invalid && "border-destructive text-destructive",
@@ -118,7 +118,7 @@ export function DateTimePicker({
         </PopoverContent>
       </Popover>
       {clearable && parsed && !disabled && (
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("ui.clearDate")} onClick={() => onChange("")}>
+        <Button type="button" variant="ghost" size="icon-sm" className="max-[640px]:size-11" aria-label={tr("ui.clearDate")} onClick={() => onChange("")}>
           <XClose className="size-3.5" />
         </Button>
       )}

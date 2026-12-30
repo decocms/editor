@@ -158,6 +158,10 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   );
 }
 
+/** Opens a page of the site on the screen "Page", with its sections in the drawer. Null: not on a phone. */
+const OpenPage = createContext<((p: PhonePage) => void) | null>(null);
+export const useOpenPage = () => useContext(OpenPage);
+
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
 /** On a phone the screen of the site's pages is "Page": the pill shows one page at a time. */
 const labelOf = (sections: Sections, id: string) => (id === "editor" ? tr("common.page") : id === "monitoring" ? tr("pill.monitor") : (sections.find((s) => s.id === id)?.label ?? id));
@@ -192,13 +196,24 @@ export function FocusFrame({
   const f = useFocus();
   const { nav, send } = f;
   const was = useRef(section);
+  /** The next screen opens with the sections of its page. */
+  const withSections = useRef(false);
   useEffect(() => {
-    if (was.current !== section) send({ type: "screen" });
+    if (was.current !== section) {
+      send({ type: "screen" });
+      if (section === "editor" && withSections.current) send({ type: "open", panel: "edit" });
+    }
+    withSections.current = false;
     was.current = section;
   }, [section, send]);
   const go = (id: string) => {
     send({ type: "screen" });
     if (id !== section) onSection(id);
+  };
+  const openPage = (p: PhonePage) => {
+    f.setPage(p);
+    withSections.current = true;
+    go("editor");
   };
   const panels = f.on && (
     <PhonePanels sections={sections} section={section} go={go} site={site} sites={sites} account={account} />
@@ -225,7 +240,7 @@ export function FocusFrame({
       problem={problem}
       panels={panels}
     >
-      {children}
+      <OpenPage.Provider value={f.on ? openPage : null}>{children}</OpenPage.Provider>
     </PillFrame>
   );
 }

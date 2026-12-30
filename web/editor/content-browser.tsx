@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
-import { useFocus } from "./focus";
+import { useFocus, useOpenPage } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -30,7 +30,7 @@ import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
 import { PhoneTitle } from "./ui/section";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
-import { leave } from "./pill";
+import { Group, leave, Row, SearchField } from "./pill";
 import { useEditor } from "./store";
 
 /** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
@@ -67,6 +67,7 @@ export function ContentBrowser() {
   const [json, setJson] = useState(false);
   const [query, setQuery] = useState("");
   const phone = useFocus().on;
+  const openPage = useOpenPage();
   // A phone has one column at a time: the types, a type's entries, an entry. The three stay drawn, so that a list keeps
   // its place and a turn of the phone keeps the form.
   const [atTypes, setAtTypes] = useState(true);
@@ -150,6 +151,8 @@ export function ContentBrowser() {
   const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
   const isPage = !!openRow && openRow.type.id === tree.pages?.id;
   const open = (key: string, seo = false) => {
+    // On a phone a page opens as itself, with its sections. Its SEO, and what has no page to show, open as a form.
+    if (openPage && !seo && tree.pages?.entries.some((e) => e.key === key && !e.orphan)) return openPage({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) });
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
   };
@@ -170,6 +173,8 @@ export function ContentBrowser() {
   const created = (key: string) => {
     setCreating(null);
     setQuery("");
+    // The tree does not have it yet.
+    if (openPage && createKind === "page") return openPage({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) });
     open(key);
   };
   const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
@@ -204,6 +209,18 @@ export function ContentBrowser() {
   const listTitle = view.kind === "changes" ? tr("content.changesInDraft") : view.kind === "seo" ? tr("content.seo") : type ? label(type) : "";
   const create = () => void (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")));
   const newLabel = createKind === "page" ? tr("common.newPage") : listTitle ? tr("content.newIn", { type: listTitle }) : tr("content.newEntry");
+  /** What a row says, and the page that its "⋯" acts on. */
+  const facts = ({ type: t, entry }: { type: ContentType; entry: ContentEntry }) => {
+    const gone = entry.status === "deleted" || !!entry.orphan;
+    const title = blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry);
+    return {
+      entry,
+      title,
+      gone,
+      sub: pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : ""),
+      menu: t.id === pagesType?.id && view.kind !== "seo" && !gone ? { name: entry.key, label: title, path: pagePathOf(entry) ?? "" } : null,
+    };
+  };
   // On a phone, one step up: out of the section, out of the entry, out of the type.
   const up =
     at === 0
@@ -325,7 +342,15 @@ export function ContentBrowser() {
               </Tooltip>
             )}
           </div>
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+          {phone && (
+            <div className="shrink-0 px-4 pt-1.5 pb-2.5">
+              <SearchField value={query} onChange={setQuery} placeholder={listTitle ? tr("content.search", { listTitle: listTitle.toLowerCase() }) : tr("common.search")} className="mb-0" />
+              <p role="status" className="sr-only">
+                {q ? tr("content.entriesFound", { count: total }) : null}
+              </p>
+            </div>
+          )}
+          <div className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border px-3", phone && "hidden")}>
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
             <input
               type="search"
@@ -337,13 +362,34 @@ export function ContentBrowser() {
             />
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
           </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            {shown.map(({ type: t, entry }) => {
-              const sub = pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : "");
+          {phone && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
+              {shown.length > 0 && (
+                <Group>
+                  {shown.map((r) => {
+                    const { entry, title, sub, gone, menu } = facts(r);
+                    const dot = STATUS_DOT[entry.status];
+                    return (
+                      <div key={entry.key} className="flex items-center">
+                        <div className="min-w-0 flex-1">
+                          <Row whole disabled={gone} onClick={() => open(entry.key, view.kind === "seo")} sub={sub} end={dot && <span role="img" aria-label={STATUS_TEXT[entry.status]} className={cn("size-2 shrink-0 rounded-full", dot)} />}>
+                            {title}
+                          </Row>
+                        </div>
+                        {menu && <PageMenu page={menu} onDelete={setDeleting} className="mr-1 size-11 shrink-0" />}
+                      </div>
+                    );
+                  })}
+                </Group>
+              )}
+              {total > shown.length && <p className="px-1 pt-3 text-[15px] leading-[21px] text-muted-foreground">{tr("content.moreSearchToFind", { count: total - shown.length })}</p>}
+              {shown.length === 0 && <Empty size="inline" kind={q ? "results" : "none"} title={q ? tr("common.nothingMatchesYourSearch") : tr("content.nothingHereYet")} />}
+            </div>
+          )}
+          <ul className={cn("min-h-0 flex-1 overflow-y-auto p-1.5", phone && "hidden")}>
+            {!phone && shown.map((r) => {
+              const { entry, title, sub, gone, menu } = facts(r);
               const dot = STATUS_DOT[entry.status];
-              const gone = entry.status === "deleted" || entry.orphan;
-              const title = blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry);
-              const menu = t.id === pagesType?.id && view.kind !== "seo" && !gone;
               return (
                 <li
                   key={entry.key}
@@ -364,9 +410,9 @@ export function ContentBrowser() {
                   </button>
                   {menu && (
                     <PageMenu
-                      page={{ name: entry.key, label: title, path: pagePathOf(entry) ?? "" }}
+                      page={menu}
                       onDelete={setDeleting}
-                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100", phone && "size-11 opacity-100")}
+                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100")}
                     />
                   )}
                 </li>

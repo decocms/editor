@@ -812,7 +812,7 @@ const DOUBLE_TAP_PX = 40;
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 /** `whole`: the name and its line wrap, so nothing is cut (a list of a screen; a panel keeps one line). */
-export function Row({ onClick, href, selected, lead, sub, end, whole, label, children }: { onClick?(): void; href?: string; selected?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; whole?: boolean; label?: string; children: ReactNode }) {
+export function Row({ onClick, href, selected, disabled, lead, sub, end, whole, label, children }: { onClick?(): void; href?: string; selected?: boolean; disabled?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; whole?: boolean; label?: string; children: ReactNode }) {
   const line = whole ? "[overflow-wrap:anywhere]" : "truncate";
   const inside = (
     <>
@@ -830,7 +830,7 @@ export function Row({ onClick, href, selected, lead, sub, end, whole, label, chi
       {inside}
     </a>
   ) : (
-    <button type="button" onClick={onClick} aria-label={label} aria-current={selected || undefined} className={ROW}>
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} aria-current={selected || undefined} className={cn(ROW, disabled && "opacity-60")}>
       {inside}
     </button>
   );

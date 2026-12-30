@@ -70,6 +70,7 @@ export function BlockForm({
   omit = [],
   only,
   inherited,
+  expanded,
 }: {
   /** The saved block that `value` is, or is a part of: an edit of it alone does not draw the other fields again. */
   block?: string;
@@ -84,6 +85,8 @@ export function BlockForm({
   only?: string[];
   /** Values the empty top-level fields inherit, shown as hints and never saved (a page's SEO: the global SEO). */
   inherited?: Obj;
+  /** The groups that are open at the start. */
+  expanded?: readonly string[];
 }) {
   const ed = useEditor();
   const rt = typeof value.__resolveType === "string" ? value.__resolveType : "";
@@ -151,7 +154,7 @@ export function BlockForm({
             onSaveReferencedBlock={saveReferenced}
             previewBaseUrl={assetBase}
             expansion={place?.expansion}
-            initialExpandedPaths={place?.expansion ? undefined : target?.expandedPaths}
+            initialExpandedPaths={place?.expansion ? undefined : target?.expandedPaths ?? expanded}
           />
           </FieldLinkProvider>
           </InheritedValuesContext.Provider>

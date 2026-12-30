@@ -1600,3 +1600,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-content-blog · In Content on a phone, a page opens as itself
+
+- Agent: claude-opus-5-6
+- Context: On a phone, Content opened a page as a form, with no view of the page. Its lists, and the lists of Blog, did not look like the lists of the drawers. Gimenes approved a mock, and accepted the recommendation that a page opens on the screen "Page".
+- Decision:
+  - A tap on a page in Content opens the screen "Page" with the sections of that page in the drawer. A new page opens in the same way.
+  - The global SEO, saved blocks and the entries of the other types have no page to show, so they open as a form. A link to a field of a page also opens the form, because the link names a field.
+  - Blog has the title of the open record at the top, with the way back and a "⋯" menu. The group of its fields is open.
+  - On a phone, a deleted record of Blog shows "Undo" in the bar. A wide screen deletes as before.
+- Other options: Keep the form in Content and add a "See the page" button (two ways to edit one page on a small screen).
+- Risk: low. When a person goes back to Content from the page, Content starts at the list of types.
+- Undo: Revert the pull request.
+- Status: open

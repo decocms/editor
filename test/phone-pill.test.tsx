@@ -866,10 +866,18 @@ test("Undo keeps the options on the section that moved", async () => {
   expect(openRow()).toBe(0);
 });
 
+/** The form of a page in Content on a phone: a wide screen opened it, and then the phone turned. A tap on a phone opens the page itself. */
+const openForm = async (p: Awaited<ReturnType<typeof phone>>, name: string) => {
+  await click([...document.querySelectorAll("[data-content-columns] button")].find((b) => b.textContent!.startsWith("Pages"))!);
+  await p.turn(false);
+  await click([...document.querySelectorAll("li button")].find((b) => b.textContent!.startsWith(name))!);
+  await tick(50);
+  await p.turn(true);
+};
+
 test("in Content, an opened form ends the offer to undo", async () => {
   const p = await phone({ section: "content" });
-  await click([...document.querySelectorAll("button")].find((b) => b.textContent!.includes("Home") && b.textContent!.includes("/"))!);
-  await tick(50);
+  await openForm(p, "Home");
   await click(document.querySelector("[data-section-row] button[aria-expanded]"));
   await click(document.querySelector("[data-move=down]"));
   expect(p.focus().notice).not.toBeNull();
@@ -972,32 +980,34 @@ describe("Content on a phone", () => {
   const at = () => document.querySelector("[data-content-columns]")?.getAttribute("data-content-columns");
   const title = () => document.querySelector("h1")!.textContent;
   const row = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-content-columns] button")].find((b) => b.textContent!.startsWith(text))!;
+  const promo = () => ({ "pages-Home": home(), "pages-About": about(), Promo: section("sale") });
   test("is one column at a time: the types, the entries, the entry; Back goes one up", async () => {
-    await phone({ section: "content" });
+    await phone({ section: "content", blocks: promo() });
     expect([at(), title()]).toEqual(["0", "Content"]);
     await click(row("Pages"));
     expect([at(), title()]).toEqual(["1", "Pages"]);
     expect(buttonNamed("New page")).not.toBeNull();
-    await click(row("About"));
-    expect(at()).toBe("2");
-    expect(title()).toStartWith("About");
-    await click(buttonNamed("Back to Pages"));
-    expect(at()).toBe("1");
+    await click(buttonNamed("Back to Content"));
+    expect(at()).toBe("0");
+    // A saved section is in the first list.
+    await click(row("Long"));
+    expect([at(), title()]).toEqual(["2", "Promo"]);
     await click(buttonNamed("Back to Content"));
     expect(at()).toBe("0");
   });
   test("the focus goes to the title when the tapped row is gone, from each column", async () => {
-    await phone({ section: "content" });
-    for (const name of ["Pages", "About"]) {
+    for (const name of ["Pages", "Long"]) {
+      await phone({ section: "content", blocks: promo() });
       await act(async () => row(name).focus());
       await click(row(name));
-      expect(document.activeElement).toBe(document.querySelector("h1"));
+      expect(document.activeElement === document.querySelector("h1")).toBe(true);
+      await act(async () => root?.unmount());
+      document.body.innerHTML = "";
     }
   });
   test("Back leaves the field first: one that asks when it is left keeps the entry open", async () => {
-    await phone({ section: "content" });
-    await click(row("Pages"));
-    await click(row("Home"));
+    const p = await phone({ section: "content" });
+    await openForm(p, "Home");
     const field = document.querySelector("[data-content-column]:last-child")!.appendChild(document.createElement("input"));
     const asked = document.createElement("div");
     asked.setAttribute("role", "alertdialog");
@@ -1010,22 +1020,21 @@ describe("Content on a phone", () => {
     expect(at()).toBe("1");
     field.remove();
   });
-  test("the Undo of one page is not offered in another", async () => {
-    const p = await phone({ section: "content" });
-    await click(row("Pages"));
-    await click(row("Home"));
+  test("the Undo of a page is not offered in another block", async () => {
+    const p = await phone({ section: "content", blocks: promo() });
+    await openForm(p, "Home");
     await click(document.querySelector("[data-section-row] button[aria-expanded]"));
     await click(document.querySelector("[data-move=down]"));
     expect(p.focus().notice).not.toBeNull();
     await click(buttonNamed("Back to Pages"));
-    await click(row("About"));
+    await click(buttonNamed("Back to Content"));
+    await click(row("Long"));
     await tick(30);
     expect(p.focus().notice).toBeNull();
   });
   test("turned, the open entry stays, with its three columns", async () => {
     const p = await phone({ section: "content" });
-    await click(row("Pages"));
-    await click(row("Home"));
+    await openForm(p, "Home");
     const form = document.querySelector("[data-content-column]:last-child")!.firstElementChild;
     await p.turn(false);
     expect(document.querySelector("[data-content-columns]")).toBeNull();

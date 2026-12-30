@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { tr } from "@/i18n/use-t.ts";
 import { blockLabel, CmsError, pagesOf, type Change, type ContentIndex } from "./cms";
+import { useFocus } from "./focus";
 import { useEditor } from "./store";
 
 /** The page to delete, as its row shows it. */
@@ -60,6 +61,7 @@ export function deletePageFacts(name: string, index: Pick<ContentIndex, "entries
 export function PageMenu({ page, onDelete, onSettings, className }: { page: PageToDelete; onDelete(page: PageToDelete): void; onSettings?(): void; className?: string }) {
   const ed = useEditor();
   const canDelete = ed.canWrite && !!ed.draft && !!ed.index;
+  const touch = useFocus().on && "min-h-11";
   if (!canDelete && !onSettings) return null;
   const home = canDelete && page.path === "/" && isLastHome(pagesOf(ed.index!, ed.meta), page.name);
   return (
@@ -71,14 +73,14 @@ export function PageMenu({ page, onDelete, onSettings, className }: { page: Page
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {onSettings && (
-          <DropdownMenuItem onSelect={onSettings}>
+          <DropdownMenuItem onSelect={onSettings} className={cn(touch)}>
             <Settings01 size={14} />
             <span>{tr("content.pageSettings")}</span>
           </DropdownMenuItem>
         )}
         {onSettings && canDelete && <DropdownMenuSeparator />}
         {canDelete && (
-          <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(home && "items-start")}>
+          <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(touch, home && "items-start")}>
             <Trash01 size={14} className={cn(home && "mt-0.5")} />
             <span>
               {tr("common.delete")}

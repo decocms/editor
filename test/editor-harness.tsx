@@ -105,7 +105,17 @@ export class FakeCms {
         return { revision: `r${this.n}`, versions: Object.fromEntries(Object.keys(set).map((k) => [k, this.versions[k]!])), changes: {}, draft };
       },
     };
-    return api as unknown as CmsClient;
+    const apply = async (d: string, { set = {}, delete: gone = [], ifMatch = {} }: { set?: Record<string, Obj>; delete?: string[]; ifMatch?: Record<string, string | null> }) => {
+      const r = await api.save(d, { set, ifMatch: Object.fromEntries(Object.keys(set).map((k) => [k, ifMatch[k] ?? null])) });
+      for (const k of gone) {
+        const { [k]: _, ...rest } = this.blocks;
+        this.blocks = rest;
+        delete this.versions[k];
+        this.n++;
+      }
+      return r;
+    };
+    return { ...api, apply } as unknown as CmsClient;
   }
 }
 
