@@ -13,7 +13,8 @@ import { Tile } from "./pill";
 function useChatKeyShown(): "on" | "off" | null {
   const desk = useEditor().relay;
   const state = useSyncExternalStore(desk.onChatKey, desk.chatKey, desk.chatKey);
-  return state.kind === "none" ? null : state.kind;
+  // On only once the server signed the key (a socket bound it): before that the chat has no key.
+  return state.kind === "none" || (state.kind === "on" && !state.key.mac) ? null : state.kind;
 }
 
 /** In the top bar, before the draft: a small pill that says the chat can edit this draft, with a menu to turn it off. */

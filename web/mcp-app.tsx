@@ -36,7 +36,7 @@ import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
 import { signInOf } from "../src/signed-out";
 import { HANDOFF_TOOL, isHandoff, READ_TOOL, type Handoff } from "../src/handoff";
-import { outcomeLine, type Outcome } from "./handoff";
+import { outcomeLine, signedKey, type Outcome } from "./handoff";
 import { HandoffCard, useChatKey, useHandoffReceiver } from "./handoff-ui";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
@@ -128,7 +128,7 @@ function DraftModelContext({ org, site, canWrite }: { org: string; site: string;
   useHandoffReceiver(org, site, (h: Handoff, o: Outcome) => setLastChange(outcomeLine(h, o)));
   // `mayChange`: the store's, which a link's read-only draft also turns off.
   const chatKey = useChatKey(relay, draft?.name ?? null, canWrite && mayChange);
-  const draftKey = chatKey.kind === "on" && chatKey.key.draft === draft?.name ? chatKey.key.key : null;
+  const draftKey = chatKey.kind === "on" && chatKey.key.draft === draft?.name ? signedKey(chatKey) : null;
   useEffect(() => {
     const t = setTimeout(() => {
       modelContext.set({ org, site, draft: draft?.name ?? null, label, previewUrl: draft?.previewUrl, canWrite, page: page && body !== undefined ? { name: page, body } : null, lastChange, draftKey });

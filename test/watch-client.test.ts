@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { WATCH_PROTOCOL, WATCH_RENEW } from "../src/cms/watch-messages";
 import { CmsError } from "../web/editor/cms";
 import { RENEW_BEFORE_MS, RENEW_RETRY_MS, watchOf } from "../web/editor/watch";
+import { RELAY_WAIT_MS } from "../src/handoff";
 import { useDom } from "./dom";
 
 useDom();
@@ -175,8 +176,10 @@ describe("a tab that takes an agent's changes (src/cms/relay.ts)", () => {
     expect(first.readyState).toBe(1);
     second.say({ t: "hello", you: "usr_ana" });
     expect(first.readyState).toBe(3);
+    // The new socket said where the tab is before the old one went; the old one said it takes no changes.
+    expect(first.sent.at(-1)).toBe(JSON.stringify({ t: "here", draft: null, page: null, section: null, idle: 0 }));
     // Answers go on the new socket; nothing reconnects after the old one closed.
-    w.reply("x");
+    w.reply("r0", "x");
     expect(second.sent).toContain("x");
     await live(5_000);
     expect(FakeSocket.all).toHaveLength(2);
@@ -210,7 +213,50 @@ describe("a tab that takes an agent's changes (src/cms/relay.ts)", () => {
     ws.say({ t: "hello", you: "usr_ana" });
     ws.say({ t: "relay", id: "r1", handoff: {} });
     expect(relays).toEqual(["r1"]);
-    w.reply('{"t":"relayed"}');
+    w.reply("r1", '{"t":"relayed"}');
     expect(ws.sent).toEqual(['{"t":"relayed"}']);
+  });
+
+  test("review #342 P3 'a change in progress during a socket renewal is reported as not confirmed': the old socket stays open until it answers, and the answer goes on it", async () => {
+    const { w, relays } = await startFresh({ on: true });
+    const first = FakeSocket.all[0]!;
+    first.say({ t: "hello", you: "usr_ana" });
+    // A change arrives on the old socket; the editor is still saving it when the new socket says hello.
+    first.say({ t: "relay", id: "r1", handoff: {} });
+    await live(300_000 - RENEW_BEFORE_MS + 1_000);
+    const second = FakeSocket.all[1]!;
+    second.say({ t: "hello", you: "usr_ana" });
+    expect(first.readyState).toBe(1);
+    // A change that the object sent to the old socket meanwhile is still heard.
+    first.onmessage?.({ data: JSON.stringify({ t: "relay", id: "r2", handoff: {} }) });
+    expect(relays).toEqual(["r1", "r2"]);
+    w.reply("r1", "answer-1");
+    expect(first.sent).toContain("answer-1");
+    expect(second.sent).not.toContain("answer-1");
+    expect(first.readyState).toBe(1);
+    w.reply("r2", "answer-2");
+    expect(first.sent).toContain("answer-2");
+    expect(first.readyState).toBe(3);
+  });
+
+  test("an old socket whose change is never answered closes after RELAY_WAIT_MS", async () => {
+    await startFresh({ on: true });
+    const first = FakeSocket.all[0]!;
+    first.say({ t: "hello", you: "usr_ana" });
+    first.say({ t: "relay", id: "r1", handoff: {} });
+    await live(300_000 - RENEW_BEFORE_MS + 1_000);
+    FakeSocket.all[1]!.say({ t: "hello", you: "usr_ana" });
+    expect(first.readyState).toBe(1);
+    await wait(RELAY_WAIT_MS);
+    expect(first.readyState).toBe(3);
+  });
+
+  test("the object's MAC of the tab's key reaches the editor", async () => {
+    const keys: string[] = [];
+    close = watchOf("https://editor.test", "acme-org", "acme", async () => ({ ticket: "t1" }), FakeSocket as never)!({ onOpen: () => {}, onChange: () => {}, onKey: (m) => keys.push(m.mac) }).close;
+    await flush();
+    FakeSocket.all[0]!.say({ t: "hello", you: "usr_ana" });
+    FakeSocket.all[0]!.say({ t: "key", hash: "a".repeat(64), mac: "m" });
+    expect(keys).toEqual(["m"]);
   });
 });

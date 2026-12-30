@@ -2,9 +2,9 @@
 // protocol between the card and the open editors over a channel, and how the open editor applies a change.
 import { describe, expect, test } from "bun:test";
 import { cardMayDeliver, HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, parseReadArgs, relayAnswer, setAt, type Handoff } from "../src/handoff";
-import { DRAFT_KEY, draftKeyHash, KEY_ROTATE_S } from "../src/cms/draft-keys";
+import { DRAFT_KEY, draftKeyHash, KEY_ROTATE_S, SIGNED_DRAFT_KEY } from "../src/cms/draft-keys";
 import { keepChatKey } from "../web/handoff-ui";
-import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, RelayDesk, relayReply, reportsOutcome, takeHandoff, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
+import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, RelayDesk, relayReply, reportsOutcome, signedKey, takeHandoff, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
 
 const handoff = (over: Partial<Handoff> = {}): Handoff => ({
   kind: HANDOFF_KIND,
@@ -479,6 +479,39 @@ describe("the site's channel (src/cms/relay.ts): the editor's end and the tool's
     await desk.keyFor(null);
     expect(desk.chatKey()).toEqual({ kind: "none" });
     expect(told).toBe(4);
+  });
+
+  test("review #342 P3 '\"Turn off\" depends on one request': off is local; handle() applies nothing after setOff(true)", async () => {
+    const desk = new RelayDesk();
+    let applied = 0;
+    desk.serve(async (h) => (applied++, { status: "saved", draft: h.draft, blocks: ["home"] }));
+    await desk.keyFor("d1");
+    desk.setOff(true);
+    expect(await desk.handle(handoff())).toMatchObject({ status: "refused", reason: "error" });
+    expect(applied).toBe(0);
+    expect(desk.claim("d1")).toBeNull();
+    desk.setOff(false);
+    expect(await desk.handle(handoff())).toMatchObject({ status: "saved" });
+    expect(applied).toBe(1);
+  });
+
+  test("RelayDesk key: the chat gets it only signed by the server, and only the current key's MAC counts", async () => {
+    const desk = new RelayDesk();
+    await desk.keyFor("d1");
+    const s = desk.chatKey();
+    if (s.kind !== "on") throw new Error("no key");
+    expect(signedKey(s)).toBeNull();
+    const mac = "M".repeat(43);
+    desk.signKey("f".repeat(64), mac);
+    expect(signedKey(desk.chatKey())).toBeNull();
+    desk.signKey(s.key.hash, "short");
+    expect(signedKey(desk.chatKey())).toBeNull();
+    desk.signKey(s.key.hash, mac);
+    expect(signedKey(desk.chatKey())).toBe(`${s.key.key}.${mac}`);
+    expect(signedKey(desk.chatKey())).toMatch(SIGNED_DRAFT_KEY);
+    // A rotation: the new key waits for its own MAC.
+    await desk.keyFor("d1", Math.floor(Date.now() / 1000) + KEY_ROTATE_S + 1);
+    expect(signedKey(desk.chatKey())).toBeNull();
   });
 
   test("RelayDesk key: off ends it and wins over a key made late; a later call wins over an earlier one", async () => {

@@ -13,7 +13,7 @@
 // with the outcome (`done`). A change is applied at most once: its id is kept in this origin's localStorage.
 import { HANDOFF_TTL_MS, HandoffPathError, setAt, type Handoff, type HandoffChange, type Outcome, type RefuseReason } from "../src/handoff";
 
-import { draftKeyHash, KEY_ROTATE_S, newDraftKey, type KeyClaim } from "../src/cms/draft-keys";
+import { draftKeyHash, KEY_MAC, KEY_ROTATE_S, newDraftKey, type KeyClaim } from "../src/cms/draft-keys";
 
 export { outcomeLine, READ_MAX_CHARS, type Outcome, type RefuseReason } from "../src/handoff";
 
@@ -225,7 +225,12 @@ export interface ChatKey {
   key: string;
   hash: string;
   since: number;
+  /** The server's MAC, once a socket bound the key (`{ t: "key" }`): the chat gets `key.mac`, and only then. */
+  mac?: string;
 }
+
+/** The key the chat may pass (`dk_<random>.<mac>`), once the server signed it; else null. */
+export const signedKey = (s: ChatKeyState): string | null => (s.kind === "on" && s.key.mac ? `${s.key.key}.${s.key.mac}` : null);
 /** `on`: the chat may edit this draft (a key is live); `off`: the person turned it off; `none`: no key (yet). */
 export type ChatKeyState = { kind: "on"; key: ChatKey } | { kind: "off" } | { kind: "none" };
 
@@ -263,8 +268,12 @@ export class RelayDesk {
     this.listeners.add(f);
     return () => void this.listeners.delete(f);
   }
-  /** The outcome of a change sent to this tab: refused when no editor of this tab takes changes now. */
+  /**
+   * The outcome of a change sent to this tab: refused when no editor of this tab takes changes now, or while the person
+   * turned the chat's edits off here (whatever the site's object did: off does not depend on any request).
+   */
   handle(h: Handoff): Promise<Outcome> {
+    if (this.turnedOff) return Promise.resolve({ status: "refused", reason: "error", detail: "The person turned off the chat's edits in this editor." });
     return this.take ? this.take(h) : Promise.resolve({ status: "refused", reason: "no-editor" });
   }
   /** The key's state, for the indicator and the App Context (`useSyncExternalStore`). */
@@ -289,6 +298,12 @@ export class RelayDesk {
     const key = newDraftKey();
     const hash = await draftKeyHash(key);
     if (n === this.asked) this.setKey({ draft, key, hash, since: now });
+  }
+  /** The object bound the key `hash` and signed it: the chat may get it now. Another hash (an older key) is ignored. */
+  signKey(hash: string, mac: string) {
+    const k = this.keyState.kind === "on" ? this.keyState.key : null;
+    if (!k || k.hash !== hash || k.mac === mac || !KEY_MAC.test(mac)) return;
+    this.setKey({ ...k, mac }, true);
   }
   /** When the key must be made again (unix seconds), or null without a key. */
   get rotateAt(): number | null {

@@ -120,7 +120,7 @@ test("this tab's place: a new object after each move, told to who listens (the m
   expect(moved).toEqual(["home", "none"]);
 });
 
-test("a tab that takes an agent's changes says so with its key's hash (only in that key's draft), also alone, and when it leaves its draft", () => {
+test("review #342 P2 'after a short reconnect the key ends' / 'turn off': a tab that takes an agent's changes says so with its key's hash (only in that key's draft), also alone, and when it leaves its draft", () => {
   const key = { hash: "a".repeat(64), since: 100, draft: "d1" };
   room.setRelay(true, key);
   expect(said.at(-1)).toMatchObject({ t: "here", draft: "d1", relay: true, key: { hash: key.hash, since: 100 } });

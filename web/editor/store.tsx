@@ -514,7 +514,8 @@ export function EditorProvider({
   useEffect(() => {
     const say = () => {
       const k = relay.chatKey();
-      room.setRelay(relay.open, k.kind === "on" ? { hash: k.key.hash, since: k.key.since, draft: k.key.draft } : null);
+      // Off: the tab says it takes no changes, on this socket and on each new one (presence keeps it).
+      room.setRelay(relay.open && !relay.off, k.kind === "on" ? { hash: k.key.hash, since: k.key.since, draft: k.key.draft } : null);
     };
     say();
     const a = relay.onChange(say);
@@ -1203,7 +1204,8 @@ export function EditorProvider({
         void relay
           .handle(m.handoff)
           .catch((e: unknown): Outcome => ({ status: "refused", reason: "error", detail: e instanceof Error ? e.message : String(e) }))
-          .then((o) => channel.reply(relayReply(m.id, o, MAX_RELAY_REPLY))),
+          .then((o) => channel.reply(m.id, relayReply(m.id, o, MAX_RELAY_REPLY))),
+      onKey: (m) => relay.signKey(m.hash, m.mac),
       // An idle editor that takes changes keeps a socket with a valid token (web/editor/watch.ts).
       fresh: () => relay.open,
     });
