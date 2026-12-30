@@ -14,9 +14,12 @@ import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@decocms/ui/components/toggle-group.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle, Check, ChevronRight, Copy01, File02, LinkExternal01, Play, Plus, RefreshCcw01, Trash01, Upload01, XClose } from "@untitledui/icons";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
-import { Chips, SearchField, usePill } from "./pill";
+import { useFocus } from "./focus";
+import { BigButton, Chips, Facts, PillOver, SearchField, Tile, usePill } from "./pill";
+import { Ask } from "./ui/ask";
+import { Settled } from "./ui/settled";
 import { SectionBody, SectionHeader } from "./ui/section";
 import type { Asset, AssetsApi } from "./assets";
 import { useAssetList } from "./assets";
@@ -69,7 +72,7 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-/** `canUpload` false: a phone's bar has no "Upload". */
+/** `canUpload` false: a phone has no "Upload", no "Replace" and no "Delete". */
 export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
@@ -78,6 +81,8 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<Asset | null>(null);
+  // More than one can go at a time, on a slow network: each ends only what is its own.
+  const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
   const [replacing, setReplacing] = useState<Asset | null>(null);
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -107,6 +112,36 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
     await list.load(null);
     if (failures.length) toast.error(failures.length === arr.length ? tr("assets.couldNotUploadTheFiles") : tr("assets.couldNotUploadOfFiles", { failed: failures.length, total: arr.length }), { description: failures.join(" · ") });
     else toast.success(arr.length === 1 ? tr("assets.fileUploaded") : tr("assets.filesUploaded", { count: arr.length }));
+  };
+
+  const openKey = useRef(selectedKey);
+  openKey.current = selectedKey;
+  // The search can change while a file goes.
+  const reload = useRef(list.load);
+  reload.current = list.load;
+  const deleteFile = async (item: Asset) => {
+    if (deleting.has(item.key)) return;
+    setDeleting((now) => new Set(now).add(item.key));
+    try {
+      await api.remove(item.key);
+      toast.success(tr("assets.fileDeleted"));
+      // Its picture goes too, so its drawer has nowhere to give the focus back to: the title of the screen takes it.
+      if (phone && openKey.current === item.key) setTimeout(() => panel?.querySelector("h1")?.focus({ preventScroll: true }));
+      setSelectedKey((now) => (now === item.key ? null : now));
+      setPendingDelete((now) => (now?.key === item.key ? null : now));
+      await reload.current(null);
+    } catch (e) {
+      toast.error(tr("assets.couldNotDeleteTheFile"), { description: errText(e) });
+    } finally {
+      setDeleting((now) => new Set([...now].filter((key) => key !== item.key)));
+    }
+  };
+
+  // The drawer gives the focus back to the file that it came from.
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const closeDrawer = () => {
+    setSelectedKey(null);
+    setTimeout(() => opener.current?.isConnected && opener.current.focus({ preventScroll: true }));
   };
 
   const items = list.page?.items ?? [];
@@ -171,7 +206,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
       search.trim() ? (
         <Empty kind="results" title={tr("assets.noFileMatches")} body={tr("assets.tryAnotherSearchOrLoadMore")} />
       ) : (
-        <Empty kind="none" title={tr("assets.noFilesYet")} body={tr("assets.dropFilesHereOrUseUpload")} actions={[{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: busy }]} />
+        <Empty kind="none" title={tr("assets.noFilesYet")} body={phone ? (canUpload ? tr("assets.useUpload") : undefined) : tr("assets.dropFilesHereOrUseUpload")} actions={phone ? [] : [{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: busy }]} />
       )
     ) : visible.length === 0 ? (
       <Empty kind="results" title={tr("assets.noFilesOfThisType")} body={tr("assets.pickAnotherFilterOrLoadMore")} />
@@ -214,15 +249,26 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
               {columns.map((column, i) => (
                 // Column buckets are positional, so the index is the identity.
                 <div key={i} className="flex min-w-0 flex-1 flex-col gap-2.5">
-                  {column.map((item) => (
-                    <AssetTile key={item.key} item={item} selected={item.key === selectedKey} onSelect={() => setSelectedKey(item.key === selectedKey ? null : item.key)} />
-                  ))}
+                  {column.map((item) =>
+                    phone ? (
+                      <PhoneAssetTile
+                        key={item.key}
+                        item={item}
+                        onOpen={(el) => {
+                          opener.current = el;
+                          setSelectedKey(item.key);
+                        }}
+                      />
+                    ) : (
+                      <AssetTile key={item.key} item={item} selected={item.key === selectedKey} onSelect={() => setSelectedKey(item.key === selectedKey ? null : item.key)} />
+                    ),
+                  )}
                 </div>
               ))}
             </div>
             {list.page?.next && (
               <div className="flex justify-center py-4">
-                <Button variant="outline" size="sm" disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
+                <Button variant="outline" size="sm" className={cn(phone && "h-11 rounded-full px-5 text-[15px]")} disabled={list.loading} onClick={() => void list.load(list.page!.next)}>
                   {list.loading && <Spinner className="size-3.5" />}
                   {list.loading ? tr("common.loading") : tr("common.loadMore")}
                 </Button>
@@ -266,7 +312,8 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
         />
       </div>
 
-      {selected && (
+      {phone && <AssetDrawer item={selected} canWrite={canUpload} deleting={!!selected && deleting.has(selected.key)} onClose={closeDrawer} onReplace={() => setReplacing(selected)} onDelete={() => setPendingDelete(selected)} />}
+      {selected && !phone && (
         <AssetDetails
           key={selected.key}
           item={selected}
@@ -286,28 +333,40 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
           item={replacing}
           container={panel}
           onClose={() => {
-            setSelectedKey(replacing.key);
+            // On a phone the file's drawer stayed open under this one.
+            if (!phone) setSelectedKey(replacing.key);
             setReplacing(null);
           }}
           onReplaced={() => void list.load(null)}
         />
       )}
 
-      <DeleteAssetDialog
-        api={api}
-        item={pendingDelete}
-        onClose={() => setPendingDelete(null)}
-        onDeleted={(key) => {
-          if (key === selectedKey) setSelectedKey(null);
-          void list.load(null);
-        }}
-      />
+      {phone ? (
+        <Ask
+          question={pendingDelete && { title: tr("assets.delete", { name: displayName(pendingDelete.key) }), text: <DeleteText item={pendingDelete} />, action: tr("common.delete"), destructive: true }}
+          onClose={() => setPendingDelete(null)}
+          onYes={() => void deleteFile(pendingDelete!)}
+        />
+      ) : (
+        <DeleteAssetDialog item={pendingDelete} pending={!!pendingDelete && deleting.has(pendingDelete.key)} onClose={() => setPendingDelete(null)} onConfirm={(item) => void deleteFile(item)} />
+      )}
     </div>
   );
 }
 
+/** Two files can have the same name: the end of the address and the date say which one goes. */
+function DeleteText({ item }: { item: Asset }) {
+  const uploaded = uploadedOn(item);
+  return (
+    <>
+      <p className="pb-2 text-foreground [overflow-wrap:anywhere]">{uploaded ? `${item.key} · ${uploaded}` : item.key}</p>
+      <p>{tr("assets.theFileIsRemovedFromStorage")}</p>
+    </>
+  );
+}
+
 /** What a file looks like in the gallery and in its details. */
-function AssetPreview({ item, controls, onDimensions }: { item: Asset; controls?: boolean; onDimensions?(d: Dimensions): void }) {
+function AssetPreview({ item, controls, onDimensions, onFail, className = "block h-auto w-full" }: { item: Asset; controls?: boolean; onDimensions?(d: Dimensions): void; onFail?(): void; className?: string }) {
   const kind = assetKind(item.key);
   const src = previewUrl(item.publicUrl, item.lastModified);
   if (kind === "image")
@@ -316,10 +375,11 @@ function AssetPreview({ item, controls, onDimensions }: { item: Asset; controls?
         src={src}
         alt={displayName(item.key)}
         loading="lazy"
-        className="block h-auto w-full"
+        className={className}
         onLoad={(e) => onDimensions?.({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         onError={(e) => {
           e.currentTarget.style.display = "none";
+          onFail?.();
         }}
       />
     );
@@ -332,7 +392,8 @@ function AssetPreview({ item, controls, onDimensions }: { item: Asset; controls?
         muted
         playsInline
         controls={controls}
-        className="block h-auto w-full"
+        className={className}
+        onError={onFail}
         onLoadedMetadata={(e) => onDimensions?.({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })}
       />
     );
@@ -371,22 +432,103 @@ function AssetTile({ item, selected, onSelect }: { item: Asset; selected: boolea
   );
 }
 
-function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onClose(): void; onReplace(): void; onDelete(): void }) {
-  const [dimensions, setDimensions] = useState<Dimensions | null>(null);
-  const [copied, setCopied] = useState(false);
+/** A file on a phone: its name is under the picture, not over it. */
+function PhoneAssetTile({ item, onOpen }: { item: Asset; onOpen(el: HTMLButtonElement): void }) {
   const name = displayName(item.key);
-  const vtex = item.source === "vtex";
-  const uploaded = item.lastModified ? new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium" }).format(new Date(item.lastModified)) : null;
+  return (
+    <button type="button" onClick={(e) => onOpen(e.currentTarget)} aria-haspopup="dialog" aria-label={tr("assets.showDetailsFor", { name })} className="block w-full rounded-2xl text-left active:opacity-80 focus-ring">
+      <span className="relative block min-h-16 overflow-hidden rounded-2xl bg-muted">
+        <AssetPreview item={item} />
+        {assetKind(item.key) === "video" && (
+          <span className="absolute top-2 left-2 flex size-7 items-center justify-center rounded-full bg-black/60 text-white">
+            <Play size={12} />
+          </span>
+        )}
+      </span>
+      <span className="block px-1 pt-1.5 pb-1 text-[13px] leading-[18px]">
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
+      </span>
+    </button>
+  );
+}
 
+const uploadedOn = (item: Asset) => (item.lastModified ? new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium" }).format(new Date(item.lastModified)) : null);
+
+/** A file open on a phone: the drawer of the bar. `item` null: closed. */
+function AssetDrawer({ item, canWrite, deleting, onClose, onReplace, onDelete }: { item: Asset | null; canWrite: boolean; deleting: boolean; onClose(): void; onReplace(): void; onDelete(): void }) {
+  return (
+    <PillOver open={!!item} onClose={onClose} title={item ? displayName(item.key) : ""} subtitle={item && <span role="status">{deleting ? tr("assets.deleting") : formatSize(item.size)}</span>}>
+      {item && <AssetDrawerBody key={item.key} item={item} canWrite={canWrite} deleting={deleting} onReplace={onReplace} onDelete={onDelete} />}
+    </PillOver>
+  );
+}
+
+function AssetDrawerBody({ item, canWrite, deleting, onReplace, onDelete }: { item: Asset; canWrite: boolean; deleting: boolean; onReplace(): void; onDelete(): void }) {
+  const [dimensions, setDimensions] = useState<Dimensions | null>(null);
+  const [noPicture, setNoPicture] = useState(false);
+  const { copied, copyUrl } = useCopyUrl(item.publicUrl);
+  const vtex = item.source === "vtex";
+  const uploaded = uploadedOn(item);
+  const changes = canWrite && !vtex;
+  return (
+    <>
+      {noPicture ? (
+        <p className="rounded-[18px] bg-muted px-3.5 py-3 text-[15px] leading-[21px]">{tr("assets.cantBeShown")}</p>
+      ) : (
+      // A height that is known before the picture is: the drawer does not grow when it loads.
+      <div className={cn("flex items-center justify-center overflow-hidden rounded-[18px] bg-muted", assetKind(item.key) === "document" ? "h-32" : "h-[min(42dvh,340px)]")}>
+        <AssetPreview item={item} controls onDimensions={setDimensions} onFail={() => setNoPicture(true)} className="max-h-full max-w-full" />
+      </div>
+      )}
+      {/* The drawer opens under the finger that opened it: the second tap of a double tap is not for "Open". */}
+      <Settled at={item.key}>
+      {/* Four in a row need 360 px: below that, two rows. */}
+      <div className={cn("mt-3 grid gap-2", changes ? "grid-cols-4 max-[359px]:grid-cols-2" : "grid-cols-2")}>
+        <Tile icon={copied ? Check : Copy01} label={copied ? tr("common.copied") : tr("assets.copyUrl")} onClick={() => void copyUrl()} />
+        <Tile icon={LinkExternal01} label={tr("common.open")} href={item.publicUrl} />
+        {changes && <Tile icon={RefreshCcw01} label={tr("assets.replace")} disabled={deleting} onClick={onReplace} />}
+        {changes && <Tile icon={Trash01} label={tr("common.delete")} destructive disabled={deleting} onClick={onDelete} />}
+      </div>
+      </Settled>
+      <span role="status" className="sr-only">
+        {copied && tr("common.copied")}
+      </span>
+      {vtex && <p className="px-1 pt-3 text-[15px] leading-[21px] text-muted-foreground">{tr("assets.inVtex")}</p>}
+      <Facts
+        items={[
+          [tr("assets.type"), extensionTag(item.key).toUpperCase()],
+          [tr("assets.size"), formatSize(item.size)],
+          ...(dimensions ? [[tr("assets.dimensions"), `${dimensions.width} × ${dimensions.height}`] as [string, string]] : []),
+          ...(uploaded ? [[tr("assets.uploaded"), uploaded] as [string, string]] : []),
+        ]}
+      />
+      {/* The whole address, to read and to copy by hand where the browser refuses the clipboard. */}
+      <p className="px-1 text-[13px] leading-[18px] text-muted-foreground">URL</p>
+      <p className="px-1 text-[15px] leading-[21px] select-text [overflow-wrap:anywhere]">{item.publicUrl}</p>
+    </>
+  );
+}
+
+function useCopyUrl(url: string) {
+  const [copied, setCopied] = useState(false);
   const copyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(item.publicUrl);
+      await navigator.clipboard.writeText(url);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
       toast.error(tr("assets.couldNotCopyTheUrl"));
     }
   };
+  return { copied, copyUrl };
+}
+
+function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onClose(): void; onReplace(): void; onDelete(): void }) {
+  const [dimensions, setDimensions] = useState<Dimensions | null>(null);
+  const { copied, copyUrl } = useCopyUrl(item.publicUrl);
+  const name = displayName(item.key);
+  const vtex = item.source === "vtex";
+  const uploaded = uploadedOn(item);
 
   return (
     <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border p-4">
@@ -476,6 +618,20 @@ function ComparePreview({ src, kind, alt, onDimensions }: { src: string; kind: A
   );
 }
 
+/** One side of the comparison in the drawer of a phone. */
+function PhoneCompare({ label, name, facts, children }: { label: string; name: string; facts: string; children: ReactNode }) {
+  return (
+    <figure className="min-w-0">
+      <p className="pb-1.5 text-[13px] leading-[18px] text-muted-foreground">{label}</p>
+      <div className="flex h-36 items-center justify-center overflow-hidden rounded-[18px] bg-muted p-2 text-muted-foreground">{children}</div>
+      <figcaption className="pt-1.5 text-[13px] leading-[18px]">
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
+        <span className="text-muted-foreground">{facts}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 /** Replace a file in place: the URL stays, so every page that uses it shows the new one. */
 function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api: AssetsApi; item: Asset; container: HTMLElement | null; onClose(): void; onReplaced(): void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -485,6 +641,7 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
   const [dragging, setDragging] = useState(false);
   const [pending, setPending] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const phone = usePill() !== null;
   const name = displayName(item.key);
   const format = extensionTag(item.key).toUpperCase();
   const formatOk = !file || sameFormat(item.key, file.name);
@@ -517,6 +674,63 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
       toast.error(tr("assets.couldNotReplaceTheFile"), { description: errText(e) });
     }
   };
+
+  const picker = (
+    <input
+      ref={input}
+      type="file"
+      className="hidden"
+      accept={acceptFor(item.key)}
+      onChange={(e) => {
+        const next = e.target.files?.[0];
+        e.target.value = "";
+        choose(next);
+      }}
+    />
+  );
+
+  // The comparison is the question: it names the file, says that the live site changes, and waits for the button.
+  if (phone)
+    return (
+      <PillOver
+        open
+        onClose={close}
+        back={{ label: name, go: close }}
+        title={tr("assets.replace")}
+        footer={
+          <div className="flex flex-col gap-2">
+            <BigButton quiet disabled={pending} onClick={() => input.current?.click()}>
+              {file ? tr("assets.chooseAnother") : tr("assets.chooseFile")}
+            </BigButton>
+            <BigButton disabled={!file || !formatOk || pending} onClick={() => void confirm()}>
+              {pending && <Spinner className="size-4" />}
+              {pending ? tr("assets.replacing") : tr("assets.replace")}
+            </BigButton>
+          </div>
+        }
+      >
+        <p className="px-1 pb-3 text-[15px] leading-[21px] text-muted-foreground">{tr("assets.replacedAtOnce")}</p>
+        {/* Over the pictures: on a small phone what is under them is out of sight. */}
+        <div role="status" className="px-1 text-[15px] leading-[21px]">
+          {(!formatOk || ratioChanged) && (
+            <p className="flex gap-2 pb-3">
+              <AlertTriangle size={18} className={cn("mt-0.5 shrink-0", formatOk ? "text-warning" : "text-destructive")} />
+              {formatOk ? tr("assets.differentProportionItMayLookCropped") : tr("assets.chooseAFileToKeepThe", { format })}
+            </p>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-3 px-1">
+          <PhoneCompare label={tr("common.before")} name={name} facts={[formatSize(item.size), dimsText(before)].filter(Boolean).join(" · ")}>
+            <ComparePreview src={previewUrl(item.publicUrl, item.lastModified)} kind={assetKind(item.key)} alt={name} onDimensions={setBefore} />
+          </PhoneCompare>
+          <PhoneCompare label={tr("common.after")} name={file?.name ?? tr("assets.noFileYet")} facts={file ? [formatSize(file.size), dimsText(after)].filter(Boolean).join(" · ") : tr("assets.useTheSameFormatAndProportion", { format })}>
+            {file && fileUrl ? <ComparePreview src={fileUrl} kind={assetKind(file.name)} alt={file.name} onDimensions={setAfter} /> : <Upload01 size={24} aria-hidden />}
+          </PhoneCompare>
+        </div>
+        {file && formatOk && <p className="px-1 pt-3 text-[13px] leading-[18px] text-muted-foreground">{tr("assets.pagesMayShowTheOldFile")}</p>}
+        {picker}
+      </PillOver>
+    );
 
   return (
     <Sheet open onOpenChange={(open) => !open && close()}>
@@ -609,38 +823,13 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
             {pending ? tr("assets.replacing") : tr("assets.replace")}
           </Button>
         </SheetFooter>
-        <input
-          ref={input}
-          type="file"
-          className="hidden"
-          accept={acceptFor(item.key)}
-          onChange={(e) => {
-            const next = e.target.files?.[0];
-            e.target.value = "";
-            choose(next);
-          }}
-        />
+        {picker}
       </SheetContent>
     </Sheet>
   );
 }
 
-function DeleteAssetDialog({ api, item, onClose, onDeleted }: { api: AssetsApi; item: Asset | null; onClose(): void; onDeleted(key: string): void }) {
-  const [pending, setPending] = useState(false);
-  const confirmDelete = async () => {
-    if (!item) return;
-    setPending(true);
-    try {
-      await api.remove(item.key);
-      toast.success(tr("assets.fileDeleted"));
-      onDeleted(item.key);
-      onClose();
-    } catch (e) {
-      toast.error(tr("assets.couldNotDeleteTheFile"), { description: errText(e) });
-    } finally {
-      setPending(false);
-    }
-  };
+function DeleteAssetDialog({ item, pending, onClose, onConfirm }: { item: Asset | null; pending: boolean; onClose(): void; onConfirm(item: Asset): void }) {
   return (
     <AlertDialog open={!!item} onOpenChange={(open) => !open && !pending && onClose()}>
       <AlertDialogContent>
@@ -655,7 +844,7 @@ function DeleteAssetDialog({ api, item, onClose, onDeleted }: { api: AssetsApi; 
             disabled={pending}
             onClick={(e) => {
               e.preventDefault();
-              void confirmDelete();
+              if (item) onConfirm(item);
             }}
           >
             {pending && <Spinner className="size-3.5" />}
@@ -671,12 +860,17 @@ const SKELETON_HEIGHTS = ["h-40", "h-56", "h-32", "h-48", "h-36", "h-52", "h-44"
 
 /** The loading masonry: tiles of mixed heights in the gallery's columns. */
 export function MasonrySkeleton() {
+  const phone = useFocus().on;
   return (
     <div className="flex items-start gap-2.5">
       {Array.from({ length: 5 }, (_, c) => (
         <div key={c} className={cn("min-w-0 flex-1 flex-col gap-2.5", c < 2 ? "flex" : c < 4 ? "hidden md:flex" : "hidden lg:flex")}>
           {[0, 1].map((r) => (
-            <Skeleton key={r} className={cn("w-full rounded-xl", SKELETON_HEIGHTS[(c * 2 + r) % SKELETON_HEIGHTS.length])} />
+            <Fragment key={r}>
+              <Skeleton className={cn("w-full rounded-xl", phone && "rounded-2xl", SKELETON_HEIGHTS[(c * 2 + r) % SKELETON_HEIGHTS.length])} />
+              {/* The name under each file. */}
+              {phone && <Skeleton className="mx-1 mb-2 h-3 w-2/3" />}
+            </Fragment>
           ))}
         </div>
       ))}
