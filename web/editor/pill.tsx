@@ -783,7 +783,7 @@ export function Label({ children }: { children: ReactNode }) {
 }
 
 export function Group({ children }: { children: ReactNode }) {
-  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0">{children}</div>;
+  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0!">{children}</div>;
 }
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";

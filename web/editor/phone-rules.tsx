@@ -110,7 +110,7 @@ export function PhoneCampaigns({ values, open, onOpen, onChange, onDelete, canWr
       {groups.map(({ id, names: inside }) => {
         const title = CAMPAIGN_GROUPS.find((g) => g.id === id)!.label;
         return (
-          <section key={id} aria-label={title}>
+          <section key={id} aria-label={title} className="pt-3">
             <Label>{title}</Label>
             <Group>
               {inside.map((name) => {
@@ -252,7 +252,7 @@ export function PhoneRulesSkeleton({ campaigns }: { campaigns: boolean }) {
   const rows = (n: number) => (
     <Group>
       {Array.from({ length: n }, (_, i) => (
-        <div key={i} className={cn("flex items-center gap-3 px-3.5", campaigns ? "h-13" : "h-14")}>
+        <div key={i} className={"flex h-13 items-center gap-3 px-3.5"}>
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <Skeleton className="h-3.5 w-2/5" />
             <Skeleton className="h-3 w-24" />
@@ -268,7 +268,7 @@ export function PhoneRulesSkeleton({ campaigns }: { campaigns: boolean }) {
         <>
           <PhoneMonth campaigns={[]} colors={new Map()} />
           <Label>
-            <Skeleton className="my-[3px] h-3 w-20" />
+            <Skeleton className="my-[3px] h-[12px] w-20" />
           </Label>
         </>
       )}
