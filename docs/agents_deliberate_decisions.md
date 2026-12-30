@@ -1694,3 +1694,15 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place and asks the person to check it.
 - Undo: Revert the pull request. Its links then open the page in the person's own draft.
 - Status: open
+
+### 2026-12-30 · perf/section-open-tanstack · A closed block select draws one item
+
+- Agent: claude-opus-5-5
+- Context: The select of a union's blocks (a loader or a section field) is a Radix Select. Closed, Radix still draws every item into a detached fragment, to find the label of the selected one. A `Product[]` field of a site with many apps can have hundreds of loaders, so each open of a form drew hundreds of items per field. In a local benchmark, a form with 400 loaders opened in about 48 ms, and in about 12 ms with this change. RUM: `section_open` is about 150 ms on two commerce sites and 15-25 ms on the others; this change is a hypothesis for a part of that gap.
+- Decision:
+  - `RefSelect` (`fields/any-of-field.tsx`) controls `open`. Closed, it draws only the selected item (the trigger keeps its label). Open, it draws all of them.
+  - Only this select changes. The enum and inline union selects have few items.
+- Other options: a Combobox that searches (a larger change of the UI); keep the Select and accept the cost.
+- Risk: low. A key typed on the closed trigger no longer jumps to an item that starts with it: the trigger opens the list with Enter, Space or an arrow, and the typeahead works in the open list.
+- Undo: Revert the pull request.
+- Status: open
