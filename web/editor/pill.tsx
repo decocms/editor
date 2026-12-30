@@ -694,7 +694,8 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
   const front = pill?.front === id && shown;
   useEffect(() => {
     const node = el.current;
-    if (front && node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
+    // A field with `data-autofocus` takes it: `autoFocus` runs too early, while the panel is still inert.
+    if (front && node && !node.contains(document.activeElement)) (node.querySelector<HTMLElement>("[data-autofocus]") ?? node).focus({ preventScroll: true });
   }, [front]);
   useEffect(() => {
     if (front && (!document.activeElement || document.activeElement === document.body)) el.current?.focus({ preventScroll: true });
@@ -751,7 +752,7 @@ function Layer({ id, shown, title, subtitle, back, end, size = "fit", footer, ba
         ) : c.title && c.end !== null ? (
           <div className="flex min-h-12 items-center pr-2 pl-5">
             <div className="min-w-0 flex-1">
-              <h2 className="truncate text-xl leading-[26px] font-bold tracking-[-0.015em]">{c.title}</h2>
+              <h2 className="line-clamp-2 text-xl leading-[26px] break-words font-bold tracking-[-0.015em]">{c.title}</h2>
               {c.subtitle && <p className="truncate text-[13px] leading-4 text-muted-foreground">{c.subtitle}</p>}
             </div>
             {c.end && <HeaderButton onClick={() => leave(c.end!.go)} strong>{c.end.label}</HeaderButton>}
@@ -782,7 +783,7 @@ export function Label({ children }: { children: ReactNode }) {
 }
 
 export function Group({ children }: { children: ReactNode }) {
-  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0">{children}</div>;
+  return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0!">{children}</div>;
 }
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
@@ -917,6 +918,18 @@ export function Chips<T extends string>({ label, value, options, onChange }: { l
       ))}
     </div>
   );
+}
+
+/** Gives the focus back to what had it, when a panel over the screen closes. */
+export function useFocusBack(open: boolean) {
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement as HTMLElement | null;
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    return () => void setTimeout(() => opener.current?.isConnected && opener.current.focus({ preventScroll: true }));
+  }, [open]);
 }
 
 /** One choice of a few, that shows what is chosen and asks in the drawer: a range, an order. `short`: for the button. */
