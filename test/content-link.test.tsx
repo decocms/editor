@@ -1,7 +1,9 @@
 // Content links in this editor's address (web/editor/content-link.tsx): built, read back, taken once.
-import { useDom } from "./dom";
+import { createRoot, useDom } from "./dom";
 import { describe, expect, test } from "bun:test";
-import { contentLinkUrl, parseContentLink, resetContentLink, takeContentLink } from "../web/editor/content-link";
+import { act } from "react";
+import { EDITOR_ORIGIN_META } from "../web/studio-modules-origin";
+import { LinkSiteProvider, useContentLink, contentLinkUrl, parseContentLink, resetContentLink, takeContentLink } from "../web/editor/content-link";
 
 useDom();
 
@@ -27,5 +29,18 @@ describe("content links", () => {
     expect(location.pathname + location.search + location.hash).toBe("/acme/shop/content?x=1#h");
     history.replaceState(null, "", "/acme/shop/content?block=b");
     expect(takeContentLink()).toBeNull();
+  });
+
+  test("in a host's frame, a link goes to the editor's address, not to the frame's", async () => {
+    const meta = document.head.appendChild(document.createElement("meta"));
+    meta.name = EDITOR_ORIGIN_META;
+    meta.content = "https://editor.example.com";
+    let url = "";
+    const Copy = () => ((url = useContentLink()!({ block: "Header" })), null);
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<LinkSiteProvider value={{ org: "acme", site: "shop" }}><Copy /></LinkSiteProvider>));
+    expect(url).toBe("https://editor.example.com/acme/shop/content?block=Header");
+    await act(async () => root.unmount());
+    meta.remove();
   });
 });

@@ -49,7 +49,7 @@ async function show(answer: (path: string, view?: string) => unknown = (path, vi
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={false}>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={false}>
         <FocusProvider on={phone}>
           <FocusFrame sections={SECTIONS} section="monitoring" onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>
             <MonitorProvider call={call}>

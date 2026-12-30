@@ -38,7 +38,7 @@ async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollbac
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite>
         <FocusProvider on={phone}>
           <FocusFrame sections={SECTIONS} section="releases" onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>
             <Grab />

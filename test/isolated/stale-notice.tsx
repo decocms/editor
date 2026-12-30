@@ -66,7 +66,7 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
   });
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" watch={watch}>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" watch={watch}>
         <Grab />
         <StaleNotice name="home" isPage />
         <div data-form-block="home">
@@ -115,10 +115,10 @@ const press = async (name: string) => {
   await idle();
 };
 const at = 1793800000;
-const saved = (version: string | null, by = "usr_bia", draft = "ana-1"): Change => ({ t: "saved", draft, blocks: { home: version }, by, at });
+const saved = (version: string | null, by = "usr_bia", draft = "ana-draft001"): Change => ({ t: "saved", draft, blocks: { home: version }, by, at });
 const released = (by = "usr_bia"): Change => ({ t: "released", draft: "bia-2", by, at });
 /** The version of the page in the draft now. */
-const versionOf = async (cms: Awaited<ReturnType<typeof realCms>>) => (await cms.client("usr_bia").blocks("ana-1", ["home"])).versions.home!;
+const versionOf = async (cms: Awaited<ReturnType<typeof realCms>>) => (await cms.client("usr_bia").blocks("ana-draft001", ["home"])).versions.home!;
 
 describe("a page that changed elsewhere", () => {
   test("up to date: nothing on screen, also when the channel opens again", async () => {
@@ -312,8 +312,8 @@ describe("a saved block that the page uses changed elsewhere", () => {
   const menu = (title: string) => ({ __resolveType: "site/sections/Menu.tsx", title });
   /** The page uses Header Night, which uses Main Menu. Only the page is loaded. */
   const site = () => realCms({ home: home([ref("Header%20Night"), hero("Hello")]), "Header%20Night": { ...hero("Night"), menu: ref("Main Menu") }, "Main Menu": menu("Menu"), Unused: shelf("Unused") });
-  const versionIn = async (cms: Awaited<ReturnType<typeof realCms>>, name: string) => (await cms.client("usr_bia").blocks("ana-1", [name])).versions[name]!;
-  const savedOf = (name: string, version: string | null, by = "usr_bia"): Change => ({ t: "saved", draft: "ana-1", blocks: { [name]: version }, by, at });
+  const versionIn = async (cms: Awaited<ReturnType<typeof realCms>>, name: string) => (await cms.client("usr_bia").blocks("ana-draft001", [name])).versions[name]!;
+  const savedOf = (name: string, version: string | null, by = "usr_bia"): Change => ({ t: "saved", draft: "ana-draft001", blocks: { [name]: version }, by, at });
 
   test("saved in this draft: the page's notice names it, and the update reads it again", async () => {
     const cms = await site();

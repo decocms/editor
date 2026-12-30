@@ -26,4 +26,7 @@ describe("takeSettingsFocus", () => {
     expect(takeSettingsFocus("")).toBeNull();
     expect(takeSettingsFocus("#")).toBeNull();
   });
+  test("a broken escape in the hash names no field, and does not throw", () => {
+    for (const bad of ["#%", "#%E0%A4%A", "#100%"]) expect(takeSettingsFocus(bad)).toBe(bad.slice(1));
+  });
 });

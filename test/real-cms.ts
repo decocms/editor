@@ -15,13 +15,13 @@ const R1 = "fe6c5e0d97ff-0193a1f2-6800-7c3e-9d2a-4b8e1f0c7a55";
 
 export async function realCms(blocks: Record<string, unknown>) {
   const delivery = memoryDeliveryStore();
-  // Drafts by name: ana-1 is the one the editor opens; bia-2 is another person's draft, published on its own.
-  const slugs: Record<string, string> = { "ana-1": newDraftSlug(), "bia-2": newDraftSlug() };
+  // Drafts by name: ana-draft001 is the one the editor opens; bia-2 is another person's draft, published on its own.
+  const slugs: Record<string, string> = { "ana-draft001": newDraftSlug(), "bia-2": newDraftSlug() };
   await seedRelease(delivery.store, SITE, R1, blocks as Record<string, Record<string, unknown>>);
   let clock = 1793800000;
-  const draft = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "editor", createdAt: "2026-01-01T00:00:00Z", previewUrl: null, etag: null, pointer: null };
+  const draft = { name: "ana-draft001", slug: "ana-draft001", createdBy: "ana", via: "editor", createdAt: "2026-01-01T00:00:00Z", previewUrl: null, etag: null, pointer: null };
   /** One JSON-RPC body through the route, as `who`. */
-  const rpc = async (body: unknown, who: string, draftName = "ana-1") => {
+  const rpc = async (body: unknown, who: string, draftName = "ana-draft001") => {
     const storage = createCmsStorage({ store: delivery.store, site: SITE, slug: slugs[draftName]!, userId: who, via: "studio", applyNames: applyNamesOf(body), now: () => clock++ });
     const handler = createContentHandler(storage, { maxCommitAttempts: 1, bodyCacheBytes: 0 });
     const request = new Request("http://x/rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -57,13 +57,13 @@ export async function realCms(blocks: Record<string, unknown>) {
     transport,
     client: (who = "usr_ana") => new CmsClient(transport(who)),
     /** The block as the draft has it now. */
-    body: async (name: string) => (await other.blocks("ana-1", [name])).blocks[name],
+    body: async (name: string) => (await other.blocks("ana-draft001", [name])).blocks[name],
     /** Someone else (usr_bia) saves `body`, guarded by the draft's version now, as another editor would. */
     saveAsOther: async (name: string, change: (body: Record<string, unknown>) => Record<string, unknown>) => {
-      const idx = await other.index("ana-1");
-      const cur = (await other.blocks("ana-1", [name])).blocks[name] as Record<string, unknown>;
+      const idx = await other.index("ana-draft001");
+      const cur = (await other.blocks("ana-draft001", [name])).blocks[name] as Record<string, unknown>;
       const d = idx.draft[name];
-      await other.apply("ana-1", { set: { [name]: change(structuredClone(cur)) }, ifMatch: { [name]: d ? d.version : null } });
+      await other.apply("ana-draft001", { set: { [name]: change(structuredClone(cur)) }, ifMatch: { [name]: d ? d.version : null } });
     },
     /** Someone else changes `name` in their own draft (bia-2), from live, and publishes it. */
     publishAsOther: async (name: string, change: (body: Record<string, unknown>) => Record<string, unknown>) => {
@@ -81,9 +81,9 @@ export async function realCms(blocks: Record<string, unknown>) {
       return v ? readBlockBody(delivery.store, SITE, v) : undefined;
     },
     deleteAsOther: async (name: string) => {
-      const idx = await other.index("ana-1");
+      const idx = await other.index("ana-draft001");
       const d = idx.draft[name];
-      await other.apply("ana-1", { delete: [name], ifMatch: { [name]: d ? d.version : null } });
+      await other.apply("ana-draft001", { delete: [name], ifMatch: { [name]: d ? d.version : null } });
     },
   };
 }

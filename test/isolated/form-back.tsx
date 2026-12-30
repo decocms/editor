@@ -64,7 +64,7 @@ describe("the form's own trail (Content view)", () => {
     const Form = () => <BlockForm value={value} onChange={(v) => (value = v)} meta={meta as never} assetBase={null} savedBlocks={[]} />;
     await act(async () =>
       root.render(
-        <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com">
+        <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" userId="ana">
           <Form />
         </EditorProvider>,
       ),

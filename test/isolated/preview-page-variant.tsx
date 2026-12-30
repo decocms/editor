@@ -13,7 +13,7 @@ import { createRoot, FakeCms, longMeta, tick } from "../editor-harness";
 
 setDefaultTimeout(30_000);
 
-const POINTER = "drafts.example/sites/shop/drafts/ana-1/index.json@tok1";
+const POINTER = "drafts.example/sites/shop/drafts/ana-draft001/index.json@tok1";
 const PREVIEW = `https://preview.example/?__draft=${encodeURIComponent(POINTER)}`;
 const section = (n: number) => ({ __resolveType: "site/sections/Long.tsx", field1: `S${n}` });
 const withVariants = {
@@ -67,7 +67,7 @@ async function open(cms: FakeCms) {
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" previewFromSettings>
+      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" userId="ana" previewFromSettings>
         <ContentView mode="editor" />
       </EditorProvider>,
     ),
@@ -98,7 +98,7 @@ describe("the preview of a page with page variants (H-PL4)", () => {
     expect(cms.reads.flat()).toContain("pages-home");
     expect(p.seen).toHaveLength(1);
     expect(variantsIn(p.seen[0]!)).toBe(1);
-    expect(new URL(p.seen[0]!).searchParams.get("__draft")).toBe("drafts.example/sites/shop/drafts/ana-1/index.json?__variant=pages-home%40sections%3D0@tok1");
+    expect(new URL(p.seen[0]!).searchParams.get("__draft")).toBe("drafts.example/sites/shop/drafts/ana-draft001/index.json?__variant=pages-home%40sections%3D0@tok1");
     await p.release();
     // The body arrived: the same address, so no second document.
     expect(p.seen).toHaveLength(1);
@@ -170,7 +170,7 @@ describe("CmsClient.hasPageVariants", () => {
     localStorage.clear();
     const c = answer({ "pages-home": withVariants, "pages-plain": plain, Header: { __resolveType: "site/sections/Long.tsx" } }, { "pages-home": "vh", "pages-plain": "vp", Header: "vx" });
     expect(c.hasPageVariants("vh")).toBe(false);
-    await c.blocks("ana-1", ["pages-home", "pages-plain", "Header"]);
+    await c.blocks("ana-draft001", ["pages-home", "pages-plain", "Header"]);
     expect(c.hasPageVariants("vh")).toBe(true);
     expect(c.hasPageVariants("vp")).toBe(false);
     expect(c.hasPageVariants("vx")).toBe(false);
@@ -184,7 +184,7 @@ describe("CmsClient.hasPageVariants", () => {
   test("by name: a version never read here of a page whose last body read here had page variants (H-PV1)", async () => {
     localStorage.clear();
     const c = answer({ "pages-home": withVariants, "pages-plain": plain }, { "pages-home": "vh", "pages-plain": "vp" });
-    await c.blocks("ana-1", ["pages-home", "pages-plain"]);
+    await c.blocks("ana-draft001", ["pages-home", "pages-plain"]);
     // A later version of the page (a save, a publish): guessed from its name, also in the next visit.
     expect(c.hasPageVariants("vh2", "pages-home")).toBe(true);
     expect(answer({}, {}).hasPageVariants("vh2", "pages-home")).toBe(true);
@@ -194,7 +194,7 @@ describe("CmsClient.hasPageVariants", () => {
     // Without a name: only the versions read, as before.
     expect(c.hasPageVariants("vh2")).toBe(false);
     // The page's body is read again without page variants: its name is dropped.
-    await answer({ "pages-home": plain }, { "pages-home": "vh3" }).blocks("ana-1", ["pages-home"]);
+    await answer({ "pages-home": plain }, { "pages-home": "vh3" }).blocks("ana-draft001", ["pages-home"]);
     expect(answer({}, {}).hasPageVariants("vh4", "pages-home")).toBe(false);
     // The version read with them still counts.
     expect(answer({}, {}).hasPageVariants("vh", "pages-home")).toBe(true);
@@ -204,7 +204,7 @@ describe("CmsClient.hasPageVariants", () => {
     localStorage.clear();
     const blocks = Object.fromEntries(Array.from({ length: PAGE_VARIANT_NAME_HINTS + 1 }, (_, i) => [`pages-${i}`, withVariants]));
     const versions = Object.fromEntries(Object.keys(blocks).map((k) => [k, `v-${k}`]));
-    await answer(blocks, versions).blocks("ana-1", Object.keys(blocks));
+    await answer(blocks, versions).blocks("ana-draft001", Object.keys(blocks));
     const c = answer({}, {});
     expect(c.hasPageVariants("new", "pages-0")).toBe(false);
     expect(c.hasPageVariants("new", "pages-1")).toBe(true);
@@ -213,7 +213,7 @@ describe("CmsClient.hasPageVariants", () => {
 
   test("keeps the newest PAGE_VARIANT_HINTS versions", async () => {
     localStorage.clear();
-    for (let i = 0; i <= PAGE_VARIANT_HINTS; i++) await answer({ "pages-home": withVariants }, { "pages-home": `v${i}` }).blocks("ana-1", ["pages-home"]);
+    for (let i = 0; i <= PAGE_VARIANT_HINTS; i++) await answer({ "pages-home": withVariants }, { "pages-home": `v${i}` }).blocks("ana-draft001", ["pages-home"]);
     const c = answer({}, {});
     expect(c.hasPageVariants("v0")).toBe(false);
     expect(c.hasPageVariants("v1")).toBe(true);

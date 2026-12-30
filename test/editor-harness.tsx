@@ -76,7 +76,7 @@ export class FakeCms {
   }
   client(): CmsClient {
     const later = () => new Promise<void>((r) => setTimeout(r, 1));
-    const draft = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: this.previewUrl };
+    const draft = { name: "ana-draft001", slug: "ana-draft001", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: this.previewUrl };
     const api = {
       listDrafts: async () => [draft],
       getDraft: async () => draft,
@@ -119,7 +119,7 @@ export async function mountContent(cms: FakeCms) {
   const client = cms.client();
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com">
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana">
         <Grab />
         <ContentView />
       </EditorProvider>,

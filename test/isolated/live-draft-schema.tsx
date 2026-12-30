@@ -14,10 +14,10 @@ const tick = (ms = 10) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
 const at = 1793800000;
 const meta = (v: string) => ({ blocksMajor: 8, v, manifest: { blocks: {} }, schema: { definitions: {} } });
 
-/** Two drafts (ana-1 opens first, bia-2), each with its schema and preview server. */
+/** Two drafts (ana-draft001 opens first, bia-2), each with its schema and preview server. */
 function fakeCms() {
-  const schemas: Record<string, string> = { "ana-1": "main", "bia-2": "main" };
-  const servers: Record<string, string> = { "ana-1": "https://preview.acme.example.com", "bia-2": "https://preview.acme.example.com" };
+  const schemas: Record<string, string> = { "ana-draft001": "main", "bia-2": "main" };
+  const servers: Record<string, string> = { "ana-draft001": "https://preview.acme.example.com", "bia-2": "https://preview.acme.example.com" };
   const row = (name: string) => ({ name, slug: name, createdBy: "ana", via: "editor", createdAt: "2026-01-01T00:00:00Z", previewUrl: `${servers[name]}/?__draft=${name}` });
   const index = { revision: "r1", resolvedRef: null, entries: {}, draft: {} };
   /** Set by a test: holds the next schema read until it resolves. */
@@ -28,7 +28,7 @@ function fakeCms() {
     writes: 0,
     wrote: new Set<string>(),
     settled: async () => {},
-    listDrafts: async () => [row("ana-1"), row("bia-2")],
+    listDrafts: async () => [row("ana-draft001"), row("bia-2")],
     getDraft: async (name: string) => (await later(), reads.push(`draft ${name}`), row(name)),
     prefetchBoot: () => {},
     boot: async (name: string) => (await later(), { schema: meta(schemas[name]!), index, changes: { changes: {} } }),
@@ -63,7 +63,7 @@ async function open(cms: ReturnType<typeof fakeCms>) {
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={cms.client} person="ana@example.com" watch={watch}>
+      <EditorProvider org="acme" site="shop" client={cms.client} person="ana@example.com" userId="ana" watch={watch}>
         <Grab />
       </EditorProvider>,
     ),
@@ -90,10 +90,10 @@ describe("the open draft's own schema and preview address", () => {
   test("a schema push to the open draft shows its fields without a reload", async () => {
     const cms = fakeCms();
     const t = await open(cms);
-    expect(t.ed().draft?.name).toBe("ana-1");
+    expect(t.ed().draft?.name).toBe("ana-draft001");
     expect(t.schemaV()).toBe("main");
-    cms.schemas["ana-1"] = "pr";
-    await t.say({ t: "schema", draft: "ana-1", by: "usr_bia", at });
+    cms.schemas["ana-draft001"] = "pr";
+    await t.say({ t: "schema", draft: "ana-draft001", by: "usr_bia", at });
     expect(t.schemaV()).toBe("pr");
   });
 
@@ -114,10 +114,10 @@ describe("the open draft's own schema and preview address", () => {
     const t = await open(cms);
     let release = () => {};
     cms.hold.schema = new Promise<void>((r) => (release = r));
-    cms.schemas["ana-1"] = "pr";
-    t.tell({ t: "schema", draft: "ana-1", by: "usr_bia", at });
+    cms.schemas["ana-draft001"] = "pr";
+    t.tell({ t: "schema", draft: "ana-draft001", by: "usr_bia", at });
     await tick(5);
-    expect(cms.reads).toContain("schema ana-1");
+    expect(cms.reads).toContain("schema ana-draft001");
     await act(async () => t.ed().selectDraft("bia-2"));
     for (let i = 0; i < 50 && t.ed().draft?.name !== "bia-2"; i++) await tick();
     await tick(20);
@@ -131,10 +131,10 @@ describe("the open draft's own schema and preview address", () => {
   test("a new preview address for the open draft moves its preview", async () => {
     const cms = fakeCms();
     const t = await open(cms);
-    expect(t.ed().previewOf("/shoes")).toBe("https://preview.acme.example.com/shoes?__draft=ana-1");
-    cms.servers["ana-1"] = "https://pr-1.acme.example.com";
-    await t.say({ t: "preview", draft: "ana-1", previewServerUrl: "https://pr-1.acme.example.com", by: "usr_bia", at });
-    expect(t.ed().previewOf("/shoes")).toBe("https://pr-1.acme.example.com/shoes?__draft=ana-1");
+    expect(t.ed().previewOf("/shoes")).toBe("https://preview.acme.example.com/shoes?__draft=ana-draft001");
+    cms.servers["ana-draft001"] = "https://pr-1.acme.example.com";
+    await t.say({ t: "preview", draft: "ana-draft001", previewServerUrl: "https://pr-1.acme.example.com", by: "usr_bia", at });
+    expect(t.ed().previewOf("/shoes")).toBe("https://pr-1.acme.example.com/shoes?__draft=ana-draft001");
     // The schema does not move with it.
     expect(t.schemaV()).toBe("main");
   });

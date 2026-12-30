@@ -29,7 +29,7 @@ import { readRecent, rememberRecent } from "./landing/logic";
 import { SignInScreen, signInGate } from "./sign-in";
 import { startEditorRum } from "./editor/rum";
 import { setEditorFlowHost } from "./editor/perf";
-import { studioModulesOrigin } from "./studio-modules-origin";
+import { editorOrigin, studioModulesOrigin } from "./studio-modules-origin";
 import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
@@ -83,7 +83,7 @@ const host: Host = {
     createKeys: null,
     hosts: () => call<{ status: number; body: unknown }>("get_data_hosts", { org, site }),
     saveHosts: (change) => call<{ status: number; body: unknown }>("set_data_hosts", { org, site, ...change }),
-    openEditor: () => void app.openLink({ url: `${studioModulesOrigin() ?? "https://editor.decocms.com"}/${org}/${site}/settings${siteDataSearch(true)}` }),
+    openEditor: () => void app.openLink({ url: `${editorOrigin()}/${org}/${site}/settings${siteDataSearch(true)}` }),
   }),
   assets: (org, site) => ({
     maxBytes: MCP_ASSET_MAX_BYTES,

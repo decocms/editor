@@ -10,10 +10,25 @@ import { authorizeScope, callbackUrl, exchangeCode, refreshToken, STUDIO_SILENT,
 
 export const auth = new Hono<{ Bindings: Env }>();
 
-// Only same-site relative paths after login.
-// Same-site relative paths only; /authorize?… is the MCP consent page (src/connect.ts), reached through login.
-export const safeNext = (next: string | undefined) =>
-  next && (/^\/[A-Za-z0-9._~\-/]*$/.test(next) || /^\/[A-Za-z0-9._~\-/]*\?[A-Za-z0-9._~\-%&=+]*$/.test(next) || /^\/authorize\?[^\\\s]*$/.test(next)) && !next.startsWith("//") ? next : "/";
+/** The most of the cookie that `next` takes, as the cookie writes it. A browser drops a cookie over 4 KB, and the sign-in with it. */
+const NEXT_MAX = 3_800;
+
+/**
+ * Where the login goes back to: an address of this site (path, query and `#`), else "/". /authorize?… is the MCP
+ * consent page (src/connect.ts). An address that is too long comes back as its path alone.
+ */
+export function safeNext(next: string | undefined): string {
+  // What a browser writes in an address: visible ASCII. It writes a space, a quote, `<` and `>` as escapes.
+  if (!next || !/^\/[\x21-\x7e]*$/.test(next) || /[\\<>"]/.test(next)) return "/";
+  const base = "https://editor.invalid";
+  const url = URL.canParse(next, base) ? new URL(next, base) : null;
+  // After `.` and `..` are resolved, a path that starts with `//` is another site too.
+  if (!url || url.origin !== base || url.pathname.startsWith("//")) return "/";
+  // `|` separates the parts of the cookie.
+  const fits = (at: string) => encodeURIComponent(at).length <= NEXT_MAX;
+  const whole = (url.pathname + url.search + url.hash).replaceAll("|", "%7C");
+  return fits(whole) ? whole : fits(url.pathname) ? url.pathname : "/";
+}
 
 const sha256 = async (s: string) => b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 

@@ -8,6 +8,7 @@
 // e.g. `slides.2.cta.label`, relative to the section's or the block's value. A link names no draft: whoever opens it
 // gets their own. The address keeps nothing of it once it is open.
 import { createContext, useContext, type ReactNode } from "react";
+import { editorOrigin } from "../studio-modules-origin";
 
 export interface ContentLink {
   block: string;
@@ -55,11 +56,12 @@ export function parseContentLink(search: string): ContentLink | null {
   return { block, ...(section !== undefined ? { section } : {}), ...(field ? { field } : {}) };
 }
 
-/** Builds links to this site's content; null outside a site (nothing to link to). */
+/** Builds links to this site's content; null outside a site (nothing to link to). A link goes to the editor's own
+ * address, also from a host's frame, whose address opens nothing. */
 export function useContentLink(): ((link: ContentLink) => string) | null {
   const at = useContext(LinkSite);
   if (!at || typeof location === "undefined") return null;
-  return (link) => contentLinkUrl(location.origin, at.org, at.site, link);
+  return (link) => contentLinkUrl(editorOrigin(), at.org, at.site, link);
 }
 
 let taken = false;

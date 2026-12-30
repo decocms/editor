@@ -4,6 +4,9 @@
 // (<meta name="deco-editor-origin">, see src/mcp.ts). Null when neither is an http(s) origin: no modules then.
 export const EDITOR_ORIGIN_META = "deco-editor-origin";
 
+/** The editor's public address, where every link to it goes. A page that knows no origin of its own has the production one. */
+export const editorOrigin = (...at: Parameters<typeof studioModulesOrigin>): string => studioModulesOrigin(...at) ?? "https://editor.decocms.com";
+
 const httpOrigin = (value: string | null | undefined): string | null => {
   if (!value) return null;
   try {

@@ -36,7 +36,7 @@ async function show(kind: "experiments" | "campaigns", canWrite = true, campaign
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={cms.client()} person="ana@example.com" userId="ana" canWrite={canWrite}>
         <Grab />
         <FocusProvider on>
           <FocusFrame sections={SECTIONS} section={kind === "campaigns" ? "calendar" : "experiments"} onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>

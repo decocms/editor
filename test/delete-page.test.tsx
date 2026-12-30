@@ -41,7 +41,7 @@ class FakeCms {
     for (const [k, v] of Object.entries(ifMatch)) if ((this.draft[k]?.version ?? null) !== v) throw new CmsError("conflict", 200, -32002);
   }
   client(): CmsClient {
-    const row = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: null, etag: null, pointer: null };
+    const row = { name: "ana-draft001", slug: "ana-draft001", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: null, etag: null, pointer: null };
     return {
       listDrafts: async () => [row],
       getDraft: async () => ({ ...row, pointer: `p@${this.n}` }),
@@ -74,7 +74,7 @@ async function mount(cms: FakeCms, ui: (ed: EditorState) => React.ReactNode = ()
   const client = cms.client();
   await act(async () =>
     root!.render(
-      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" canWrite={canWrite}>
+      <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId="ana" canWrite={canWrite}>
         <Grab />
       </EditorProvider>,
     ),

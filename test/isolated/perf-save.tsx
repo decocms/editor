@@ -31,7 +31,7 @@ async function open(cms: Awaited<ReturnType<typeof realCms>>) {
   const root = createRoot(host);
   await act(async () =>
     root.render(
-      <EditorProvider org="acme" site="shop" client={cms.client("usr_ana")} person="ana@example.com">
+      <EditorProvider org="acme" site="shop" client={cms.client("usr_ana")} person="ana@example.com" userId="ana">
         <Grab />
       </EditorProvider>,
     ),
