@@ -7,6 +7,7 @@ import { createRoot, useDom } from "./dom";
 import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import type { SiteAccess, SiteSettings } from "../src/studio";
 import { SectionView, SECTIONS, type Host } from "../web/editor";
+import { Empty } from "../web/editor/empty";
 import { useBarSays } from "../web/editor/bar-says";
 import { HostingView } from "../web/editor/hosting";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
@@ -273,6 +274,20 @@ describe("settings", () => {
     expect(buttons()).toEqual(["Menu", "Save"]);
     await click([...document.querySelectorAll("header button")].find((b) => b.textContent === "General")!);
     expect(field().value).toBe("https://b.example.com");
+  });
+});
+
+describe("an empty screen", () => {
+  test("its buttons have 44 px on a phone, and their own height on a wide screen", async () => {
+    for (const phone of [true, false]) {
+      const { render } = await mount(phone);
+      await render(<Empty kind="none" title="Nothing" actions={[{ label: "Start", onClick: () => {} }, { label: "Read", href: "https://example.com" }]} />);
+      const made = [...document.querySelectorAll("button, a")].filter((b) => b.textContent === "Start" || b.textContent === "Read");
+      expect(made.map((b) => b.classList.contains("h-11"))).toEqual([phone, phone]);
+      await act(async () => root?.unmount());
+      root = null;
+      document.body.innerHTML = "";
+    }
   });
 });
 

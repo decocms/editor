@@ -8,6 +8,7 @@ import { Check, ChevronDown, ChevronLeft, SearchMd, XCircle } from "@untitledui/
 import { createPortal, flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
+import { SETTLE_MS } from "./ui/settled";
 import { canGrow, dragHeight, letGoAt, letGoCloses, panelHeights, restDrag, side, stepSide } from "./pill-motion";
 
 /** The pill at rest, and as a chip. */
@@ -320,6 +321,14 @@ export function PillFrame({
   // A panel counts once its part of the editor has drawn it: a panel that nothing draws (a page that is gone) is the bar.
   const topOver = overs.filter((id) => id in heights).at(-1) ?? null;
   const front = topOver ?? (nav.panel && nav.panel in heights ? nav.panel : null);
+  // What was under a question or a list's drawer (`PillOver`) that has just closed does nothing for a moment: the second tap of a double tap on the drawer's
+  // button would press it. A press in another place is not that tap, so it counts at once.
+  const closed = useRef({ topOver, at: -Infinity, pressed: true, x: 0, y: 0 });
+  useLayoutEffect(() => {
+    if (closed.current.topOver && !front) Object.assign(closed.current, { topOver, at: performance.now(), pressed: false });
+    else closed.current.topOver = topOver;
+  }, [front, topOver]);
+  const settled = (e: { clientX: number; clientY: number }) => performance.now() - closed.current.at >= SETTLE_MS || Math.hypot(e.clientX - closed.current.x, e.clientY - closed.current.y) > DOUBLE_TAP_PX;
   const depth = topOver ? 10 + overs.indexOf(topOver) : trailOf(nav.panel).length;
   const before = useRef<{ front: string | null; depth: number; dir: -1 | 0 | 1 }>({ front: null, depth: 0, dir: 0 });
   if (before.current.front !== front) before.current = { front, depth, dir: front && before.current.front ? (depth >= before.current.depth ? 1 : -1) : 0 };
@@ -429,6 +438,18 @@ export function PillFrame({
       <div
         ref={frame}
         data-phone-frame={on || undefined}
+        onPointerDownCapture={(e) => {
+          if (front) Object.assign(closed.current, { x: e.clientX, y: e.clientY });
+          else closed.current.pressed = settled(e);
+        }}
+        onClickCapture={(e) => {
+          // A menu or a message drawn outside the frame is not under the drawer.
+          if (!on || front || !e.currentTarget.contains(e.target as Node)) return;
+          // A key has no place on the screen, and no double tap.
+          if (e.detail === 0 || (settled(e) && closed.current.pressed)) return;
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         className={cn("flex min-h-0 flex-1 flex-col", on && "relative overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]")}
       >
         <div
@@ -785,6 +806,9 @@ export function Label({ children }: { children: ReactNode }) {
 export function Group({ children }: { children: ReactNode }) {
   return <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-[18px] bg-card shadow-[0_0_0_1px_var(--border)] not-first:mt-3 [p+&]:mt-0!">{children}</div>;
 }
+
+/** Two taps nearer than this are one double tap. */
+const DOUBLE_TAP_PX = 40;
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 /** `whole`: the name and its line wrap, so nothing is cut (a list of a screen; a panel keeps one line). */

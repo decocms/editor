@@ -170,7 +170,7 @@ export function SectionView({
       <AssetsView />
     );
   if (section === "hosting") return <SiteHosting access={access} host={host} />;
-  if (section === "releases") return <SiteReleases />;
+  if (section === "releases") return <SiteReleases canRollback={access.perms?.includes("editor:release.rollback") ?? true} />;
   if (section === "settings")
     return (
       <Settings
@@ -193,10 +193,10 @@ function SiteHosting({ access, host }: { access: SiteAccess; host: Host }) {
   return <HostingView call={call} />;
 }
 
-function SiteReleases() {
+function SiteReleases({ canRollback }: { canRollback: boolean }) {
   const { client } = useEditor();
   const load = useCallback((cursor: string | null) => client.releases(cursor), [client]);
-  return <Releases load={load} />;
+  return <Releases load={load} canRollback={canRollback} />;
 }
 
 type SettingsView = "general" | "data";

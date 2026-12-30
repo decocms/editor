@@ -1543,5 +1543,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision: On a phone the comparison is a drawer over the file. It says that the live site changes at once, and "Replace" is off until a file is chosen. There is no second question. The drawer of a file also shows its whole address, which the mock does not have: a long name is cut in the title, and a browser can refuse the clipboard.
 - Other options: `Ask` after the comparison (two questions for one action); keep the sheet of the desktop (its columns do not fit).
 - Risk: low.
+
+### 2026-12-30 · phone-releases · On a phone, a release opens before it can roll back
+
+- Agent: claude-opus-5-6
+- Context: In Releases on a phone, a small "Roll back" button was on each row, near the finger that scrolls. The live release looked like the others. Gimenes approved a mock of this screen.
+- Decision:
+  - The live release is a card at the top. The other releases are rows, in groups by day, with the whole title.
+  - A row opens a drawer with the identifier, what is live now, and "Roll back". "Roll back" asks first, as before. "Cancel" goes back to the drawer.
+  - If the open release goes live in the meantime, the drawer and the question close.
+  - The drawer has no "Roll back" for a release that cannot be read, or for a person without the right to roll back. One line says why. A wide screen shows the button to a person without the right, as before, and the server refuses.
+  - If the live release is not in the loaded part of the list, the card shows its identifier.
+  - For 600 ms after a question or the drawer of a list closes, the screen and the bar under it ignore a tap in the same place (40 px). A tap in another place counts at once. The panels of the bar (sections, menu, review) do not do this, because people go fast from one to the next. The second tap of a double tap must not press what was under the drawer.
+  - At 640 px or less, the status colours of text in light are darker, for the 4.5:1 of WCAG AA. A wide screen keeps its colours, because nobody asked to change the desktop look.
+- Other options: "Roll back" on each row with a larger target (still near the finger that scrolls).
+- Risk: low. A wide screen has no change.
 - Undo: Revert the pull request.
 - Status: open

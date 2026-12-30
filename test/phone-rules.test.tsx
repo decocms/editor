@@ -189,6 +189,21 @@ describe("experiments", () => {
     await click(buttonNamed("Undo"));
     expect(JSON.stringify(body())).toBe(JSON.stringify(EXPERIMENTS));
   });
+  test("a double tap on Delete opens no other row that is behind the drawer", async () => {
+    await show("experiments");
+    await open("New hero");
+    const tap = (el: Element) =>
+      act(async () => {
+        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      });
+    await tap(buttonNamed("Delete")!);
+    await tap(row("A very long name"));
+    expect(drawer()).toBeNull();
+    await tick(SETTLE_MS + 20);
+    await tap(row("A very long name"));
+    expect(drawer()).not.toBeNull();
+  });
   test("a new one asks for its name, with the focus in the field, and opens", async () => {
     const { body } = await show("experiments");
     await tick(SETTLE_MS + 20);
