@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
-import { createRoot, useDom } from "./dom";
+import { createRoot, skip, useDom } from "./dom";
 import { buttonNamed, click, FakeCms, longMeta, tick, type } from "./editor-harness";
 import { AppFrame } from "../web/app-frame";
 import { SECTIONS } from "../web/editor";
@@ -126,7 +126,7 @@ describe("the bar", () => {
     // "Done" is where "Edit" was: the second tap of a double tap.
     await click([...bar().querySelectorAll("button")].at(-1)!);
     expect(p.focus().nav.editing).toBe(true);
-    await tick(SETTLE_MS + 20);
+    await skip(SETTLE_MS + 20);
     await click([...bar().querySelectorAll("button")].at(-1)!);
     expect(p.focus().nav.editing).toBe(false);
   });
@@ -663,20 +663,20 @@ describe("the height of a form while someone types", () => {
       await act(async () => input.focus());
       vv.height = 508;
       await act(async () => void vv.dispatchEvent(new Event("resize")));
-      await tick(KEYBOARD_WAIT_MS + 160);
+      await skip(KEYBOARD_WAIT_MS + 160);
       expect([taller(), (pill() as HTMLElement).style.height]).toEqual(["false", "292px"]);
     }));
   test("a keyboard that it does not tell of: the form gets the room, and gives it back", () =>
     typing(async (_vv, input) => {
       await act(async () => input.focus());
-      await tick(KEYBOARD_WAIT_MS + 160);
+      await skip(KEYBOARD_WAIT_MS + 160);
       expect(taller()).toBe("true");
       await act(async () => input.blur());
       await tick(160);
       expect(taller()).toBe("false");
       // A tap on the page that shows does the same, and the focus stays in the panel.
       await act(async () => input.focus());
-      await tick(KEYBOARD_WAIT_MS + 160);
+      await skip(KEYBOARD_WAIT_MS + 160);
       expect(taller()).toBe("true");
       const shade = [...pill().parentElement!.children].filter((e) => e.classList.contains("bg-scrim")).at(-1)!;
       expect(shade.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(false);
@@ -746,11 +746,11 @@ describe("the grip of a row", () => {
     await pointer(g, "pointermove", 110);
     await tick(40);
     await pointer(g, "pointerup", 110);
-    await tick(260);
-    await tick(1200);
+    await skip(260);
+    await skip(1200);
     expect([saved(p), up()]).toEqual([["two", "one", "three"], -1]);
     await click(buttonNamed("Undo"));
-    await tick(1200);
+    await skip(1200);
     expect(saved(p)).toEqual(["one", "two", "three"]);
   });
 
@@ -759,13 +759,13 @@ describe("the grip of a row", () => {
     await pointer(grip(0), "pointerdown", 30);
     await pointer(grip(0), "pointerup", 30);
     await click(grip(0));
-    await tick(260);
+    await skip(260);
     expect([front()!.getAttribute("aria-label"), up()]).toEqual(["Sections", -1]);
     await pointer(grip(0), "pointerdown", 30);
     await pointer(grip(0), "pointermove", 100);
     await tick(40);
     await key("Escape");
-    await tick(260);
+    await skip(260);
     expect([front()?.getAttribute("aria-label"), up(), p.cms.saves.length]).toEqual(["Sections", -1, 0]);
   });
 
@@ -776,7 +776,7 @@ describe("the grip of a row", () => {
     await pointer(grip(0), "pointerdown", 30);
     expect(document.querySelector("[data-move]")).toBeNull();
     await pointer(grip(0), "pointercancel", 30);
-    await tick(260);
+    await skip(260);
     expect(up()).toBe(-1);
   });
 
@@ -793,13 +793,13 @@ describe("the grip of a row", () => {
     // The row that the finger sees there: "two" is first again.
     await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
     expect(front()!.querySelector("input")!.value).toBe("one");
-    await tick(1500);
+    await skip(1500);
     expect(saved(p)).toEqual(["one", "two", "three"]);
     await click(buttonNamed("Back to Sections") ?? front()!.querySelector("button[aria-label^=Back]"));
     await dragFirst();
     await click(rows()[0]!.querySelector("button:not([data-sort-grip])"));
     expect(front()!.querySelector("input")!.value).toBe("two");
-    await tick(1500);
+    await skip(1500);
     expect(saved(p)).toEqual(["two", "one", "three"]);
   });
 
@@ -813,7 +813,7 @@ describe("the grip of a row", () => {
     await tick(30);
     expect(up()).toBe(-1);
     await pointer(grip(0), "pointerup", 110);
-    await tick(1500);
+    await skip(1500);
     expect([saved(p), p.cms.saves.length]).toEqual([["one", "two", "three, by Bia"], 0]);
   });
 
@@ -826,8 +826,8 @@ describe("the grip of a row", () => {
     await act(async () => p.edit("pages-Home", page(["one", "two", "three, edited"])));
     expect(up()).toBe(0);
     await pointer(grip(0), "pointerup", 110);
-    await tick(260);
-    await tick(1200);
+    await skip(260);
+    await skip(1200);
     expect(saved(p)).toEqual(["two", "one", "three, edited"]);
 
     await pointer(grip(0), "pointerdown", 30);
@@ -836,7 +836,7 @@ describe("the grip of a row", () => {
     await act(async () => p.edit("pages-Home", page(["new", "two", "one", "three, edited"])));
     expect(up()).toBe(-1);
     await pointer(grip(0), "pointerup", 110);
-    await tick(1500);
+    await skip(1500);
     expect(saved(p)).toEqual(["new", "two", "one", "three, edited"]);
     expect(document.body.textContent).toContain("The list changed. Nothing moved.");
   });
@@ -848,7 +848,7 @@ describe("the grip of a row", () => {
     await press("ArrowUp");
     await press("ArrowDown");
     await press("ArrowDown");
-    await tick(1500);
+    await skip(1500);
     expect([saved(p), document.activeElement === grip(2)]).toEqual([["two", "three", "one"], true]);
   });
 
@@ -964,7 +964,7 @@ test("a keyboard that the frame cannot see: the field goes to the top of its pan
     input.getBoundingClientRect = () => ({ top: 700, bottom: 740 }) as DOMRect;
     scroller.getBoundingClientRect = () => ({ top: 400, bottom: 600 }) as DOMRect;
     await act(async () => input.focus());
-    await tick(KEYBOARD_WAIT_MS + 60);
+    await skip(KEYBOARD_WAIT_MS + 60);
     expect([scroller.style.paddingBottom, scroller.scrollTop]).toEqual(["140px", 256]);
     await act(async () => input.blur());
     expect(scroller.style.paddingBottom).toBe("");
@@ -991,7 +991,7 @@ test("the next field, with the keyboard already open, does not count as a keyboa
     await act(async () => void vv.dispatchEvent(new Event("resize")));
     await act(async () => first!.blur());
     await act(async () => to.focus());
-    await tick(KEYBOARD_WAIT_MS + 60);
+    await skip(KEYBOARD_WAIT_MS + 60);
     expect(scroller.style.paddingBottom).toBe("");
   } finally {
     globalThis.matchMedia = real.matchMedia;
@@ -1077,7 +1077,7 @@ test("a change that was not saved shows in the open panel and over the bar, with
   p.broken.save = new CmsError("The storage is down.", 503);
   await click(document.querySelector("[data-section-row] button[aria-expanded]"));
   await click(document.querySelector("[data-move=down]"));
-  await tick(1500);
+  await skip(1500);
   expect(front()!.contains(problem())).toBe(true);
   expect(problem()!.textContent).toBe("Not savedThe storage is down.Retry");
   expect(document.querySelector("[data-sonner-toast]")).toBeNull();
@@ -1086,7 +1086,7 @@ test("a change that was not saved shows in the open panel and over the bar, with
   expect(problem()).not.toBeNull();
   p.broken.save = null;
   await click(buttonNamed("Retry"));
-  await tick(1500);
+  await skip(1500);
   expect(problem()).toBeNull();
 });
 
@@ -1097,7 +1097,7 @@ test("on a wide screen, \"Not saved\" stays in a section with no draft bar, and 
   p.broken.save = new CmsError("The storage is down.", 503);
   const page = p.cms.blocks["pages-Home"] as Record<string, unknown>;
   await act(async () => p.edit("pages-Home", { ...page, name: "Start" }));
-  await tick(1500);
+  await skip(1500);
   expect(toasted()).toBe(true);
   await p.render("releases", false);
   await tick(30);

@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { createRoot, useDom } from "./dom";
+import { createRoot, useDom, skip } from "./dom";
 import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
@@ -82,7 +82,7 @@ async function show(w: World = world(), phone = true) {
 const front = () => document.querySelector<HTMLElement>("[data-pill] [data-front]");
 const inFront = (name: string) => [...front()!.querySelectorAll<HTMLButtonElement>("button,a")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
 const row = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("section button")].find((b) => b.textContent!.startsWith(text))!;
-const settle = () => tick(SETTLE_MS + 20);
+const settle = () => skip(SETTLE_MS + 20);
 const open = async (text: string) => {
   await click(row(text));
   await settle();
@@ -557,6 +557,8 @@ describe("a wide screen has the same questions", () => {
     await menu("Actions for API_URL", "Edit");
     await escape();
     expect([!!dialog(), !!question()]).toEqual([false, false]);
+    await tick(60);
+    expect(document.activeElement === buttonNamed("Actions for API_URL")).toBe(true);
     await edit("mine");
     await escape();
     expect(question()!.textContent).toContain("Discard what you typed?");
@@ -566,6 +568,33 @@ describe("a wide screen has the same questions", () => {
     await press("Cancel", dialog());
     await press("Discard");
     expect([!!dialog(), !!question(), w.writes]).toEqual([false, false, []]);
+    await tick(60);
+    expect(document.activeElement === buttonNamed("Actions for API_URL")).toBe(true);
+  });
+  const typeIn = (id: string, value: string) =>
+    act(async () => {
+      const field = document.getElementById(id) as HTMLInputElement;
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  test.each([["Add domain", "hosting-domain"], ["Add variable", "hosting-var-name"]])("%s asks too; a no goes back to the field, a yes to the button", async (button, id) => {
+    await wide(one());
+    await click(buttonNamed(button));
+    await press("Cancel", dialog());
+    expect([!!dialog(), !!question()]).toEqual([false, false]);
+    await click(buttonNamed(button));
+    await typeIn(id, "NEW");
+    // As a click outside does.
+    await act(async () => dialog()!.focus());
+    await press("Cancel", dialog());
+    expect(question()!.textContent).toContain("Discard what you typed?");
+    await press("Cancel");
+    expect([document.activeElement?.id, (document.activeElement as HTMLInputElement).value]).toEqual([id, "NEW"]);
+    await press("Cancel", dialog());
+    await press("Discard");
+    await tick(60);
+    expect([!!dialog(), document.activeElement === buttonNamed(button)]).toEqual([false, true]);
   });
   test("a list that cannot be read is said in the form, and nothing is written", async () => {
     const w = await wide(one());

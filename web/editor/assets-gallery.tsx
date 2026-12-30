@@ -73,7 +73,7 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-/** `canUpload` false: a drop is refused, and there is no "Upload"; a phone has no "Replace" and no "Delete". */
+/** `canUpload` false: a drop is refused, and there is no "Upload", no "Replace" and no "Delete". */
 export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
@@ -303,6 +303,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
         <AssetDetails
           key={selected.key}
           item={selected}
+          canWrite={canUpload}
           onClose={() => setSelectedKey(null)}
           onReplace={() => {
             setReplacing(selected);
@@ -509,7 +510,7 @@ function useCopyUrl(url: string) {
   return { copied, copyUrl };
 }
 
-function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onClose(): void; onReplace(): void; onDelete(): void }) {
+function AssetDetails({ item, canWrite, onClose, onReplace, onDelete }: { item: Asset; canWrite: boolean; onClose(): void; onReplace(): void; onDelete(): void }) {
   const [dimensions, setDimensions] = useState<Dimensions | null>(null);
   const { copied, copyUrl } = useCopyUrl(item.publicUrl);
   const name = displayName(item.key);
@@ -547,7 +548,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
       </div>
       {vtex && <p className="text-xs text-muted-foreground">{tr("assets.inVtex")}</p>}
       <div className="mt-auto flex items-center gap-2 pt-2">
-        {!vtex && (
+        {canWrite && !vtex && (
           <Button variant="outline" size="sm" onClick={onReplace}>
             <RefreshCcw01 size={14} /> {tr("assets.replace")}
           </Button>
@@ -557,7 +558,7 @@ function AssetDetails({ item, onClose, onReplace, onDelete }: { item: Asset; onC
             <LinkExternal01 size={14} /> {tr("common.open")}
           </a>
         </Button>
-        {!vtex && (
+        {canWrite && !vtex && (
           <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:text-destructive" onClick={onDelete}>
             <Trash01 size={14} /> {tr("common.delete")}
           </Button>

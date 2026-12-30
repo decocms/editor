@@ -321,14 +321,14 @@ export function PhoneHostingDrawer({ data, open, onOpen, asksDeploy, onAskDeploy
     body = <DomainForm busy={busy} error={error} typed={typed} onSave={addDomain} />;
   } else if (open?.kind === "add-var") {
     title = tr("hosting.addVariable");
-    body = <VarForm vars={data?.env.data.vars ?? []} busy={busy} error={error} typed={typed} onSave={saveVar} />;
+    body = <VarForm key="add" vars={data?.env.data.vars ?? []} busy={busy} error={error} typed={typed} onSave={saveVar} />;
   } else if (page === "logs" && logs?.commit) {
     title = tr("hosting.buildLogs");
     subtitle = `${logs.commit.slice(0, 7)} · ${envText(logs.env)}`;
     body = <Logs get={get} commit={logs.commit} env={logs.env} />;
   } else if (page === "edit" && variable) {
     title = tr("common.edit");
-    body = <VarForm vars={data?.env.data.vars ?? []} was={variable} busy={busy} error={error} typed={typed} onSave={saveVar} />;
+    body = <VarForm key={`${variable.scope}:${variable.name}`} vars={data?.env.data.vars ?? []} was={variable} busy={busy} error={error} typed={typed} onSave={saveVar} />;
   } else if (domain) {
     subtitle = status(line(DOMAIN_STATUS[domain.status].label, domain.canonical && tr("hosting.canonical")));
     body = (

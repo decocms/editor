@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { createRoot, useDom } from "./dom";
+import { createRoot, skip, stopClock, useDom } from "./dom";
 import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import type { CmsClient } from "../web/editor/cms";
@@ -21,7 +21,9 @@ afterEach(async () => {
 
 const release = (id: string, message: string | null, publishedAt: string) => ({ id, status: "previous", meta: { previous: null, author: "ana", via: "web", message, publishedAt } });
 
+/** A second tap must come in the wait of the page, also on a slow machine: only `skip` moves the clock. */
 async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollback?: boolean) {
+  stopClock();
   const calls: string[] = [];
   const page = { live: "rel3", revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z"), release("rel2", "Boots", "2026-12-28T10:00:00Z"), release("rel1", null, "2026-12-27T10:00:00Z")], nextCursor: null, ...over } as unknown as ReleasesPage;
   const client = {
@@ -73,7 +75,7 @@ const opener = () => [...document.querySelectorAll<HTMLElement>("[data-pill] [da
 const open = async (phone: boolean, title = "Boots") => {
   if (!phone) return void (await click(buttonNamed(`Roll back to ${title}`)));
   await click([...document.querySelectorAll("section button")].find((b) => !b.closest("[data-pill]") && b.textContent!.startsWith(title))!);
-  await tick(SETTLE_MS + 20);
+  await skip(SETTLE_MS + 20);
   await click(opener()!);
 };
 
@@ -99,7 +101,7 @@ for (const phone of [false, true])
       // On a phone "no" goes back to the release, which is still open.
       if (phone) {
         opener()!.focus();
-        await tick(SETTLE_MS + 20);
+        await skip(SETTLE_MS + 20);
         await click(opener()!);
       } else await open(phone);
       await tick();
@@ -114,7 +116,7 @@ for (const phone of [false, true])
       const calls = await show(phone);
       await open(phone);
       await tick();
-      await tick(SETTLE_MS);
+      await skip(SETTLE_MS + 20);
       const yes = answer("Roll back");
       await tap(yes);
       await tap(yes);
@@ -132,7 +134,7 @@ for (const phone of [false, true])
       await click(yes);
       // Pressed too early, and let go after the wait.
       await act(async () => void yes.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
-      await tick(SETTLE_MS);
+      await skip(SETTLE_MS + 20);
       await act(async () => void yes.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
       expect(calls).toEqual([]);
       expect(question()).not.toBeNull();
@@ -142,7 +144,7 @@ for (const phone of [false, true])
     test("a key answers, after the wait", async () => {
       const calls = await show(phone);
       await open(phone);
-      await tick(SETTLE_MS + 20);
+      await skip(SETTLE_MS + 20);
       await click(answer("Roll back"));
       expect(calls).toEqual(["rel2"]);
     });
@@ -176,7 +178,7 @@ describe("the list of a phone", () => {
   test("a double tap on the last yes opens no release that is behind it", async () => {
     const calls = await show(true);
     await open(true);
-    await tick(SETTLE_MS + 20);
+    await skip(SETTLE_MS + 20);
     await tap(answer("Roll back"));
     for (let i = 0; i < 4; i++) await tick();
     expect(calls).toEqual(["rel2"]);
@@ -184,7 +186,7 @@ describe("the list of a phone", () => {
     await tick();
     expect(drawer()).toBeNull();
     // A tap that starts after the wait counts.
-    await tick(SETTLE_MS);
+    await skip(SETTLE_MS + 20);
     await tap(rowOf("Winter"));
     await tick();
     expect(drawer()!.getAttribute("aria-label")).toBe("Winter");
@@ -192,7 +194,7 @@ describe("the list of a phone", () => {
   test("a tap in another place counts at once", async () => {
     await show(true);
     await open(true);
-    await tick(SETTLE_MS + 20);
+    await skip(SETTLE_MS + 20);
     await tap(answer("Roll back"), 700);
     for (let i = 0; i < 4; i++) await tick();
     await tap(rowOf("Winter"), 690);
