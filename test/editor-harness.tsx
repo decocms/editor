@@ -1,5 +1,6 @@
 // The real Content view over a fake CMS kept in memory: one page with sections and forms, and a way to save as someone
 // else. Import "./dom" before this file.
+import { tick } from "./dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { CmsError, type CmsClient } from "../web/editor/cms";
@@ -121,7 +122,7 @@ export class FakeCms {
   }
 }
 
-export const tick = (ms = 10) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+export { tick };
 
 export async function mountContent(cms: FakeCms) {
   const ref: { ed: EditorState | null } = { ed: null };

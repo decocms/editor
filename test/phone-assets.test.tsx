@@ -254,3 +254,9 @@ describe("the bar", () => {
     expect([inFront("Replace"), inFront("Delete")]).toEqual([undefined, undefined]);
   });
 });
+test("the details of a file on a wide screen change nothing for who may only read", async () => {
+  await show({ phone: false, canWrite: false });
+  await click(buttonNamed("Show details for boot.png"));
+  const has = (name: string) => [...document.querySelectorAll("aside button, aside a")].some((b) => b.textContent!.trim() === name);
+  expect(["Open", "Replace", "Delete"].map(has)).toEqual([true, false, false]);
+});

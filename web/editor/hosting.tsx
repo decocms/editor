@@ -45,6 +45,7 @@ import { PhoneHosting, PhoneHostingDrawer, PhoneHostingSkeleton, type HostingDat
 import { usePill } from "./pill";
 import { Ask } from "./ui/ask";
 import { List, ListSkeleton, Row } from "./ui/list";
+import { useOpener } from "./ui/opener";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { ValueInput } from "./ui/value-input";
 
@@ -97,6 +98,9 @@ function More({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** The button of the menu that is open now. */
+const openMenu = () => document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]");
+
 export function HostingView({ call }: { call: HostingTransport }) {
   const [data, setData] = useState<HostingData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,6 +113,18 @@ export function HostingView({ call }: { call: HostingTransport }) {
     | { kind: "logs"; commit: string; env: string }
     | null
   >(null);
+  /** The menu that opened the dialog; null when a button did. */
+  const from = useRef<HTMLElement | null>(null);
+  const openDialog = (d: NonNullable<typeof dialog>) => {
+    from.current = openMenu();
+    setDialog(d);
+  };
+  const focusOpener = useOpener(!!dialog, from.current);
+  useEffect(() => {
+    if (!dialog) return;
+    // After the dialog, which gives the focus to a menu that is gone.
+    return () => void setTimeout(focusOpener, 50);
+  }, [!!dialog]); // eslint-disable-line react-hooks/exhaustive-deps
   const phone = usePill() !== null;
   const [open, setOpen] = useState<HostingOpen | null>(null);
   const [asksDeploy, setAsksDeploy] = useState(false);
@@ -185,12 +201,12 @@ export function HostingView({ call }: { call: HostingTransport }) {
 
   const production = data ? productionDeployment(data.deployments.data) : null;
   const [asks, setAsks] = useState<HostingQuestion | null>(null);
-  // What asked is gone when a menu asks, and is off when a form does: `Ask` gives the focus back to this (`backTo`).
+  // A menu is gone when what it opened closes, and a form is off while it saves: neither can take the focus back by itself.
+  /** The last field of the open form that had the focus. */
+  const field = useRef<HTMLElement | null>(null);
+  /** What takes the focus after a "no". */
   const asker = useRef<HTMLElement | null>(null);
-  const rememberAsker = () => {
-    const field = document.activeElement?.closest<HTMLElement>("[role=dialog] :is(input,textarea)");
-    asker.current = field ?? document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value");
-  };
+  const rememberAsker = () => void (asker.current = field.current?.isConnected ? field.current : openMenu());
   const askDeploy = () => {
     rememberAsker();
     setAsksDeploy(true);
@@ -215,12 +231,14 @@ export function HostingView({ call }: { call: HostingTransport }) {
   };
   const openVar = (was?: EnvVar) => {
     form.setError(null);
-    setDialog({ kind: "var", was });
+    openDialog({ kind: "var", was });
   };
   const ask = (q: HostingQuestion) => {
     rememberAsker();
     setAsks(q);
   };
+  /** `typed`: the form has a text that is not saved. While it is saved it closes with no question: a toast says how it ends. */
+  const closeForm = (typed: boolean) => (typed ? ask(discardQuestion(() => setDialog(null))) : setDialog(null));
   const { saveVar, deleteVar } = varActions({
     get,
     write,
@@ -228,7 +246,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
     ask,
   });
   const addDomainButton = canWrite && (
-    <Button size="sm" onClick={() => setDialog({ kind: "add-domain" })}>
+    <Button size="sm" onClick={() => openDialog({ kind: "add-domain" })}>
       <Plus size={14} />
       {tr("hosting.addDomain")}
     </Button>
@@ -283,7 +301,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                   size="inline"
                   title={tr("hosting.noCustomDomains")}
                   body={canWrite ? undefined : tr("hosting.anOrgAdminCanAddOne")}
-                  actions={canWrite ? [{ label: tr("hosting.addDomain"), onClick: () => setDialog({ kind: "add-domain" }) }] : []}
+                  actions={canWrite ? [{ label: tr("hosting.addDomain"), onClick: () => openDialog({ kind: "add-domain" }) }] : []}
                 />
               ) : (
                 <List label={tr("hosting.domains")}>
@@ -300,11 +318,11 @@ export function HostingView({ call }: { call: HostingTransport }) {
                               {tr("common.open")}
                             </a>
                           </DropdownMenuItem>
-                          {d.dns.length > 0 && <DropdownMenuItem onSelect={() => setDialog({ kind: "dns", domain: d })}>{tr("hosting.dnsRecords")}</DropdownMenuItem>}
+                          {d.dns.length > 0 && <DropdownMenuItem onSelect={() => openDialog({ kind: "dns", domain: d })}>{tr("hosting.dnsRecords")}</DropdownMenuItem>}
                           {canWrite && (
                             <>
                               <DropdownMenuSeparator />
-                              <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ kind: "remove-domain", host: d.host })}>
+                              <DropdownMenuItem variant="destructive" onSelect={() => openDialog({ kind: "remove-domain", host: d.host })}>
                                 {tr("hosting.remove")}
                               </DropdownMenuItem>
                             </>
@@ -366,7 +384,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                                   </a>
                                 </DropdownMenuItem>
                               )}
-                              {d.commit && <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: d.commit!, env: d.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>}
+                              {d.commit && <DropdownMenuItem onSelect={() => openDialog({ kind: "logs", commit: d.commit!, env: d.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>}
                               {d.id === production?.id && canWrite && <DropdownMenuItem onSelect={askDeploy}>{tr("hosting.redeploy")}</DropdownMenuItem>}
                             </More>
                           )
@@ -404,7 +422,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                           end={
                             e.commit && (
                               <More label={tr("hosting.actionsFor2", { label: e.label, commit: e.commit.slice(0, 7) })}>
-                                <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: e.commit!, env: e.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => openDialog({ kind: "logs", commit: e.commit!, env: e.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>
                               </More>
                             )
                           }
@@ -523,15 +541,6 @@ export function HostingView({ call }: { call: HostingTransport }) {
       </SectionBody>
 
       {phone && <PhoneHostingDrawer data={data} open={open} onOpen={setOpen} asksDeploy={asksDeploy} onAskDeploy={setAsksDeploy} get={get} write={write} onNote={setNote} />}
-      {dialog?.kind === "add-domain" && (
-        <AddDomainDialog
-          onClose={() => setDialog(null)}
-          onSave={async (host) => {
-            await write("PUT", "domains", { host }, tr("hosting.addedSetItsDnsRecordsTo", { host }));
-            setDialog(null);
-          }}
-        />
-      )}
       {dialog?.kind === "remove-domain" && (
         <ConfirmDialog
           title={tr("hosting.remove2", { host: dialog.host })}
@@ -545,16 +554,26 @@ export function HostingView({ call }: { call: HostingTransport }) {
         />
       )}
       {dialog?.kind === "dns" && <DnsDialog domain={dialog.domain} onClose={() => setDialog(null)} />}
+      <div className="contents" onFocusCapture={(e) => (e.target as Element).matches("input, textarea") && (field.current = e.target as HTMLElement)}>
+      {dialog?.kind === "add-domain" && (
+        <AddDomainDialog
+          onClose={closeForm}
+          onSave={async (host) => {
+            await write("PUT", "domains", { host }, tr("hosting.addedSetItsDnsRecordsTo", { host }));
+            setDialog(null);
+          }}
+        />
+      )}
       {dialog?.kind === "var" && data && (
         <VarDialog
           vars={data.env.data.vars}
           was={dialog.was}
-          // While it is saved, a toast says how it ends.
-          onClose={(typed) => (typed && !form.busy ? ask(discardQuestion(() => setDialog(null))) : setDialog(null))}
+          onClose={closeForm}
           submit={form}
           onSave={(next, was) => void saveVar(next, was)}
         />
       )}
+      </div>
       {!phone && <Ask question={asks && { ...asks, backTo: asker.current }} onClose={() => setAsks(null)} onYes={() => asks?.yes()} />}
       {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} backTo={asker.current} onClose={() => setAsksDeploy(false)} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
       {dialog?.kind === "logs" && <LogsDialog get={get} commit={dialog.commit} env={dialog.env} onClose={() => setDialog(null)} />}
@@ -585,16 +604,17 @@ function useSubmit() {
   return { busy, error, setError, run };
 }
 
-function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: string): Promise<void> }) {
+function AddDomainDialog({ onClose, onSave }: { onClose(typed: boolean): void; onSave(host: string): Promise<void> }) {
   const [host, setHost] = useState("");
   const s = useSubmit();
+  const close = () => onClose(!!host.trim() && !s.busy);
   const submit = () => {
     const invalid = hostError(host);
     if (invalid) return s.setError(invalid);
     void s.run(() => onSave(host.trim().toLowerCase()));
   };
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{tr("hosting.addDomain")}</DialogTitle>
@@ -612,7 +632,7 @@ function AddDomainDialog({ onClose, onSave }: { onClose(): void; onSave(host: st
           {s.error && <p className="text-xs text-destructive">{s.error}</p>}
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close}>
             {tr("common.cancel")}
           </Button>
           <Button disabled={s.busy} onClick={submit}>
@@ -647,13 +667,13 @@ function ConfirmDialog({ title, body, action, onClose, onConfirm }: { title: str
   );
 }
 
-function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; /** `typed`: with a text that is not saved. */ onClose(typed: boolean): void; onSave(next: EnvVar, was?: EnvVar): void }) {
+function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; onClose(typed: boolean): void; onSave(next: EnvVar, was?: EnvVar): void }) {
   // As it was when the form opened: the page can read the list again under it.
   const [was] = useState(opened);
   const [name, setName] = useState(was?.name ?? "");
   const [value, setValue] = useState(was?.value ?? "");
   const [scope, setScope] = useState<EnvScope>(was?.scope ?? "runtime");
-  const close = () => onClose(value !== (was?.value ?? "") || (!was && !!name.trim()));
+  const close = () => onClose(!s.busy && (value !== (was?.value ?? "") || (!was && !!name.trim())));
   const submit = () => {
     if (s.busy) return;
     const next = { name: name.trim(), value, scope };
