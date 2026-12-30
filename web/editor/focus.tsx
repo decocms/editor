@@ -20,6 +20,7 @@ import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
 import { PhoneReview } from "./phone-review";
 import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField, Tile } from "./pill";
+import { ChatKeyTile } from "./chat-key";
 import { nextNav, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { editCycleRunning, lockedByLink, useEditor } from "./store";
@@ -551,6 +552,7 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
               }}
             />
           )}
+          {DRAFT_SECTIONS.has(section) && <ChatKeyTile onDone={() => send({ type: "close" })} />}
           {account && <Tile icon={User01} label={tr("standalone.account")} onClick={() => f.open("account")} />}
         </div>
         <ReviewButton onClick={() => f.open("review")} />

@@ -331,6 +331,15 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "deletePage.variantsGo": "As variantes dela vão junto; as campanhas e os experimentos que elas usam ficam.",
   "deletePage.willBeRemoved": "\"{name}\" ({path}) será removida do seu rascunho.",
 
+  // chatKey
+  "chatKey.on": "O chat pode editar este rascunho",
+  "chatKey.onDetail": "O chat do deco Studio ao lado deste editor pode mudar este rascunho como você, enquanto este editor estiver aberto. Este editor salva cada mudança, como se você tivesse digitado.",
+  "chatKey.off": "Edição pelo chat desligada",
+  "chatKey.offDetail": "O chat não chega mais direto a este editor. Uma mudança que ele enviar ainda pode chegar pela mensagem dele na conversa.",
+  "chatKey.turnOff": "Desligar",
+  "chatKey.turnOn": "Ligar",
+  "chatKey.tileOn": "Edição pelo chat: ligada",
+  "chatKey.tileOff": "Edição pelo chat: desligada",
   // draftBar
   "draftBar.conflict": "Conflito",
   "draftBar.couldNotDeleteTheDraft": "Não foi possível excluir o rascunho",

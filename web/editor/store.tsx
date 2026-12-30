@@ -18,7 +18,8 @@ import type { Watch } from "./watch";
 import { PresenceRoom } from "./presence";
 import { setRumSite } from "./rum";
 import { EDITOR_BACKEND, editorFlowError, newSaveTrace, reportEditorFlow, saveConflictProps, saveTiming, type EditorFlowProps, type SaveCall, type SaveEnd, type SaveRebaseReason, type SaveTrace } from "./perf";
-import type { Change as ChannelChange } from "../../src/cms/watch-messages";
+import { MAX_RELAY_REPLY, type Change as ChannelChange } from "../../src/cms/watch-messages";
+import { RelayDesk, relayReply, type Outcome } from "../handoff";
 
 /** The pause after the last keystroke before a save. Short: the preview shows an edit only once it is saved. Saves
  * never overlap (one waits for the one in flight), so typing still coalesces into few writes. */
@@ -156,9 +157,11 @@ export interface EditorState {
   edit(name: string, body: unknown): void;
   /**
    * Change a whole block from outside the form (a chat's change, web/handoff.ts): the form starts again from it, and it
-   * is saved at once with the same guard as an edit. "conflict": someone else changed it, and the conflict dialog asks.
+   * is saved at once with the same guard as an edit. "saved" only when the save confirmed it. "conflict": someone else
+   * changed it, and the conflict dialog asks. `notSaved`: the save failed (a 503, no network): it waits as an edit of
+   * this tab, and the editor tries again as for any edit.
    */
-  put(name: string, body: unknown): Promise<"saved" | "conflict">;
+  put(name: string, body: unknown): Promise<"saved" | "conflict" | { notSaved: string }>;
   /** The block has an edit of this tab that is not saved yet (waiting, in flight or in a conflict). */
   editsWaiting(name: string): boolean;
   /** Delete a saved block in the draft, after the edits that wait are saved. A conflict (someone else changed it in the
@@ -188,6 +191,10 @@ export interface EditorState {
   resolveConflict(name: string, choice: Side | { blocks: Record<string, Side> }): Promise<void>;
   /** Who else has the site open, and where this tab is (presence.ts). */
   room: PresenceRoom;
+  /** Where the watch channel hands an agent's change for this person, and this tab's draft key (web/handoff.ts RelayDesk). */
+  relay: RelayDesk;
+  /** The version of a block that this tab saved or read last; undefined when it does not know (a chat's change, web/handoff.ts). */
+  savedVersion(name: string): string | null | undefined;
   /** The blocks that changed elsewhere since this tab read them, or since it read the index for one it did not load (the
    * watch channel). */
   stale: Record<string, StaleBlock>;
@@ -501,6 +508,20 @@ export function EditorProvider({
   const openedAt = useRef(new Map<string, number>());
   const [room] = useState(() => new PresenceRoom());
   useEffect(() => room.setDraft(draftName), [room, draftName]);
+  const [relay] = useState(() => new RelayDesk());
+  // The tab says on the channel that it takes an agent's changes only while an editor serves the desk, with the hash of
+  // its draft key (never the key: src/cms/draft-keys.ts).
+  useEffect(() => {
+    const say = () => {
+      const k = relay.chatKey();
+      // Off: the tab says it takes no changes, on this socket and on each new one (presence keeps it).
+      room.setRelay(relay.open && !relay.off, k.kind === "on" ? { hash: k.key.hash, since: k.key.since, draft: k.key.draft } : null);
+    };
+    say();
+    const a = relay.onChange(say);
+    const b = relay.onChatKey(say);
+    return () => (a(), b());
+  }, [room, relay]);
   const [you, setYou] = useState<string | null>(null);
   // A copy that this tab did not start: live as this tab first saw it under the copy.
   useEffect(() => {
@@ -1178,6 +1199,15 @@ export function EditorProvider({
         inOrder(() => compare(null));
       },
       onChange: (c) => inOrder(() => onChange(c)),
+      // Not in the news queue: the change is saved with this tab's own writes, which that queue waits for.
+      onRelay: (m) =>
+        void relay
+          .handle(m.handoff)
+          .catch((e: unknown): Outcome => ({ status: "refused", reason: "error", detail: e instanceof Error ? e.message : String(e) }))
+          .then((o) => channel.reply(m.id, relayReply(m.id, o, MAX_RELAY_REPLY))),
+      onKey: (m) => relay.signKey(m.hash, m.mac),
+      // An idle editor that takes changes keeps a socket with a valid token (web/editor/watch.ts).
+      fresh: () => relay.open,
     });
     const stop = room.listen();
     return () => {
@@ -1185,7 +1215,7 @@ export function EditorProvider({
       stop();
       channel.close();
     };
-  }, [watch, client, room]); // oxlint-disable-line react-hooks/exhaustive-deps -- the rest are refs and setters
+  }, [watch, client, room, relay]); // oxlint-disable-line react-hooks/exhaustive-deps -- the rest are refs and setters
 
   const edit = useCallback(
     (name: string, body: unknown) => {
@@ -1647,7 +1677,13 @@ export function EditorProvider({
         touch();
         writeJournal();
         await flush();
-        return conflictsRef.current[name] ? "conflict" : "saved";
+        if (conflictsRef.current[name]) return "conflict";
+        // Still waiting or in flight after the flush: the save did not land.
+        if (pending.current.has(name) || sending.current.has(name)) {
+          const end = saveEnd.current;
+          return { notSaved: end.outcome === "error" && end.error instanceof Error ? end.error.message : "the save did not finish" };
+        }
+        return "saved";
       },
       editsWaiting: (name) => pending.current.has(name) || sending.current.has(name) || !!conflictsRef.current[name],
       async remove(name) {
@@ -1838,6 +1874,8 @@ export function EditorProvider({
         await flush();
       },
       room,
+      relay,
+      savedVersion: heldVersion,
       stale,
       openedAt: (name) => openedAt.current.get(name) ?? null,
       needsChoice: (name) => stale[name]?.kind === "live" || pending.current.has(name) || sending.current.has(name),
@@ -1901,7 +1939,7 @@ export function EditorProvider({
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, mayWrite, canWrite, linked, linkGone, leftLinked, leftFrom, indexOf, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, mayWrite, canWrite, linked, linkGone, leftLinked, leftFrom, indexOf, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room, relay],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

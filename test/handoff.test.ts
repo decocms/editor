@@ -1,8 +1,10 @@
 // A chat's change handed to the open editor (src/handoff.ts, web/handoff.ts): the checks, the JSON Pointer, the
 // protocol between the card and the open editors over a channel, and how the open editor applies a change.
 import { describe, expect, test } from "bun:test";
-import { HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, parseReadArgs, setAt, type Handoff } from "../src/handoff";
-import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, reportsOutcome, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
+import { cardMayDeliver, HANDOFF_KIND, HANDOFF_TTL_MS, isHandoff, parseHandoffArgs, parseReadArgs, relayAnswer, setAt, type Handoff } from "../src/handoff";
+import { DRAFT_KEY, draftKeyHash, KEY_ROTATE_S, SIGNED_DRAFT_KEY } from "../src/cms/draft-keys";
+import { keepChatKey } from "../web/handoff-ui";
+import { answerOffer, applyHandoff, deliver, kept, listenForHandoffs, outcomeLine, pickAnswer, READ_MAX_CHARS, RelayDesk, relayReply, reportsOutcome, signedKey, takeHandoff, type Bus, type HandoffEditor, type Ledger, type OpenEditor, type Outcome } from "../web/handoff";
 
 const handoff = (over: Partial<Handoff> = {}): Handoff => ({
   kind: HANDOFF_KIND,
@@ -297,7 +299,7 @@ describe("applyHandoff", () => {
 
   test("a conflict waits for the person in the editor's dialog", async () => {
     const { ed } = fake({ home }, { conflict: ["home"] });
-    expect(await applyHandoff(handoff(), ed)).toEqual({ status: "conflict", draft: "d1", blocks: ["home"] });
+    expect(await applyHandoff(handoff(), ed)).toEqual({ status: "conflict", draft: "d1", blocks: ["home"], saved: [] });
   });
 });
 
@@ -390,15 +392,213 @@ describe("a read handed to the open editor (read_open_draft)", () => {
   });
 });
 
+describe("the site's channel (src/cms/relay.ts): the editor's end and the tool's answer", () => {
+  const mem = (): Ledger => {
+    const m = new Map<string, Outcome | "applying">();
+    return { get: (id) => m.get(id) ?? null, set: (id, v) => void m.set(id, v) };
+  };
+  const open: OpenEditor = { org: "acme", site: "docs", draft: "d1", canWrite: true };
+
+  test("applyHandoff: a partial conflict names the saved blocks and the ones that wait; versions of the tab's own saves", async () => {
+    const bodies: Record<string, unknown> = { home: { __resolveType: "Page", a: 1 }, about: { __resolveType: "Page", b: 1 } };
+    const ed: HandoffEditor = {
+      exists: (n) => n in bodies,
+      body: async (n) => structuredClone(bodies[n]),
+      editsWaiting: () => false,
+      put: async (n) => (n === "about" ? "conflict" : "saved"),
+      create: async () => {},
+      version: (n) => (n === "home" ? "v2" : undefined),
+    };
+    const h = handoff({ changes: [{ block: "home", path: "/a", value: 2 }, { block: "about", path: "/b", value: 2 }] });
+    expect(await applyHandoff(h, ed)).toEqual({ status: "conflict", draft: "d1", blocks: ["about"], saved: ["home"], versions: { home: "v2" } });
+    expect(await applyHandoff(handoff({ changes: [{ block: "home", path: "/a", value: 3 }] }), ed)).toEqual({ status: "saved", draft: "d1", blocks: ["home"], versions: { home: "v2" } });
+  });
+
+  test("applyHandoff: a save that failed (a 503) is pending, never saved", async () => {
+    const bodies: Record<string, unknown> = { home: { __resolveType: "Page", a: 1 }, about: { __resolveType: "Page", b: 1 } };
+    const ed: HandoffEditor = {
+      exists: (n) => n in bodies,
+      body: async (n) => structuredClone(bodies[n]),
+      editsWaiting: () => false,
+      put: async (n) => (n === "about" ? { notSaved: "HTTP 503" } : "saved"),
+      create: async () => {},
+    };
+    const h = handoff({ changes: [{ block: "home", path: "/a", value: 2 }, { block: "about", path: "/b", value: 2 }] });
+    expect(await applyHandoff(h, ed)).toEqual({ status: "pending", draft: "d1", blocks: ["about"], saved: ["home"], detail: "HTTP 503" });
+  });
+
+  test("takeHandoff: a change id applies once, from the channel or the card; the editor's checks first", async () => {
+    const ledger = mem();
+    let applied = 0;
+    const deps = { open: () => open, ledger, apply: async (h: Handoff): Promise<Outcome> => (applied++, { status: "saved", draft: h.draft, blocks: ["home"] }) };
+    const h = handoff();
+    expect(await takeHandoff(h, deps)).toMatchObject({ status: "saved" });
+    expect(await takeHandoff(h, deps)).toMatchObject({ status: "saved" });
+    expect(applied).toBe(1);
+    expect(await takeHandoff(handoff({ draft: "d2" }), deps)).toEqual({ status: "refused", reason: "other-draft", openDraft: "d1" });
+    expect(await takeHandoff(handoff(), { ...deps, open: () => ({ ...open, canWrite: false }) })).toEqual({ status: "refused", reason: "read-only" });
+    expect(applied).toBe(1);
+  });
+
+  test("RelayDesk: open while an editor serves it; a change with no editor is refused", async () => {
+    const desk = new RelayDesk();
+    const seen: boolean[] = [];
+    desk.onChange((o) => seen.push(o));
+    expect(await desk.handle(handoff())).toEqual({ status: "refused", reason: "no-editor" });
+    const stop = desk.serve(async (h) => ({ status: "saved", draft: h.draft, blocks: [] }));
+    expect(desk.open).toBe(true);
+    expect(await desk.handle(handoff())).toMatchObject({ status: "saved" });
+    stop();
+    expect(seen).toEqual([true, false]);
+  });
+
+  test("RelayDesk key: made in the tab, the same until it rotates, a new one for another draft; only the hash is claimed", async () => {
+    const desk = new RelayDesk();
+    let told = 0;
+    desk.onChatKey(() => told++);
+    await desk.keyFor("d1", 1000);
+    const a = desk.chatKey();
+    if (a.kind !== "on") throw new Error("no key");
+    expect(a.key).toMatchObject({ draft: "d1", since: 1000 });
+    expect(a.key.key).toMatch(DRAFT_KEY);
+    expect(a.key.hash).toBe(await draftKeyHash(a.key.key));
+    expect(desk.claim("d1")).toEqual({ hash: a.key.hash, since: 1000 });
+    expect(desk.claim("d2")).toBeNull();
+    expect(JSON.stringify(desk.claim("d1"))).not.toContain(a.key.key);
+    expect(desk.rotateAt).toBe(1000 + KEY_ROTATE_S);
+    // The same key until it is KEY_ROTATE_S old.
+    await desk.keyFor("d1", 1000 + KEY_ROTATE_S - 1);
+    expect(desk.chatKey()).toBe(a);
+    await desk.keyFor("d1", 1000 + KEY_ROTATE_S);
+    const b = desk.chatKey();
+    expect(b.kind === "on" && b.key.key !== a.key.key && b.key.since === 1000 + KEY_ROTATE_S).toBe(true);
+    // Another draft: another key.
+    await desk.keyFor("d2", 2000);
+    const c = desk.chatKey();
+    expect(c.kind === "on" && c.key.draft === "d2" && c.key.key !== (b.kind === "on" ? b.key.key : "")).toBe(true);
+    await desk.keyFor(null);
+    expect(desk.chatKey()).toEqual({ kind: "none" });
+    expect(told).toBe(4);
+  });
+
+  test("review #342 P3 '\"Turn off\" depends on one request': off is local; handle() applies nothing after setOff(true)", async () => {
+    const desk = new RelayDesk();
+    let applied = 0;
+    desk.serve(async (h) => (applied++, { status: "saved", draft: h.draft, blocks: ["home"] }));
+    await desk.keyFor("d1");
+    desk.setOff(true);
+    expect(await desk.handle(handoff())).toMatchObject({ status: "refused", reason: "error" });
+    expect(applied).toBe(0);
+    expect(desk.claim("d1")).toBeNull();
+    desk.setOff(false);
+    expect(await desk.handle(handoff())).toMatchObject({ status: "saved" });
+    expect(applied).toBe(1);
+  });
+
+  test("RelayDesk key: the chat gets it only signed by the server, and only the current key's MAC counts", async () => {
+    const desk = new RelayDesk();
+    await desk.keyFor("d1");
+    const s = desk.chatKey();
+    if (s.kind !== "on") throw new Error("no key");
+    expect(signedKey(s)).toBeNull();
+    const mac = "M".repeat(43);
+    desk.signKey("f".repeat(64), mac);
+    expect(signedKey(desk.chatKey())).toBeNull();
+    desk.signKey(s.key.hash, "short");
+    expect(signedKey(desk.chatKey())).toBeNull();
+    desk.signKey(s.key.hash, mac);
+    expect(signedKey(desk.chatKey())).toBe(`${s.key.key}.${mac}`);
+    expect(signedKey(desk.chatKey())).toMatch(SIGNED_DRAFT_KEY);
+    // A rotation: the new key waits for its own MAC.
+    await desk.keyFor("d1", Math.floor(Date.now() / 1000) + KEY_ROTATE_S + 1);
+    expect(signedKey(desk.chatKey())).toBeNull();
+  });
+
+  test("RelayDesk key: off ends it and wins over a key made late; a later call wins over an earlier one", async () => {
+    const desk = new RelayDesk();
+    await desk.keyFor("d1");
+    const late = desk.keyFor("d2", Math.floor(Date.now() / 1000) + 1);
+    desk.setOff(true);
+    await late;
+    expect(desk.chatKey()).toEqual({ kind: "off" });
+    await desk.keyFor("d1");
+    expect(desk.chatKey()).toEqual({ kind: "off" });
+    desk.setOff(false);
+    expect(desk.chatKey()).toEqual({ kind: "none" });
+    const first = desk.keyFor("d1");
+    const second = desk.keyFor("d2");
+    await Promise.all([first, second]);
+    expect(desk.chatKey()).toMatchObject({ kind: "on", key: { draft: "d2" } });
+  });
+
+  test("keepChatKey: makes the key, rotates it on time, ends it when stopped; no network", async () => {
+    const desk = new RelayDesk();
+    const set: Array<{ f: () => void; ms: number }> = [];
+    const timers = { set: (f: () => void, ms: number) => (set.push({ f, ms }), set.length), clear: () => {} };
+    const stop = keepChatKey(desk, "d1", timers);
+    for (let i = 0; i < 20 && desk.chatKey().kind !== "on"; i++) await new Promise((r) => setTimeout(r, 1));
+    const first = desk.chatKey();
+    expect(first.kind).toBe("on");
+    expect(set).toHaveLength(1);
+    expect(set[0]!.ms).toBeGreaterThan((KEY_ROTATE_S - 5) * 1000);
+    expect(set[0]!.ms).toBeLessThanOrEqual(KEY_ROTATE_S * 1000);
+    stop();
+    expect(desk.chatKey()).toEqual({ kind: "none" });
+  });
+
+  test("relayReply: a read too large for the channel is refused, not cut", () => {
+    expect(JSON.parse(relayReply("r1", { status: "saved", draft: "d1", blocks: ["home"] }, 1000))).toEqual({ t: "relayed", id: "r1", outcome: { status: "saved", draft: "d1", blocks: ["home"] } });
+    expect(JSON.parse(relayReply("r1", { status: "read", draft: "d1", blocks: { home: "x".repeat(2000) } }, 1000)).outcome).toMatchObject({ status: "refused", reason: "invalid" });
+  });
+
+  test("cardMayDeliver: only when the channel sent the change to no editor", () => {
+    expect(cardMayDeliver(undefined)).toBe(true);
+    for (const reason of ["no-editor", "no-identity", "key-refused", "unavailable"] as const) expect(cardMayDeliver({ delivered: false, reason })).toBe(true);
+    for (const reason of ["no-draft", "other-draft", "read-only"] as const) expect(cardMayDeliver({ delivered: false, reason })).toBe(false);
+    expect(cardMayDeliver({ delivered: true, outcome: null })).toBe(false);
+    expect(cardMayDeliver({ delivered: true, outcome: null, lost: true })).toBe(false);
+  });
+
+  test("relayAnswer: never 'saved' unless saved; not an error while the card may still hand it over", () => {
+    const h = handoff();
+    const no = relayAnswer(h, { delivered: false, reason: "no-identity" });
+    expect(no.isError).toBe(false);
+    expect(no.text.startsWith("Not applied yet: this call changed nothing.")).toBe(true);
+    expect(relayAnswer(h, { delivered: false, reason: "key-refused" }).text).toContain("The draft key of this call was not accepted");
+    expect(relayAnswer(h, { delivered: false, reason: "key-refused" }).isError).toBe(false);
+    const other = relayAnswer(h, { delivered: false, reason: "other-draft", openDraft: "d9" });
+    expect(other).toMatchObject({ isError: true });
+    expect(other.text).toContain("NOT applied, nothing changed");
+    expect(other.text).toContain('"d9"');
+    const saved = relayAnswer(h, { delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"], versions: { home: "v7" } } });
+    expect(saved).toEqual({ isError: false, text: expect.stringContaining('Saved in the draft `d1`') });
+    expect(saved.text).toContain('"home" (version v7)');
+    const partly = relayAnswer(h, { delivered: true, outcome: { status: "conflict", draft: "d1", blocks: ["about"], saved: ["home"] } });
+    expect(partly.isError).toBe(false);
+    expect(partly.text).toContain('Saved: "home"; do not send those again.');
+    expect(partly.text).toContain('NOT saved yet: "about"');
+    for (const r of [
+      { delivered: true, outcome: null },
+      { delivered: true, outcome: null, lost: true },
+      { delivered: true, outcome: { status: "refused", reason: "unsaved-edits", detail: "home" } },
+      { delivered: false, reason: "read-only" },
+    ] as const) {
+      const a = relayAnswer(h, r as never);
+      expect(a.isError).toBe(true);
+      expect(a.text).not.toContain("Saved in");
+    }
+    expect(relayAnswer(h, { delivered: true, outcome: null }).text).toContain("NOT known whether the change was saved");
+  });
+});
+
 describe("a change applied in the editor but not saved (status pending)", () => {
-  test("the tool's answer and the outcome line never say saved", async () => {
-    const { relayAnswer, outcomeLine: line } = await import("../src/handoff");
+  test("the tool's answer and the outcome line never say saved", () => {
     const o = { status: "pending" as const, draft: "d1", blocks: ["home"], detail: "HTTP 503" };
     const a = relayAnswer(handoff(), { delivered: true, outcome: o });
     expect(a.isError).toBe(true);
     expect(a.text.startsWith("NOT saved yet")).toBe(true);
     expect(a.text).toContain("HTTP 503");
     expect(a.text).not.toContain("Saved in");
-    expect(line(handoff(), o)).toContain("is NOT saved");
+    expect(outcomeLine(handoff(), o)).toContain("is NOT saved");
   });
 });

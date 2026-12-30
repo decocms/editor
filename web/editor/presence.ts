@@ -1,6 +1,7 @@
 // Who else has the site open and where, and where this tab is, over the watch channel (./watch.ts). Information only:
 // nothing waits for it and nothing is locked. The user ids come from the server, which read them in the app token.
 import { useEffect, useSyncExternalStore } from "react";
+import type { KeyClaim } from "../../src/cms/draft-keys";
 import type { Place, Presence, TabMessage } from "../../src/cms/watch-messages";
 
 /** A person who did nothing for this long is not shown. */
@@ -34,6 +35,13 @@ export class PresenceRoom {
   private listeners = new Set<() => void>();
   private moves = new Set<() => void>();
   private list: Other[] = [];
+  /** This tab applies the changes an agent sends to its person (web/handoff.ts RelayDesk): told with its place. */
+  private relay = false;
+  /** The hash of this tab's draft key and its start, told with its place (src/cms/draft-keys.ts); never the key. */
+  private key: (KeyClaim & { draft: string }) | null = null;
+  /** The last place told had a draft, or took changes: leaving it is told too. */
+  private toldDraft = false;
+  private toldRelay = false;
 
   /** Where this tab is: a new object after each move. */
   here = (): Place => this.place;
@@ -72,6 +80,18 @@ export class PresenceRoom {
     if (!known && this.list.length && Date.now() - this.saidAt > ACTIVE_EVERY_MS) this.tell();
   }
 
+  /**
+   * This tab takes an agent's changes now, or no longer: the site's object sends them only to a tab that said so. `key`:
+   * the hash of its draft key and the draft it is for (null: none); told only while this tab is in that draft. The object binds it to this socket; a tab that says
+   * another key, or none, ends the one before. Told again on each new socket (a reconnect keeps the key).
+   */
+  setRelay(on: boolean, key: (KeyClaim & { draft: string }) | null = null) {
+    if (on === this.relay && key?.hash === this.key?.hash && key?.since === this.key?.since) return;
+    this.relay = on;
+    this.key = on ? key : null;
+    this.tell();
+  }
+
   setDraft(draft: string | null) {
     if (draft !== this.place.draft) this.move({ ...this.place, draft });
   }
@@ -80,11 +100,14 @@ export class PresenceRoom {
     if (was.page !== page || was.section?.i !== section?.i || was.section?.name !== section?.name) this.move({ ...was, page, section });
   }
 
-  /** This person did something. Told only while somebody else is here. */
+  /**
+   * This person did something. Told only while somebody else is here, or while this tab takes an agent's changes: the
+   * site's object gives a change to the tab its person used last.
+   */
   active = () => {
     const back = Date.now() - this.activeAt > IDLE_MS;
     this.activeAt = Date.now();
-    if ((this.list.length || back) && this.activeAt - this.saidAt > ACTIVE_EVERY_MS) this.tell();
+    if ((this.list.length || back || this.relay) && this.activeAt - this.saidAt > ACTIVE_EVERY_MS) this.tell();
   };
   /** Follows the person's clicks and keys; the answer stops it. */
   listen(): () => void {
@@ -131,9 +154,12 @@ export class PresenceRoom {
     this.moving = setTimeout(() => this.tell(), MOVE_MS);
   }
   private tell() {
-    if (!this.say || !this.place.draft) return;
+    // With no draft open, a tab says so only to undo what it said before (a draft, or that it takes changes).
+    if (!this.say || (!this.place.draft && !this.toldDraft && !this.relay && !this.toldRelay)) return;
     this.saidAt = Date.now();
-    this.say({ t: "here", ...this.place, idle: Math.floor((Date.now() - this.activeAt) / 1000) });
+    this.toldDraft = !!this.place.draft;
+    this.toldRelay = this.relay;
+    this.say({ t: "here", ...this.place, idle: Math.floor((Date.now() - this.activeAt) / 1000), ...(this.relay ? { relay: true } : {}), ...(this.relay && this.key && this.key.draft === this.place.draft ? { key: { hash: this.key.hash, since: this.key.since } } : {}) });
   }
   private leave(id: string) {
     if (!this.tabs.has(id) || this.leaving.has(id)) return;

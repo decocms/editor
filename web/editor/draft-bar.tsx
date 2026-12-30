@@ -38,6 +38,7 @@ import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople, type Person } from "./people";
+import { ChatKeyPill } from "./chat-key";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -52,6 +53,7 @@ export function DraftBar() {
   return (
     <>
       <DraftPeople />
+      <ChatKeyPill />
       {canWrite ? <WritableDraftBar /> : <ViewOnlyPill />}
     </>
   );

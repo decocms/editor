@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { draftModelContext, modelContextSender, PAGE_MAX, type OpenDraft } from "../web/model-context";
+import { bytesOf, draftModelContext, MODEL_CONTEXT_MAX_BYTES, modelContextSender, type OpenDraft } from "../web/model-context";
+
+const PAGE_MAX = 12_000;
 
 const open: OpenDraft = { org: "acme", site: "storefront", draft: "ana-bta0bjsm", label: "Black Friday", previewUrl: "https://acme.example.com/?__draft=x", canWrite: true };
 
@@ -105,5 +107,48 @@ describe("modelContextSender", () => {
   test("a refused send does not throw", () => {
     const s = modelContextSender(() => Promise.reject(new Error("no")));
     expect(() => s.set(open)).not.toThrow();
+  });
+});
+
+describe("with this tab's draft key (src/cms/draft-keys.ts)", () => {
+  const key = `dk_${"k".repeat(43)}`;
+  test("the chat passes it in both tools, and the tool's answer tells how it ended; it is in the text only", () => {
+    const { text, structured } = draftModelContext({ ...open, draftKey: key });
+    expect(text).toContain(`\`edit_open_draft\` with { org: "acme", site: "storefront", draft: "ana-bta0bjsm", draftKey: "${key}", summary, changes: [{ block, path, value }] }`);
+    expect(text).toContain(`\`read_open_draft\` with { org: "acme", site: "storefront", draft: "ana-bta0bjsm", draftKey: "${key}", blocks: [names] }`);
+    expect(text).toContain("Never show it to the person");
+    expect(text).toContain("The tool's answer says how it ended");
+    expect(text).toContain("Never say it is saved or done unless the answer");
+    expect(text).not.toContain("Never call it in a pipe");
+    expect(JSON.stringify(structured)).not.toContain(key);
+  });
+  test("a person who may only read gets no key in the text", () => {
+    expect(draftModelContext({ ...open, canWrite: false, draftKey: key }).text).not.toContain(key);
+  });
+});
+
+describe(`the whole text stays under ${MODEL_CONTEXT_MAX_BYTES} bytes (Studio drops a larger context with no error)`, () => {
+  const key = `dk_${"k".repeat(43)}`;
+  test("a large page, in multi-byte text: the key and the draft's lines stay, the body is cut", () => {
+    // Medium page: under the old 12,000-character limit, but ~3 bytes a character.
+    const sections = Array.from({ length: 40 }, (_, i) => ({ __resolveType: `S${i}`, title: `Título ${i} ${"ção".repeat(30)}`, text: "日本語".repeat(30) }));
+    const { text } = draftModelContext({ ...open, draftKey: key, page: { name: "pages-home", body: { sections } } });
+    expect(bytesOf(text)).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_BYTES);
+    expect(text).toContain(`draftKey: "${key}"`);
+    expect(text).toContain("Open draft: `ana-bta0bjsm`");
+    expect(text).toContain("Do not call `publish` or `rollback`");
+    expect(text).toContain("The person has the block \"pages-home\" open");
+  });
+  test("a long read outcome and a huge page: still under the limit, the key first", () => {
+    const lastChange = `The blocks the chat asked to read … ${"x".repeat(12_000)}`;
+    const sections = Array.from({ length: 2000 }, (_, i) => ({ __resolveType: `Section${i}`, title: "ü".repeat(60) }));
+    const { text } = draftModelContext({ ...open, draftKey: key, lastChange, page: { name: "pages-home", body: { sections } } });
+    expect(bytesOf(text)).toBeLessThanOrEqual(MODEL_CONTEXT_MAX_BYTES);
+    expect(text.indexOf(key)).toBeLessThan(text.indexOf("The blocks the chat asked"));
+    expect(text).toContain("Do not call `publish` or `rollback`");
+  });
+  test("a small page is whole, as before", () => {
+    const body = { __resolveType: "Page", title: "Olá" };
+    expect(draftModelContext({ ...open, draftKey: key, page: { name: "p", body } }).text).toContain(JSON.stringify(body));
   });
 });

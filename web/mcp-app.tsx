@@ -36,8 +36,8 @@ import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
 import { signInOf } from "../src/signed-out";
 import { HANDOFF_TOOL, isHandoff, READ_TOOL, type Handoff } from "../src/handoff";
-import { outcomeLine, type Outcome } from "./handoff";
-import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
+import { outcomeLine, signedKey, type Outcome } from "./handoff";
+import { HandoffCard, useChatKey, useHandoffReceiver } from "./handoff-ui";
 
 const app = new App({ name: "deco Editor", version: "0.1.0" }, {});
 /** Follows the system theme until the host sends its own (Studio does, light or dark). */
@@ -116,21 +116,25 @@ const CONTEXT_DELAY_MS = 600;
 
 /**
  * Tells the host's model which site, draft and block are open, each time they change, and clears it when the editor
- * closes. Takes the changes a chat's card hands to this draft (web/handoff.ts) and tells the model how the last ended.
+ * closes. Takes the changes for this draft that the site's channel relays or a chat's card hands over (web/handoff.ts),
+ * and tells the model how the last ended. Gives the chat this tab's draft key (useChatKey), so its changes come here.
  */
 function DraftModelContext({ org, site, canWrite }: { org: string; site: string; canWrite: boolean }) {
-  const { draft, drafts, labels, blocks, room } = useEditor();
+  const { draft, drafts, labels, blocks, room, relay, canWrite: mayChange } = useEditor();
   const label = draft && drafts ? displayDrafts(drafts, labels).get(draft.name)?.label : undefined;
   const page = useSyncExternalStore(room.onMove, room.here).page;
   const body = page ? blocks[page]?.body : undefined;
   const [lastChange, setLastChange] = useState<string | null>(null);
   useHandoffReceiver(org, site, (h: Handoff, o: Outcome) => setLastChange(outcomeLine(h, o)));
+  // `mayChange`: the store's, which a link's read-only draft also turns off.
+  const chatKey = useChatKey(relay, draft?.name ?? null, canWrite && mayChange);
+  const draftKey = chatKey.kind === "on" && chatKey.key.draft === draft?.name ? signedKey(chatKey) : null;
   useEffect(() => {
     const t = setTimeout(() => {
-      modelContext.set({ org, site, draft: draft?.name ?? null, label, previewUrl: draft?.previewUrl, canWrite, page: page && body !== undefined ? { name: page, body } : null, lastChange });
+      modelContext.set({ org, site, draft: draft?.name ?? null, label, previewUrl: draft?.previewUrl, canWrite, page: page && body !== undefined ? { name: page, body } : null, lastChange, draftKey });
     }, CONTEXT_DELAY_MS);
     return () => clearTimeout(t);
-  }, [org, site, draft?.name, draft?.previewUrl, label, canWrite, page, body, lastChange]);
+  }, [org, site, draft?.name, draft?.previewUrl, label, canWrite, page, body, lastChange, draftKey]);
   useEffect(() => () => modelContext.clear(), []);
   return null;
 }
