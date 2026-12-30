@@ -389,3 +389,16 @@ describe("a read handed to the open editor (read_open_draft)", () => {
     expect(no).not.toContain("NOT applied");
   });
 });
+
+describe("a change applied in the editor but not saved (status pending)", () => {
+  test("the tool's answer and the outcome line never say saved", async () => {
+    const { relayAnswer, outcomeLine: line } = await import("../src/handoff");
+    const o = { status: "pending" as const, draft: "d1", blocks: ["home"], detail: "HTTP 503" };
+    const a = relayAnswer(handoff(), { delivered: true, outcome: o });
+    expect(a.isError).toBe(true);
+    expect(a.text.startsWith("NOT saved yet")).toBe(true);
+    expect(a.text).toContain("HTTP 503");
+    expect(a.text).not.toContain("Saved in");
+    expect(line(handoff(), o)).toContain("is NOT saved");
+  });
+});

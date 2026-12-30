@@ -8,12 +8,14 @@
 // Worker, names one person, organization and site, opens one socket within 30 seconds, and travels in
 // `Sec-WebSocket-Protocol`, never in a URL. The socket gets messages only while the app token behind its ticket was
 // valid (at most 5 minutes): after that, the next message closes it instead, and the tab asks for a new ticket. So an
-// access that was revoked ends here as it does on the CMS routes, and an idle tab costs nothing.
+// access that was revoked ends here as it does on the CMS routes, and an idle tab costs nothing. A tab that takes an
+// agent's changes (./relay.ts) opens its next socket before that end, so it stays reachable while it is idle.
 import type { Env } from "../env";
 import { b64url, hmac, safeEqual } from "../session";
 import { fail, ownsSite } from "./direct";
 import { CTX_HEADER, type EditorContext } from "./site-object";
 import { TOMBSTONE_VERSION } from "@decocms/blocks-npm/protocol";
+import { keyClaim, type KeyClaim } from "./draft-keys";
 import { MAX_TAB_MESSAGE, WATCH_PROTOCOL, WATCH_TICKET_PREFIX, type Change, type TabMessage } from "./watch-messages";
 
 /** How long a ticket may open a socket. */
@@ -50,7 +52,8 @@ export async function watchTicket(env: Env, org: string, site: string, ctx: Edit
   // Nothing of the settings goes along: the socket reads none.
   const ticket: Ticket = { org, site, ctx: { ...ctx, seed: null, settingsWriter: false }, exp: nowS() + TICKET_LIFE_S, until: token.exp, writes: token.writes, id: crypto.randomUUID() };
   const payload = encode(ticket);
-  return Response.json({ ticket: `${payload}.${await sign(env, payload)}` }, { headers: { "cache-control": "no-store" } });
+  // `until`: the tab opens a new socket before it, while it takes an agent's changes (web/editor/watch.ts).
+  return Response.json({ ticket: `${payload}.${await sign(env, payload)}`, until: ticket.until }, { headers: { "cache-control": "no-store" } });
 }
 
 /** A ticket that this Worker signed for this org and site and that is still good, or null. */
@@ -127,6 +130,8 @@ export function changeOf(method: string, path: string, request: string | null, a
   return { t: "saved", draft: decodeURIComponent(id!), blocks: Object.keys(blocks).length > MAX_NAMES ? null : blocks, by, at };
 }
 
+const withKey = (key: KeyClaim | null) => (key ? { key } : {});
+
 /** A tab's message, with only the known fields, cut to length; null when it is not one. */
 export function tabMessage(raw: unknown): TabMessage | null {
   if (typeof raw !== "string" || raw.length > MAX_TAB_MESSAGE) return null;
@@ -147,5 +152,7 @@ export function tabMessage(raw: unknown): TabMessage | null {
     page: text(m.page, 512),
     section: name && Number.isInteger(i) && i >= 0 && i < 10_000 ? { i, name } : null,
     idle: Math.min(86_400, Math.max(0, Math.floor(Number(m.idle)) || 0)),
+    ...(m.relay === true ? { relay: true } : {}),
+    ...withKey(keyClaim(m.key)),
   };
 }

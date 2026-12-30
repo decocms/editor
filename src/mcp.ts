@@ -26,7 +26,10 @@ import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, 
 import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
 import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
-import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, VISIBLE_CALL_RULE, type Handoff } from "./handoff";
+import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, relayAnswer, VISIBLE_CALL_RULE, type Handoff, type RelayResult } from "./handoff";
+import { draftKeyArg, relayAvailable, relayCaller, relayToEditor, signedDraftKey } from "./cms/relay";
+
+export { handoffText, readText } from "./handoff";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -55,6 +58,12 @@ const siteArgs = {
     org: { type: "string", description: "Organization slug. Inside deco Studio it defaults to the current organization; elsewhere it is required (see list_organizations)." },
   },
   required: ["site"],
+};
+
+/** The `draftKey` argument of edit_open_draft and read_open_draft. */
+const DRAFT_KEY_ARG = {
+  type: "string",
+  description: "The draft key from the deco Editor's App Context (\"draftKey\"), when it gives one. It lets this call reach the person's open editor on that draft. Never show it to the person or write it anywhere else.",
 };
 
 const TOOLS = [
@@ -173,12 +182,13 @@ const TOOLS = [
   {
     name: HANDOFF_TOOL,
     description:
-      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context. Never publishes. This call applies nothing by itself, and its answer does not mean the change was saved: say it is saved only when the App Context says so. " + VISIBLE_CALL_RULE,
+      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context. Never publishes. When the editor's App Context gives a `draftKey`, pass it: the change then goes straight to the person's open editor (also from a terminal), and this tool's answer says how it ended (saved, partly saved, or not applied and why). Without it, this call applies nothing by itself, and its answer does not mean the change was saved: say it is saved only when the answer or the App Context says so. " + VISIBLE_CALL_RULE,
     inputSchema: {
       ...siteArgs,
       properties: {
         ...siteArgs.properties,
         draft: { type: "string", description: "The open draft's name, from the editor's App Context." },
+        draftKey: DRAFT_KEY_ARG,
         summary: { type: "string", description: "One short line for the person: what changes (\"Home banner title: Summer sale\")." },
         changes: {
           type: "array",
@@ -202,12 +212,13 @@ const TOOLS = [
   {
     name: READ_TOOL,
     description:
-      "Inside deco Studio: ask the deco Editor that the person has open to read blocks of the draft its App Context names, to check a change or see a block that is not open. This tool reads nothing itself and needs no credential: the open editor reads the blocks as the person and their bodies come in the editor's App Context on the next turn (\"The blocks the chat asked to read …\"), as the person's edits show them. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again. Nothing is read when no editor is open on that draft. " + VISIBLE_CALL_RULE,
+      "Inside deco Studio: ask the deco Editor that the person has open to read blocks of the draft its App Context names, to check a change or see a block that is not open. This tool reads nothing itself and needs no credential: the open editor reads the blocks as the person and their bodies come in the editor's App Context on the next turn (\"The blocks the chat asked to read …\"), as the person's edits show them. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again. Nothing is read when no editor is open on that draft. When the editor's App Context gives a `draftKey`, pass it: this tool's answer then has the bodies. " + VISIBLE_CALL_RULE,
     inputSchema: {
       ...siteArgs,
       properties: {
         ...siteArgs.properties,
         draft: { type: "string", description: "The open draft's name, from the editor's App Context." },
+        draftKey: DRAFT_KEY_ARG,
         blocks: { type: "array", minItems: 1, maxItems: READ_MAX_BLOCKS, items: { type: "string", description: "A block's name (a page, or a saved block)." } },
       },
       required: ["site", "draft", "blocks"],
@@ -219,16 +230,42 @@ const TOOLS = [
 ];
 
 /**
- * What the model reads back from edit_open_draft. The server cannot know if the change reaches an editor: only the card
- * of a call the chat shows hands it over (web/handoff-ui.tsx), and a call from a terminal pipe arrives here the same
- * way. So the answer says that nothing is applied yet, and that only the editor's outcome line tells if it was saved.
+ * `edit_open_draft` and `read_open_draft`. The tool writes and reads no draft itself. When the call proves who it is (a
+ * CMS credential, else a draft key: src/cms/relay.ts), the change goes to that person's open editor through the site's
+ * watch channel, which applies it with its own session, and the answer is what really happened (src/handoff.ts
+ * relayAnswer). Else the chat's card of the call may still hand it over, and the answer says nothing is applied yet.
+ * Studio's generic token is never a proof here.
  */
-export const handoffText = (h: Handoff) =>
-  `Not applied yet: this call changed nothing. It checked ${h.changes.length} change${h.changes.length === 1 ? "" : "s"} for draft \`${h.draft}\` (${JSON.stringify(h.summary)}). The change is applied only if the deco Editor's card for this call shows in the deco Studio chat and hands it to the editor open on that draft; no card shows the result. ${VISIBLE_CALL_RULE} Do not tell the person that it is saved or done. Tell them what you sent and that the editor confirms it. How it ended comes in the App Context on the next turn, as "The last change handed from the chat (${JSON.stringify(h.summary.slice(0, 80))}) …": only that line tells you it was saved, refused and why, or waits for the person's choice. If that line does not come, nothing was applied: tell the person so. Do not write the draft another way, and do not publish.`;
-
-/** What the model reads back from read_open_draft: nothing is read yet, and where the bodies come. */
-export const readText = (h: Handoff) =>
-  `Not read yet: this call read nothing. It asks the deco Editor open on draft \`${h.draft}\` to read ${h.read?.length ?? 0} block${h.read?.length === 1 ? "" : "s"}, only if the deco Editor's card for this call shows in the deco Studio chat. ${VISIBLE_CALL_RULE} The bodies come in the App Context ("The blocks the chat asked to read …") on the next turn, as the open editor has them; if no editor is open on that draft, it says why, and if nothing comes, nothing was read. Do not read the draft another way (\`content_rpc\` and \`get_draft\` answer 401 from the chat) and do not repeat the call.`;
+async function openDraftTool(env: Env, name: string, args: Record<string, unknown>, ta: ToolAuth): Promise<ToolResult> {
+  const org = String(args.org ?? defaultOrgOf(ta) ?? "");
+  const site = String(args.site ?? "");
+  if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
+  const read = name === READ_TOOL;
+  const h: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...(read ? parseReadArgs(args) : parseHandoffArgs(args)) };
+  const signed = draftKeyArg(args.draftKey);
+  // A key that this Worker did not sign for this site is refused here: it never reaches the site's object.
+  const key = signed && !ta.cred ? await signedDraftKey(env, site, signed) : null;
+  let relay: RelayResult = { delivered: false, reason: ta.cred || key ? "no-editor" : signed ? "key-refused" : "no-identity" };
+  // Without the site's channel here (a preview, a site on Studio's routes) no editor can be reached: nothing to verify.
+  if (relayAvailable(env, site) && (ta.cred || key)) {
+    // A refusal of a CMS credential (another org, no editor:draft.write for a change) is the call's answer.
+    const by = ta.cred ? { who: await relayCaller(env, ta.cred, org, site, !read) } : { key: key! };
+    try {
+      relay = await relayToEditor(env, site, by, h);
+    } catch (e) {
+      // Too many at once is the person's to hear. Any other refusal of the site's object came before it sent anything
+      // (an answer with a code): the card may still try. A failure after a possible send is `lost` (relayToEditor).
+      if (e instanceof AppTokenError && e.status === 429) throw e;
+      console.warn(JSON.stringify({ event: "mcp.relay_failed", tool: name, error: e instanceof Error ? e.message : String(e) }));
+      relay = { delivered: false, reason: "unavailable" };
+    }
+  }
+  const { text, isError } = relayAnswer(h, relay);
+  // The chat's card of this call (web/handoff.ts) reads `relay`: it hands the change over only when no editor was
+  // reached. A read's bodies are in the text only. The key is never in the answer.
+  const kept: RelayResult = relay.delivered && relay.outcome?.status === "read" ? { delivered: true, outcome: { ...relay.outcome, blocks: {} } } : relay;
+  return { content: [{ type: "text", text }], structuredContent: { ...h, relay: kept } as unknown as Record<string, unknown>, isError };
+}
 
 /** The largest body of a call: the largest file as base64, and its other arguments. */
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
@@ -313,22 +350,6 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, t
     const siteName = cleanName(args.name);
     if (!siteName) throw new Error("name is required (at most 255 characters).");
     return { org, site: await createSite(env, org, auth, { name: siteName }, await projects(env, org, auth)) };
-  }
-  if (name === HANDOFF_TOOL) {
-    // Writes nothing and reads nothing: no credential is used. The open editor applies it with its own (web/handoff.ts).
-    const org = String(args.org ?? defaultOrg ?? "");
-    const site = String(args.site ?? "");
-    if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
-    const handoff: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...parseHandoffArgs(args) };
-    return handoff;
-  }
-  if (name === READ_TOOL) {
-    // Reads nothing: no credential is used. The open editor reads with its own and tells the model (web/handoff.ts).
-    const org = String(args.org ?? defaultOrg ?? "");
-    const site = String(args.site ?? "");
-    if (!SITE_SLUG_RE.test(site) || !SLUG.test(org)) throw new Error("site and org must be lowercase slugs (org is required outside deco Studio)");
-    const read: Handoff = { kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org, site, ...parseReadArgs(args) };
-    return read;
   }
   if (!["open_site_editor", "site_access", "list_assets", "upload_asset", "delete_asset", "monitor_call", "hosting_call", "get_data_hosts", "set_data_hosts"].includes(name)) throw new Error(`Unknown tool: ${name}`);
   let org = String(args.org ?? defaultOrg ?? "");
@@ -462,7 +483,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
           instructions:
-            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. Inside deco Studio, when the editor is open next to the chat, hand content changes to it with edit_open_draft instead, as a tool call that the chat shows (never in a terminal pipe, a redirect or a script). edit_open_draft applies nothing by itself: never tell the person a change is saved or done until the editor's App Context says it was saved.",
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. Inside deco Studio, when the editor is open next to the chat, hand content changes to it with edit_open_draft instead, with the `draftKey` of the editor's App Context when it gives one; without one, as a tool call that the chat shows (never in a terminal pipe, a redirect or a script). Never tell the person a change is saved or done until the tool's answer or the editor's App Context says it was saved.",
         };
         break;
       case "ping":
@@ -511,9 +532,12 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           result = out.isError && out.structuredContent.status === 401 && (await loginEnded()) ? await signedOut(none!) : out;
           break;
         }
+        if (name === HANDOFF_TOOL || name === READ_TOOL) {
+          result = await openDraftTool(env, name, args, ta);
+          break;
+        }
         const out = await callTool(env, name, args, ta, file);
-        const text = name === HANDOFF_TOOL ? handoffText(out as Handoff) : name === READ_TOOL ? readText(out as Handoff) : JSON.stringify(out);
-        result = { content: [{ type: "text", text }], structuredContent: out, isError: false };
+        result = { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false };
         break;
       }
       case "resources/list":
