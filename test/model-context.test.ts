@@ -19,7 +19,12 @@ describe("draftModelContext", () => {
     expect(text).toContain("https://acme.example.com/?__draft=x");
     // No card in the chat: the model tells the person the outcome, and does not hand a change for another draft.
     expect(text).toContain("Nothing in the chat shows the result: you tell the person.");
-    expect(text).toContain("say in your own words what you changed and in which draft");
+    expect(text).toContain("say in your own words what you sent and to which draft");
+    // The tool's answer is not a delivery: a call the chat does not show (a terminal pipe) reaches no editor.
+    expect(text).toContain("The tool's answer does not mean the change was saved");
+    expect(text).toContain("Do not say it is saved or done until this context says so");
+    expect(text).toContain("If no such line names your change, nothing was applied.");
+    expect(text).toContain("Never call it in a pipe");
     expect(text).toContain("If the person means another draft than `ana-bta0bjsm`, do not call it");
     expect(text).toContain('a section\'s fields sit on the section itself ("/sections/0/title", no `props`');
     expect(text).not.toContain("/props/");

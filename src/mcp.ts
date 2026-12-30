@@ -26,7 +26,7 @@ import { callCmsTool, cmsToolList, isCmsTool, SERVER_TIMING_META, serverTiming, 
 import { organizations, projects, siteAccess, STUDIO_SILENT, StudioError, tokenAccepted, type Organization, type StudioAuth } from "./studio";
 import { readDataHosts, saveDataHosts } from "./site-keys-hosts";
 import { cleanName, createOrganization, createSite, siteForProject } from "./create";
-import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, type Handoff } from "./handoff";
+import { HANDOFF_KIND, HANDOFF_MAX_CHANGES, HANDOFF_TOOL, parseHandoffArgs, parseReadArgs, READ_MAX_BLOCKS, READ_TOOL, VISIBLE_CALL_RULE, type Handoff } from "./handoff";
 
 const MCP_APP_MIME = "text/html;profile=mcp-app";
 /** Path of the app page served from this Worker's own origin (src/app-page.ts). */
@@ -173,7 +173,7 @@ const TOOLS = [
   {
     name: HANDOFF_TOOL,
     description:
-      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context. Never publishes.",
+      "Inside deco Studio: hand a content change to the deco Editor that the person has open, on the draft its App Context names. This tool writes nothing. The open editor applies the change to that draft as the person (as if they typed it in the form), saves it in a moment and shows it in its form and preview. Nothing in the chat shows the result: tell the person in your own words what you changed, and read the outcome (saved, refused and why, or waiting for the person's choice in a conflict) in the editor's App Context on the next turn. Nothing changes when no editor is open on that draft or the person may only read. Each change sets one value in a block's body: `path` is a JSON Pointer in the body; a section's fields sit on the section itself (\"/sections/0/title\", no `props`; a multivariate page's sections are at \"/sections/variants/0/value/value/0/title\"), \"\" for a whole body (a new block). Never guess a path: take it from the body in the App Context. Never publishes. This call applies nothing by itself, and its answer does not mean the change was saved: say it is saved only when the App Context says so. " + VISIBLE_CALL_RULE,
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -202,7 +202,7 @@ const TOOLS = [
   {
     name: READ_TOOL,
     description:
-      "Inside deco Studio: ask the deco Editor that the person has open to read blocks of the draft its App Context names, to check a change or see a block that is not open. This tool reads nothing itself and needs no credential: the open editor reads the blocks as the person and their bodies come in the editor's App Context on the next turn (\"The blocks the chat asked to read …\"), as the person's edits show them. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again. Nothing is read when no editor is open on that draft.",
+      "Inside deco Studio: ask the deco Editor that the person has open to read blocks of the draft its App Context names, to check a change or see a block that is not open. This tool reads nothing itself and needs no credential: the open editor reads the blocks as the person and their bodies come in the editor's App Context on the next turn (\"The blocks the chat asked to read …\"), as the person's edits show them. Use it instead of `content_rpc` or `get_draft`, which a chat cannot call (they answer 401). The open block's body is in the App Context already: do not read it again. Nothing is read when no editor is open on that draft. " + VISIBLE_CALL_RULE,
     inputSchema: {
       ...siteArgs,
       properties: {
@@ -218,13 +218,17 @@ const TOOLS = [
   ...cmsToolList(siteArgs),
 ];
 
-/** What the model reads back from edit_open_draft: the change is not saved yet, and where its outcome comes. */
+/**
+ * What the model reads back from edit_open_draft. The server cannot know if the change reaches an editor: only the card
+ * of a call the chat shows hands it over (web/handoff-ui.tsx), and a call from a terminal pipe arrives here the same
+ * way. So the answer says that nothing is applied yet, and that only the editor's outcome line tells if it was saved.
+ */
 export const handoffText = (h: Handoff) =>
-  `Handed to the deco Editor open on draft \`${h.draft}\` (${h.changes.length} change${h.changes.length === 1 ? "" : "s"}). The open editor checks it against the draft and saves it as the person in a moment; no card in the chat shows the result. Tell the person in your own words what you sent and to which draft, and do not say it is saved yet. How it ended (saved, refused and why, or waiting for the person's choice) comes in the App Context ("The last change handed from the chat …") on the next turn: if it was not applied, tell the person why. Do not repeat the call, do not write the draft another way, and do not publish.`;
+  `Not applied yet: this call changed nothing. It checked ${h.changes.length} change${h.changes.length === 1 ? "" : "s"} for draft \`${h.draft}\` (${JSON.stringify(h.summary)}). The change is applied only if the deco Editor's card for this call shows in the deco Studio chat and hands it to the editor open on that draft; no card shows the result. ${VISIBLE_CALL_RULE} Do not tell the person that it is saved or done. Tell them what you sent and that the editor confirms it. How it ended comes in the App Context on the next turn, as "The last change handed from the chat (${JSON.stringify(h.summary.slice(0, 80))}) …": only that line tells you it was saved, refused and why, or waits for the person's choice. If that line does not come, nothing was applied: tell the person so. Do not write the draft another way, and do not publish.`;
 
 /** What the model reads back from read_open_draft: nothing is read yet, and where the bodies come. */
 export const readText = (h: Handoff) =>
-  `Asked the deco Editor open on draft \`${h.draft}\` to read ${h.read?.length ?? 0} block${h.read?.length === 1 ? "" : "s"}. The bodies come in the App Context ("The blocks the chat asked to read …") on the next turn, as the open editor has them; if no editor is open on that draft, it says why. Do not read the draft another way (\`content_rpc\` and \`get_draft\` answer 401 from the chat) and do not repeat the call.`;
+  `Not read yet: this call read nothing. It asks the deco Editor open on draft \`${h.draft}\` to read ${h.read?.length ?? 0} block${h.read?.length === 1 ? "" : "s"}, only if the deco Editor's card for this call shows in the deco Studio chat. ${VISIBLE_CALL_RULE} The bodies come in the App Context ("The blocks the chat asked to read …") on the next turn, as the open editor has them; if no editor is open on that draft, it says why, and if nothing comes, nothing was read. Do not read the draft another way (\`content_rpc\` and \`get_draft\` answer 401 from the chat) and do not repeat the call.`;
 
 /** The largest body of a call: the largest file as base64, and its other arguments. */
 const MCP_MAX_BODY = Math.ceil(MCP_ASSET_MAX_BYTES / 3) * 4 + 64 * 1024;
@@ -458,7 +462,7 @@ export async function handleMcp(request: Request, env: Env, grant: { bearer: str
           capabilities: { tools: { listChanged: false }, resources: {} },
           serverInfo: { name: "deco-editor", version: "0.1.0" },
           instructions:
-            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. Inside deco Studio, when the editor is open next to the chat, hand content changes to it with edit_open_draft instead.",
+            "deco Editor: the v8 site editor. Use open_site_editor with the site slug to open the UI. The CMS tools (list_drafts, get_draft, create_draft, update_draft, delete_draft, content_rpc, publish, list_releases, rollback, get_site_settings, update_site_settings, list_site_tokens) take the site slug (and org outside deco Studio) plus typed arguments; your token decides which of them you may call (each names its permission). Edit content in a draft with content_rpc, then publish. Inside deco Studio, when the editor is open next to the chat, hand content changes to it with edit_open_draft instead, as a tool call that the chat shows (never in a terminal pipe, a redirect or a script). edit_open_draft applies nothing by itself: never tell the person a change is saved or done until the editor's App Context says it was saved.",
         };
         break;
       case "ping":
