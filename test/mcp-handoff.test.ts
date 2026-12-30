@@ -2,19 +2,22 @@
 // The tool checks the change and gives it back. It writes nothing and calls nothing, so a hosted chat run, which has
 // no app token, can call it.
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { claims, JWKS, mint, STUDIO } from "./app-token-helpers";
+import { resetJwksCache } from "../src/app-token";
 
 mock.module("../dist-mcp/index.html", () => ({ default: "<html><head></head><body>app</body></html>" }));
 const { handleMcp } = await import("../src/mcp");
 const { HANDOFF_KIND, HANDOFF_TOOL, READ_TOOL, VISIBLE_CALL_RULE } = await import("../src/handoff");
+const { DRAFT_KEY_HEADER, RELAY_HEADER } = await import("../src/cms/relay");
 
 const objectCalls: string[] = [];
 const env = { STUDIO_ORIGIN: "https://studio.test", CMS_SITE: { idFromName: (n: string) => n, get: () => ({ fetch: async (url: string) => (objectCalls.push(url), Response.json({})) }) } } as never;
 const studioToken = `h.${btoa(JSON.stringify({ sub: "usr_ana", metadata: { organizationSlug: "acme" } })).replace(/=+$/, "")}.s`;
-const call = async (args: Record<string, unknown>, headers: Record<string, string> = { "x-studio-token": studioToken }) =>
+const call = async (args: Record<string, unknown>, headers: Record<string, string> = { "x-studio-token": studioToken }, e: never = env) =>
   (await (
     await handleMcp(
       new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: HANDOFF_TOOL, arguments: args } }) }),
-      env,
+      e,
       null,
     )
   ).json()) as any;
@@ -87,11 +90,11 @@ describe(HANDOFF_TOOL, () => {
   test("its description and the server's instructions say: a call the chat shows, never a terminal pipe, never 'saved' on the answer alone", async () => {
     const list = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), env, null)).json()) as any;
     const t = list.result.tools.find((x: any) => x.name === HANDOFF_TOOL);
-    expect(t.description).toContain("This call applies nothing by itself");
+    expect(t.description).toContain("this call applies nothing by itself");
     expect(t.description).toContain("Never call it in a pipe (`| head`, `| jq`)");
     const init = (await (await handleMcp(new Request("https://sites.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) }), env, null)).json()) as any;
     expect(init.result.instructions).toContain("never in a terminal pipe, a redirect or a script");
-    expect(init.result.instructions).toContain("never tell the person a change is saved or done until the editor's App Context says it was saved");
+    expect(init.result.instructions).toContain("Never tell the person a change is saved or done until the tool's answer or the editor's App Context says it was saved");
   });
 
   test("each call has its own id", async () => {
@@ -152,5 +155,127 @@ describe(READ_TOOL, () => {
   test("refuses what does not fit", async () => {
     expect((await callRead({ site: "docs", draft: "ana-bta0bjsm", blocks: [] })).error?.message).toContain("at least one");
     expect((await callRead({ site: "Not A Slug", draft: "ana-bta0bjsm", blocks: ["x"] })).error?.message).toContain("slugs");
+  });
+});
+
+// Option C: the site's channel (src/cms/relay.ts). A call reaches the person's open editor only with a proof: a CMS
+// credential (an app token, a grant) or the draft key that the person's own open editor put in the App Context. Studio's
+// generic token is never a proof.
+describe("through the site's channel", () => {
+  type Sent = { url: string; headers: Headers; body: any };
+  const sent: Sent[] = [];
+  let answer: () => Response = () => Response.json({ delivered: false, reason: "no-editor" });
+  const channel = {
+    STUDIO_ORIGIN: STUDIO,
+    CMS_EDITOR_SITES: "*",
+    DELIVERY: {},
+    CMS_SITE: {
+      idFromName: (n: string) => n,
+      get: () => ({
+        fetch: async (url: string, init: RequestInit) => {
+          sent.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) });
+          return answer();
+        },
+      }),
+    },
+  } as never;
+  const KEY = `dk_${"k".repeat(43)}`;
+  const callIn = async (name: string, args: Record<string, unknown>, headers: Record<string, string>) =>
+    (await (
+      await handleMcp(new Request("https://sites.test/mcp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }), channel, null)
+    ).json()) as any;
+  const withKey = { ...change, org: "acme", draftKey: KEY };
+  beforeEach(() => {
+    sent.length = 0;
+    answer = () => Response.json({ delivered: false, reason: "no-editor" });
+    resetJwksCache();
+    globalThis.fetch = (async (u: string) => (String(u) === `${STUDIO}/api/auth/jwks` ? Response.json(JWKS) : (fetched.push(String(u)), new Response("no", { status: 599 })))) as typeof fetch;
+  });
+
+  test("Studio's generic token alone is no proof: nothing goes to the channel, the card may still hand it over", async () => {
+    const out = await call(change, { "x-studio-token": studioToken }, channel);
+    expect(sent).toEqual([]);
+    expect(fetched).toEqual([]);
+    expect(out.result.isError).toBe(false);
+    expect(out.result.content[0].text.startsWith("Not applied yet")).toBe(true);
+    expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "no-identity" });
+  });
+
+  test("with the draft key: the object checks it (no person is sent), and the answer is what the editor did", async () => {
+    answer = () => Response.json({ delivered: true, outcome: { status: "saved", draft: "ana-bta0bjsm", blocks: ["home"], versions: { home: "v2" } } });
+    const out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://cms-site/docs/relay");
+    expect(sent[0]!.headers.get(RELAY_HEADER)).toBe("1");
+    expect(sent[0]!.headers.get(DRAFT_KEY_HEADER)).toBe(KEY);
+    // Nothing of Studio's token goes along: no context, no user id from it.
+    expect(sent[0]!.headers.get("x-editor-ctx")).toBeNull();
+    expect(JSON.stringify(sent[0]!.body)).not.toContain(KEY);
+    expect(out.result.isError).toBe(false);
+    expect(out.result.content[0].text).toContain("Saved in the draft `ana-bta0bjsm`");
+    expect(out.result.content[0].text).toContain('"home" (version v2)');
+    // The key is never in the answer (the chat's card and the chat's history get it).
+    expect(JSON.stringify(out.result)).not.toContain(KEY);
+    expect(out.result.structuredContent.relay).toEqual({ delivered: true, outcome: { status: "saved", draft: "ana-bta0bjsm", blocks: ["home"], versions: { home: "v2" } } });
+  });
+
+  test("a key the object refuses (wrong, ended, off, another draft): not an error, and the card may still hand it over", async () => {
+    answer = () => Response.json({ delivered: false, reason: "key-refused" });
+    const out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.isError).toBe(false);
+    expect(out.result.content[0].text.startsWith("Not applied yet")).toBe(true);
+    expect(out.result.content[0].text).toContain("The draft key of this call was not accepted");
+    expect(out.result.content[0].text).toContain("do NOT send it again now");
+  });
+
+  test("a malformed key is no key: nothing is sent", async () => {
+    const out = await call({ ...withKey, draftKey: "dk_short" }, { "x-studio-token": studioToken }, channel);
+    expect(sent).toEqual([]);
+    expect(out.result.structuredContent.relay).toEqual({ delivered: false, reason: "no-identity" });
+  });
+
+  test("not known, lost, a refusal and a conflict: honest, never 'saved'", async () => {
+    answer = () => Response.json({ delivered: true, outcome: null });
+    let out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.isError).toBe(true);
+    expect(out.result.content[0].text).toContain("NOT known whether the change was saved");
+    answer = () => new Response("boom", { status: 500 });
+    out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.isError).toBe(true);
+    expect(out.result.structuredContent.relay).toEqual({ delivered: true, outcome: null, lost: true });
+    answer = () => Response.json({ delivered: true, outcome: { status: "refused", reason: "unsaved-edits", detail: "home" } });
+    out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.isError).toBe(true);
+    expect(out.result.content[0].text).toContain("NOT applied, nothing changed");
+    answer = () => Response.json({ delivered: true, outcome: { status: "conflict", draft: "ana-bta0bjsm", blocks: ["home"], saved: [] } });
+    out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.content[0].text).toContain('NOT saved yet: "home"');
+    answer = () => Response.json({ error: "Too many", code: "too_many" }, { status: 429 });
+    out = await call(withKey, { "x-studio-token": studioToken }, channel);
+    expect(out.result.isError).toBe(true);
+    expect(out.result.structuredContent.status).toBe(429);
+  });
+
+  test("an app token still works with no key: the verified person goes to the object; a key beside it is not used", async () => {
+    answer = () => Response.json({ delivered: true, outcome: { status: "saved", draft: "ana-bta0bjsm", blocks: ["home"] } });
+    const token = await mint(claims({ org: { id: "org_1", slug: "acme-org" } }));
+    const out = await callIn(HANDOFF_TOOL, { ...change, site: "acme", org: "acme-org", draftKey: KEY }, { "x-deco-app-token": token });
+    expect(out.result.isError).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.headers.get(DRAFT_KEY_HEADER)).toBeNull();
+    expect(JSON.parse(decodeURIComponent(sent[0]!.headers.get("x-editor-ctx")!))).toMatchObject({ userId: "usr_ana", owner: { id: "org_1", slug: "acme-org" }, projectId: "vir_1" });
+  });
+
+  test("an app token that may only read: a change is refused before the object; a read goes", async () => {
+    const viewer = await mint(claims({ sites: { acme: { projectId: "vir_1", perms: ["editor:site.read"] } } }));
+    const refused = await callIn(HANDOFF_TOOL, { ...change, site: "acme", org: "acme-org" }, { "x-deco-app-token": viewer });
+    expect(refused.result.isError).toBe(true);
+    expect(sent).toEqual([]);
+    answer = () => Response.json({ delivered: true, outcome: { status: "read", draft: "ana-bta0bjsm", blocks: { home: { title: "Hi" } } } });
+    const read = await callIn(READ_TOOL, { site: "acme", org: "acme-org", draft: "ana-bta0bjsm", blocks: ["home"] }, { "x-deco-app-token": viewer });
+    expect(read.result.isError).toBe(false);
+    expect(read.result.content[0].text).toContain('{"title":"Hi"}');
+    // The bodies are in the text only.
+    expect(read.result.structuredContent.relay.outcome.blocks).toEqual({});
   });
 });

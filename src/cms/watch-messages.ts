@@ -1,4 +1,6 @@
 // What the watch channel says (src/cms/watch.ts), shared with the editor's UI (web/editor/watch.ts).
+import type { Handoff, Outcome } from "../handoff";
+import type { KeyClaim } from "./draft-keys";
 
 /** The subprotocol both sides speak; the ticket is offered beside it, after `WATCH_TICKET_PREFIX`. */
 export const WATCH_PROTOCOL = "deco-editor.watch.v1";
@@ -35,10 +37,24 @@ export interface Presence extends Place {
   idle: number;
 }
 
-/** `hello` is first: who this socket is, as the token says, and the other tabs. */
-export type WatchMessage = { t: "hello"; you: string; here: Presence[] } | Change | ({ t: "here" } & Presence) | { t: "gone"; id: string };
+/**
+ * A change (or a read) that an agent sent to this person's open editor (`edit_open_draft`, src/cms/relay.ts). Only a tab
+ * of the same person that said it takes them (`relay` in `here`) gets one; with a draft key, only the socket that
+ * bound it. The tab answers with `relayed` and the same `id`.
+ */
+export type RelayMessage = { t: "relay"; id: string; handoff: Handoff };
 
-/** What a tab may say: where it is. Nothing else is read from a socket. */
-export type TabMessage = { t: "here"; idle: number } & Place;
+/** `hello` is first: who this socket is, as the token says, and the other tabs. */
+export type WatchMessage = { t: "hello"; you: string; here: Presence[] } | Change | ({ t: "here" } & Presence) | { t: "gone"; id: string } | RelayMessage;
+
+/**
+ * What a tab may say: where it is (`draft` null: no draft open), and (`relay`) that it applies the changes an agent sends
+ * (RelayMessage); `key`: the hash of the draft key it made for the chat, for this draft (src/cms/draft-keys.ts).
+ */
+export type TabMessage = { t: "here"; idle: number; relay?: boolean; key?: KeyClaim } & Place;
+/** A tab's answer to a RelayMessage: the outcome of applying it with its own session. */
+export type RelayReply = { t: "relayed"; id: string; outcome: Outcome };
 /** A tab's message is at most this long (characters). */
 export const MAX_TAB_MESSAGE = 2_048;
+/** A tab's `relayed` answer is at most this long (characters): a read carries block bodies. */
+export const MAX_RELAY_REPLY = 512 * 1024;
