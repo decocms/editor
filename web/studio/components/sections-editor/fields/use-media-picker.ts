@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useAssetUpload } from "../../../../editor/assets";
+import { useFileDrop } from "../../../../editor/ui/file-drop";
 
 /**
  * The picker dialog of a media field, and the drop that opens it. Dropped
@@ -19,36 +20,25 @@ export function useMediaPicker({
   wrongType?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  const [zone, setZone] = useState<HTMLElement | null>(null);
   const upload = useAssetUpload(imagesOnly);
+  const isDragging = useFileDrop(zone, {
+    onFiles: (list) => {
+      const dropped = Array.from(list);
+      const files = accepts ? dropped.filter(accepts) : dropped;
+      if (files.length === 0) {
+        if (wrongType) toast.error(wrongType);
+        return;
+      }
+      setOpen(true);
+      upload.send(files);
+    },
+  });
 
   return {
     browse: () => setOpen(true),
     isDragging,
     pickerProps: { open, onOpenChange: setOpen, upload },
-    dropProps: {
-      onDragOver: (e: React.DragEvent) => {
-        e.preventDefault();
-        if (e.dataTransfer.types.includes("Files")) setIsDragging(true);
-      },
-      onDragLeave: (e: React.DragEvent) => {
-        // Only clear when leaving the wrapper, not when dragging over a child.
-        if (e.currentTarget === e.target) setIsDragging(false);
-      },
-      onDrop: (e: React.DragEvent) => {
-        e.preventDefault();
-        // Keep the drop off the chat composer's window-level listener.
-        e.stopPropagation();
-        setIsDragging(false);
-        const dropped = Array.from(e.dataTransfer.files);
-        const files = accepts ? dropped.filter(accepts) : dropped;
-        if (files.length === 0) {
-          if (wrongType) toast.error(wrongType);
-          return;
-        }
-        setOpen(true);
-        upload.send(files);
-      },
-    },
+    dropProps: { ref: setZone },
   };
 }

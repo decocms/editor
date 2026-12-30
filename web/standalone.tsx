@@ -42,6 +42,7 @@ import { Building02, Calendar, ChevronSelectorVertical, Edit03, Globe01, Plus, U
 import { toast } from "sonner";
 import { CreateDialog, type CreateKind } from "./create-dialog";
 import { OneToaster } from "./editor/toaster";
+import { watchFileDrags } from "./editor/ui/file-drop";
 import { useEffect, useState, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { startEditorRum } from "./editor/rum";
@@ -1194,6 +1195,7 @@ function SitePage({ org, site, section, go, person, name, topBar, sites, account
 if (pageSite && pageDraft) cmsClient(host.cms(pageSite.org, pageSite.site), `${pageSite.org}/${pageSite.site}`).prefetchBoot(pageDraft);
 
 startBrowserLocale();
+watchFileDrags();
 // The flow timings (editor/perf.ts) go to this Worker's POST /rum (editor/rum.ts).
 startEditorRum(location.origin);
 setEditorFlowHost("standalone");

@@ -23,6 +23,7 @@ import { checkSize } from "./editor/asset-utils";
 import { MCP_ASSET_MAX_BYTES } from "../src/asset-limits";
 import { toast } from "sonner";
 import { CreateDialog } from "./create-dialog";
+import { watchFileDrags } from "./editor/ui/file-drop";
 import { OneToaster } from "./editor/toaster";
 import { LOADING_SELECTOR, OrgSites, OrgSiteBar, SwitcherPopover, SelectorHome, type SelectorApi } from "./selector";
 import { readRecent, rememberRecent } from "./landing/logic";
@@ -449,6 +450,7 @@ function Selector({ state, onOpen, studio, children }: { state: Opened | Picking
 // or the one the Worker wrote into a srcdoc page.
 startEditorRum(studioModulesOrigin());
 
+watchFileDrags();
 createRoot(document.getElementById("root")!).render(<Root />);
 app.connect(hostTransport()).then(() => {
   if (isCardFrame()) toCard();
