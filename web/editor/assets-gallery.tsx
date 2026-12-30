@@ -73,7 +73,7 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-/** `canUpload` false: a drop is refused, and a phone has no "Upload", no "Replace" and no "Delete". */
+/** `canUpload` false: a drop is refused, and there is no "Upload"; a phone has no "Replace" and no "Delete". */
 export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
@@ -209,7 +209,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
       search.trim() ? (
         <Empty kind="results" title={tr("assets.noFileMatches")} body={tr("assets.tryAnotherSearchOrLoadMore")} />
       ) : (
-        <Empty kind="none" title={tr("assets.noFilesYet")} body={phone ? (canUpload ? tr("assets.useUpload") : undefined) : tr("assets.dropFilesHereOrUseUpload")} actions={phone ? [] : [{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: busy }]} />
+        <Empty kind="none" title={tr("assets.noFilesYet")} body={canUpload ? tr(phone ? "assets.useUpload" : "assets.dropFilesHereOrUseUpload") : undefined} actions={phone || !canUpload ? [] : [{ label: tr("assets.upload"), primary: true, onClick: pickFiles, disabled: busy }]} />
       )
     ) : visible.length === 0 ? (
       <Empty kind="results" title={tr("assets.noFilesOfThisType")} body={tr("assets.pickAnotherFilterOrLoadMore")} />
@@ -226,7 +226,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
           className="relative isolate flex min-h-0 flex-1 flex-col"
         >
           <SectionBody
-            className={cn("px-4 pt-4 pb-24", phone && "pt-0 pb-4")}
+            className={cn("px-4 pt-4 pb-24", phone ? "pt-0 pb-4" : !canUpload && "pb-4")}
             error={!list.page && list.error}
             errorTitle={tr("assets.couldntLoadFiles")}
             onRetry={() => void list.load(null)}
@@ -266,7 +266,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
           </SectionBody>
 
           {/* On a phone the bar has Upload, and there is nothing to drag. */}
-          <div className={cn("pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4", phone && "hidden")}>
+          <div className={cn("pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4", (phone || !canUpload) && "hidden")}>
             <div className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full border border-border bg-background p-1.5 shadow-lg">
               <button type="button" disabled={busy} onClick={pickFiles} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-left text-sm text-muted-foreground disabled:opacity-60">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">

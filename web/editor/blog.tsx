@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { useFocus } from "./focus";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CmsError } from "./cms";
-import { ViewOnlyNoDraft, ViewOnlyNotice, DraftBar, DraftBarSkeleton } from "./draft-bar";
+import { DraftFailed, ViewOnlyNoDraft, ViewOnlyNotice, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { BlockForm } from "./schema-form";
 import { useEditor } from "./store";
 import { Group, leave, Row as PhoneRow, SearchField, usePill } from "./pill";
@@ -141,8 +141,10 @@ export function BlogView() {
           empty={
             status === "none" && !ed.canWrite ? (
               <ViewOnlyNoDraft />
+            ) : status === "none" && ed.draftFailed ? (
+              <DraftFailed />
             ) : status === "none" ? (
-              <Empty kind="none" title={tr("blog.noDraftYet")} body={tr("blog.changesAreMadeInADraft")} actions={[{ label: tr("blog.startADraft"), primary: true, onClick: () => void ed.ensureDraft() }]} />
+              <Empty kind="none" title={tr("blog.noDraftYet")} body={tr("blog.changesAreMadeInADraft")} actions={[{ label: tr("blog.startADraft"), primary: true, onClick: () => void ed.ensureDraft().catch(() => {}) }]} />
             ) : (
               <EmptyWithPrompt title={tr("blog.noBlogOnThisSite")} body={tr("blog.addTheDecoBlogAppTo")} docs={[DOCS.blog]} task="Install and set up the deco blog app for {site} in this repository" />
             )

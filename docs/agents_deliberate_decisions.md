@@ -1461,9 +1461,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Context: Hosting has no mock. The rows had a "⋯" menu of 28 px, and the forms were dialogs of the desktop.
 - Decision:
   - A row opens the drawer, with the actions of its old menu. A secret does not open: nothing more is known about it.
-  - "Redeploy" asks first, and only the production deployment has it. A deploy publishes the newest production code, which is not always the code that is live: the question names that code, says when its build failed or still runs, and says what is live. The desktop does not ask and still shows it on each deployment that is up.
+  - "Redeploy" asks first, and only the production deployment has it. A deploy publishes the newest production code, which is not always the code that is live: the question names that code, says when its build failed or still runs, and says what is live. The desktop asks the same.
   - After "Add domain" the drawer shows the DNS records of the new domain. A tap copies a name or a value.
-  - Studio saves the variables as one list. On a phone, the list is read again just before it is saved: a page that was open for hours would delete what a colleague added. If that read fails, or answers something that is not a list of variables, nothing is saved. When a colleague changed or deleted the same variable, the person says whose value stays.
+  - Studio saves the variables as one list. The list is read again just before it is saved, on the desktop too: a page that was open for hours would delete what a colleague added. If that read fails, or answers something that is not a list of variables, nothing is saved. When a colleague changed or deleted the same variable, the person says whose value stays.
   - `toEnv` refuses an answer that it does not understand, on the desktop too. Before, it was an empty list, and the next save would delete all the variables.
   - A form with a text asks before it closes.
 - Other options: Keep the menus and make them larger (two ways to open a row in the same app).
@@ -1638,6 +1638,30 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to a third screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · One check forgets another person's draft that opened by itself
+
+- Agent: claude-opus-5-6
+- Context: Before "A draft is a person's own when they created it", a browser could open another person's draft and keep it as the draft used last. It would open there forever.
+- Decision:
+  - One check for each site in a browser (`oldPick`), the first time that the draft used last is in the list and the person can write. It finds the draft when both user ids are known and different, and the name starts with the person's prefix or with `sites-` (the old rule). The stored name is removed only together with the notice.
+  - A draft with edits that are not saved in this browser stays, and a later visit checks again. A browser that cannot keep the mark of the check keeps the draft.
+  - A notice says whose draft it was. Its button opens it again, as a pick.
+- Other options: ask before the change (one more question for a mistake of ours); forget every draft used last (people lose their pick).
+- Risk: low. A person who picked such a draft on purpose sees the notice once.
+- Undo: Revert the pull request. The check can be deleted after some months.
+- Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · A draft that cannot be created is tried three times, then waits for the person
+
+- Agent: claude-opus-5-6
+- Context: Preview, Content and Settings ask for the person's draft when they open. After a failure they asked again at once, with no pause and no end, and the screen showed only its skeleton.
+- Decision:
+  - Three tries of the same draft name, 0.5 s and 2 s apart. "Try again" uses that name too. A refusal (4xx, but not 408 or 429) is not tried again.
+  - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
+  - The tries stop when the person opens another draft, changes the site or closes the editor.
+- Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Risk: low.
 
 ### 2026-12-30 · fix/preview-no-swap-after-own-publish · No HTML swap for the pointer of this tab's own publish
 

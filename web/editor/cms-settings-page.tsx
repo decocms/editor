@@ -33,6 +33,7 @@ import {
   rateToPercent,
   readCmsSettingsField,
 } from "@/components/sandbox/content/cms-settings";
+import { DraftFailed } from "./draft-bar";
 import { useEditor } from "./store";
 import { useEffect } from "react";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
@@ -425,12 +426,13 @@ export function CmsSettings() {
   const saved = !!ed.index && (Object.hasOwn(ed.index.entries, CMS_SETTINGS_BLOCK_KEY) || Object.hasOwn(ed.index.draft, CMS_SETTINGS_BLOCK_KEY));
   const loaded = ed.blocks[CMS_SETTINGS_BLOCK_KEY];
   useEffect(() => {
-    void ed.ensureDraft().catch(() => {});
+    void ed.ensureDraft({ auto: true }).catch(() => {});
   }, [ed.ensureDraft]);
   useEffect(() => {
     if (saved && !loaded) void ed.load([CMS_SETTINGS_BLOCK_KEY]).catch(() => {});
   }, [saved, loaded, ed.load]);
   if (!hasCmsSettingsType(ed.meta ?? undefined) && !saved) return null;
+  if (!ed.index && ed.draftFailed) return <DraftFailed size="inline" />;
   if (!ed.index || ed.draftStatus !== "ready" || (saved && !loaded))
     return (
       <div className="flex flex-col gap-2 px-4">
