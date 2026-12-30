@@ -314,7 +314,7 @@ function refusedWhy(h: Pick<Handoff, "draft">, o: Extract<Outcome, { status: "re
     case "other-draft":
       return `the editor has another draft open (${q(o.openDraft ?? "")}); the person must open the draft ${q(h.draft)} and ask again`;
     case "read-only":
-      return "the person may only view this site";
+      return "the draft is open for reading only: the person may only view this site, or a link opened another person's draft and they did not press \"Edit this draft\" in the editor yet";
     case "expired":
       return "it came from an earlier message and was too old to apply; the person must ask again";
     case "unsaved-edits":

@@ -102,6 +102,21 @@ describe("the wireframe's hover outline", () => {
     send({ type: "wireframe:scroll-to", sectionIndex: 99 });
   });
 
+  test("the section of a link is outlined for a moment, and gets its own style back", async () => {
+    const section = document.querySelector<HTMLElement>("[data-manifest-key]")!;
+    section.style.outline = "1px dotted red";
+    const was = section.style.outline;
+    section.scrollIntoView = () => {};
+    send({ type: "wireframe:sections", labels: [""], kinds: ["normal"], keys: [["site/sections/Hero.tsx"]] });
+    send({ type: "wireframe:scroll-to", sectionIndex: 0 });
+    expect(section.style.outline).toBe(was);
+    send({ type: "wireframe:scroll-to", sectionIndex: 0, flash: true });
+    send({ type: "wireframe:scroll-to", sectionIndex: 0, flash: true });
+    expect(section.style.outline).toContain("4px");
+    await new Promise((r) => setTimeout(r, 2_100));
+    expect(section.style.outline).toBe(was);
+  });
+
   test("deactivate removes the outline from <html>", () => {
     send({ type: "wireframe:deactivate" });
     expect(document.querySelector("[data-deco-wireframe]")).toBeNull();

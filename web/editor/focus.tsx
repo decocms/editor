@@ -6,14 +6,15 @@ import { tr, trn } from "@/i18n/use-t.ts";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, Link01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { SiteMark } from "../avatars.tsx";
 import { BarSaysProvider, useSaid, type BarAction } from "./bar-says";
 import { Settled } from "./ui/settled";
 import { displayDrafts, draftMatches } from "./draft-names";
-import { draftLine, errText, useSaveErrorToast } from "./draft-bar";
+import { draftLine, errText, sayNotNew, useSaveErrorToast } from "./draft-bar";
 import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
@@ -21,7 +22,7 @@ import { PhoneReview } from "./phone-review";
 import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField, Tile } from "./pill";
 import { nextNav, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { DraftPeople, RowPeople } from "./presence-ui";
-import { editCycleRunning, useEditor } from "./store";
+import { editCycleRunning, lockedByLink, useEditor } from "./store";
 
 type Icon = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
 export type FocusViewport = "desktop" | "mobile";
@@ -50,10 +51,13 @@ interface FocusState {
   viewport: FocusViewport;
   setViewport(v: FocusViewport): void;
   page: PhonePage | null;
-  setPage(p: PhonePage): void;
+  /** null: the page of a link is not in the draft, so none is open. */
+  setPage(p: PhonePage | null): void;
   /** The page's screen is there and draws its panels (pages, sections, forms). */
   pageHere: boolean;
   setPageHere(v: boolean): void;
+  /** The address of what the page's screen has open, for "Copy link" in the menu; null: no page. */
+  link: RefObject<(() => string) | null>;
   notice: PhoneNotice | null;
   notify(n: PhoneNotice | null): void;
   /** The number of changes that a running publish sends; null: none runs. At every width: one publish at a time. */
@@ -89,6 +93,7 @@ const Ctx = createContext<FocusState>({
   setPage: nothing,
   pageHere: false,
   setPageHere: nothing,
+  link: { current: null },
   notice: null,
   notify: nothing,
   publishing: null,
@@ -120,6 +125,7 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   const [notice, notify] = useState<PhoneNotice | null>(null);
   const [publishing, setPublishing] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<PublishOutcome | null>(null);
+  const link = useRef<(() => string) | null>(null);
   const locked = useRef(false);
   const phone = useRef(on);
   phone.current = on;
@@ -149,7 +155,7 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   }, []);
   const open = useCallback((panel: Panel) => send({ type: "open", panel }), [send]);
   const value = useMemo(
-    () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, notice, notify, publishing, beginPublish, endPublish, outcome }),
+    () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, link, notice, notify, publishing, beginPublish, endPublish, outcome }),
     [on, nav, send, open, viewport, page, pageHere, notice, publishing, beginPublish, endPublish, outcome],
   );
   return (
@@ -366,6 +372,8 @@ function BarNow({ section, name, site, onPage }: { section: string; name: string
   const { ed, saving, loading, line } = useDraftState();
   const { nav, send } = f;
   const says = useSaid();
+  // The settings of the site are not the draft's: "View only" is not theirs.
+  const ofDraft = DRAFT_SECTIONS.has(section) && !(section === "settings" && lockedByLink(ed));
   if (f.publishing !== null)
     return (
       <div className={cn(BAR, "grid-cols-[44px_minmax(0,1fr)_44px]")} role="status">
@@ -388,7 +396,7 @@ function BarNow({ section, name, site, onPage }: { section: string; name: string
       <div className={BAR}>
         {menu}
         {/* A save that failed is more urgent than what the screen says. */}
-        <Middle title={says?.title || name} line={(ed.save.kind !== "error" && says?.line) || (DRAFT_SECTIONS.has(section) ? (line ?? site) : site)} />
+        <Middle title={says?.title || name} line={(ed.save.kind !== "error" && says?.line) || (ofDraft ? (line ?? site) : site)} />
         {says?.action ? <ActionButton action={says.action} /> : <MainButton onClick={onPage}>{tr("common.page")}</MainButton>}
       </div>
     );
@@ -498,6 +506,7 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
   const f = useFocus();
   const { nav, send } = f;
   const p = { nav, send };
+  const copyLink = useCopyContentLink();
   const menu = { label: tr("pill.menu"), go: () => send({ type: "back" }) };
   useNoticeEnd();
   const inMenu = MENU_SECTIONS.flatMap((id) => sections.find((s) => s.id === id) ?? []);
@@ -527,6 +536,17 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
               label={f.viewport === "mobile" ? tr("pill.seeDesktop") : tr("pill.seeMobile")}
               onClick={() => {
                 f.setViewport(f.viewport === "mobile" ? "desktop" : "mobile");
+                send({ type: "close" });
+              }}
+            />
+          )}
+          {section === "editor" && f.link.current && (
+            <Tile
+              icon={Link01}
+              label={tr("contentLink.copyLink")}
+              onClick={() => {
+                const url = f.link.current?.();
+                if (url) copyLink(url);
                 send({ type: "close" });
               }}
             />
@@ -677,7 +697,7 @@ function DraftsPanel({ back }: { back: { label: string; go(): void } }) {
             quiet
             onClick={() => {
               send({ type: "close" });
-              void ed.newDraft();
+              void ed.newDraft().catch(sayNotNew);
             }}
           >
             <Plus size={20} /> {tr("common.newDraft")}

@@ -118,4 +118,6 @@ test("edits that are not saved stay in this browser when the editor closes (anot
   await act(async () => root.unmount());
   await new Promise((r) => setTimeout(r, 20));
   expect(localStorage.getItem("editor:unsaved:acme/shop/ana-draft001")).toContain("Changed");
+  // The save that waits runs before the next file takes the window away.
+  await new Promise((r) => setTimeout(r, 400));
 });
