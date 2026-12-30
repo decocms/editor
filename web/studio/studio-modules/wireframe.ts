@@ -39,6 +39,9 @@ import {
   type WireframeSectionKind,
 } from "./messages";
 
+/** How long the section of a link stays outlined. */
+const FLASH_MS = 2_000;
+
 /** Any marked element; a page section is the outermost one (`isTopLevel`). */
 const SECTION_SELECTOR = "[data-manifest-key]";
 
@@ -442,6 +445,23 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
     });
   };
 
+  /** Outlines a section for a moment: someone came to it by a link. On the section itself, so it moves with it. */
+  let endFlash = () => {};
+  const flash = (section: Element, of: WireframeSectionKind) => {
+    endFlash();
+    const style = (section as HTMLElement).style;
+    if (!style) return;
+    const was = { outline: style.outline, outlineOffset: style.outlineOffset };
+    style.outline = `4px solid ${(COLORS[of] ?? COLORS.normal).solid}`;
+    style.outlineOffset = "-4px";
+    const timer = setTimeout(() => endFlash(), FLASH_MS);
+    endFlash = () => {
+      clearTimeout(timer);
+      Object.assign(style, was);
+      endFlash = () => {};
+    };
+  };
+
   const hide = () => {
     outline.style.display = "none";
     badge.style.display = "none";
@@ -686,6 +706,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         if (!section) return;
         scrollTarget = message.sectionIndex;
         section.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (message.flash) flash(section, kinds[message.sectionIndex] ?? "normal");
         return;
       }
       case "wireframe:outlines":

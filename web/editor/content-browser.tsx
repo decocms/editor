@@ -10,7 +10,10 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
-import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
+import { LinkPlaceProvider, PendingFieldProvider, useContentLink, type LinkPlace } from "./content-link";
+import { useArrival } from "./address";
+import { useSayLost } from "./linked-draft";
+import { findSection, sectionRef, type Place } from "./place";
 import { useFocus, useOpenPage, type ListPlace } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
@@ -32,6 +35,7 @@ import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
 import { Group, leave, Row, SearchField } from "./pill";
 import { useEditor } from "./store";
+import { pageSectionsAt } from "./variants";
 
 /** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
 const LIST_LIMIT = 50;
@@ -114,25 +118,65 @@ export function ContentBrowser() {
   };
   useEffect(keep, [view, atTypes, query, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A content link (./content-link.tsx) in the address: its block opens once the tree is there; its field once the form
-  // that holds it draws (PendingFieldProvider). A key the site does not have leaves the list as it is.
+  // The place of a link (./place.ts), or of Back: its block opens once the tree of the open draft is there, its section
+  // once the block's body is, and its field once the form that holds it draws (PendingFieldProvider).
   const [field, setField] = useState<string | null>(null);
   const pendingField = useMemo(() => (field ? { path: field, done: () => setField(null) } : null), [field]);
-  const linkOf = useContentLink();
+  const body = openKey ? ed.blocks[openKey]?.body : undefined;
+  const sections = body && typeof body === "object" && !Array.isArray(body) ? pageSectionsAt((body as Record<string, unknown>).sections, 0) : null;
+  const linkNow = useRef<Pick<LinkPlace, "open" | "section">>(null!);
+  const hereBase = (): Place => ({ ...(openKey ? { block: openKey } : {}), ...(ed.draft ? { draft: ed.draft.name } : {}) });
+  linkNow.current = { open: hereBase, section: (i) => (sections ? sectionRef(sections, i) : undefined) };
+  const linkPlace = useMemo<LinkPlace>(() => ({ tab: "content", open: () => linkNow.current.open(), section: (i) => linkNow.current.section(i) }), []);
+  const linkOf = useContentLink(linkPlace);
   const copyLink = useCopyContentLink();
+  const { on: addressed, arrival, setArrival, settle, cancel, say } = useArrival();
+  const sayLost = useSayLost();
+  const here = useRef<Place>({});
+  const openSection = openKey && screen.kind === "section" ? screen.index : null;
+  const sayable = addressed && ed.indexReady && !arrival && (openSection === null || !!sections);
   useEffect(() => {
-    if (!tree) return;
-    const link = takeContentLink();
-    if (!link) return;
-    const type = tree.all.find((t) => t.entries.some((e) => e.key === link.block));
-    if (!type) return;
-    setView({ kind: "type", id: type.id });
-    setOpenKey(link.block);
-    setAtTypes(false);
-    setJson(false);
-    setScreen(link.section !== undefined ? { kind: "section", index: link.section } : { kind: "list" });
-    setField(link.field ?? null);
-  }, [!!tree]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!sayable) return;
+    const section = openSection !== null && sections ? sectionRef(sections, openSection) : undefined;
+    here.current = { ...hereBase(), ...(section ? { section } : {}) };
+    say(here.current);
+  }, [sayable, openKey, openSection, ed.draft?.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (addressed && ed.leftLinked) setArrival({ place: here.current, by: "draft" });
+  }, [ed.leftLinked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!arrival || !tree || !ed.indexReady) return;
+    const { place, by, inBlock } = arrival;
+    if (!inBlock) {
+      const type = place.block ? tree.all.find((t) => t.entries.some((e) => e.key === place.block && e.status !== "deleted")) : undefined;
+      setJson(false);
+      if (!type) {
+        setOpenKey(null);
+        setScreen({ kind: "list" });
+        if (place.block) {
+          here.current = place;
+          sayLost("entryNotHere");
+        }
+        return settle();
+      }
+      if (openKey !== place.block) {
+        setView({ kind: "type", id: type.id });
+        setOpenKey(place.block!);
+        setAtTypes(false);
+        setScreen({ kind: "list" });
+      }
+      if (place.section) return setArrival({ place, by, inBlock: true });
+      setScreen({ kind: "list" });
+      setField(place.field ?? null);
+      return settle();
+    }
+    if (openKey !== place.block || body === undefined) return;
+    const to = findSection(place.section!, sections ?? []);
+    setScreen(typeof to === "number" ? { kind: "section", index: to } : { kind: "list" });
+    if (typeof to === "number") setField(place.field ?? null);
+    else sayLost(to === "moved" ? "sectionMoved" : "sectionGone");
+    settle(phone);
+  }, [arrival, !!tree, ed.indexReady, openKey, body]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The first type when the default one (Pages) isn't there.
   useEffect(() => {
@@ -168,6 +212,7 @@ export function ContentBrowser() {
   const showPage = (key: string, search = query) =>
     openPage?.open({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) }, { view, atTypes, query: search, scroll: list.current?.scrollTop ?? 0 });
   const open = (key: string, seo = false) => {
+    cancel();
     // On a phone a page opens as itself, with its sections. Its SEO, and what has no page to show, open as a form.
     if (openPage && !seo && tree.pages?.entries.some((e) => e.key === key && !e.orphan)) return showPage(key);
     setOpenKey(key);
@@ -250,6 +295,7 @@ export function ContentBrowser() {
   const entryTitle = openKey ? blockLabel(openKey, ed.blocks[openKey]?.body) : null;
 
   return (
+    <LinkPlaceProvider value={linkPlace}>
     <div className="flex min-h-0 flex-1 flex-col">
       <Says says={phone && at > 0 ? { title: listTitle, action: at === 1 && createKind && ed.canWrite ? { label: tr("common.new"), name: newLabel, icon: Plus, onClick: create } : null } : null} />
       <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b border-border px-4", phone && "h-auto border-b-0 pb-1")}>
@@ -482,6 +528,7 @@ export function ContentBrowser() {
         onSubmit={createBlock}
       />
     </div>
+    </LinkPlaceProvider>
   );
 }
 

@@ -57,8 +57,12 @@ export function DraftBar() {
   );
 }
 
-/** For a person who may only read the site (no editor:draft.write): no publish, no drafts menu, and why. */
+/** Why nothing can be changed: the person may only read the site, or a link opened another person's draft. */
+const useWhyReadOnly = () => tr(useEditor().linked?.canEdit ? "linked.readOnly" : "draftBar.viewOnlyDetail");
+
+/** For a person who may only read the site (no editor:draft.write), or the draft: no publish, no drafts menu, and why. */
 export function ViewOnlyPill() {
+  const why = useWhyReadOnly();
   return (
     <div className={BAR}>
       <Tooltip>
@@ -70,7 +74,7 @@ export function ViewOnlyPill() {
         </TooltipTrigger>
         <TooltipContent side="bottom" className="max-w-64">
           <span className="block font-semibold">{tr("draftBar.viewOnly")}</span>
-          <span className="block opacity-70">{tr("draftBar.viewOnlyDetail")}</span>
+          <span className="block opacity-70">{why}</span>
         </TooltipContent>
       </Tooltip>
     </div>
@@ -82,7 +86,7 @@ export function ViewOnlyNotice({ className }: { className?: string }) {
   return (
     <p role="note" className={cn("flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground", className)}>
       <Eye size={14} className="mt-px shrink-0" />
-      <span>{tr("draftBar.viewOnlyDetail")}</span>
+      <span>{useWhyReadOnly()}</span>
     </p>
   );
 }

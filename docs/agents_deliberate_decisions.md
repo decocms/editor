@@ -1664,3 +1664,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · feat/links-to-a-place · A link names the draft, and another person's draft opens for reading only
+
+- Agent: claude-opus-5-6
+- Context: A person could not show a colleague what they were looking at: a link opened the page in the colleague's own draft. Until now a link named no draft. Gimenes reversed that on 2026-12-30.
+- Decision:
+  - The address has the page, its section, its variant, its real path, the device and the name of the draft. Not the slug and not the preview address: with those, anyone can read the draft with no login.
+  - The editor saves by itself. A person who opens a link to look must not change a colleague's draft by accident, so that draft is for reading only until "Edit this draft". The store refuses the writes, not only the buttons.
+  - A draft picked in the selector works as before: people already edit one draft together. Only the link starts locked.
+  - "Edit this draft" and a pick hold for the tab, also after a reload. The link's draft is never the draft used last.
+  - A section is named by its place, its type and 32 bits of a hash of its content. The hash finds it after a move while nobody edits it.
+- Other options: open the link in the person's own draft (they see another thing); let them edit at once (accidents); a stable id in each section (a change of the site's content).
+- Risk: medium. The draft's name is in the address, so in the browser's history; a name gives no access. Two sections of one type that changed places and were edited after the link was made cannot be told apart: the link opens the one in the old place.
+- Undo: Revert the pull request. Its links then open the page in the person's own draft.
+- Status: open

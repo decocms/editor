@@ -59,9 +59,10 @@ export interface Host {
 
 /**
  * The editing state (draft, schema, content) shared by every section of one site. `hostDraft`: the draft that an MCP
- * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes.
+ * host names (web/host-draft.ts); the editor opens it, and opens the next one when it changes. `linkDraft`: the one that
+ * the page's address names (./editor/place.ts).
  */
-export function SiteEditor({ access, host, person, hostDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; children: ReactNode }) {
+export function SiteEditor({ access, host, person, hostDraft = null, linkDraft = null, children }: { access: SiteAccess; host: Host; person?: string | null; hostDraft?: string | null; linkDraft?: string | null; children: ReactNode }) {
   const client = useMemo(() => cmsClient(host.cms(access.org.slug, access.site), `${access.org.slug}/${access.site}`), [host, access.org.slug, access.site]);
   const watch = useMemo(() => watchOf(location.origin, access.org.slug, access.site, client.watchTicket), [client, access.org.slug, access.site]);
   const assets = useMemo(() => withOptimizedUploads(host.assets(access.org.slug, access.site)), [host, access.org.slug, access.site]);
@@ -71,7 +72,7 @@ export function SiteEditor({ access, host, person, hostDraft = null, children }:
   return (
     <PromptSiteProvider value={promptSite}>
       <LinkSiteProvider value={linkSite}>
-      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} userId={access.userId} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft}>
+      <EditorProvider org={access.org.slug} site={access.site} client={client} person={person} userId={access.userId} previewFromSettings={previewFromSettings(access.settings)} productionUrl={access.settings?.productionUrl} canWrite={access.canWrite} watch={watch} hostDraft={hostDraft} linkDraft={linkDraft}>
         <AssetsProvider api={assets}>
           <MonitorProvider call={monitor}>
             {children}
