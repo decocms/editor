@@ -64,11 +64,20 @@ export function specificity(template: string): number {
   return score;
 }
 
+/** The path as a person reads it: `/cole%C3%A7%C3%A3o` is `/coleção`. A `%` that says nothing stays. */
+export function decodedPath(path: string): string {
+  try {
+    return decodeURIComponent(path).normalize("NFC");
+  } catch {
+    return path;
+  }
+}
+
 /** The pages whose path matches `address` (a template, or the same fixed path), the most specific first. A `*` that
  * would match nothing (`/` against `/*`) does not count. */
 export function pagesForAddress<P extends { path: string }>(pages: readonly P[], address: string): P[] {
   const path = address.split(/[?#]/)[0] ?? "";
-  const norm = (p: string) => p.replace(/\/+$/, "") || "/";
+  const norm = (p: string) => decodedPath(p.replace(/\/+$/, "") || "/");
   return pages
     .filter((p) => {
       if (!p.path.startsWith("/")) return false;

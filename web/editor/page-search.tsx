@@ -1,6 +1,6 @@
 // The search of the site's pages, by name and by path. Accents and capital letters do not count. The desktop picker
 // (web/editor/page-picker.tsx) and the phone's page list (web/editor/content.tsx) find the same pages.
-import { addressFrom, looksLikeAddress, pagesForAddress } from "./path-params";
+import { addressFrom, decodedPath, looksLikeAddress, pagesForAddress } from "./path-params";
 
 interface Named {
   label: string;
@@ -13,8 +13,11 @@ export function plainText(text: string): string {
   const nfc = text.normalize("NFC");
   if (/^[\x20-\x7e]*$/.test(nfc)) return nfc.toLowerCase();
   let out = "";
-  // By code unit: half of an emoji stays as it is.
-  for (let i = 0; i < nfc.length; i++) out += nfc[i]!.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()[0] ?? nfc[i]!;
+  // By code unit: half of an emoji stays as it is. So does a letter that is made of letters, not of accents (Hangul).
+  for (const c of nfc.split("")) {
+    const bare = c.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    out += bare.length === 1 ? bare : c;
+  }
   return out;
 }
 
@@ -37,14 +40,6 @@ export function searchPages<P extends Named>(pages: readonly P[], query: string)
   });
 }
 
-const decoded = (path: string) => {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
-};
-
 export interface PageHits<P> {
   /** The pages that answer a pasted link, and the address that they open at. */
   address: string | null;
@@ -61,7 +56,7 @@ export function findPages<P extends Named>(pages: readonly P[], query: string): 
   const at = address ? pagesForAddress(pages, address) : [];
   // Of a whole link, only the path is in the list of pages. The home page's is in every path: it finds no other.
   const typed = query.trim().split(/[?#]/)[0]!;
-  const path = address && decoded(address.split("?")[0]!);
+  const path = address && decodedPath(address.split("?")[0]!);
   const words = !path || typed.startsWith("/") || path === `/${typed}` ? wordsOf(address ? typed : query) : path === "/" ? [] : wordsOf(path);
   const first = words[0] ?? "";
   const rank = (p: P) => {

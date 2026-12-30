@@ -250,7 +250,13 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
     if (!inPages) setPageQuery("");
   }, [inPages]);
   const pq = pageQuery.trim();
-  const manyPages = pickerPages.length > SEARCH_PAGES_FROM;
+  // The field stays while it has text, also when the list gets short under it (someone deleted a page).
+  const manyPages = pickerPages.length > SEARCH_PAGES_FROM || !!pq;
+  const pageSearch = useRef<HTMLDivElement>(null);
+  // The best result is the first one: a list that was scrolled starts again.
+  useLayoutEffect(() => {
+    if (pageSearch.current?.parentElement) pageSearch.current.parentElement.scrollTop = 0;
+  }, [pq]);
   const phoneList = useMemo(() => (inPages ? phonePages(pickerPages, pq, manyPages ? selected : null, manyPages) : []), [inPages, pickerPages, pq, selected, manyPages]);
   const phoneTotal = phoneList.reduce((n, g) => n + g.pages.length, 0);
   const phoneRows = useGrowingRows(phoneTotal, pq);
@@ -536,8 +542,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           // One height: the field stays in its place while the results get fewer.
           size={manyPages ? "tall" : "fit"}
           footer={
-            ed.canWrite &&
-            !pq && (
+            ed.canWrite && (
               <BigButton quiet onClick={() => setCreating(true)}>
                 <Plus size={20} /> {tr("common.newPage")}
               </BigButton>
@@ -545,7 +550,7 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           }
         >
           {manyPages && (
-            <div className="sticky -top-1 z-10 -mx-4 -mt-1 bg-background px-4 pt-1">
+            <div ref={pageSearch} className="sticky -top-1 z-10 -mx-4 -mt-1 bg-background px-4 pt-1">
               <PillSearch value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />
             </div>
           )}

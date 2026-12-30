@@ -11,7 +11,8 @@ test("plainText keeps one letter for each letter", () => {
   expect(plainText("Coleção ÀÉ")).toBe("colecao ae");
   // The same text typed with separate accents.
   expect(plainText("Coleção".normalize("NFD"))).toBe("colecao");
-  for (const t of ["İstanbul ß", "Loja 🎄 nova", "ação"]) expect(plainText(t)).toHaveLength(t.normalize("NFC").length);
+  expect(plainText("한국 Ação")).toBe("한국 acao");
+  for (const t of ["한국", "İstanbul ß", "Loja 🎄 nova", "ação"]) expect(plainText(t)).toHaveLength(t.normalize("NFC").length);
 });
 
 describe("searchPages", () => {
@@ -20,6 +21,7 @@ describe("searchPages", () => {
     expect(labels(searchPages(pages, "blog botas"))).toEqual(["Guia: escolher botas"]);
     expect(searchPages(pages, "  ")).toHaveLength(pages.length);
     expect(searchPages(pages, "zebra")).toEqual([]);
+    expect(labels(searchPages([page("한국", "/kr"), page("하가", "/x")], "한국"))).toEqual(["한국"]);
   });
 });
 
@@ -34,7 +36,14 @@ describe("findPages", () => {
     expect(labels(hit.at)).toEqual(["Botas"]);
     expect(labels(hit.rest)).toEqual(["Botas de trilha"]);
     expect(labels(findPages(pages, "shop.example.com/blue-boot/p").at)).toEqual(["Produto"]);
-    expect(labels(findPages(pages, "https://shop.example.com/cole%C3%A7%C3%A3o").rest.concat(findPages(pages, "https://shop.example.com/cole%C3%A7%C3%A3o").at))).toEqual(["Coleção"]);
+  });
+  test("a pasted link with accents: its own page, not the catch-all, with the query", () => {
+    const site = [...pages, page("Não achou", "/*")];
+    for (const link of ["https://shop.example.com/cole%C3%A7%C3%A3o?x=1", "https://shop.example.com/coleção?x=1"]) {
+      const hit = findPages(site, link);
+      expect([hit.address, labels(hit.at)[0], labels(hit.rest)]).toEqual(["/cole%C3%A7%C3%A3o?x=1", "Coleção", []]);
+    }
+    expect(labels(findPages(site, "https://shop.example.com/50%-off").at)).toEqual(["Não achou"]);
   });
   test("the link of the home page finds only it", () => {
     const hit = findPages(pages, "https://shop.example.com/");
