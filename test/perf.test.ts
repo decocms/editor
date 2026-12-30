@@ -7,7 +7,10 @@ import {
   EDITOR_BACKEND,
   editorFlowError,
   previewLoadTracker,
+  previewMount,
   previewPageProps,
+  previewRemountProps,
+  resetPreviewMounts,
   previewRenderPageProps,
   RUM_SECTIONS_MAX,
   rumSectionCount,
@@ -837,5 +840,60 @@ describe("preview_render's page", () => {
     expect(keep({ sections: 1.5 })).toEqual({});
     expect(keep({ sections: "12" })).toEqual({});
     expect(keep({ page_path: "/pedido/12345" })).toEqual({});
+  });
+});
+
+describe("preview_load's mount", () => {
+  afterEach(resetPreviewMounts);
+
+  test("the tab's first preview is no remount", () => {
+    resetPreviewMounts();
+    expect(previewMount({ draft: "d1", page: "pages-Home" }).props).toEqual({ remount: false });
+  });
+
+  test("a preview after one that went away: a remount, why, and how long none was there", () => {
+    resetPreviewMounts();
+    const a = previewMount({ draft: "d1", page: "pages-Home" });
+    const off = a.on();
+    a.shows({ draft: "d1", page: "pages-Home" });
+    off();
+    const b = previewMount({ draft: "d1", page: "pages-Home" });
+    expect(b.props).toMatchObject({ remount: true, reason: "same" });
+    expect(b.props.away_ms as number).toBeGreaterThanOrEqual(0);
+  });
+
+  test("the reason compares with what the last preview's frame showed", () => {
+    expect(previewRemountProps({ draft: "d1", page: "p", gone: 0 }, { draft: "d2", page: "p" }, 0)).toMatchObject({ reason: "draft" });
+    expect(previewRemountProps({ draft: "d1", page: "p", gone: 10 }, { draft: "d1", page: "q" }, 25)).toEqual({ remount: true, reason: "page", away_ms: 15 });
+    expect(previewRemountProps({ draft: "d1", page: "p", gone: null }, { draft: "d1", page: "p" }, 25)).toEqual({ remount: true, reason: "same", away_ms: null });
+    // A draft switch: the preview unmounts before the new draft's swap ends, so its frame still showed the old draft.
+    resetPreviewMounts();
+    const a = previewMount({ draft: "d1", page: "p" });
+    const off = a.on();
+    a.shows({ draft: "d1", page: "p" });
+    off();
+    expect(previewMount({ draft: "d2", page: "p" }).props).toMatchObject({ remount: true, reason: "draft" });
+    // A preview that swapped the new draft in, then went away and came back: the same.
+    resetPreviewMounts();
+    const c = previewMount({ draft: "d1", page: "p" });
+    const offC = c.on();
+    c.shows({ draft: "d2", page: "p" });
+    offC();
+    expect(previewMount({ draft: "d2", page: "p" }).props).toMatchObject({ remount: true, reason: "same" });
+  });
+
+  test("the row says whether the tab was visible, and the schema keeps the new props", () => {
+    capture();
+    const t = previewLoadTracker(() => ({ surface: "draft", remount: true, reason: "draft", away_ms: 12 }), { timeoutMs: 40 });
+    t.requested();
+    t.ready();
+    t.loaded(true);
+    t.final();
+    const e = sent[0]!;
+    expect(e).toMatchObject({ remount: true, reason: "draft", away_ms: 12 });
+    if (typeof document !== "undefined") expect(typeof e.visible).toBe("boolean");
+    const parsed = rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 5, props: { visible: false, remount: true, reason: "page", away_ms: null } });
+    expect(parsed?.props).toEqual({ visible: false, remount: true, reason: "page", away_ms: null });
+    expect(rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 5, props: { reason: "other" } })?.props).toEqual({});
   });
 });
