@@ -1,6 +1,6 @@
 // Where the phone's pill goes, and how it moves (web/editor/pill-nav.ts, web/editor/pill-motion.ts).
 import { describe, expect, test } from "bun:test";
-import { dragHeight, letGoCloses, panelHeights, restDrag, side, stepSide } from "../web/editor/pill-motion";
+import { canGrow, dragHeight, letGoAt, letGoCloses, panelHeights, restDrag, side, stepSide } from "../web/editor/pill-motion";
 import { keepsPage, nextNav, openerOf, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "../web/editor/pill-nav";
 
 const run = (events: PillEvent[], from: PillNav = PILL_START) => events.reduce((s, e) => nextNav(s, e), from);
@@ -76,6 +76,21 @@ describe("motion", () => {
     expect(letGoCloses(400, 200, 0)).toBe(true);
     expect(letGoCloses(400, 340, 0.1)).toBe(false);
     expect(letGoCloses(400, 200, -0.6)).toBe(false);
+  });
+  test("a form goes up to its full height and one step down, and a long pull closes it", () => {
+    const at = { form: 456, full: 788 };
+    const go = (from: number, now: number, v = 0) => letGoAt(at, from, now, v);
+    // Up: a flick, or a pull of 80 px. A short pull goes back.
+    expect([go(456, 500, -0.8), go(456, 540), go(456, 500)]).toEqual(["full", "full", "form"]);
+    // Down from full: a flick or a pull is the usual height; far down it closes, fast or not.
+    expect([go(788, 740, 0.9), go(788, 700), go(788, 760), go(788, 200), go(788, 200, 0.9)]).toEqual(["form", "form", "full", "close", "close"]);
+    // Down from the usual height, as in the other panels.
+    expect([go(456, 430, 0.9), go(456, 250), go(456, 420)]).toEqual(["close", "close", "form"]);
+    expect(dragHeight(456, -100, 60, 788)).toBe(556);
+    expect(dragHeight(788, -100, 60, 788)).toBeLessThan(810);
+  });
+  test("a low page has one height for a form", () => {
+    expect([844, 568, 400].map((h) => canGrow(panelHeights(h, false)))).toEqual([true, true, false]);
   });
   test("on the bar, down shrinks and up opens", () => {
     expect([30, 5, -5, -30].map(restDrag)).toEqual(["shrink", null, null, "open"]);

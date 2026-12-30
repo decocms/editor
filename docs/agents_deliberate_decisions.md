@@ -1437,3 +1437,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-drawer-height · The sections and the forms of a phone have a second, taller height
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked for a drawer that goes up, to see more of the sections. They tried a mock and approved it.
+- Decision:
+  - The panel of the sections and their forms has two heights: the usual one (about half the page) and one that leaves 56 px of the page. A third height is not necessary: the usual one is the half.
+  - Only the header moves the panel, up and down. The list and the form keep every other swipe. A tap on the handle does the same as a pull, also for a keyboard and a screen reader.
+  - Down from the tall height goes to the usual one. A long pull, or one from the usual height, closes the panel, as before.
+  - The page keeps its place behind the panel and gets darker. A tap on the part that shows gives the usual height back.
+  - While someone types, the panel is tall only when the browser does not tell of the keyboard (a frame of another site): the keyboard covers the panel's foot, and the field needs the room. When the browser tells of it, the panel keeps its size over the keyboard, and the page shows what the person types.
+  - A panel over the sections ("Add section") has the same two heights. A tap on the page makes it lower first, and then closes it.
+  - A page too low for two heights (a phone on its side) keeps one.
+- Other options: Move the panel also from its list when the list is at its start (it fights with the scroll, and with a drag of a section); open always tall (the page is what the person edits).
+- Risk: medium. In a frame of another site, the page is almost covered while someone types. A real iPhone was not tested.
+- Undo: Revert the pull request.
+- Status: open
