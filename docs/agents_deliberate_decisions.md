@@ -1700,10 +1700,11 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: A page that refreshes through its own router (`STUDIO_PAGE_REFRESH`) can hang. The refresh cannot be cancelled, so the preview stayed at the `started` stage until its 15 s safety net reloaded it. RUM `preview_render` rows with `trigger: save` ended as `timeout` on 4 sites, and people waited 17.5 s to 27 s.
 - Decision:
-  - The deadline is 5 s (`ROUTER_REFRESH_DEADLINE_MS`). Router refreshes that ended in the 14 days to 2026-12-30 (694 rows): p50 1.0 s, p90 3.1 s, p95 4.7 s, p99 8.6 s. 29 of them (4.2 %) took more than 5 s. A frame reload of those sites takes 1.6 s at p50. Thus a refresh that takes more than about 6.6 s ends sooner with the reload, and a hung refresh (29 `timeout` rows at the `started` stage in the same 14 days) ends about 10 s sooner.
+  - The deadline is 5 s (`ROUTER_REFRESH_DEADLINE_MS`). Router refreshes that ended `ok` from 2026-12-29 11:10 UTC (the first row with `swap_mode`) to 2026-12-30 18:25 UTC (735 rows): p50 1.1 s, p90 3.1 s, p95 4.6 s, p99 8.2 s, max 14.6 s. 29 of them (3.9 %) took more than 5 s. A frame reload of those sites takes 1.6 s at p50 (`preview_load` `ok`, 14 days). Thus a refresh that takes more than about 6.6 s ends sooner with the reload, and a hung refresh ends about 10 s sooner. Since 2026-12-28 there were 29 `timeout` rows at the `started` stage, all on sites that use router mode: 15 with `trigger: save` (3 sites) and 14 with `trigger: pointer` (2 sites).
+  - Follow-up: an adaptive deadline for each frame (https://github.com/decocms/editor/issues/335).
   - At the deadline, the module sends the existing `html-swap:error` with a new optional `reason: "router_refresh_timeout"`. The editor reloads the frame, as for each swap error. The RUM row is `error` with `error_kind: router_refresh_timeout`, and `apply_ms` is the time until the module stopped waiting.
   - A late end or failure of that refresh is ignored: no `end`, no second report.
-- Other options: 8 s (only 8 of 694 refreshes cut, but a hung one waits 3 s more); 3 s (cuts 78 of 694, a reload for more than 10 % of the slow ones); a new message type instead of a `reason` (an older editor would not understand it).
+- Other options: 8 s (only 8 of 735 refreshes cut, but a hung one waits 3 s more); 3 s (cuts 85 of 735, a reload for more than 10 % of the refreshes); a new message type instead of a `reason` (an older editor would not understand it).
 - Risk: medium. A refresh that takes from 5 s to about 6.6 s now ends a little later, with a reload, and the page loses its client state (its scroll, for example).
 - Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_MS` to another value.
 - Status: open

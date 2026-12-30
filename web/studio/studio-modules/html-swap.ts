@@ -65,10 +65,14 @@ class SwapError extends Error {
 
 /**
  * `work`, or a {@link SwapError} `router_refresh_timeout` once `ms` passed
- * first. `work` keeps running (it can't be stopped); its late end or failure
- * is dropped.
+ * first. `work` is what the page's refresh returned: a promise, or anything
+ * else (a router whose refresh returns nothing, as Next.js's
+ * `router.refresh()`), which ends at once, as `await` took it before. It keeps
+ * running (it can't be stopped); its late end or failure is dropped. The timer
+ * is cleared as soon as one of them settles.
  */
-function withDeadline(work: Promise<void>, ms: number): Promise<void> {
+function withDeadline(work: unknown, ms: number): Promise<void> {
+  const done = Promise.resolve(work).then(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -82,8 +86,8 @@ function withDeadline(work: Promise<void>, ms: number): Promise<void> {
       ms,
     );
   });
-  work.catch(() => {});
-  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+  done.catch(() => {});
+  return Promise.race([done, expired]).finally(() => clearTimeout(timer));
 }
 
 /** Keeps the page's own CSS transitions from animating the swap. */
@@ -224,6 +228,7 @@ export function htmlSwap(given?: HtmlSwapEnv) {
         if (pageRefresh) {
           timing.mode = "router";
           lap();
+          // A synchronous throw of the page's refresh is caught below, as before.
           await withDeadline(
             pageRefresh(target.href),
             env.routerDeadlineMs ?? ROUTER_REFRESH_DEADLINE_MS,

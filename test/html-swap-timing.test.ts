@@ -219,6 +219,69 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     ]);
   });
 
+  test("a refresh that returns nothing (Next.js `router.refresh()`): `end`, as before the deadline", async () => {
+    const h = setup({}, { refresh: (() => undefined) as never, deadlineMs: DEADLINE });
+    await h.ask(5);
+    expect(h.sent).toEqual([
+      { type: "html-swap:start", id: 5 },
+      { type: "html-swap:end", id: 5, timing: { mode: "router", apply_ms: 0 } },
+    ]);
+    await sleep(DEADLINE + 30);
+    expect(h.sent).toHaveLength(2);
+  });
+
+  test("a refresh that throws at once: the page's error, without a reason, as before", async () => {
+    const h = setup({}, {
+      refresh: () => {
+        throw new Error("no router yet");
+      },
+      deadlineMs: DEADLINE,
+    });
+    await h.ask(6);
+    expect(h.sent).toEqual([
+      { type: "html-swap:start", id: 6 },
+      { type: "html-swap:error", id: 6, message: "no router yet", timing: { mode: "router" } },
+    ]);
+    await sleep(DEADLINE + 30);
+    expect(h.sent).toHaveLength(2);
+  });
+
+  test("a refresh in time clears the deadline's timer: it never fires", async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const deadlines = new Set<unknown>();
+    const cleared = new Set<unknown>();
+    let fired = 0;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== DEADLINE) return realSet(fn, ms, ...rest);
+      const handle = realSet(() => {
+        fired++;
+        fn();
+      }, ms);
+      deadlines.add(handle);
+      return handle;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((handle?: Parameters<typeof clearTimeout>[0]) => {
+      if (deadlines.has(handle)) cleared.add(handle);
+      realClear(handle);
+    }) as typeof clearTimeout;
+    try {
+      const r = held();
+      const h = setup({}, { refresh: r.refresh, deadlineMs: DEADLINE });
+      await h.ask(7);
+      expect(deadlines.size).toBe(1);
+      r.calls[0]!.resolve();
+      await sleep(5);
+      expect([...cleared]).toEqual([...deadlines]);
+      await sleep(DEADLINE + 30);
+      expect(fired).toBe(0);
+      expect(h.sent.map((m) => m.type)).toEqual(["html-swap:start", "html-swap:end"]);
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    }
+  });
+
   test("a hung refresh superseded by a newer one: the older reports nothing at its deadline", async () => {
     const r = held();
     const h = setup({}, { refresh: r.refresh, deadlineMs: DEADLINE });

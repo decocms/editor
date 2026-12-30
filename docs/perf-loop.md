@@ -80,6 +80,13 @@ Separate what you measured from what is a hypothesis. If nothing changed and no 
 3. Repeated work: `preview_load` starts again when the draft changes, and extra renders come after the load and after a publish.
 4. `section_open`, `save` and `publish`.
 
+### Router refresh deadline (`router_refresh_timeout`)
+
+After the pull request `fix/preview-router-refresh-deadline`, HTML swap stops waiting for a page's router refresh after 5 s (`ROUTER_REFRESH_DEADLINE_MS`), and the preview reloads the frame.
+
+- A `preview_render` row with `outcome: error` and `error_kind: router_refresh_timeout` is a slow swap, not a failure. Count it with the slow swaps (its time is `apply_ms` plus the reload that follows). Do not add it to the error rate of swaps.
+- Before that pull request, a hung refresh was a `timeout` row at `swap_stage: started`, and a slow refresh that ended was an `ok` row with a long `apply_ms`. After it, these rows become `router_refresh_timeout` rows. Thus, compare the tail (p95, p99) of `apply_ms` with `swap_mode: router`, and the count of `timeout` rows, only between builds on the same side of that pull request.
+
 Add a new hypothesis to the backlog when the data shows a slow or failing flow. Give each hypothesis its evidence.
 
 ## Pull request rules
