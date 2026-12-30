@@ -4,6 +4,7 @@
 // detail. The range in the header applies to every read. Read only.
 import { localeTag, decimal, tr, trn } from "@/i18n/use-t.ts";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
+import { Pick } from "./pill";
 import { SectionHeader } from "./ui/section";
 import { Segmented } from "./ui/segmented";
 import { PersonAvatar } from "../avatars.tsx";
@@ -1177,6 +1178,16 @@ export function MonitorTabs({ pending = false, telemetrySetup }: { pending?: boo
               </Button>
             </>
           }
+          phone={{
+            end: (
+              <>
+                <Button variant="ghost" size="icon" className="size-11 rounded-[14px]" aria-label={tr("monitor.refresh")} disabled={pending} onClick={refresh}>
+                  <RefreshCw01 size={20} />
+                </Button>
+                <Pick<Range> label={tr("monitor.timeRange")} disabled={pending} value={range} onChange={setRange} options={(["1h", "24h", "7d"] as const).map((v) => ({ value: v, text: tr(`monitor.range.${v}`), short: v.replace(/(\d+)/, "$1 ") }))} />
+              </>
+            ),
+          }}
         />
         <div className="min-h-0 flex-1 overflow-auto">
           <div className="mx-auto flex max-w-6xl flex-col gap-4 p-6" aria-busy={pending || undefined}>

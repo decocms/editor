@@ -30,6 +30,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ViewOnlyNoDraft, DraftBar, DraftBarSkeleton } from "./draft-bar";
 import { useEditor } from "./store";
 import { List, ListSkeleton, Row } from "./ui/list";
+import type { BarAction } from "./bar-says";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { Segmented, useKey, useStoredChoice, type SegmentedOption } from "./ui/segmented";
 
@@ -118,7 +119,7 @@ const campaignViewOptions = (): Array<SegmentedOption<CampaignView>> => [
 
 function CampaignViews({ value, onChange, disabled }: { value: CampaignView; onChange(v: CampaignView): void; disabled?: boolean }) {
   return (
-    <span title={tr("rules.switchViewV")}>
+    <span title={tr("rules.switchViewV")} className="flex flex-col">
       <Segmented<CampaignView> label={tr("rules.campaignViews")} disabled={disabled} value={value} onChange={onChange} options={campaignViewOptions()} />
     </span>
   );
@@ -187,6 +188,7 @@ export function RulesView({ kind }: { kind: NamedRuleKind }) {
             <DraftBar />
           </>
         }
+        phone={{ bar: ed.canWrite ? { action: { ...newAction(kind), disabled: !canAdd || queued !== null, onClick: () => setAdding(true) } } : null }}
       />
       <SectionBody
         error={ed.error ?? failed}
@@ -440,6 +442,9 @@ function WindowEditor({ window: w, onChange }: { window: CampaignWindow; onChang
 }
 
 /** Left of the draft pill, at its 32px height (Button's default size is h-8, the pill's too). */
+/** "New" in the bar of a phone. */
+const newAction = (kind: NamedRuleKind): BarAction => ({ label: tr(kind === "experiments" ? "common.new" : "rules.newShort"), name: COPY[kind].newLabel, icon: Plus });
+
 function NewButton({ kind, disabled, onClick }: { kind: NamedRuleKind; disabled?: boolean; onClick?(): void }) {
   return (
     <Button variant="outline" disabled={disabled} onClick={onClick}>
@@ -463,6 +468,7 @@ export function RulesSkeleton({ kind }: { kind: NamedRuleKind }) {
             <DraftBarSkeleton />
           </>
         }
+        phone={{ bar: { action: { ...newAction(kind), disabled: true } } }}
       />
       <SectionBody loading skeleton={<BodySkeleton kind={kind} view={view} />} />
     </>

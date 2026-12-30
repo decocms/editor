@@ -205,6 +205,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
             {addDomainButton}
           </>
         }
+        phone={{ note, bar: !data || canWrite ? { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, disabled: !data, onClick: () => setDialog({ kind: "add-domain" }) } } : null }}
       />
       <SectionBody
         error={firstError}
@@ -730,7 +731,7 @@ function LogsDialog({ get, commit, env, onClose }: { get(path: string, q?: Recor
 export function HostingSkeleton() {
   return (
     <>
-      <SectionHeader title={tr("editor.hosting")} description={tr("hosting.description")} />
+      <SectionHeader title={tr("editor.hosting")} description={tr("hosting.description")} phone={{ bar: { action: { label: tr("rules.add"), name: tr("hosting.addDomain"), icon: Plus, disabled: true } } }} />
       <SectionBody loading skeleton={<BodySkeleton />} />
     </>
   );

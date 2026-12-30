@@ -11,6 +11,7 @@ import { ContentView } from "../web/editor/content";
 import { ContentBrowser } from "../web/editor/content-browser";
 import { FocusFrame, FocusProvider, useFocus } from "../web/editor/focus";
 import { KEYBOARD_WAIT_MS } from "../web/editor/pill";
+import { SETTLE_MS } from "../web/editor/ui/settled";
 import { EditorProvider, useEditor } from "../web/editor/store";
 import { toast } from "@decocms/ui/components/sonner.tsx";
 
@@ -116,6 +117,10 @@ describe("the bar", () => {
     await click(buttonNamed("Edit"));
     expect(p.focus().nav.editing).toBe(true);
     expect(bar().textContent).toContain("Tap a section");
+    // "Done" is where "Edit" was: the second tap of a double tap.
+    await click([...bar().querySelectorAll("button")].at(-1)!);
+    expect(p.focus().nav.editing).toBe(true);
+    await tick(SETTLE_MS + 20);
     await click([...bar().querySelectorAll("button")].at(-1)!);
     expect(p.focus().nav.editing).toBe(false);
   });

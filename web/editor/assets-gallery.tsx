@@ -16,6 +16,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle, Check, ChevronRight, Copy01, File02, LinkExternal01, Play, Plus, RefreshCcw01, Trash01, Upload01, XClose } from "@untitledui/icons";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
+import { Chips, SearchField, usePill } from "./pill";
 import { SectionBody, SectionHeader } from "./ui/section";
 import type { Asset, AssetsApi } from "./assets";
 import { useAssetList } from "./assets";
@@ -68,7 +69,8 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-export function AssetsGallery({ api }: { api: AssetsApi }) {
+/** `canUpload` false: a phone's bar has no "Upload". */
+export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
   const [kind, setKind] = useState<KindFilter>("all");
@@ -80,6 +82,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [gridWidth, gridRef] = useElementWidth();
+  const phone = usePill() !== null;
 
   // A failed refresh or "load more" keeps the files on screen and says so in a toast; the first load shows the error state.
   const hasPage = !!list.page;
@@ -139,6 +142,19 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
           </>
         )
       }
+      phone={
+        storage === null
+          ? undefined
+          : {
+              bar: canUpload ? { action: { label: busy ? tr("assets.uploading", { uploading }) : tr("assets.upload"), icon: Upload01, busy, disabled: !list.page, onClick: pickFiles } } : null,
+              tools: (
+                <>
+                  <SearchField value={search} onChange={setSearch} placeholder={tr("assets.searchFiles")} className="mb-0" />
+                  <Chips<KindFilter> label={tr("assets.filterByType")} value={kind} onChange={setKind} options={KINDS.map((k) => [k.id as KindFilter, k.label] as const)} />
+                </>
+              ),
+            }
+      }
     />
   );
 
@@ -186,7 +202,7 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
           }}
         >
           <SectionBody
-            className="px-4 pt-4 pb-24"
+            className={cn("px-4 pt-4 pb-24", phone && "pt-0 pb-4")}
             error={!list.page && list.error}
             errorTitle={tr("assets.couldntLoadFiles")}
             onRetry={() => void list.load(null)}
@@ -218,7 +234,8 @@ export function AssetsGallery({ api }: { api: AssetsApi }) {
             <div className="pointer-events-none absolute inset-2 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 text-sm font-medium text-primary">{tr("assets.dropToUpload")}</div>
           )}
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
+          {/* On a phone the bar has Upload, and there is nothing to drag. */}
+          <div className={cn("pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4", phone && "hidden")}>
             <div className="pointer-events-auto flex w-full max-w-xl items-center gap-2 rounded-full border border-border bg-background p-1.5 shadow-lg">
               <button type="button" disabled={busy} onClick={pickFiles} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-left text-sm text-muted-foreground disabled:opacity-60">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground">
