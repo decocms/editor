@@ -11,7 +11,7 @@ import { cn } from "@decocms/ui/lib/utils.ts";
 import { ChevronLeft, ChevronRight, Globe01, Link01, Plus, SearchMd } from "@untitledui/icons";
 import { useCopyContentLink } from "@/components/sections-editor/content-link";
 import { PendingFieldProvider, takeContentLink, useContentLink } from "./content-link";
-import { useFocus } from "./focus";
+import { useFocus, useOpenPage, type ListPlace } from "./focus";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { MakeReusableModal } from "@/components/sections-editor/make-reusable-modal";
@@ -22,7 +22,7 @@ import { manifestGroupOf } from "@/components/sandbox/content/content-types";
 import { toast } from "sonner";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
 import { Says } from "./bar-says";
@@ -30,7 +30,7 @@ import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
 import { PhoneTitle } from "./ui/section";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
-import { leave } from "./pill";
+import { Group, leave, Row, SearchField } from "./pill";
 import { useEditor } from "./store";
 
 /** Rows the entries column renders at once (a site can have thousands of pages): search finds the rest. */
@@ -60,16 +60,20 @@ const STATUS_TEXT: Record<ContentEntry["status"], string> = {
 export function ContentBrowser() {
   const ed = useEditor();
   const label = useTypeLabel();
-  const [view, setView] = useState<ContentTypesView>({ kind: "type", id: "page" });
+  const openPage = useOpenPage();
+  // Back from a page that was opened here: the same list, with its search, where it was.
+  const [from] = useState(() => (openPage?.place.current ?? null) as ListPlace<ContentTypesView> | null);
+  const [view, setView] = useState<ContentTypesView>(from?.view ?? { kind: "type", id: "page" });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "list" });
   const [trail, setTrail] = useState<Trail>({ label: null, global: false, fields: false, key: null });
   const [json, setJson] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(from?.query ?? "");
   const phone = useFocus().on;
+  const list = useRef<HTMLDivElement>(null);
   // A phone has one column at a time: the types, a type's entries, an entry. The three stay drawn, so that a list keeps
   // its place and a turn of the phone keeps the form.
-  const [atTypes, setAtTypes] = useState(true);
+  const [atTypes, setAtTypes] = useState(from?.atTypes ?? true);
   const at = openKey ? 2 : atTypes ? 0 : 1;
   const column = (n: number) => phone && cn("absolute inset-0 w-auto border-r-0 transition-[translate,opacity,visibility] duration-250 ease-out motion-reduce:transition-none", n !== at && cn("invisible opacity-0", n < at ? "-translate-x-1/4" : "translate-x-full"));
   // The row that was tapped is gone: the focus goes to the title, which says where we are.
@@ -98,6 +102,17 @@ export function ContentBrowser() {
     }
     return buildContentTypes({ blocks, meta: ed.meta, changes: ed.changes ?? null });
   }, [ed.index, ed.blocks, ed.meta, ed.changes]);
+
+  const drawn = !!tree;
+  useLayoutEffect(() => {
+    if (!drawn || !from) return;
+    if (list.current) list.current.scrollTop = from.scroll;
+  }, [drawn]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Any way out to the page (a row, "Page", the browser's Forward) and back finds the list like this.
+  const keep = () => {
+    if (openPage && drawn) openPage.place.current = { view, atTypes, query, scroll: list.current?.scrollTop ?? 0 };
+  };
+  useEffect(keep, [view, atTypes, query, drawn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A content link (./content-link.tsx) in the address: its block opens once the tree is there; its field once the form
   // that holds it draws (PendingFieldProvider). A key the site does not have leaves the list as it is.
@@ -149,7 +164,11 @@ export function ContentBrowser() {
   const { shown, total } = picked;
   const openRow = openKey ? (rows.find((r) => r.entry.key === openKey) ?? tree.all.flatMap((t) => t.entries.map((entry) => ({ type: t, entry }))).find((r) => r.entry.key === openKey)) : undefined;
   const isPage = !!openRow && openRow.type.id === tree.pages?.id;
+  const showPage = (key: string, search = query) =>
+    openPage?.open({ name: key, visited: null, label: blockLabel(key, ed.blocks[key]?.body) }, { view, atTypes, query: search, scroll: list.current?.scrollTop ?? 0 });
   const open = (key: string, seo = false) => {
+    // On a phone a page opens as itself, with its sections. Its SEO, and what has no page to show, open as a form.
+    if (openPage && !seo && tree.pages?.entries.some((e) => e.key === key && !e.orphan)) return showPage(key);
     setOpenKey(key);
     setScreen(seo ? { kind: "seo" } : { kind: "list" });
   };
@@ -170,6 +189,8 @@ export function ContentBrowser() {
   const created = (key: string) => {
     setCreating(null);
     setQuery("");
+    // The tree does not have it yet.
+    if (openPage && createKind === "page") return showPage(key, "");
     open(key);
   };
   const createPage = async ({ name, path, templateKey }: { name: string; path: string; templateKey: string | null }) => {
@@ -204,6 +225,18 @@ export function ContentBrowser() {
   const listTitle = view.kind === "changes" ? tr("content.changesInDraft") : view.kind === "seo" ? tr("content.seo") : type ? label(type) : "";
   const create = () => void (ed.draft ? setCreating(createKind) : toast.error(tr("common.noDraftOpen")));
   const newLabel = createKind === "page" ? tr("common.newPage") : listTitle ? tr("content.newIn", { type: listTitle }) : tr("content.newEntry");
+  /** What a row says, and the page that its "⋯" acts on. */
+  const facts = ({ type: t, entry }: { type: ContentType; entry: ContentEntry }) => {
+    const gone = entry.status === "deleted" || !!entry.orphan;
+    const title = blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry);
+    return {
+      entry,
+      title,
+      gone,
+      sub: pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : ""),
+      menu: t.id === pagesType?.id && view.kind !== "seo" && !gone ? { name: entry.key, label: title, path: pagePathOf(entry) ?? "" } : null,
+    };
+  };
   // On a phone, one step up: out of the section, out of the entry, out of the type.
   const up =
     at === 0
@@ -325,7 +358,15 @@ export function ContentBrowser() {
               </Tooltip>
             )}
           </div>
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+          {phone && (
+            <div className="shrink-0 px-4 pt-1.5 pb-2.5">
+              <SearchField value={query} onChange={setQuery} placeholder={listTitle ? tr("content.search", { listTitle: listTitle.toLowerCase() }) : tr("common.search")} className="mb-0" />
+              <p role="status" className="sr-only">
+                {q ? tr("content.entriesFound", { count: total }) : null}
+              </p>
+            </div>
+          )}
+          <div className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border px-3", phone && "hidden")}>
             <SearchMd size={14} className="shrink-0 text-muted-foreground" />
             <input
               type="search"
@@ -337,13 +378,34 @@ export function ContentBrowser() {
             />
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{total}</span>
           </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            {shown.map(({ type: t, entry }) => {
-              const sub = pagePathOf(entry) || summaryFieldsOf(t).map((f) => summaryValue(entry, f)).find(Boolean) || (view.kind === "changes" ? label(t) : "");
+          {phone && (
+            <div ref={list} onScroll={keep} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-4">
+              {shown.length > 0 && (
+                <Group>
+                  {shown.map((r) => {
+                    const { entry, title, sub, gone, menu } = facts(r);
+                    const dot = STATUS_DOT[entry.status];
+                    return (
+                      <div key={entry.key} className="flex items-center">
+                        <div className="min-w-0 flex-1">
+                          <Row whole disabled={gone} onClick={() => open(entry.key, view.kind === "seo")} sub={sub} end={dot && <span role="img" aria-label={STATUS_TEXT[entry.status]} className={cn("size-2 shrink-0 rounded-full", dot)} />}>
+                            {title}
+                          </Row>
+                        </div>
+                        {menu && <PageMenu page={menu} onDelete={setDeleting} className="mr-1 size-11 shrink-0" />}
+                      </div>
+                    );
+                  })}
+                </Group>
+              )}
+              {total > shown.length && <p className="px-1 pt-3 text-[15px] leading-[21px] text-muted-foreground">{tr("content.moreSearchToFind", { count: total - shown.length })}</p>}
+              {shown.length === 0 && <Empty size="inline" kind={q ? "results" : "none"} title={q ? tr("common.nothingMatchesYourSearch") : tr("content.nothingHereYet")} />}
+            </div>
+          )}
+          <ul className={cn("min-h-0 flex-1 overflow-y-auto p-1.5", phone && "hidden")}>
+            {!phone && shown.map((r) => {
+              const { entry, title, sub, gone, menu } = facts(r);
               const dot = STATUS_DOT[entry.status];
-              const gone = entry.status === "deleted" || entry.orphan;
-              const title = blockLabel(entry.key, ed.blocks[entry.key]?.body) || entryName(entry);
-              const menu = t.id === pagesType?.id && view.kind !== "seo" && !gone;
               return (
                 <li
                   key={entry.key}
@@ -364,9 +426,9 @@ export function ContentBrowser() {
                   </button>
                   {menu && (
                     <PageMenu
-                      page={{ name: entry.key, label: title, path: pagePathOf(entry) ?? "" }}
+                      page={menu}
                       onDelete={setDeleting}
-                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100", phone && "size-11 opacity-100")}
+                      className={cn("mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", entry.key === openKey && "opacity-100")}
                     />
                   )}
                 </li>

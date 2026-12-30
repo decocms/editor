@@ -281,6 +281,12 @@ function nextDraftName(prefix: string): string {
   return `${prefix}-${rand}`;
 }
 
+/** What an index says of a block, from its body, until the next read of the index. */
+function metaOf(body: unknown): { type?: string; path?: string } | undefined {
+  const { __resolveType: type, path } = (body ?? {}) as { __resolveType?: unknown; path?: unknown };
+  return typeof type === "string" ? { type, ...(typeof path === "string" ? { path } : {}) } : undefined;
+}
+
 export function EditorProvider({
   org,
   site,
@@ -728,7 +734,8 @@ export function EditorProvider({
         const entries = { ...cur.entries };
         const d = { ...cur.draft };
         for (const [k, v] of Object.entries(r.versions)) {
-          entries[k] = { ...entries[k], version: v };
+          // A block this save adds: its type says which lists show it.
+          entries[k] = { ...entries[k], version: v, meta: entries[k]?.meta ?? metaOf(set[k]) };
           d[k] = { operation: "set", version: v, editor: null };
         }
         return { ...cur, revision: r.revision, entries, draft: d };
@@ -1341,7 +1348,8 @@ export function EditorProvider({
           delete next[name];
           return next;
         });
-        await refresh();
+        // It is deleted. A read that fails now is not a delete that failed: the index says what this tab knows.
+        await refresh().catch(() => setIndex((cur) => cur && { ...cur, draft: { ...cur.draft, [name]: { operation: "delete", version: "", editor: null } } }));
         client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
       },
       async create(name, body) {

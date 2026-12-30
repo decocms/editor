@@ -7,7 +7,7 @@ import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizontal, GitBranch01, LinkExternal01, List, Menu02, Monitor01, Phone01, Plus, User01 } from "@untitledui/icons";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
 import { BarSaysProvider, useSaid, type BarAction } from "./bar-says";
@@ -36,7 +36,8 @@ export interface PhonePage {
 /** A change that can be undone for a few seconds: the block as it was before it and after it. */
 export interface PhoneNotice {
   text: string;
-  undo: { block: string; before: unknown; after: unknown };
+  /** `discard`: the block was as the live site has it, so the undo takes it out of the draft. */
+  undo: { block: string; before: unknown; after: unknown; discard?: boolean };
 }
 /** How long the pill offers to undo. */
 export const NOTICE_MS = 6_000;
@@ -158,6 +159,18 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
   );
 }
 
+/** A list of Content as the person left it. `V`: its view, which only Content reads. */
+export interface ListPlace<V = unknown> {
+  view: V;
+  atTypes: boolean;
+  query: string;
+  scroll: number;
+}
+/** Opens a page of the site on the screen "Page", with its sections in the drawer. `place`: the list it was opened from,
+ * kept until the person goes to a third screen. Null: not on a phone. */
+const OpenPage = createContext<{ open(p: PhonePage, from: ListPlace): void; place: RefObject<ListPlace | null> } | null>(null);
+export const useOpenPage = () => useContext(OpenPage);
+
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
 /** On a phone the screen of the site's pages is "Page": the pill shows one page at a time. */
 const labelOf = (sections: Sections, id: string) => (id === "editor" ? tr("common.page") : id === "monitoring" ? tr("pill.monitor") : (sections.find((s) => s.id === id)?.label ?? id));
@@ -192,13 +205,27 @@ export function FocusFrame({
   const f = useFocus();
   const { nav, send } = f;
   const was = useRef(section);
+  /** The next screen opens with the sections of its page. */
+  const withSections = useRef(false);
+  const place = useRef<ListPlace | null>(null);
   useEffect(() => {
-    if (was.current !== section) send({ type: "screen" });
+    if (was.current !== section) {
+      send({ type: "screen" });
+      if (section === "editor" && withSections.current) send({ type: "open", panel: "edit" });
+    }
+    withSections.current = false;
+    if (section !== "editor" && section !== "content") place.current = null;
     was.current = section;
   }, [section, send]);
   const go = (id: string) => {
     send({ type: "screen" });
     if (id !== section) onSection(id);
+  };
+  const openPage = (p: PhonePage, from: ListPlace) => {
+    place.current = from;
+    f.setPage(p);
+    withSections.current = true;
+    go("editor");
   };
   const panels = f.on && (
     <PhonePanels sections={sections} section={section} go={go} site={site} sites={sites} account={account} />
@@ -214,6 +241,7 @@ export function FocusFrame({
       nav={nav}
       send={send}
       locked={f.publishing !== null}
+      screen={section}
       over={section === "editor"}
       bar={<Bar section={section} name={name} site={site.title} onPage={() => go("editor")} />}
       chip={
@@ -225,7 +253,7 @@ export function FocusFrame({
       problem={problem}
       panels={panels}
     >
-      {children}
+      <OpenPage.Provider value={f.on ? { open: openPage, place } : null}>{children}</OpenPage.Provider>
     </PillFrame>
   );
 }
@@ -431,7 +459,10 @@ export function Notice({ bar }: { bar?: boolean }) {
   if (!notice) return null;
   const undo = () => {
     notify(null);
-    if (JSON.stringify(ed.blocks[notice.undo.block]?.body) === JSON.stringify(notice.undo.after)) ed.edit(notice.undo.block, notice.undo.before);
+    const { block, before, after, discard } = notice.undo;
+    if (JSON.stringify(ed.blocks[block]?.body) !== JSON.stringify(after)) return;
+    if (discard) void ed.discardChanges([block]).catch((e) => toast.error(tr("pill.couldNotUndo"), { description: errText(e) }));
+    else ed.edit(block, before);
   };
   return bar ? (
     <div className={cn(BAR, "grid-cols-[minmax(0,1fr)_auto] pl-6")} role="status">

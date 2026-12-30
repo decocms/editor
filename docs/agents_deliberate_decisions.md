@@ -1573,6 +1573,8 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Decision: On a phone the comparison is a drawer over the file. It says that the live site changes at once, and "Replace" is off until a file is chosen. There is no second question. The drawer of a file also shows its whole address, which the mock does not have: a long name is cut in the title, and a browser can refuse the clipboard.
 - Other options: `Ask` after the comparison (two questions for one action); keep the sheet of the desktop (its columns do not fit).
 - Risk: low.
+- Undo: Revert the pull request.
+- Status: open
 
 ### 2026-12-30 · phone-releases · On a phone, a release opens before it can roll back
 
@@ -1615,5 +1617,24 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - An address over 3,800 characters in the login's cookie comes back as its path alone. A browser drops a cookie over 4 KB, and the sign-in fails.
 - Other options: keep the address in the page's storage (the Worker's own pages also use this way back); a longer list of allowed characters (the next one is lost again).
 - Risk: low.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · phone-content-blog · In Content on a phone, a page opens as itself
+
+- Agent: claude-opus-5-6
+- Context: On a phone, Content opened a page as a form, with no view of the page. Its lists, and the lists of Blog, did not look like the lists of the drawers. Gimenes approved a mock, and accepted the recommendation that a page opens on the screen "Page".
+- Decision:
+  - A tap on a page in Content opens the screen "Page" with the sections of that page in the drawer. A new page opens in the same way.
+  - The global SEO, saved blocks and the entries of the other types have no page to show, so they open as a form. A link to a field of a page also opens the form, because the link names a field.
+  - Blog has the title of the open record at the top, with the way back and a "⋯" menu. The group of its fields is open.
+  - The "⋯" menu of the sections has the link and the JSON of the page, because a tap does not open its form.
+  - For 600 ms after a tap opens a drawer or another screen, a second tap in the same place (40 px) does nothing.
+  - When a delete worked and only the read of the index after it failed, the delete is not an error.
+  - A person who may only read gets no "New" and no "Delete" in Blog, and the fields take nothing. This is also so on a wide screen.
+  - If a deleted record was as the live site has it, "Undo" discards the change, so the draft has no change left.
+  - On a phone, a deleted record of Blog shows "Undo" in the bar. A wide screen deletes as before.
+- Other options: Keep the form in Content and add a "See the page" button (two ways to edit one page on a small screen).
+- Risk: low. When a person goes back to Content from the page, Content shows the list that the page was opened from, with its search and its place. A visit to a third screen forgets that place.
 - Undo: Revert the pull request.
 - Status: open

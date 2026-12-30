@@ -15,11 +15,12 @@ import { Button } from "@decocms/ui/components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@decocms/ui/components/dropdown-menu.tsx";
 import { Spinner } from "@decocms/ui/components/spinner.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { DotsHorizontal, Settings01, Trash01 } from "@untitledui/icons";
+import { Code01, DotsHorizontal, Link01, Settings01, Trash01 } from "@untitledui/icons";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { tr } from "@/i18n/use-t.ts";
 import { blockLabel, CmsError, pagesOf, type Change, type ContentIndex } from "./cms";
+import { useFocus } from "./focus";
 import { useEditor } from "./store";
 
 /** The page to delete, as its row shows it. */
@@ -55,11 +56,12 @@ export function deletePageFacts(name: string, index: Pick<ContentIndex, "entries
   };
 }
 
-/** The "⋯" menu of a page: its settings (when `onSettings` is given) and delete. Delete is only for a person who can
+/** The "⋯" menu of a page: its settings, its link and its JSON (each when it is given) and delete. Delete is only for a person who can
  * write, once the draft is open; with neither item there is no menu. */
-export function PageMenu({ page, onDelete, onSettings, className }: { page: PageToDelete; onDelete(page: PageToDelete): void; onSettings?(): void; className?: string }) {
+export function PageMenu({ page, onDelete, onSettings, onCopyLink, onJson, className }: { page: PageToDelete; onDelete(page: PageToDelete): void; onSettings?(): void; onCopyLink?(): void; onJson?(): void; className?: string }) {
   const ed = useEditor();
   const canDelete = ed.canWrite && !!ed.draft && !!ed.index;
+  const touch = useFocus().on && "min-h-11";
   if (!canDelete && !onSettings) return null;
   const home = canDelete && page.path === "/" && isLastHome(pagesOf(ed.index!, ed.meta), page.name);
   return (
@@ -71,14 +73,26 @@ export function PageMenu({ page, onDelete, onSettings, className }: { page: Page
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {onSettings && (
-          <DropdownMenuItem onSelect={onSettings}>
+          <DropdownMenuItem onSelect={onSettings} className={cn(touch)}>
             <Settings01 size={14} />
             <span>{tr("content.pageSettings")}</span>
           </DropdownMenuItem>
         )}
+        {onCopyLink && (
+          <DropdownMenuItem onSelect={onCopyLink} className={cn(touch)}>
+            <Link01 size={14} />
+            <span>{tr("contentLink.copyLink")}</span>
+          </DropdownMenuItem>
+        )}
+        {onJson && (
+          <DropdownMenuItem onSelect={onJson} className={cn(touch)}>
+            <Code01 size={14} />
+            <span>JSON</span>
+          </DropdownMenuItem>
+        )}
         {onSettings && canDelete && <DropdownMenuSeparator />}
         {canDelete && (
-          <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(home && "items-start")}>
+          <DropdownMenuItem variant="destructive" disabled={home} onSelect={() => onDelete(page)} className={cn(touch, home && "items-start")}>
             <Trash01 size={14} className={cn(home && "mt-0.5")} />
             <span>
               {tr("common.delete")}

@@ -97,6 +97,8 @@ interface PillState {
   /** `form`: the panel has the two heights of a form. */
   report(id: string, height: number | null, form?: boolean): void;
   over(id: string, close: (() => void) | null): void;
+  /** What is on the screen now has just changed under the finger: a second tap in the same place does nothing. */
+  hold(): void;
 }
 const Ctx = createContext<PillState | null>(null);
 /** The pill, on a phone; null: this part of the editor shows its dialogs. */
@@ -256,12 +258,15 @@ export function PillFrame({
   problem,
   panels,
   children,
+  screen,
 }: {
   on: boolean;
   nav: PillNav;
   send(e: PillEvent): void;
   /** A publish is running: the pill stays as it is. */
   locked: boolean;
+  /** The id of the open screen. */
+  screen?: string;
   /** The screen goes under the pill (the page of the site); else it ends above it. */
   over: boolean;
   bar: ReactNode;
@@ -321,14 +326,44 @@ export function PillFrame({
   // A panel counts once its part of the editor has drawn it: a panel that nothing draws (a page that is gone) is the bar.
   const topOver = overs.filter((id) => id in heights).at(-1) ?? null;
   const front = topOver ?? (nav.panel && nav.panel in heights ? nav.panel : null);
-  // What was under a question or a list's drawer (`PillOver`) that has just closed does nothing for a moment: the second tap of a double tap on the drawer's
-  // button would press it. A press in another place is not that tap, so it counts at once.
-  const closed = useRef({ topOver, at: -Infinity, pressed: true, x: 0, y: 0 });
+  // What a tap uncovers does nothing for a moment: the second tap of a double tap would press it. That is a drawer that
+  // opens, what was under a question or a list's drawer (`PillOver`) that closes, and another screen. The panels of the bar
+  // do not count when they close or change: people go fast from one to the next. A press in another place counts at once.
+  const shown = useRef({ front, topOver, screen });
+  const press = useRef({ x: -Infinity, y: 0, ok: true });
+  /** When it was uncovered, and where the finger was. */
+  const uncovered = useRef({ at: -Infinity, x: -Infinity, y: 0 });
+  const hold = useCallback(() => void (uncovered.current = { at: performance.now(), x: press.current.x, y: press.current.y }), []);
   useLayoutEffect(() => {
-    if (closed.current.topOver && !front) Object.assign(closed.current, { topOver, at: performance.now(), pressed: false });
-    else closed.current.topOver = topOver;
-  }, [front, topOver]);
-  const settled = (e: { clientX: number; clientY: number }) => performance.now() - closed.current.at >= SETTLE_MS || Math.hypot(e.clientX - closed.current.x, e.clientY - closed.current.y) > DOUBLE_TAP_PX;
+    const was = shown.current;
+    if (was.topOver !== topOver || (!was.front && front) || was.screen !== screen) hold();
+    shown.current = { front, topOver, screen };
+  }, [front, topOver, screen, hold]);
+  // On the document: the panels are portals, and a menu's items are outside the frame.
+  useEffect(() => {
+    if (!on) return;
+    const settled = (e: MouseEvent) => performance.now() - uncovered.current.at >= SETTLE_MS || Math.hypot(e.clientX - uncovered.current.x, e.clientY - uncovered.current.y) > DOUBLE_TAP_PX;
+    // A menu or a message drawn outside the frame was not uncovered.
+    const stop = (e: Event) => frame.current?.contains(e.target as Node) && e.stopPropagation();
+    // Some buttons (a menu's) answer to the press, not to the click.
+    const onDown = (e: PointerEvent) => {
+      const ok = settled(e);
+      press.current = { x: e.clientX, y: e.clientY, ok };
+      if (!ok) stop(e);
+    };
+    const onClick = (e: MouseEvent) => {
+      // A key has no place on the screen, and no double tap.
+      if (e.detail === 0 || (settled(e) && press.current.ok)) return;
+      if (frame.current?.contains(e.target as Node)) e.preventDefault();
+      stop(e);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [on]);
   const depth = topOver ? 10 + overs.indexOf(topOver) : trailOf(nav.panel).length;
   const before = useRef<{ front: string | null; depth: number; dir: -1 | 0 | 1 }>({ front: null, depth: 0, dir: 0 });
   if (before.current.front !== front) before.current = { front, depth, dir: front && before.current.front ? (depth >= before.current.depth ? 1 : -1) : 0 };
@@ -431,25 +466,13 @@ export function PillFrame({
 
   usePillDrag(on, box, motion, live);
 
-  const state = useMemo<PillState>(() => ({ slot, width, sizes, grown, setGrown, front, dir, problem, report, over }), [slot, width, sizes, grown, setGrown, front, dir, problem, report, over]);
+  const state = useMemo<PillState>(() => ({ slot, width, sizes, grown, setGrown, front, dir, problem, report, over, hold }), [slot, width, sizes, grown, setGrown, front, dir, problem, report, over, hold]);
   return (
     <Ctx.Provider value={on ? state : null}>
       <SortHostProvider value={on ? sortHost : null}>
       <div
         ref={frame}
         data-phone-frame={on || undefined}
-        onPointerDownCapture={(e) => {
-          if (front) Object.assign(closed.current, { x: e.clientX, y: e.clientY });
-          else closed.current.pressed = settled(e);
-        }}
-        onClickCapture={(e) => {
-          // A menu or a message drawn outside the frame is not under the drawer.
-          if (!on || front || !e.currentTarget.contains(e.target as Node)) return;
-          // A key has no place on the screen, and no double tap.
-          if (e.detail === 0 || (settled(e) && closed.current.pressed)) return;
-          e.preventDefault();
-          e.stopPropagation();
-        }}
         className={cn("flex min-h-0 flex-1 flex-col", on && "relative overflow-clip pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]")}
       >
         <div
@@ -812,7 +835,7 @@ const DOUBLE_TAP_PX = 40;
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 /** `whole`: the name and its line wrap, so nothing is cut (a list of a screen; a panel keeps one line). */
-export function Row({ onClick, href, selected, lead, sub, end, whole, label, children }: { onClick?(): void; href?: string; selected?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; whole?: boolean; label?: string; children: ReactNode }) {
+export function Row({ onClick, href, selected, disabled, lead, sub, end, whole, label, children }: { onClick?(): void; href?: string; selected?: boolean; disabled?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; whole?: boolean; label?: string; children: ReactNode }) {
   const line = whole ? "[overflow-wrap:anywhere]" : "truncate";
   const inside = (
     <>
@@ -830,7 +853,7 @@ export function Row({ onClick, href, selected, lead, sub, end, whole, label, chi
       {inside}
     </a>
   ) : (
-    <button type="button" onClick={onClick} aria-label={label} aria-current={selected || undefined} className={ROW}>
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} aria-current={selected || undefined} className={cn(ROW, disabled && "opacity-60")}>
       {inside}
     </button>
   );
