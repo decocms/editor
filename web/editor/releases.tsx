@@ -3,17 +3,16 @@
 // the live site at once.
 import { localeTag, tr } from "@/i18n/use-t.ts";
 import { toast } from "sonner";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@decocms/ui/components/alert-dialog.tsx";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
-import { BigButton, PillOver, usePill } from "./pill";
 import { useEditor } from "./store";
 import { CmsError } from "./cms";
+import { Ask, type Question } from "./ui/ask";
 import { SectionBody, SectionHeader } from "./ui/section";
 
 export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
@@ -129,12 +128,20 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
       setBusy(null);
     }
   };
+  const t = releaseTimeline(state.rows, state.live);
   // A release that went live in the meantime needs no answer, and the question must not come back when another one does.
   const moot = !!asked && asked.id === state.live;
   useEffect(() => {
     if (moot) setAsked(null);
   }, [moot]);
-  const t = releaseTimeline(state.rows, state.live);
+  const question: Question | null =
+    asked && !moot
+      ? {
+          title: tr("releases.askTitle"),
+          text: tr("releases.askText", { title: asked.meta?.message || asked.id.slice(0, 10), when: asked.meta ? `${dayLabel(dayOf(asked))}, ${timeOf(asked)}` : tr("releases.noDate") }),
+          action: tr("releases.rollBack"),
+        }
+      : null;
   const item = (r: Release, isLive: boolean) => (
     <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => setAsked(r)} />
   );
@@ -144,6 +151,7 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
         title={tr("editor.releases")}
         description={tr("releases.description")}
         actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
+        phone={{ note }}
       />
       <SectionBody
         error={state.rows.length === 0 ? state.error : undefined}
@@ -173,110 +181,15 @@ export function Releases({ load: fetchPage }: { load(cursor: string | null): Pro
           )}
         </div>
       </SectionBody>
-      <AskRollback
-        release={moot ? null : asked}
+      <Ask
+        question={question}
         onClose={() => setAsked(null)}
-        onConfirm={(id) => {
+        onYes={() => {
           setAsked(null);
-          void rollback(id);
+          if (asked) void rollback(asked.id);
         }}
       />
     </>
-  );
-}
-
-/** The button that says yes does nothing for this long after the question opened. */
-export const ANSWER_AFTER_MS = 600;
-
-/** Around that button: the drawer can open with it under the finger that asked, and then a double tap answers too. A
- * press counts only when it starts here after the wait; a key has no press, only the wait. */
-function AfterReading({ open, children }: { open: boolean; children: ReactNode }) {
-  const since = useRef(Infinity);
-  const pressed = useRef(false);
-  useLayoutEffect(() => {
-    since.current = open ? performance.now() : Infinity;
-    pressed.current = false;
-  }, [open]);
-  const ready = () => performance.now() - since.current >= ANSWER_AFTER_MS;
-  return (
-    <div
-      className="contents"
-      onPointerDownCapture={() => void (pressed.current = ready())}
-      onClickCapture={(e) => {
-        if (ready() && (pressed.current || e.detail === 0)) return;
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** The question before a rollback: a dialog, or the pill's drawer on a phone. `release` null: closed. */
-function AskRollback({ release, onClose, onConfirm }: { release: Release | null; onClose(): void; onConfirm(id: string): void }) {
-  const phone = usePill() !== null;
-  const textId = useId();
-  // The text stays while it closes.
-  const last = useRef(release);
-  if (release) last.current = release;
-  const r = last.current;
-  // A "no" gives the focus back to the button that asked; the dialog has no trigger of its own to do it.
-  const opener = useRef<HTMLElement | null>(null);
-  const open = !!release;
-  useLayoutEffect(() => {
-    if (open) opener.current = document.activeElement as HTMLElement | null;
-  }, [open]);
-  const focusBack = () => opener.current?.isConnected && opener.current.focus({ preventScroll: true });
-  useEffect(() => {
-    if (!phone || !open) return;
-    return () => void setTimeout(focusBack);
-  }, [phone, open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const title = tr("releases.askTitle");
-  const text = r && tr("releases.askText", { title: r.meta?.message || r.id.slice(0, 10), when: r.meta ? `${dayLabel(dayOf(r))}, ${timeOf(r)}` : tr("releases.noDate") });
-  // One answer per question: a second tap on the closing drawer, which still shows it, is not a second rollback.
-  const waiting = useRef(release);
-  waiting.current = release;
-  const confirm = () => {
-    const id = waiting.current?.id;
-    waiting.current = null;
-    if (id) onConfirm(id);
-  };
-  if (phone)
-    return (
-      <PillOver open={open} onClose={onClose} title={title} describedBy={textId} end={null} size="fit">
-        <h2 className="px-1 pt-2 text-xl leading-[26px] font-bold tracking-[-0.015em]">{title}</h2>
-        <p id={textId} className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{text}</p>
-        <div className="flex flex-col gap-2">
-          <AfterReading open={open}>
-            <BigButton onClick={confirm}>{tr("releases.rollBack")}</BigButton>
-          </AfterReading>
-          <BigButton quiet onClick={onClose}>
-            {tr("common.cancel")}
-          </BigButton>
-        </div>
-      </PillOver>
-    );
-  return (
-    <AlertDialog open={open} onOpenChange={(on) => !on && onClose()}>
-      <AlertDialogContent
-        onCloseAutoFocus={(e) => {
-          e.preventDefault();
-          focusBack();
-        }}
-      >
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription className="break-words">{text}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
-          <AfterReading open={open}>
-            <AlertDialogAction onClick={confirm}>{tr("releases.rollBack")}</AlertDialogAction>
-          </AfterReading>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 

@@ -1483,3 +1483,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. In light, the badges stay at about 3.2:1, less than the 4.5:1 of WCAG AA. That is a change to the desktop look, and nobody asked for it yet.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-screen-bar · Each screen of a phone has its title at the top and its main action in the bar
+
+- Agent: claude-opus-5-6
+- Context: On a phone the screens other than the page cut their titles ("Rele…") and pushed their buttons out of the screen. Gimenes approved a mock that gives them the design of the page.
+- Decision:
+  - The header of a section shows the whole title and no description. The views and the search each have a row of their own.
+  - The main action of the screen (New, Upload, Add, Save) is in the bar, in the place of "Page". A screen with no main action keeps "Page". The menu always has "Page".
+  - A screen tells the bar what to show with `useBarSays` (`web/editor/bar-says.tsx`). The bar does not know the screens.
+  - Settings: when a field changes, the bar says "Not saved" and shows "Save". The drafts save themselves, but these settings change at once for everyone, so they keep a button.
+  - The shared parts for the next screens are `Ask` (a question before something that cannot be undone), and `Tile`, `Facts`, `Chips` and `Pick` in `web/editor/pill.tsx`.
+- Other options: Keep "Page" in the bar and put the action at the top (far from the thumb); a second floating button (two bars at the foot, as Assets had).
+- Risk: low. Desktop has no change: the screenshots at 1440 px and 700 px were compared pixel by pixel.
+- Undo: Revert the pull request.
+- Status: open

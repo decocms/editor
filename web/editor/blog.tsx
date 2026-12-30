@@ -64,7 +64,6 @@ export function BlogView() {
     ed.edit(key, { name: key, __resolveType: RT[kind], [WRAP[kind]]: emptyPayload(kind) });
     setOpen(key);
   };
-  const phone = useFocus().on;
   const header = (
     <SectionHeader
       title={tr("editor.blog")}
@@ -72,13 +71,14 @@ export function BlogView() {
       actions={
         <>
           <DraftBar />
-          {(ready || (phone && loading)) && !open && (
+          {ready && !open && (
             <Button size="sm" onClick={create} disabled={!ready}>
               <Plus size={14} /> {newLabel}
             </Button>
           )}
         </>
       }
+      phone={{ bar: ed.canWrite && !open && (ready || loading) ? { title: tr(`blog.kind.${kind}`), action: { label: tr("common.new"), name: newLabel, icon: Plus, disabled: !ready, onClick: create } } : null }}
     />
   );
   if (!ready || !ed.draft || !ed.index || !ed.meta)
@@ -219,15 +219,9 @@ function BodySkeleton() {
 
 /** Blog before the site opens: its header (draft pill) over the loading list. */
 export function BlogSkeleton() {
-  const phone = useFocus().on;
-  const newPost = (
-    <Button size="sm" disabled>
-      <Plus size={14} /> {tr("blog.newPost")}
-    </Button>
-  );
   return (
     <>
-      <SectionHeader title={tr("editor.blog")} description={tr("blog.description")} actions={phone ? newPost : <DraftBarSkeleton />} />
+      <SectionHeader title={tr("editor.blog")} description={tr("blog.description")} actions={<DraftBarSkeleton />} phone={{ bar: { action: { label: tr("common.new"), name: tr("blog.newPost"), icon: Plus, disabled: true } } }} />
       <SectionBody loading skeleton={<BodySkeleton />} />
     </>
   );

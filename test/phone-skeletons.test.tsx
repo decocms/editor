@@ -55,6 +55,12 @@ describe("the static frame of the standalone app", () => {
     expect(mcp.split("data-pill-frame").length - 1).toBe(1);
   });
 
+  test("every screen but the page has the large title from the first paint", () => {
+    const at = index.indexOf("data-phone-head");
+    const head = index.slice(index.lastIndexOf("<div", at), at);
+    for (const s of ids) expect([s, head.includes(`in-data-[frame=${s}]:flex`)]).toEqual([s, s !== "editor"]);
+  });
+
   test("uses the width of focus mode", () => {
     for (const html of [index, mcp]) expect(html).toContain(`min-[${FOCUS_MAX_WIDTH + 1}px]:hidden`);
   });
@@ -70,6 +76,8 @@ test("the preview loads in the shape of the desktop preview, which fills the pan
 });
 
 describe("section skeletons", () => {
+  /** The main action of each screen, in the bar from the first paint; the others go to the page. */
+  const MAIN: Partial<Record<Section, string>> = { editor: "Edit", assets: "Upload", experiments: "New", calendar: "New", blog: "New", hosting: "Add" };
   const skeleton = (section: Section, phone: boolean) =>
     mount(
       <FocusProvider on={phone}>
@@ -83,7 +91,7 @@ describe("section skeletons", () => {
     for (const s of ids) {
       const el = await skeleton(s, true);
       const buttons = [...el.querySelectorAll<HTMLButtonElement>("[data-pill] button")];
-      expect([s, buttons.map((b) => b.textContent), buttons.every((b) => b.disabled)]).toEqual([s, ["Menu", s === "editor" ? "Edit" : "Page"], true]);
+      expect([s, buttons.map((b) => b.textContent), buttons.every((b) => b.disabled)]).toEqual([s, ["Menu", MAIN[s] ?? "Page"], true]);
       await act(async () => root!.unmount());
       expect((await skeleton(s, false)).querySelector("[data-pill]")).toBeNull();
       await act(async () => root!.unmount());

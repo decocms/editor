@@ -3,13 +3,65 @@
 // shows only after the data arrived and there is nothing in it.
 import { tr } from "@/i18n/use-t.ts";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import type { ReactNode } from "react";
+import { ChevronLeft } from "@untitledui/icons";
+import type { ReactNode, Ref } from "react";
+import { useBarSays, type BarSays } from "../bar-says";
 import { Empty } from "../empty";
+import { usePill } from "../pill";
 import { ListSkeleton } from "./list";
 
+/** What a section has at its top on a phone, in the place of `description` and `actions`. */
+export interface PhoneHeader {
+  /** What the bar says: the section's main action goes there, near the thumb. */
+  bar?: BarSays | null;
+  /** The way back, with the name of where it goes. */
+  back?: { label: string; go(): void } | null;
+  /** One small control on the right of the title. */
+  end?: ReactNode;
+  /** Under the title, full width: a search, filters. */
+  tools?: ReactNode;
+  /** What just happened, in a line. */
+  note?: ReactNode;
+}
+
+/** The title of a screen of a phone, large and whole. */
+export function PhoneTitle({ title, back, end, titleRef }: { title: ReactNode; back?: PhoneHeader["back"]; end?: ReactNode; titleRef?: Ref<HTMLHeadingElement> }) {
+  return (
+    <div className={cn("flex min-h-14 flex-wrap items-center gap-x-1 pt-1.5", back && "-ml-3")}>
+      {back && (
+        <button type="button" onClick={back.go} aria-label={tr("pill.backTo", { name: back.label })} className="inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] active:bg-foreground/6 focus-ring">
+          <ChevronLeft size={22} />
+        </button>
+      )}
+      <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-[26px] leading-8 font-bold tracking-[-0.02em] [overflow-wrap:anywhere] outline-none max-[359px]:text-2xl">
+        {title}
+      </h1>
+      {end}
+    </div>
+  );
+}
+
 /** The header of a section (Studio's route page header): 48px, title and description on the left, actions on the right.
- * `views`: the section's views (a `Segmented`), always first on the right, before the actions. */
-export function SectionHeader({ title, description, views, actions }: { title: ReactNode; description: ReactNode; views?: ReactNode; actions?: ReactNode }) {
+ * `views`: the section's views (a `Segmented`), always first on the right, before the actions. On a phone: the title, then
+ * the views and the tools, each in its own row; the main action is in the bar (`phone.bar`). */
+export function SectionHeader({ title, description, views, actions, phone }: { title: ReactNode; description: ReactNode; views?: ReactNode; actions?: ReactNode; phone?: PhoneHeader }) {
+  const small = usePill() !== null;
+  useBarSays(small ? (phone?.bar ?? null) : null);
+  if (small)
+    return (
+      <header className="flex shrink-0 flex-col px-4 pb-2.5">
+        <PhoneTitle title={title} back={phone?.back} end={phone?.end} />
+        <div role="status" className="text-[15px] leading-[21px] text-muted-foreground">
+          {phone?.note}
+        </div>
+        {(views || phone?.tools) && (
+          <div className="flex flex-col gap-2.5 pt-1.5">
+            {views}
+            {phone?.tools}
+          </div>
+        )}
+      </header>
+    );
   return (
     <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2">
       <div className="flex min-w-0 flex-1 items-baseline gap-2">

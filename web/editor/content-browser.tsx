@@ -25,7 +25,9 @@ import { CreatePageDialog, emptyPageBody, newPageKey, newPagePathError } from ".
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { BlockEditor, GlobalNote, MONACO_PATH, PaneTabs, type Screen, type Trail } from "./content";
 import { blockLabel } from "./cms";
+import { Says } from "./bar-says";
 import { DraftBar, DraftBarSkeleton, ViewOnlyNoDraft } from "./draft-bar";
+import { PhoneTitle } from "./ui/section";
 import { indexRows, pickRows } from "./entry-list";
 import { JsonPanel } from "./json-panel";
 import { leave } from "./pill";
@@ -215,18 +217,20 @@ export function ContentBrowser() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b border-border px-4", phone && at > 0 && "pl-1")}>
+      <Says says={phone && at > 0 ? { title: listTitle, action: at === 1 && createKind && ed.canWrite ? { label: tr("common.new"), name: newLabel, icon: Plus, onClick: create } : null } : null} />
+      <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b border-border px-4", phone && "h-auto border-b-0 pb-1")}>
         {phone ? (
-          <div className="flex min-w-0 flex-1 items-center">
-            {up && (
-              <button type="button" onClick={() => leave(up.go)} aria-label={tr("pill.backTo", { name: up.label })} className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl active:bg-accent focus-ring">
-                <ChevronLeft size={20} />
-              </button>
-            )}
-            <h1 ref={heading} tabIndex={-1} className="flex min-w-0 items-center gap-1.5 text-base font-semibold outline-none">
-              {at === 2 && trail.label && trail.global && <Globe01 className="size-4 shrink-0 text-global-section-fg dark:text-global-section-fg-dark" />}
-              <span className="truncate">{at === 0 ? tr("common.content") : at === 1 ? listTitle || tr("common.content") : trail.label || entryTitle}</span>
-            </h1>
+          <div className="min-w-0 flex-1">
+            <PhoneTitle
+              titleRef={heading}
+              back={up && { label: up.label, go: () => leave(up.go) }}
+              title={
+                <>
+                  {at === 2 && trail.label && trail.global && <Globe01 className="mr-1.5 inline size-5 text-global-section-fg dark:text-global-section-fg-dark" />}
+                  {at === 0 ? tr("common.content") : at === 1 ? listTitle || tr("common.content") : trail.label || entryTitle}
+                </>
+              }
+            />
           </div>
         ) : (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
@@ -274,12 +278,6 @@ export function ContentBrowser() {
             </TooltipTrigger>
             <TooltipContent side="bottom">{tr("contentLink.copyLink")}</TooltipContent>
           </Tooltip>
-        )}
-        {/* On a phone the list has no bar of its own: this header is its title. */}
-        {phone && at === 1 && createKind && ed.canWrite && (
-          <Button type="button" size="sm" aria-label={newLabel} onClick={create} className="h-11 shrink-0">
-            <Plus size={16} /> {tr("common.new")}
-          </Button>
         )}
         <DraftBar />
       </header>
@@ -441,10 +439,8 @@ export function ContentSkeleton() {
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <div className="flex min-w-0 flex-1 items-center">
-          <Skeleton className="h-3.5 w-16" />
-        </div>
+      <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b border-border px-4", phone && "h-auto border-b-0 pb-1")}>
+        <div className="flex min-w-0 flex-1 items-center">{phone ? <PhoneTitle title={tr("common.content")} /> : <Skeleton className="h-3.5 w-16" />}</div>
         <DraftBarSkeleton />
       </header>
       <div className="flex min-h-0 flex-1">

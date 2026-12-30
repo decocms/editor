@@ -13,6 +13,7 @@ import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
 import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
 import { Releases, ReleasesSkeleton } from "./editor/releases";
+import { usePill } from "./editor/pill";
 import { SectionHeader } from "./editor/ui/section";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { EditorProvider, useEditor } from "./editor/store";
@@ -234,6 +235,7 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
   const [production, setProduction] = useState(initial?.productionUrl ?? "");
   const [inPlace, setInPlace] = useState(initial?.fastPreviewInPlace ?? false);
   const canEdit = access.perms?.includes("editor:settings.write") ?? true;
+  const phone = usePill() !== null;
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; message?: string }>({ kind: "idle" });
   // Opened from a link to one field (the canvas's "No preview URL set"): scroll to it and focus it.
   useEffect(() => {
@@ -270,16 +272,17 @@ function GeneralSettings({ access, host, onSaved, views }: { access: SiteAccess;
   };
   const saveActions = (
     <>
-      {status.kind === "saved" && !dirty && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}
+      {status.kind === "saved" && !dirty && !phone && <span className="text-xs text-muted-foreground">{tr("editor.saved")}</span>}
       {status.kind === "error" && <span className="max-w-xs truncate text-xs text-destructive">{status.message}</span>}
-      <Button size="sm" disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
+      {/* On a phone it is in the bar, in sight from every field. */}
+      <Button size="sm" className={cn(phone && "hidden")} disabled={!canEdit || !dirty || status.kind === "saving"} onClick={save}>
         {status.kind === "saving" ? tr("common.saving") : tr("common.save")}
       </Button>
     </>
   );
   return (
     <>
-      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} />
+      <SectionHeader title={tr("common.settings")} description={<span className="max-sm:hidden">{tr("editor.settingsDescription")}</span>} views={views} actions={<DraftBar />} phone={{ bar: dirty && canEdit ? { line: tr("draftBar.notSaved"), action: { label: tr("common.save"), busy: status.kind === "saving", onClick: save } } : null, note: status.kind === "saved" && !dirty ? tr("editor.saved") : null }} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex max-w-2xl flex-col gap-8 px-4 py-6">
           <SettingsSection
@@ -391,6 +394,7 @@ export function SectionSkeleton({ section }: { section: Section }) {
 
 /** Settings while the site opens: the same cards, with bars where the site's values go. */
 function SettingsSkeleton() {
+  const phone = usePill() !== null;
   if (opensSiteData())
     return (
       <>
@@ -418,7 +422,7 @@ function SettingsSkeleton() {
             title={tr("common.preview")}
             description={tr("editor.keptByDecoEditorForThis")}
             actions={
-              <Button size="sm" disabled>
+              <Button size="sm" className={cn(phone && "hidden")} disabled>
                 {tr("common.save")}
               </Button>
             }

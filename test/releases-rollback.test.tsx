@@ -7,8 +7,9 @@ import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import type { CmsClient } from "../web/editor/cms";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
-import { ANSWER_AFTER_MS, Releases, type ReleasesPage } from "../web/editor/releases";
+import { Releases, type ReleasesPage } from "../web/editor/releases";
 import { EditorProvider, useEditor } from "../web/editor/store";
+import { ANSWER_AFTER_MS } from "../web/editor/ui/ask";
 
 useDom();
 let root: Root | null = null;

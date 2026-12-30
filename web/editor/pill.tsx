@@ -4,9 +4,9 @@
 import { tr } from "@/i18n/use-t.ts";
 import { SortHostProvider, type SortHost } from "@/lib/grip-sort";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronLeft, SearchMd, XCircle } from "@untitledui/icons";
+import { Check, ChevronDown, ChevronLeft, SearchMd, XCircle } from "@untitledui/icons";
 import { createPortal, flushSync } from "react-dom";
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { canGrow, dragHeight, letGoAt, letGoCloses, panelHeights, restDrag, side, stepSide } from "./pill-motion";
 
@@ -786,24 +786,26 @@ export function Group({ children }: { children: ReactNode }) {
 }
 
 const ROW = "flex min-h-13 w-full items-center gap-3 px-3.5 py-1.5 text-left text-base leading-[21px] active:bg-accent focus-visible:bg-accent focus-visible:outline-none";
-export function Row({ onClick, href, selected, lead, sub, end, children }: { onClick?(): void; href?: string; selected?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; children: ReactNode }) {
+/** `whole`: the name and its line wrap, so nothing is cut (a list of a screen; a panel keeps one line). */
+export function Row({ onClick, href, selected, lead, sub, end, whole, label, children }: { onClick?(): void; href?: string; selected?: boolean; lead?: ReactNode; sub?: ReactNode; end?: ReactNode; whole?: boolean; label?: string; children: ReactNode }) {
+  const line = whole ? "[overflow-wrap:anywhere]" : "truncate";
   const inside = (
     <>
       {lead}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{children}</span>
-        {sub && <span className="truncate text-[13px] leading-[17px] text-muted-foreground">{sub}</span>}
+        <span className={line}>{children}</span>
+        {sub && <span className={cn(line, "text-[13px] leading-[17px] text-muted-foreground")}>{sub}</span>}
       </span>
       {end}
       {selected && <Check size={20} className="shrink-0" />}
     </>
   );
   return href ? (
-    <a href={href} target="_blank" rel="noreferrer" className={ROW}>
+    <a href={href} target="_blank" rel="noreferrer" aria-label={label} className={ROW}>
       {inside}
     </a>
   ) : (
-    <button type="button" onClick={onClick} aria-current={selected || undefined} className={ROW}>
+    <button type="button" onClick={onClick} aria-label={label} aria-current={selected || undefined} className={ROW}>
       {inside}
     </button>
   );
@@ -828,10 +830,10 @@ export function BigButton({ quiet, type = "button", disabled, onClick, href, cla
 }
 
 /** 16px text: iOS zooms the page into a smaller field. */
-export function SearchField({ value, onChange, placeholder }: { value: string; onChange(v: string): void; placeholder: string }) {
+export function SearchField({ value, onChange, placeholder, className }: { value: string; onChange(v: string): void; placeholder: string; className?: string }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <label className="mb-3 flex h-11 items-center gap-2 rounded-[14px] bg-foreground/6 pl-3 text-muted-foreground focus-within:shadow-[0_0_0_2px_var(--foreground)]">
+    <label className={cn("mb-3 flex h-11 items-center gap-2 rounded-[14px] bg-foreground/6 pl-3 text-muted-foreground focus-within:shadow-[0_0_0_2px_var(--foreground)]", className)}>
       <SearchMd size={20} className="shrink-0" />
       <input
         ref={input}
@@ -868,3 +870,86 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
   );
 }
 
+/** A square action of a panel, in a row of two to four. */
+export function Tile({ icon: Icon, label, onClick, href, disabled, destructive }: { icon: ComponentType<{ size?: number }>; label: string; onClick?(): void; href?: string; disabled?: boolean; destructive?: boolean }) {
+  const style = cn("flex h-18 min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-[18px] bg-foreground/6 px-1 text-[13px] leading-4 font-medium active:bg-foreground/12 disabled:opacity-40 focus-ring", destructive && "text-destructive-text");
+  const inside = (
+    <>
+      <Icon size={22} />
+      <span className="line-clamp-2 max-w-full text-center">{label}</span>
+    </>
+  );
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className={style}>
+      {inside}
+    </a>
+  ) : (
+    <button type="button" onClick={onClick} disabled={disabled} className={style}>
+      {inside}
+    </button>
+  );
+}
+
+/** What is known about one thing, in two columns: a small name over its value. */
+export function Facts({ items }: { items: ReadonlyArray<[name: string, value: ReactNode]> }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-1 py-3">
+      {items.map(([name, value]) => (
+        <div key={name} className="min-w-0">
+          <dt className="text-[13px] leading-[18px] text-muted-foreground">{name}</dt>
+          <dd className="text-base leading-[22px] [overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const CHOICE = "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[15px] whitespace-nowrap focus-ring disabled:opacity-60";
+
+/** Filters in one row that scrolls sideways, to the edges of the screen. */
+export function Chips<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<readonly [value: T, text: string]>; onChange(v: T): void }) {
+  return (
+    <div role="group" aria-label={label} className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none]">
+      {options.map(([v, text]) => (
+        <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)} className={cn(CHOICE, v === value ? "bg-foreground font-semibold text-background" : "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One choice of a few, that shows what is chosen and asks in the drawer: a range, an order. `short`: for the button. */
+export function Pick<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: ReadonlyArray<{ value: T; text: string; short?: string }>; onChange(v: T): void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const now = options.find((o) => o.value === value);
+  const close = () => {
+    setOpen(false);
+    setTimeout(() => button.current?.focus({ preventScroll: true }));
+  };
+  return (
+    <>
+      <button ref={button} type="button" disabled={disabled} aria-haspopup="dialog" aria-label={`${label}: ${now?.text ?? ""}`} onClick={() => setOpen(true)} className={cn(CHOICE, "bg-card shadow-[inset_0_0_0_1px_var(--border)]")}>
+        {now?.short ?? now?.text}
+        <ChevronDown size={17} className="text-muted-foreground" />
+      </button>
+      <PillOver open={open} onClose={close} title={label} size="fit">
+        <Group>
+          {options.map((o) => (
+            <Row
+              key={o.value}
+              selected={o.value === value}
+              onClick={() => {
+                if (o.value !== value) onChange(o.value);
+                close();
+              }}
+            >
+              {o.text}
+            </Row>
+          ))}
+        </Group>
+      </PillOver>
+    </>
+  );
+}

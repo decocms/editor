@@ -10,13 +10,14 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, DotsHorizon
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { toast } from "sonner";
 import { SiteMark } from "../avatars.tsx";
+import { BarSaysProvider, useSaid, type BarAction } from "./bar-says";
 import { displayDrafts, draftMatches } from "./draft-names";
 import { draftLine, errText, useSaveErrorToast } from "./draft-bar";
 import { DRAFT_SECTIONS, FOCUS_QUERY, MENU_SECTIONS } from "./focus-slots";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople } from "./people";
 import { PhoneReview } from "./phone-review";
-import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField } from "./pill";
+import { BigButton, Group, Label, PillFrame, PillPanel, Row, SearchField, Tile } from "./pill";
 import { nextNav, PILL_START, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { editCycleRunning, useEditor } from "./store";
@@ -149,7 +150,11 @@ export function FocusProvider({ on, children }: { on: boolean; children: ReactNo
     () => ({ on, nav: on ? nav : PILL_START, send, open, viewport, setViewport, page, setPage, pageHere, setPageHere, notice, notify, publishing, beginPublish, endPublish, outcome }),
     [on, nav, send, open, viewport, page, pageHere, notice, publishing, beginPublish, endPublish, outcome],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      <BarSaysProvider>{children}</BarSaysProvider>
+    </Ctx.Provider>
+  );
 }
 
 type Sections = ReadonlyArray<{ id: string; label: string; icon: Icon }>;
@@ -255,21 +260,31 @@ function SideButton({ icon: Icon, label, rest, onClick, disabled }: { icon: Icon
   );
 }
 
-function MainButton({ children, onClick, disabled }: { children: ReactNode; onClick?(): void; disabled?: boolean }) {
+function MainButton({ children, onClick, disabled, name }: { children: ReactNode; onClick?(): void; disabled?: boolean; name?: string }) {
   return (
     <button
       type="button"
       data-rest="right"
       onClick={onClick}
       disabled={disabled}
-      className="flex h-11 min-w-19 items-center justify-center rounded-full bg-foreground px-4 text-base font-semibold whitespace-nowrap text-background transition-opacity active:opacity-80 disabled:opacity-35 focus-ring max-[359px]:min-w-17 max-[359px]:px-3 max-[359px]:text-[15px]"
+      aria-label={name}
+      className="flex h-11 min-w-19 items-center justify-center gap-1.5 rounded-full bg-foreground px-4 text-base font-semibold whitespace-nowrap text-background transition-opacity active:opacity-80 disabled:opacity-35 focus-ring max-[359px]:min-w-17 max-[359px]:px-3 max-[359px]:text-[15px]"
     >
       {children}
     </button>
   );
 }
 
+/** The main action of the open screen. */
+const ActionButton = ({ action: { icon: Icon, label, name, busy, disabled, onClick } }: { action: BarAction }) => (
+  <MainButton name={name} disabled={disabled || busy} onClick={onClick}>
+    {busy ? <Spinner className="size-4 motion-reduce:animate-none" /> : Icon && <Icon size={18} className="shrink-0" />}
+    {label}
+  </MainButton>
+);
+
 function BarSkeleton({ editor }: { editor: boolean }) {
+  const action = useSaid()?.action;
   return (
     <div className={BAR} aria-busy>
       <SideButton icon={Menu02} label={tr("pill.menu")} disabled />
@@ -277,7 +292,7 @@ function BarSkeleton({ editor }: { editor: boolean }) {
         <Skeleton className="h-3.5 w-21" />
         <Skeleton className="h-2.5 w-28 max-w-full" />
       </div>
-      <MainButton disabled>{editor ? tr("common.edit") : tr("common.page")}</MainButton>
+      {action ? <ActionButton action={{ ...action, disabled: true }} /> : <MainButton disabled>{editor ? tr("common.edit") : tr("common.page")}</MainButton>}
     </div>
   );
 }
@@ -303,11 +318,13 @@ function useDraftState() {
   return { ed, count, saving, loading, line };
 }
 
-/** The pill at rest. Left: where to go. Middle: what is open. Right: the page (edit it, or go back to it). */
+/** The pill at rest. Left: where to go. Middle: what is open. Right: the main action of the screen, or the page (edit it, or
+ * go back to it). */
 function Bar({ section, name, site, onPage }: { section: string; name: string; site: string; onPage(): void }) {
   const f = useFocus();
   const { ed, saving, loading, line } = useDraftState();
   const { nav, send } = f;
+  const says = useSaid();
   if (f.publishing !== null)
     return (
       <div className={cn(BAR, "grid-cols-[44px_minmax(0,1fr)_44px]")} role="status">
@@ -329,8 +346,9 @@ function Bar({ section, name, site, onPage }: { section: string; name: string; s
     return (
       <div className={BAR}>
         {menu}
-        <Middle title={name} line={DRAFT_SECTIONS.has(section) ? (line ?? site) : site} />
-        <MainButton onClick={onPage}>{tr("common.page")}</MainButton>
+        {/* A save that failed is more urgent than what the screen says. */}
+        <Middle title={says?.title || name} line={(ed.save.kind !== "error" && says?.line) || (DRAFT_SECTIONS.has(section) ? (line ?? site) : site)} />
+        {says?.action ? <ActionButton action={says.action} /> : <MainButton onClick={onPage}>{tr("common.page")}</MainButton>}
       </div>
     );
   return (
@@ -501,15 +519,6 @@ function PhonePanels({ sections, section, go, site, sites, account }: { sections
       )}
       {reviewing && <PhoneReview onReleases={() => go("releases")} />}
     </>
-  );
-}
-
-function Tile({ icon: Icon, label, onClick }: { icon: Icon; label: string; onClick(): void }) {
-  return (
-    <button type="button" onClick={onClick} className="flex h-18 min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-[18px] bg-foreground/6 px-1 text-[13px] leading-4 font-medium active:bg-foreground/12 focus-ring">
-      <Icon size={22} />
-      <span className="line-clamp-2 max-w-full text-center">{label}</span>
-    </button>
   );
 }
 
