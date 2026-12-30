@@ -107,6 +107,13 @@ export const RUM_PROPS = {
   // preview_load: how the page asked for came on screen (perf.ts PreviewFinalStep): the first load itself, a later frame
   // load (a reload), or an HTML swap. Null when it never did. Only `reload` and `swap` are a second step.
   final_step: z.nullable(z.enum(["first_load", "reload", "swap"])),
+  // preview_load: whether the tab was visible when the preview mounted (a hidden tab throttles the frame), and whether
+  // an earlier preview of this tab came before it (perf.ts previewMount): why (another draft or site, another page, the
+  // same) and how long no preview was there (null: the earlier one was still mounted).
+  visible: z.boolean(),
+  remount: z.boolean(),
+  reason: z.enum(["draft", "page", "same"]),
+  away_ms: z.nullable(ms),
   // preview_load and preview_render: which page it loaded or rendered: the open page's block name and the path asked
   // for, redacted (perf.ts previewPageProps). Null: no page open, or no path. preview_render also says how many
   // sections the page has (`sections`, capped at 500; null: not known).

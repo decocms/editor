@@ -76,7 +76,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError, type PickerPage } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewPickOpens, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewMount, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewPickOpens, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1969,6 +1969,12 @@ export function DraftPreview({
   const [reloads, setReloads] = useState(0);
   const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page });
   live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page };
+  // Whether an earlier preview of this tab came before this one, and what changed since (perf.ts previewMount).
+  const draftName = ed.draft?.name ?? null;
+  const [mount] = useState(() => previewMount({ draft: draftName, page }));
+  useEffect(mount.on, [mount]);
+  const draftNow = useRef(draftName);
+  draftNow.current = draftName;
   const hostRef = useRef<StudioChannelHost | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
@@ -2005,6 +2011,7 @@ export function DraftPreview({
     const url = shown && shown === kept.current?.from ? kept.current.to : shown;
     if (!url) return;
     onScreen.current = { url, at: performance.now(), step };
+    mount.shows({ draft: draftNow.current, page: live.current.page });
     settled();
   };
   /** A frame loaded (or failed to): the first one is the preview's first load. */
@@ -2153,7 +2160,7 @@ export function DraftPreview({
     render.frameLoad();
     setFrames((f) => requestFrame(f, want));
   }, [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps, {
+  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], () => ({ ...flowProps(), ...mount.props }), {
     page: () => previewPageProps(live.current.page, live.current.path),
   });
   loadFlow.current = loadFlowNow;
