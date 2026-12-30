@@ -3,7 +3,7 @@
 // a replaced one as `abandoned`, and a swap the bar gave up on reloads the frame instead of leaving the old content.
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import { previewRenderPageProps, previewRenderTracker, setEditorFlowSink, swapEndProps, swapStageProps, type EditorFlowProps } from "../web/editor/perf";
-import { fromOwnPublishNow, fromSaveNow, onlyDraftVersionMoved, OWN_PUBLISH_TRIGGER_MS, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
+import { fromSaveNow, isOwnPublishPointer, onlyDraftVersionMoved, OWN_PUBLISH_TRIGGER_MS, previewAddressStep, reloadAfterStuckSwap, SAVE_TRIGGER_MS, swapTrigger } from "../web/editor/content";
 import { rumEvent } from "../src/rum-schema";
 import { StudioChannelHost, SWAP_START_TIMEOUT_MS, swapTimingOf, type SwapEndInfo, type SwapFailure } from "../web/studio/components/sandbox/preview/studio-channel-host";
 import { studioModuleUrl } from "../web/studio/studio-modules/messages";
@@ -254,15 +254,20 @@ describe("preview_render: why a swap was asked and why it failed", () => {
     expect(fromSaveNow({ kind: "error", message: "x" })).toBe(false);
   });
 
-  test("a pointer up to OWN_PUBLISH_TRIGGER_MS after this tab's publish is the publish's", () => {
+  test("the own publish's pointer: the very version the read after it brought, for OWN_PUBLISH_TRIGGER_MS", () => {
+    const own = { pointer: "site.test/@2", at: 10_000 };
     expect(OWN_PUBLISH_TRIGGER_MS).toBe(5_000);
-    expect(fromOwnPublishNow(10_000, 10_000)).toBe(true);
-    expect(fromOwnPublishNow(10_000, 10_000 + OWN_PUBLISH_TRIGGER_MS)).toBe(true);
-    expect(fromOwnPublishNow(10_000, 10_001 + OWN_PUBLISH_TRIGGER_MS)).toBe(false);
-    // No publish of this tab yet.
-    expect(fromOwnPublishNow(null, 10_000)).toBe(false);
-    // A clock that went back: not the publish's.
-    expect(fromOwnPublishNow(10_000, 9_999)).toBe(false);
+    expect(isOwnPublishPointer(own, ptr("", "2"), 10_000)).toBe(true);
+    // Forced variants in the address: the version decides.
+    expect(isOwnPublishPointer(own, ptr("?__variant=home%40sections%3D1", "2"), 10_000)).toBe(true);
+    expect(isOwnPublishPointer(own, ptr("", "2"), 10_000 + OWN_PUBLISH_TRIGGER_MS)).toBe(true);
+    expect(isOwnPublishPointer(own, ptr("", "2"), 10_001 + OWN_PUBLISH_TRIGGER_MS)).toBe(false);
+    // Another version (a save after it, someone else's change): not the publish's.
+    expect(isOwnPublishPointer(own, ptr("", "3"), 10_000)).toBe(false);
+    expect(isOwnPublishPointer(null, ptr("", "2"), 10_000)).toBe(false);
+    expect(isOwnPublishPointer(own, ptr("", "2"), 9_999)).toBe(false);
+    expect(isOwnPublishPointer({ pointer: "no-version", at: 10_000 }, ptr("", "2"), 10_000)).toBe(false);
+    expect(isOwnPublishPointer(own, "https://site.test/", 10_000)).toBe(false);
   });
 
   test("only the draft version moved: the same page, query and variants", () => {

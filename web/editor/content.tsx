@@ -1531,19 +1531,23 @@ export function fromSaveNow(save: SaveState, now = Date.now()): boolean {
 }
 
 /**
- * A new pointer this soon after this tab's own publish went through is the publish's (the store reads the draft again
- * right after it answers: one round trip, well under a second; 5 s leaves room for a slow network and still ends before
- * a person can do anything else that moves the pointer). Each publish counts once (DraftPreview).
+ * How long the pointer recorded after this tab's own publish (`EditorState.ownPublishPointer`) counts. The store records
+ * it as the read answers and shows it in the same render, so the preview sees it at once; this only bounds a record
+ * that nothing used (a safety: a pointer never comes back once the draft moved on).
  */
 export const OWN_PUBLISH_TRIGGER_MS = 5_000;
 
 /**
- * Whether a new pointer now is the one this tab's own publish (at `publishedAt`, null: none) brings. That pointer is
- * live after the publish over a draft it emptied: the same content as the frame shows, so the preview does not swap it
- * in (a swap there waited on the site's cold draft render, and often hung until the bar's timeout and a reload).
+ * Whether `src` carries the very pointer that the read after this tab's own publish brought (`own`, null: none),
+ * recorded at most OWN_PUBLISH_TRIGGER_MS ago. That pointer is live over the draft the publish emptied: the same content
+ * as the frame shows, so the preview does not swap it in (a swap there waited on the site's cold draft render, and often
+ * hung until the bar's timeout and a reload).
  */
-export function fromOwnPublishNow(publishedAt: number | null, now = Date.now()): boolean {
-  return publishedAt !== null && now >= publishedAt && now - publishedAt <= OWN_PUBLISH_TRIGGER_MS;
+export function isOwnPublishPointer(own: { pointer: string; at: number } | null, src: string, now = Date.now()): boolean {
+  if (!own || now < own.at || now - own.at > OWN_PUBLISH_TRIGGER_MS) return false;
+  const at = own.pointer.lastIndexOf("@");
+  const version = at > 0 ? own.pointer.slice(at + 1) : null;
+  return !!version && draftParts(src)?.version === version;
 }
 
 /** The `__draft` pointer of a preview address split in its location (variants included) and its version. */
@@ -1826,13 +1830,15 @@ export function DraftPreview({
   const swapTo = useRef<string | null>(null);
   // Frame loads (and load errors) so far: the first one is the preview's first load.
   const frameLoads = useRef(0);
-  // The own publish (`ed.publishedAt()`) whose pointer the preview did not swap in: one pointer per publish.
-  const keptForPublish = useRef<number | null>(null);
+  // The own publish's pointer the preview did not swap in: the address it kept from (`from`) shows the same as the new
+  // one (`to`), so a load or swap of `from` that ends later is `to` on screen.
+  const kept = useRef<{ from: string; to: string } | null>(null);
   const settled = () => {
     const now = onScreen.current;
     if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at, now.step);
   };
-  const showing = (url: string | null | undefined, step: PreviewFinalStep) => {
+  const showing = (shown: string | null | undefined, step: PreviewFinalStep) => {
+    const url = shown && shown === kept.current?.from ? kept.current.to : shown;
     if (!url) return;
     onScreen.current = { url, at: performance.now(), step };
     settled();
@@ -1922,16 +1928,15 @@ export function DraftPreview({
     asking.current = src;
     const host = hostRef.current;
     const trigger = prev ? swapTrigger(prev, src, fromSaveNow(ed.save)) : "other";
-    // The pointer of this tab's own publish, on the same page: the frame already shows that content (what it showed,
-    // now live, over an emptied draft). Nothing to swap or load; the next change starts from this address. A save's
-    // pointer (`save`), a variant (also one picked with the pointer in the same render), or a pointer later or of
-    // another publish still goes to the page as before.
-    const publishedAt = ed.publishedAt();
-    if (step.swap && trigger === "pointer" && prev && onlyDraftVersionMoved(prev, src) && publishedAt !== keptForPublish.current && fromOwnPublishNow(publishedAt)) {
-      keptForPublish.current = publishedAt;
-      // On screen it is this address now (the preview_load flow's `settled` compares with it).
+    // The very pointer the read after this tab's own publish brought, on the same page: the frame already shows that
+    // content (what it showed, now live, over an emptied draft). Nothing to swap or load; the next change starts from
+    // this address. A save's pointer (`save`), a variant (also one picked with the pointer in the same render), and any
+    // other pointer still go to the page as before.
+    if (step.swap && trigger === "pointer" && prev && onlyDraftVersionMoved(prev, src) && kept.current?.to !== src && isOwnPublishPointer(ed.ownPublishPointer(), src)) {
+      kept.current = { from: prev, to: src };
+      // On screen it is this address now (the preview_load flow's `settled` compares with it); a load or swap of `prev`
+      // still under way counts as this address when it ends (`showing`).
       if (onScreen.current?.url === prev) onScreen.current = { ...onScreen.current, url: src };
-      if (swapTo.current === prev) swapTo.current = src;
       return;
     }
     // Where the swap this one replaces had stopped: `refresh` forgets it.

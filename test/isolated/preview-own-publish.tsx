@@ -5,7 +5,7 @@
 import "../dom";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { act } from "react";
-import type { CmsClient } from "../../web/editor/cms";
+import { CmsError, type CmsClient } from "../../web/editor/cms";
 import { DraftPreview } from "../../web/editor/content";
 import { EditorProvider, useEditor, type EditorState } from "../../web/editor/store";
 import { studioModuleUrl } from "../../web/studio/studio-modules/messages";
@@ -24,22 +24,44 @@ afterEach(async () => {
   cleanup = null;
 });
 
+/** What the next publish answers: live with the whole draft emptied (the default), live with a save left in the draft,
+ * nothing new, or refused (`publish_conflict`) / lost (`publish_unknown`, it may have gone live). */
+type PublishAnswer = "emptied" | "not-emptied" | "up-to-date" | "publish_conflict" | "publish_unknown";
+
 /** The preview of the home page over a draft whose pointer moves on a publish, a save, or someone else's change. */
 async function open() {
   const cms = new FakeCms({ "pages-home": page("Hello") }, longMeta(1));
   cms.previewUrl = at("tok1");
   let pointer = at("tok1");
   const base = cms.client();
-  const draft = () => ({ name: "ana-draft001", slug: "ana-draft001", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: pointer });
-  const published: string[] = [];
+  const row = (name: string) => ({ name, slug: name, createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: name === "ana-draft001" ? pointer : at("other1") });
+  const draft = () => row("ana-draft001");
+  let published = 0;
+  const knobs = {
+    answer: "emptied" as PublishAnswer,
+    /** The next reads of the draft fail. */
+    failReads: false,
+    /** Holds the reads of the publishing draft (not of another one) until it settles. */
+    readGate: null as Promise<void> | null,
+  };
   const client = Object.assign(Object.create(null), base, {
-    listDrafts: async () => [draft()],
-    getDraft: async () => (await new Promise((r) => setTimeout(r, 1)), draft()),
+    listDrafts: async () => [draft(), row("ana-draft002")],
+    getDraft: async (name: string) => {
+      await new Promise((r) => setTimeout(r, 1));
+      if (name === "ana-draft001") await knobs.readGate;
+      if (knobs.failReads) throw new CmsError("unavailable", 503);
+      return row(name);
+    },
     publish: async () => {
       await new Promise((r) => setTimeout(r, 1));
-      published.push("ana-draft001");
-      pointer = at(`pub${published.length}`);
-      return { result: "published", revision: `rel${published.length}` };
+      const answer = knobs.answer;
+      if (answer === "publish_conflict") throw new CmsError("refused", 409, "publish_conflict", { conflicts: [] });
+      // Nothing new: nothing moves.
+      if (answer === "up-to-date") return { result: "up-to-date", revision: null, draftEmptied: true };
+      // The publish may have gone live: the pointer moved.
+      pointer = at(`pub${++published}`);
+      if (answer === "publish_unknown") throw new CmsError("lost", 502, "publish_unknown");
+      return { result: "published", revision: `rel${published}`, draftEmptied: answer === "emptied" };
     },
     // A save answers with the draft and its new pointer (`cms.draft`).
     save: async (...args: unknown[]) => {
@@ -83,7 +105,16 @@ async function open() {
   const swaps = () => asked.filter((m) => m.type === "html-swap:refresh");
   return {
     cms,
+    knobs,
     ed,
+    /** This tab publishes; the error of a refused or lost publish is `failed`. */
+    publish: async (answer: PublishAnswer = "emptied") => {
+      knobs.answer = answer;
+      let failed: unknown = null;
+      await act(async () => void (await ed().publish("").catch((e: unknown) => void (failed = e))));
+      for (let i = 0; i < 5; i++) await tick();
+      return failed as CmsError | null;
+    },
     frames,
     swaps,
     say,
@@ -103,8 +134,7 @@ describe("the preview after this tab's own publish", () => {
     expect(p.frames().map((f) => f.src)).toEqual([at("tok1")]);
     expect(p.swaps()).toEqual([]);
     expect(p.busy()).toBe(false);
-    await act(async () => void (await p.ed().publish("")));
-    for (let i = 0; i < 5; i++) await tick();
+    await p.publish();
     // The store read the draft again: the address moved to the publish's pointer.
     expect(p.ed().previewOf("/")).toBe(at("pub1"));
     // Nothing asked of the page, and the frame is the same document (no reload, no frame loading behind it).
@@ -123,8 +153,7 @@ describe("the preview after this tab's own publish", () => {
 
   test("a save right after the publish still swaps its pointer in", async () => {
     const p = await open();
-    await act(async () => void (await p.ed().publish("")));
-    for (let i = 0; i < 5; i++) await tick();
+    await p.publish();
     expect(p.swaps()).toEqual([]);
     await act(async () => p.ed().edit("pages-home", page("After")));
     for (let i = 0; i < 100 && p.ed().unsaved; i++) await tick();
@@ -138,5 +167,75 @@ describe("the preview after this tab's own publish", () => {
     const p = await open();
     await p.otherChange("ana2");
     expect(p.swaps().map((s) => s.url)).toEqual([at("ana2")]);
+  });
+
+  test("the own publish's pointer arrives as a save's (a save ended < 3 s before): it swaps as before, and so does the next person's", async () => {
+    const p = await open();
+    await act(async () => p.ed().edit("pages-home", page("Before")));
+    for (let i = 0; i < 100 && p.ed().unsaved; i++) await tick();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(p.swaps().map((s) => s.url)).toEqual([at("save1")]);
+    await p.publish();
+    expect(p.swaps().map((s) => s.url)).toEqual([at("save1"), at("pub1")]);
+    await p.otherChange("ana2");
+    expect(p.swaps().map((s) => s.url)).toEqual([at("save1"), at("pub1"), at("ana2")]);
+  });
+
+  test("an up-to-date publish moves nothing and keeps nothing back: the next person's pointer swaps", async () => {
+    const p = await open();
+    await p.publish("up-to-date");
+    expect(p.ed().ownPublishPointer()).toBeNull();
+    expect(p.swaps()).toEqual([]);
+    await p.otherChange("ana2");
+    expect(p.swaps().map((s) => s.url)).toEqual([at("ana2")]);
+  });
+
+  test("the read after the publish fails: nothing is kept back, the next pointer swaps", async () => {
+    const p = await open();
+    p.knobs.failReads = true;
+    await p.publish();
+    p.knobs.failReads = false;
+    expect(p.ed().ownPublishPointer()).toBeNull();
+    expect(p.ed().previewOf("/")).toBe(at("tok1"));
+    await p.otherChange("ana2");
+    expect(p.swaps().map((s) => s.url)).toEqual([at("ana2")]);
+  });
+
+  test("a refused publish (publish_conflict) keeps nothing back", async () => {
+    const p = await open();
+    expect((await p.publish("publish_conflict"))?.code).toBe("publish_conflict");
+    expect(p.ed().ownPublishPointer()).toBeNull();
+    await p.otherChange("ana2");
+    expect(p.swaps().map((s) => s.url)).toEqual([at("ana2")]);
+  });
+
+  test("a lost publish (publish_unknown) keeps nothing back: the moved pointer swaps when it is read", async () => {
+    const p = await open();
+    expect((await p.publish("publish_unknown"))?.code).toBe("publish_unknown");
+    expect(p.ed().ownPublishPointer()).toBeNull();
+    await p.otherChange("pub1");
+    expect(p.swaps().map((s) => s.url)).toEqual([at("pub1")]);
+  });
+
+  test("a publish that left a save in the draft (draftEmptied false): its pointer swaps", async () => {
+    const p = await open();
+    await p.publish("not-emptied");
+    expect(p.ed().ownPublishPointer()).toBeNull();
+    expect(p.swaps().map((s) => s.url)).toEqual([at("pub1")]);
+  });
+
+  test("another draft opened before the read after the publish answered: that read changes nothing", async () => {
+    const p = await open();
+    let release = () => {};
+    p.knobs.readGate = new Promise<void>((r) => (release = r));
+    await p.publish();
+    await act(async () => p.ed().selectDraft("ana-draft002"));
+    for (let i = 0; i < 10 && p.ed().draft?.name !== "ana-draft002"; i++) await tick();
+    expect(p.ed().draft?.name).toBe("ana-draft002");
+    p.knobs.readGate = null;
+    release();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(p.ed().draft?.name).toBe("ana-draft002");
+    expect(p.ed().ownPublishPointer()).toBeNull();
   });
 });

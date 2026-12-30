@@ -1644,11 +1644,11 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Agent: claude-opus-5-5
 - Context: After each publish of this tab, the store reads the draft again and the preview address gets a new `__draft` pointer. The preview asked the page for an HTML swap (`trigger: "pointer"`). On a site whose draft render is slow just after a publish, many of these swaps hung until the 15 s timeout of the bar, and then the frame loaded again. The swap changes nothing on the screen: live over the emptied draft is what the frame shows.
 - Decision:
-  - The store records when a publish of this tab went through (`publishedAt()`, also for `up-to-date`), just before it reads the draft again.
-  - The preview does not swap or load a new pointer on the same page when its trigger is `pointer`, only the draft version moved (`onlyDraftVersionMoved`: same path, query and variants), and it comes at most 5 s (`OWN_PUBLISH_TRIGGER_MS`) after that publish. It only remembers the new address.
-  - Only one pointer for each publish is kept back. A second pointer change in the 5 s (for example, a change of another person) swaps as before.
-  - A pointer that `fromSaveNow` gives to a save (`trigger: "save"`) still swaps, also when it comes after a publish.
-- Other options: Skip every pointer change for 5 s (a change of another person in that time is not shown). Do not read the draft again after a publish (a change in the store, which other parts of the editor read). Put a timeout in the page's swap (blocks; not this repository).
-- Risk: medium. If the publish's pointer has a change of another person in the same draft that landed between the publish and the read, the preview shows it only at the next pointer change or reload.
+  - The store records the exact pointer that the read after the publish brings (`ownPublishPointer()`). It records it only when the publish answered `published` with `draftEmptied: true`, and only when the read answered for the draft that is still open. It records nothing after `up-to-date`, a refused or lost publish, or a read that failed.
+  - The preview does not swap or load a new address on the same page when all of these are true: its trigger is `pointer`, only the draft version moved (`onlyDraftVersionMoved`), and its version is that recorded pointer, at most 5 s (`OWN_PUBLISH_TRIGGER_MS`) after the record. It only remembers the new address. Each pointer is kept back once.
+  - A pointer that `fromSaveNow` gives to a save (`trigger: "save"`) still swaps, also when it is the publish's pointer.
+  - The read after the publish now sets the draft only when that draft is still open (before, a late answer could show the previous draft again).
+- Other options: A time window after any publish (a review found that a pointer of another person could be kept back when the publish's own pointer was not: `up-to-date`, a failed read, a pointer seen as a save's). Do not read the draft again after a publish (a change in the store, which other parts of the editor read). Put a timeout in the page's swap (blocks; not this repository).
+- Risk: medium. If a save of another person lands in the draft between the publish and the read after it, the recorded pointer has it. The preview then shows it only at the next pointer change or reload.
 - Undo: Revert the pull request.
 - Status: open
