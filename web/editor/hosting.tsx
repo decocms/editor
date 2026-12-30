@@ -12,6 +12,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { DotsHorizontal, LinkExternal01, Plus } from "@untitledui/icons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { DOCS, Empty, EmptyWithPrompt } from "./empty";
 
 const HOSTING_DOCS = [DOCS.hosting, DOCS.deployment];
@@ -24,14 +25,13 @@ import {
   fmtDuration,
   hostError,
   liveDeployment,
-  removeVar,
+  productionDeployment,
   timeAgo,
   toDeployEvents,
   toDeployments,
   toDomains,
   toEnv,
   toSecrets,
-  upsertVar,
   varError,
   type Domain,
   type EnvScope,
@@ -39,9 +39,11 @@ import {
   type Tone,
 } from "./hosting-data";
 import { useBuildLogs } from "./build-logs";
+import { AskDeploy, Changed, deploy, varActions, type HostingQuestion } from "./hosting-actions";
 import { useFocus } from "./focus";
 import { PhoneHosting, PhoneHostingDrawer, PhoneHostingSkeleton, type HostingData, type HostingOpen } from "./phone-hosting";
 import { usePill } from "./pill";
+import { Ask } from "./ui/ask";
 import { List, ListSkeleton, Row } from "./ui/list";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { ValueInput } from "./ui/value-input";
@@ -104,7 +106,6 @@ export function HostingView({ call }: { call: HostingTransport }) {
     | { kind: "remove-domain"; host: string }
     | { kind: "dns"; domain: Domain }
     | { kind: "var"; was?: EnvVar }
-    | { kind: "remove-var"; v: EnvVar }
     | { kind: "logs"; commit: string; env: string }
     | null
   >(null);
@@ -182,7 +183,47 @@ export function HostingView({ call }: { call: HostingTransport }) {
     data.env.data.codeVars.length === 0 &&
     data.secrets.data.length === 0;
 
-  const redeploy = () => write("POST", "deploy", { mode: "current" }, tr("hosting.redeployStarted")).catch((e: Error) => setNote(e.message));
+  const production = data ? productionDeployment(data.deployments.data) : null;
+  const [asks, setAsks] = useState<HostingQuestion | null>(null);
+  // What asked is gone when a menu asks, and is off when a form does: `Ask` cannot give the focus back to it.
+  const asker = useRef<HTMLElement | null>(null);
+  const rememberAsker = () => void (asker.current = document.querySelector<HTMLElement>("[aria-haspopup=menu][aria-expanded=true]") ?? document.getElementById("hosting-var-value"));
+  const focusAsker = () => void setTimeout(() => asker.current?.isConnected && asker.current.focus({ preventScroll: true }));
+  const askDeploy = () => {
+    rememberAsker();
+    setAsksDeploy(true);
+  };
+  /** The form of a variable: it stays open, with what went wrong, until its save is done. */
+  const form = useSubmit();
+  const shown = useRef(dialog);
+  shown.current = dialog;
+  const act = async (_doing: string, change: () => Promise<void>) => {
+    const of = shown.current;
+    await form.run(async () => {
+      try {
+        await change();
+        if (shown.current === of) setDialog(null);
+      } catch (e) {
+        if (e instanceof Changed && shown.current === of) return e.ask();
+        // No form to say it in, or it was closed meanwhile.
+        if (!of || shown.current !== of) return void toast.error(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    });
+  };
+  const openVar = (was?: EnvVar) => {
+    form.setError(null);
+    setDialog({ kind: "var", was });
+  };
+  const { saveVar, deleteVar } = varActions({
+    get,
+    write,
+    act,
+    ask: (q) => {
+      rememberAsker();
+      setAsks(q);
+    },
+  });
   const addDomainButton = canWrite && (
     <Button size="sm" onClick={() => setDialog({ kind: "add-domain" })}>
       <Plus size={14} />
@@ -222,7 +263,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
               body={tr("hosting.thisSiteHasNoDeploymentsDomains")}
               docs={HOSTING_DOCS}
               task={HOSTING_TASK}
-              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => (phone ? setAsksDeploy(true) : void redeploy()) }] : []}
+              actions={canWrite ? [{ label: tr("hosting.deploy"), primary: true, onClick: () => setAsksDeploy(true) }] : []}
             />
           )
         }
@@ -273,7 +314,19 @@ export function HostingView({ call }: { call: HostingTransport }) {
               )}
             </Group>
 
-            <Group label={tr("hosting.deployments")}>
+            <Group
+              label={tr("hosting.deployments")}
+              action={
+                canWrite &&
+                !data.deployments.error &&
+                data.deployments.data.length > 0 &&
+                !production && (
+                  <Button variant="ghost" size="sm" className="h-7" onClick={() => setAsksDeploy(true)}>
+                    {tr("hosting.deploy")}
+                  </Button>
+                )
+              }
+            >
               {data.deployments.error ? (
                 <Empty kind="error" size="inline" title={tr("hosting.couldntLoadDeployments")} body={data.deployments.error} />
               ) : data.deployments.data.length === 0 ? (
@@ -283,7 +336,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                   body={tr("hosting.theSiteHasNoDeploymentServing")}
                   docs={HOSTING_DOCS}
                   task={HOSTING_TASK}
-                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: () => void redeploy() }] : []}
+                  actions={canWrite ? [{ label: tr("hosting.deploy"), onClick: () => setAsksDeploy(true) }] : []}
                 />
               ) : (
                 <List label={tr("hosting.deployments")}>
@@ -301,7 +354,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                         }
                         meta={meta(d.env !== "production" && d.env, d.framework, fmtDuration(d.durationMs) && tr("hosting.builtIn", { duration: fmtDuration(d.durationMs)! }), timeAgo(d.at))}
                         end={
-                          (d.url || d.commit || (d.up && canWrite)) && (
+                          (d.url || d.commit || (d.id === production?.id && canWrite)) && (
                             <More label={tr("hosting.actionsForDeployment", { deployment: d.shortCommit ?? d.id })}>
                               {d.url && (
                                 <DropdownMenuItem asChild>
@@ -311,7 +364,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
                                 </DropdownMenuItem>
                               )}
                               {d.commit && <DropdownMenuItem onSelect={() => setDialog({ kind: "logs", commit: d.commit!, env: d.env })}>{tr("hosting.buildLogs")}</DropdownMenuItem>}
-                              {d.up && canWrite && <DropdownMenuItem onSelect={() => void redeploy()}>{tr("hosting.redeploy")}</DropdownMenuItem>}
+                              {d.id === production?.id && canWrite && <DropdownMenuItem onSelect={askDeploy}>{tr("hosting.redeploy")}</DropdownMenuItem>}
                             </More>
                           )
                         }
@@ -372,7 +425,7 @@ export function HostingView({ call }: { call: HostingTransport }) {
               action={
                 canWrite &&
                 !data.env.error && (
-                  <Button variant="ghost" size="sm" className="h-7" onClick={() => setDialog({ kind: "var" })}>
+                  <Button variant="ghost" size="sm" className="h-7" onClick={() => openVar()}>
                     <Plus size={14} />
                     {tr("hosting.addVariable")}
                   </Button>
@@ -410,9 +463,9 @@ export function HostingView({ call }: { call: HostingTransport }) {
                             </DropdownMenuItem>
                             {canWrite && (
                               <>
-                                <DropdownMenuItem onSelect={() => setDialog({ kind: "var", was: v })}>{tr("common.edit")}</DropdownMenuItem>
+                                <DropdownMenuItem disabled={form.busy} onSelect={() => openVar(v)}>{tr("common.edit")}</DropdownMenuItem>
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem variant="destructive" onSelect={() => setDialog({ kind: "remove-var", v })}>
+                                <DropdownMenuItem variant="destructive" disabled={form.busy} onSelect={() => deleteVar(v)}>
                                   {tr("common.delete")}
                                 </DropdownMenuItem>
                               </>
@@ -494,24 +547,18 @@ export function HostingView({ call }: { call: HostingTransport }) {
           vars={data.env.data.vars}
           was={dialog.was}
           onClose={() => setDialog(null)}
-          onSave={async (vars, name) => {
-            await write("PUT", "env", { vars }, tr("hosting.savedItAppliesOnTheNext", { name }));
-            setDialog(null);
-          }}
+          submit={form}
+          onSave={(next, was) => void saveVar(next, was)}
         />
       )}
-      {dialog?.kind === "remove-var" && data && (
-        <ConfirmDialog
-          title={tr("hosting.delete", { name: dialog.v.name })}
-          body={tr("hosting.theVariableIsRemovedFromThe", { scope: dialog.v.scope })}
-          action={tr("common.delete")}
-          onClose={() => setDialog(null)}
-          onConfirm={async () => {
-            await write("PUT", "env", { vars: removeVar(data.env.data.vars, dialog.v) }, tr("hosting.deleted", { name: dialog.v.name }));
-            setDialog(null);
-          }}
-        />
-      )}
+      {!phone && <Ask question={asks} onClose={() => {
+            setAsks(null);
+            focusAsker();
+          }} onYes={() => asks?.yes()} />}
+      {!phone && <AskDeploy open={asksDeploy} deployments={data?.deployments.data ?? []} history={data?.history.data ?? []} onClose={() => {
+            setAsksDeploy(false);
+            focusAsker();
+          }} onYes={() => void deploy(write).catch((e: Error) => toast.error(e.message))} />}
       {dialog?.kind === "logs" && <LogsDialog get={get} commit={dialog.commit} env={dialog.env} onClose={() => setDialog(null)} />}
     </>
   );
@@ -602,16 +649,18 @@ function ConfirmDialog({ title, body, action, onClose, onConfirm }: { title: str
   );
 }
 
-function VarDialog({ vars, was, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; onClose(): void; onSave(vars: EnvVar[], name: string): Promise<void> }) {
+function VarDialog({ vars, was: opened, submit: s, onClose, onSave }: { vars: EnvVar[]; was?: EnvVar; submit: ReturnType<typeof useSubmit>; onClose(): void; onSave(next: EnvVar, was?: EnvVar): void }) {
+  // As it was when the form opened: the page can read the list again under it.
+  const [was] = useState(opened);
   const [name, setName] = useState(was?.name ?? "");
   const [value, setValue] = useState(was?.value ?? "");
   const [scope, setScope] = useState<EnvScope>(was?.scope ?? "runtime");
-  const s = useSubmit();
   const submit = () => {
+    if (s.busy) return;
     const next = { name: name.trim(), value, scope };
     const invalid = varError(vars, next, was);
     if (invalid) return s.setError(invalid);
-    void s.run(() => onSave(upsertVar(vars, next, was), next.name));
+    onSave(next, was);
   };
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
