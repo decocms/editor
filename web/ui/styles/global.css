@@ -369,6 +369,16 @@
   --scrim: #0000002e;
 }
 
+/* On a phone, where status is read as text on a tint, it has the 4.5:1 of
+   WCAG AA. Wider screens keep their colours. In dark they already have it. */
+@media (max-width: 640px) {
+  :root {
+    --success-text: #00752f;
+    --warning-text: #9a5500;
+    --destructive-text: #c71a1e;
+  }
+}
+
 .dark {
   --background: oklch(0.175 0 0);
   --foreground: oklch(0.96 0 0);

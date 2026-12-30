@@ -1552,6 +1552,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The live release is a card at the top. The other releases are rows, in groups by day, with the whole title.
   - A row opens a drawer with the identifier, what is live now, and "Roll back". "Roll back" asks first, as before. "Cancel" goes back to the drawer.
   - If the open release goes live in the meantime, the drawer and the question close.
+  - At 640 px or less, the status colours of text in light are darker, for the 4.5:1 of WCAG AA. A wide screen keeps its colours, because nobody asked to change the desktop look.
 - Other options: "Roll back" on each row with a larger target (still near the finger that scrolls).
 - Risk: low. A wide screen has no change.
 - Undo: Revert the pull request.

@@ -5,6 +5,7 @@ import { EmptyState } from "@decocms/ui/components/empty-state.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { AlertCircle, Clock, CursorClick01, PlusSquare, SearchMd, Tool02 } from "@untitledui/icons";
 import { createContext, useContext, type ReactNode } from "react";
+import { usePill } from "./pill";
 
 /** Why a place is empty. It picks the icon; only `error` is red. */
 export type EmptyKind = "pick" | "none" | "results" | "setup" | "error" | "soon";
@@ -33,6 +34,8 @@ export function Empty({
   className?: string;
 }) {
   const I = ICONS[kind];
+  // A finger needs 44 px.
+  const touch = usePill() !== null && "h-11 px-4 text-base";
   if (size === "inline")
     return (
       <div className={cn("flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 py-4 text-sm", className)}>
@@ -61,13 +64,13 @@ export function Empty({
           <div className="flex flex-wrap justify-center gap-2">
             {actions.map((a) =>
               a.href ? (
-                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} asChild>
+                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} className={cn(touch)} asChild>
                   <a href={a.href} target="_blank" rel="noreferrer">
                     {a.label}
                   </a>
                 </Button>
               ) : (
-                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} disabled={a.disabled} onClick={a.onClick}>
+                <Button key={a.label} size="sm" variant={a.primary ? "default" : "outline"} className={cn(touch)} disabled={a.disabled} onClick={a.onClick}>
                   {a.label}
                 </Button>
               ),
@@ -80,7 +83,7 @@ export function Empty({
 }
 
 function ActionLink({ a }: { a: EmptyAction }) {
-  const cls = "text-foreground underline-offset-2 hover:underline";
+  const cls = cn("text-foreground underline-offset-2 hover:underline", usePill() !== null && "inline-flex min-h-11 items-center underline");
   return a.href ? (
     <a className={cls} href={a.href} target="_blank" rel="noreferrer">
       {a.label}

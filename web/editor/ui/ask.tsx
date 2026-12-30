@@ -51,7 +51,7 @@ export function Ask({ question, onClose, onYes }: { question: Question | null; o
         <div id={textId} className="px-1 pt-1.5 pb-4 text-[15px] leading-[21px] break-words text-muted-foreground">{q?.text}</div>
         <div className="flex flex-col gap-2">
           <Settled at={String(open)}>
-            <BigButton onClick={yes} className={q?.destructive ? "bg-destructive text-white" : undefined}>
+            <BigButton onClick={yes} className={q?.destructive ? "bg-destructive text-white dark:bg-[oklch(0.56_0.21_27)]" : undefined}>
               {q?.action}
             </BigButton>
           </Settled>
