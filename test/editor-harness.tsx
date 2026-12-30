@@ -76,7 +76,7 @@ export class FakeCms {
   }
   client(): CmsClient {
     const later = () => new Promise<void>((r) => setTimeout(r, 1));
-    const draft = { name: "ana-1", slug: "ana-1", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: this.previewUrl };
+    const draft = { name: "ana-draft001", slug: "ana-draft001", createdBy: "ana", via: "web", createdAt: "2026-01-01T00:00:00Z", previewUrl: this.previewUrl };
     const api = {
       listDrafts: async () => [draft],
       getDraft: async () => draft,

@@ -245,6 +245,9 @@ export interface DraftPerson {
   prefix: string | null;
 }
 
+/** How the names that Studio and the editor give a draft end. */
+const RANDOM_END = /-[a-z0-9]{8}$/;
+
 /**
  * Whether the person made this draft. Its creator says so. Only when one of the two user ids is not known, its name
  * does: the person's prefix and then only the random part, 8 characters in Studio's names and in ours. A name that
@@ -252,12 +255,14 @@ export interface DraftPerson {
  */
 export function isOwnDraft(d: Pick<DraftRow, "name"> & { createdBy?: string | null }, { userId, prefix }: DraftPerson): boolean {
   if (userId && d.createdBy) return d.createdBy === userId;
-  return !!prefix && d.name.startsWith(`${prefix}-`) && /^[a-z0-9]{8}$/.test(d.name.slice(prefix.length + 1));
+  return !!prefix && d.name.startsWith(`${prefix}-`) && RANDOM_END.test(d.name) && d.name.length === prefix.length + 9;
 }
 
-/** Studio's Blog view keeps its own drafts, told apart by this start of their names. The editor opens none by itself. */
+/** Studio's Blog view keeps its own drafts, told apart by this start of their names. */
 const BLOG_DRAFT = "blog-draft-";
-const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson) => isOwnDraft(d, me) && !d.name.startsWith(BLOG_DRAFT);
+/** Whether the editor may open the draft with nobody asking: a draft that the person made here or in Studio. Not one of
+ * the Blog view, and not one with another name: an automation makes those with the person's key (`pr-13`). */
+const opensByItself = (d: Pick<DraftRow, "name" | "createdBy">, me: DraftPerson) => isOwnDraft(d, me) && RANDOM_END.test(d.name) && !d.name.startsWith(BLOG_DRAFT);
 
 /**
  * The draft the editor opens by itself: the one used last on the site, else the person's newest (`newestDraft`), else,
@@ -1522,7 +1527,9 @@ export function EditorProvider({
       previewOf(path) {
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
-        const p = new URL(path || "/", u.origin);
+        // The address gets the draft's read grant: never on another site (`//host`, `/\\host`, a full address).
+        const p = URL.canParse(path || "/", u.origin) ? new URL(path || "/", u.origin) : null;
+        if (p?.origin !== u.origin) return null;
         p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },

@@ -79,9 +79,9 @@ test("the open draft gets its pushed schema and its new preview address over the
     if (m.t !== "hello" && m.t !== "here" && m.t !== "gone") void on?.onChange(m as Change);
   });
   await s.r2.bucket.put("sites/acme/schema.json", JSON.stringify({ blocksMajor: 8, v: "main", manifest: { blocks: {} }, schema: { definitions: {} } }));
-  await s.call("POST", "drafts", { name: "ana-1" }, "usr_ana");
+  await s.call("POST", "drafts", { name: "ana-draft001" }, "usr_ana");
   await s.call("POST", "drafts", { name: "bia-2" });
-  localStorage.setItem("sites:draft:acme/shop", "ana-1");
+  localStorage.setItem("sites:draft:acme/shop", "ana-draft001");
   expect((await s.openSocket()).status).toBe(200);
 
   const ref: { ed: EditorState | null } = { ed: null };
@@ -103,7 +103,7 @@ test("the open draft gets its pushed schema and its new preview address over the
     for (let i = 0; i < 10; i++) await tick();
   };
   try {
-    expect(ed().draft?.name).toBe("ana-1");
+    expect(ed().draft?.name).toBe("ana-draft001");
     expect(v()).toBe("main");
     expect(ed().previewOf("/")).toBeNull();
 
@@ -114,13 +114,13 @@ test("the open draft gets its pushed schema and its new preview address over the
     expect(v()).toBe("main");
 
     // The open draft's push: its form follows. The site's schema does not change.
-    expect((await s.call("PUT", "drafts/ana-1/schema", { blocksMajor: 8, v: "pr", manifest: { blocks: {} }, schema: { definitions: {} } })).status).toBe(200);
+    expect((await s.call("PUT", "drafts/ana-draft001/schema", { blocksMajor: 8, v: "pr", manifest: { blocks: {} }, schema: { definitions: {} } })).status).toBe(200);
     await settle();
     expect(v()).toBe("pr");
     expect(JSON.parse(s.r2.objects.get("sites/acme/schema.json")!.text).v).toBe("main");
 
     // The open draft's new preview address: the preview follows.
-    expect((await s.call("PATCH", "drafts/ana-1", { previewServerUrl: "https://pr-1.acme.example.com" })).status).toBe(200);
+    expect((await s.call("PATCH", "drafts/ana-draft001", { previewServerUrl: "https://pr-1.acme.example.com" })).status).toBe(200);
     await settle();
     expect(ed().previewOf("/shoes")).toStartWith("https://pr-1.acme.example.com/shoes?__draft=");
     expect(told.filter((t) => t !== "hello")).toEqual(["schema", "schema", "preview"]);

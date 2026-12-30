@@ -1569,9 +1569,10 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The access answer has the person's Studio user id (`userId`, from the app token). A draft whose `createdBy` is that id is theirs, whatever its name is.
   - Only when one of the two ids is not known, the name decides: the prefix, then exactly 8 random characters. Studio's names and ours have this shape. With no email, no name decides.
   - The drafts of Studio's Blog view (`blog-draft-…`) are the person's own, but the editor does not open one by itself, as before.
+  - The editor opens by itself only a draft whose name ends in the 8 random characters. A draft with another name (`pr-13`) can be one that an automation made with the person's key. It is in the person's list, and it opens when they pick it.
   - A draft that is already the one used last in a browser still opens, also when it is another person's: nothing says if the person picked it.
 - Other options: only the exact shape of the name (two people with the same name at two email domains still look the same); clear every draft used last (people lose the draft that they picked).
-- Risk: low. A draft that a person made with the CLI can now open by itself, because it is theirs.
+- Risk: low. `createdBy` and the token's user id are the same id: Studio has written its `user.id` in both since its first draft (its `routes/cms.ts` and `hosted/app-token.ts`). A person whose account Studio joined to another one can get a new draft; the older one stays in the list.
 - Undo: Revert the pull request.
 - Status: open
 

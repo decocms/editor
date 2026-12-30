@@ -12,7 +12,7 @@ setDefaultTimeout(30_000);
 
 const LONG = { __resolveType: "site/sections/Long.tsx", field1: "One", field3: "Three" };
 const page = { __resolveType: "page", name: "Home", path: "/", sections: [LONG] };
-const handoff = (changes: Handoff["changes"]): Handoff => ({ kind: HANDOFF_KIND, id: "h1", issuedAt: Date.now(), org: "acme", site: "shop", draft: "ana-1", summary: "s", changes });
+const handoff = (changes: Handoff["changes"]): Handoff => ({ kind: HANDOFF_KIND, id: "h1", issuedAt: Date.now(), org: "acme", site: "shop", draft: "ana-draft001", summary: "s", changes });
 
 let end: () => Promise<void> = async () => {};
 // A conflict keeps its edit in this browser's journal (store.tsx): each test starts with none.
@@ -33,7 +33,7 @@ test("saved as the person's edit, and the open form shows it", async () => {
   const { cms, ed } = await open();
   const o = await applyHandoff(handoff([{ block: "home", path: "/sections/0/field3", value: "From the chat" }]), ed);
   await tick(50);
-  expect(o).toEqual({ status: "saved", draft: "ana-1", blocks: ["home"] });
+  expect(o).toEqual({ status: "saved", draft: "ana-draft001", blocks: ["home"] });
   expect(cms.saves).toEqual([{ home: { ...page, sections: [{ ...LONG, field3: "From the chat" }] } }]);
   expect(byId("field3")?.value).toBe("From the chat");
 });
@@ -43,7 +43,7 @@ test("someone else changed the block: the editor's conflict flow asks the person
   cms.saveAsOther("home", { ...page, sections: [{ ...LONG, field1: "Theirs" }] });
   const o = await applyHandoff(handoff([{ block: "home", path: "/sections/0/field3", value: "From the chat" }]), ed);
   await tick(50);
-  expect(o).toEqual({ status: "conflict", draft: "ana-1", blocks: ["home"] });
+  expect(o).toEqual({ status: "conflict", draft: "ana-draft001", blocks: ["home"] });
   expect(view.ed().conflicts.map((c) => c.name)).toEqual(["home"]);
   expect(cms.saves).toEqual([]);
 });
