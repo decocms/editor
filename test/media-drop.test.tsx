@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act, StrictMode, useState } from "react";
 import type { Root } from "react-dom/client";
 import { AssetsProvider, type Asset, type AssetsApi } from "../web/editor/assets";
+import { watchFileDrags } from "../web/editor/ui/file-drop";
 import { FileField } from "../web/studio/components/sections-editor/fields/file-field";
 import { ImageField } from "../web/studio/components/sections-editor/fields/image-field";
 
@@ -303,6 +304,18 @@ describe("what a field takes from a drop", () => {
       expect(uploads).toEqual([]);
       if (format === "image-uri") await step(() => root.unmount());
     }
+  });
+
+  test("a picture dragged from the page is not uploaded again", async () => {
+    const unwatch = watchFileDrags();
+    const { uploads, drop } = await mount();
+    document.body.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    await drop(png());
+    expect([dialog(), uploads]).toEqual([null, []]);
+    document.body.dispatchEvent(new Event("dragend", { bubbles: true }));
+    await drop(png());
+    expect(uploads.length).toBe(1);
+    unwatch();
   });
 
   test("a file field takes any file, and the window does not see the drop", async () => {

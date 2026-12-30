@@ -1560,6 +1560,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - One piece, `web/editor/ui/file-drop.tsx`, draws the outline in Assets and in the picker of a field. It is the last thing in the box and outside the part that scrolls.
   - In the picker, the box is the dialog. A drop on the title or on "Cancel" also sends the file. Before, the browser opened the file in the place of the editor.
   - The content under the outline is paler while a file is over it.
+  - A picture dragged from the page itself is not a file to upload, though Chrome gives it as one. A file that no part of the page takes is stopped: the browser would open it in the place of the editor.
 - Other options: A higher `z-index` on the old outline (the list still cuts it).
 - Risk: low.
 - Undo: Revert the pull request.

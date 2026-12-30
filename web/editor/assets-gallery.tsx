@@ -73,7 +73,7 @@ function useElementWidth(): [number, (el: HTMLDivElement | null) => void] {
   return [width, setEl];
 }
 
-/** `canUpload` false: a phone has no "Upload", no "Replace" and no "Delete". */
+/** `canUpload` false: a drop is refused, and a phone has no "Upload", no "Replace" and no "Delete". */
 export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUpload?: boolean }) {
   const [search, setSearch] = useState("");
   const list = useAssetList(api, search);
@@ -145,7 +145,7 @@ export function AssetsGallery({ api, canUpload = true }: { api: AssetsApi; canUp
   };
 
   const [zone, setZone] = useState<HTMLDivElement | null>(null);
-  const dragging = useFileDrop(zone, { onFiles: (files) => void handleFiles(files) });
+  const dragging = useFileDrop(zone, { accepts: canUpload, onFiles: (files) => void handleFiles(files) });
 
   const items = list.page?.items ?? [];
   const visible = kind === "all" ? items : items.filter((i) => assetKind(i.key) === kind);
@@ -624,7 +624,7 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [before, setBefore] = useState<Dimensions | null>(null);
   const [after, setAfter] = useState<Dimensions | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [zone, setZone] = useState<HTMLDivElement | null>(null);
   const [pending, setPending] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const phone = usePill() !== null;
@@ -640,6 +640,7 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
     setFileUrl(URL.createObjectURL(next));
     setAfter(null);
   };
+  const dragging = useFileDrop(zone, { accepts: !pending, onFiles: (files) => choose(files[0]) });
   const close = () => {
     if (pending) return;
     if (fileUrl) URL.revokeObjectURL(fileUrl);
@@ -742,17 +743,7 @@ function ReplaceAssetSheet({ api, item, container, onClose, onReplaced }: { api:
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{tr("common.after")}</p>
             <div
               className="flex h-[min(45vh,28rem)] items-center justify-center"
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setDragging(false);
-                choose(e.dataTransfer.files[0]);
-              }}
+              ref={setZone}
             >
               {file && fileUrl ? (
                 <ComparePreview src={fileUrl} kind={assetKind(file.name)} alt={file.name} onDimensions={setAfter} />
