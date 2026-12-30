@@ -93,6 +93,12 @@ export function ViewOnlyNoDraft() {
   return <Empty kind="none" title={tr("draftBar.viewOnlyNoDraft")} body={tr("draftBar.viewOnlyNoDraftDetail")} className="h-full" />;
 }
 
+/** In place of a section's content when the person's draft could not be created. The store tried some times (`ensureDraft`). */
+export function DraftFailed({ size = "page" }: { size?: "page" | "inline" }) {
+  const { draftFailed, ensureDraft } = useEditor();
+  return <Empty kind="error" size={size} title={tr("draftBar.draftFailed")} body={draftFailed} actions={[{ label: tr("form.tryAgain"), primary: true, onClick: () => void ensureDraft().catch(() => {}) }]} className={size === "page" ? "h-full" : undefined} />;
+}
+
 /** A failed save or a conflict: one toast (fixed id), updated in place while it lasts, dismissed once the save state moves on.
  * The frame of the sections has it (focus.tsx), so it stays in a section with no DraftBar. `on`: not on a phone, where the
  * pill says it (`SaveProblem`). */

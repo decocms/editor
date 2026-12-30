@@ -1651,3 +1651,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. A person who picked such a draft on purpose sees the notice once.
 - Undo: Revert the pull request. The check can be deleted after some months.
 - Status: open
+
+### 2026-12-30 · fix/forget-the-old-draft · A draft that cannot be created is tried three times, then waits for the person
+
+- Agent: claude-opus-5-6
+- Context: Preview, Content and Settings ask for the person's draft when they open. After a failure they asked again at once, with no pause and no end, and the screen showed only its skeleton.
+- Decision:
+  - Three tries of the same draft name, 0.5 s and 2 s apart. A refusal (4xx, but not 408 or 429) is not tried again.
+  - Then the screen shows the reason and "Try again". The screens do not ask again by themselves.
+  - The tries stop when the person opens another draft, changes the site or closes the editor.
+- Other options: more tries with longer pauses (the person looks at a skeleton for longer).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

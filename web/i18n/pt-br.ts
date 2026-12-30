@@ -328,6 +328,7 @@ export const editorPtBr: Record<keyof typeof editorEn, string> = {
   "draftBar.wasInDraftOfSomeone": "Você estava no rascunho de outra pessoa",
   "draftBar.wasInDetail": "Ele abria sozinho, por um erro nosso. A partir de agora, abre o seu.",
   "draftBar.wasInOpen": "Abrir de novo",
+  "draftBar.draftFailed": "Não foi possível criar seu rascunho",
   "draftBar.viewOnly": "Somente leitura",
   "draftBar.viewOnlyDetail": "Você pode ver as páginas deste site, mas não alterá-las: sua função não tem editor:draft.write. Peça acesso de edição a um admin da organização.",
   "draftBar.viewOnlyNoDraft": "Ainda não há rascunho para ver",

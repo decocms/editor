@@ -327,6 +327,7 @@ export const editorEn = {
   "draftBar.wasInDraftOfSomeone": "You were in another person's draft",
   "draftBar.wasInDetail": "It opened by itself, by our mistake. Your own draft opens from now on.",
   "draftBar.wasInOpen": "Open it again",
+  "draftBar.draftFailed": "We couldn't create your draft",
   "draftBar.viewOnly": "View only",
   "draftBar.viewOnlyDetail": "You can see this site's pages, but not change them: your role has no editor:draft.write. Ask an organization admin for edit access.",
   "draftBar.viewOnlyNoDraft": "No draft to view yet",

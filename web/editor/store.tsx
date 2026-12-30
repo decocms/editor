@@ -73,6 +73,9 @@ export interface BlockConflict {
  * section must not show "no draft" (or an empty list) while a draft is on its way. */
 export type DraftStatus = "loading" | "creating" | "none" | "ready";
 
+/** The waits between the tries to create the person's draft (ms). */
+const DRAFT_TRY_WAITS = [500, 2000];
+
 export function draftStatusOf({ picked, creating, draft }: { picked: boolean; creating: boolean; draft: unknown }): DraftStatus {
   if (draft) return "ready";
   if (creating) return "creating";
@@ -117,7 +120,10 @@ export interface EditorState {
   error: string | null;
   selectDraft(name: string): void;
   /** Create the first draft of the site when it has none. */
-  ensureDraft(): Promise<void>;
+  ensureDraft(o?: { auto?: boolean }): Promise<void>;
+  /** Why the person's draft could not be created, after its tries. `ensureDraft({ auto: true })` does nothing until the
+   * person tries again (`ensureDraft()`). */
+  draftFailed: string | null;
   newDraft(): Promise<void>;
   /** The drafts' stored display names and colors (the drafts rows' `label` and `color`); empty until read. */
   labels: DraftLabel[];
@@ -1169,6 +1175,16 @@ export function EditorProvider({
   }, []);
 
   /** Run a draft creation with `creating` set, so no section reads the gap as "no draft". */
+  const [draftFailed, setDraftFailed] = useState<string | null>(null);
+  /** Another object for each site, and after the editor closes: a creation that waits for its next try stops. */
+  const place = useRef({});
+  useEffect(
+    () => () => {
+      place.current = {};
+      setDraftFailed(null);
+    },
+    [client, org, site],
+  );
   const creatingDraft = useCallback(async (run: () => Promise<void>) => {
     setCreating(true);
     const p = run().finally(() => {
@@ -1261,14 +1277,37 @@ export function EditorProvider({
           (e) => setSave({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
         );
       },
-      async ensureDraft() {
+      draftFailed: draftStatus === "none" ? draftFailed : null,
+      async ensureDraft({ auto = false } = {}) {
         if (!canWrite) return; // view only: no draft of one's own
         if (creatingRef.current) return creatingRef.current; // one creation at a time, also from two sections
         if (!picked || draft || drafts === null) return;
+        if (auto && draftFailed) return; // the effects that ask for a draft run again after each failure
         const list = drafts;
         const my = ++intent.current;
+        const at = place.current;
+        setDraftFailed(null);
         await creatingDraft(async () => {
-          const res = await client.createDraft(nextDraftName(prefix));
+          // One name for all the tries: a try whose answer was lost made that draft, not one more.
+          const name = nextDraftName(prefix);
+          let res: DraftResource | null = null;
+          for (let i = 0; !res; i++) {
+            try {
+              res = await client.createDraft(name);
+            } catch (e) {
+              const wait = DRAFT_TRY_WAITS[i];
+              const refused = e instanceof CmsError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+              if (place.current !== at) return;
+              if (refused || wait === undefined) {
+                setDraftFailed(e instanceof Error ? e.message : String(e));
+                throw e;
+              }
+              await new Promise((r) => setTimeout(r, wait));
+              // The person opened another draft, or left the site.
+              if (place.current !== at || intent.current !== my) return;
+            }
+          }
+          if (place.current !== at) return;
           setDrafts([...list, res]);
           personOpens(my, res);
           nameNew(res.name, list);
@@ -1565,15 +1604,20 @@ export function EditorProvider({
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);
         // The address gets the draft's read grant: never on another site (`//host`, `/\\host`, a full address).
-        const p = URL.canParse(path || "/", u.origin) ? new URL(path || "/", u.origin) : null;
-        if (p?.origin !== u.origin) return null;
+        let p: URL;
+        try {
+          p = new URL(path || "/", u.origin); // not URL.canParse: Safari 16 has none
+        } catch {
+          return null;
+        }
+        if (p.origin !== u.origin) return null;
         p.searchParams.set("__draft", u.searchParams.get("__draft") ?? "");
         return p.toString();
       },
       previewFromSettings,
       productionUrl,
     }),
-    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
+    [previewFromSettings, productionUrl, client, org, site, personOpens, canWrite, drafts, wasIn, draft, meta, schemaRead, index, blocks, changes, save, previewCycle, error, load, edit, flush, settle, refresh, prefix, me, picked, draftStatus, draftFailed, creatingDraft, releasesTick, releasesChanged, labels, takeLabel, nameNew, conflicts, unsaved, unsavedTick, stale, room],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
