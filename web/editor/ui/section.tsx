@@ -24,7 +24,7 @@ export interface PhoneHeader {
   note?: ReactNode;
 }
 
-/** The title of a screen of a phone, large and whole. */
+/** The title of a screen of a phone, large and whole: with no room for its longest word, `end` goes under it. */
 export function PhoneTitle({ title, back, end, titleRef }: { title: ReactNode; back?: PhoneHeader["back"]; end?: ReactNode; titleRef?: Ref<HTMLHeadingElement> }) {
   return (
     <div className={cn("flex min-h-14 flex-wrap items-center gap-x-1 pt-1.5", back && "-ml-3")}>
@@ -33,7 +33,7 @@ export function PhoneTitle({ title, back, end, titleRef }: { title: ReactNode; b
           <ChevronLeft size={22} />
         </button>
       )}
-      <h1 ref={titleRef} tabIndex={-1} className="min-w-0 flex-1 text-[26px] leading-8 font-bold tracking-[-0.02em] [overflow-wrap:anywhere] outline-none max-[359px]:text-2xl">
+      <h1 ref={titleRef} tabIndex={-1} className="max-w-full flex-1 text-[26px] leading-8 font-bold tracking-[-0.02em] break-words outline-none max-[359px]:text-2xl">
         {title}
       </h1>
       {end}

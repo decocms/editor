@@ -30,7 +30,7 @@ export function Segmented<T extends string>({
           type="button"
           aria-pressed={value === v}
           disabled={disabled}
-          className={cn("inline-flex items-center gap-1.5 rounded-md px-3 py-1 disabled:pointer-events-none disabled:opacity-60", value === v ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground", phone && "relative flex-1 justify-center rounded-[11px] px-1 after:absolute after:inset-x-0 after:-inset-y-[3px] focus-ring")}
+          className={cn("inline-flex items-center gap-1.5 rounded-md px-3 py-1 disabled:pointer-events-none disabled:opacity-60", value === v ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground", phone && value === v && "dark:bg-foreground/15", phone && "relative flex-1 justify-center rounded-[11px] px-1 after:absolute after:inset-x-0 after:-inset-y-[3px] focus-ring")}
           onClick={() => onChange(v)}
         >
           {text}
