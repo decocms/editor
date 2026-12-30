@@ -111,8 +111,9 @@ export type WireframeOut =
    * not follow. `sectionIndex` is the editable section it is in, `null`
    * outside one or while the panel is closed. It comes in place of
    * `wireframe:select`: the editor decides whether to select or to navigate.
+   * `manifestKey` is that section's.
    */
-  | { type: "wireframe:link"; href: string; sectionIndex: number | null }
+  | { type: "wireframe:link"; href: string; sectionIndex: number | null; manifestKey?: string }
   /** The `flash` scroll to `sectionIndex` ended: the page stays there, or the person took over. */
   | { type: "wireframe:landed"; sectionIndex: number };
 

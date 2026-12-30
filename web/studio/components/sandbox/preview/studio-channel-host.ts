@@ -71,13 +71,17 @@ export interface StudioChannelHostOptions {
   build: string;
   /** The frame's window right now. */
   frame: () => Window | null;
-  /** The window on screen, while `frame` is one that loads behind it: a tap in it still selects its section. */
+  /**
+   * The window on screen, while `frame` is one that loads behind it: a tap in it still selects its section. Null when
+   * it shows another page than the one that is open.
+   */
   shown?: () => Window | null;
   /** A wireframe module loaded in a new document: send it the page's state. */
   onWireframeReady?: () => void;
   /** The modules loaded in the frame's document changed (read them with `has`). */
   onModulesChange?: () => void;
-  onWireframe?: (message: WireframeOut) => void;
+  /** `old`: from the page on screen while a newer one loads, so its sections can differ from the ones that are open. */
+  onWireframe?: (message: WireframeOut, old?: boolean) => void;
   /** The swap asked for last is in the page. */
   onSwapEnd?: (info: SwapEndInfo) => void;
   /** The swap asked for last failed or never started: reload instead. */
@@ -260,12 +264,22 @@ export class StudioChannelHost {
    */
   wireframe(message: WireframeIn): boolean {
     const posted = this.post("wireframe", message);
-    if (message.type === "wireframe:scroll-to" && message.flash) return posted;
     const shown = this.options.shown?.();
-    const origin = shown && shown !== this.options.frame() ? this.wireframes.get(shown) : undefined;
-    if (!shown || !origin) return posted;
-    shown.postMessage(message, origin);
-    return true;
+    // Also when it is `frame` again: the page that loaded behind it, and said `deco:ready` last, is gone.
+    const alone = shown === this.options.frame();
+    if (!shown || (alone ? posted : message.type === "wireframe:scroll-to" && message.flash)) return posted;
+    return this.postTo(shown, message) || posted;
+  }
+
+  /** `window` shows a page that is not the open one: its outlines go. */
+  leave(window: Window): void {
+    this.postTo(window, { type: "wireframe:deactivate" });
+  }
+
+  private postTo(window: Window, message: WireframeIn): boolean {
+    const origin = this.wireframes.get(window);
+    if (origin) window.postMessage(message, origin);
+    return !!origin;
   }
 
   /**
@@ -397,7 +411,7 @@ export class StudioChannelHost {
     if (!shown || event.source !== shown || this.wireframes.get(shown) !== event.origin) return false;
     const message = event.data as WireframeOut | null;
     if (message?.type !== "wireframe:select" && message?.type !== "wireframe:link") return false;
-    this.options.onWireframe?.(message);
+    this.options.onWireframe?.(message, true);
     return true;
   }
 

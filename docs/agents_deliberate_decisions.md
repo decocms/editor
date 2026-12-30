@@ -1752,6 +1752,9 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The channel also hears `wireframe:select` and `wireframe:link` from the page on screen, at the origin where its wireframe loaded. The wireframe messages of the editor go to both pages. Only the newest document gets the scroll to the section of a link, and only that document says that it landed.
   - The second frame is under the page on screen (`-z-10`).
 - Other options: revert #333 (a hung refresh waits 15 s again, and the reload after it has the same defects); `visibility: hidden` on the second frame (it also corrected the scroll, but the browser can skip its drawing until it comes on screen).
-- Risk: low. A section picked during a reload is an index in the old document. The editor uses the same index for the draft.
+  - Only a page on screen that was loaded for the open page (the same block and the same path, kept with the frame) is heard. When another page opens, the old one gets `wireframe:deactivate`.
+  - After a delete, a move or another variant, the old document can have another section at the same index. A pick from it is dropped when its `manifestKey` is not one of the keys of the open section with that index. `wireframe:link` now has that key too.
+- Known limit: two sections of the same type have the same key. During a reload after such a change, a tap on one of them can open the other one.
+- Risk: medium, only while a frame loads.
 - Undo: Revert the pull request.
 - Status: open
