@@ -25,7 +25,7 @@ import {
 } from "@decocms/ui/components/alert-dialog.tsx";
 import { Input } from "@decocms/ui/components/input.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, SearchMd, Trash01 } from "@untitledui/icons";
+import { ChevronDown, DotsVertical, Eye, Edit01, LinkExternal01, Plus, Rocket01, SearchMd, Trash01 } from "@untitledui/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { pillView, type PillSlot } from "./draft-pill";
 import type { DraftRow } from "./cms";
@@ -38,6 +38,7 @@ import { Empty } from "./empty";
 import { DraftPeople, RowPeople } from "./presence-ui";
 import { useMonitorTransport } from "./monitor";
 import { authorLabel, usePeople, type Person } from "./people";
+import { useReleasesLink } from "./settings-link";
 
 /** A split button in one 32px pill (the height of the top bar's other controls). Main segment "Review N changes": brand lime when the
  * draft has changes and opens the publish dialog; with none it shows the current draft's name (truncated), neutral, as a plain
@@ -176,6 +177,8 @@ function WritableDraftBar() {
   // The draft whose ⋮ menu is open.
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DraftRow | null>(null);
+  // Releases from here too: inside Studio the page has no section navigation.
+  const releases = useReleasesLink();
   const save = ed.save;
   const list = ed.drafts ?? [];
   const shown = useMemo(() => displayDrafts(ed.draft && !list.some((d) => d.name === ed.draft!.name) ? [...list, ed.draft] : list, ed.labels), [list, ed.draft, ed.labels]);
@@ -393,6 +396,11 @@ function WritableDraftBar() {
           <DropdownMenuItem onSelect={() => void ed.newDraft().catch(sayNotNew)}>
             <Plus size={14} /> {tr("common.newDraft")}
           </DropdownMenuItem>
+          {releases && !needle && (
+            <DropdownMenuItem onSelect={releases.open}>
+              <Rocket01 size={14} /> {tr("editor.releases")}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {/* Also over a publish that the pill started before the panel got wider: it is this dialog's wait. */}

@@ -316,7 +316,7 @@ export async function cmsCall(
 export interface Release {
   id: string;
   status: "current" | "listed" | "unreadable";
-  meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string };
+  meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string; reapplyOf?: string };
 }
 
 /** One JSON-RPC answer, sent as JSON or as one SSE `data:` event. */

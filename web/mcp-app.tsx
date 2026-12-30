@@ -304,7 +304,7 @@ function Screen({ onSite }: { onSite(open: boolean): void }) {
           <DraftModelContext org={opened.access.org.slug} site={opened.access.site} canWrite={opened.access.canWrite} />
           <FocusProvider on={narrow}>
             <FocusFrame sections={SECTIONS} section={section} onSection={(s) => setSection(s as Section)} site={site} sites={showsSelector(studio) ? sites : undefined}>
-              <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} />
+              <SectionView access={opened.access} host={host} section={section} onSection={setSection} onAccess={(access) => set({ ...opened, access })} navHidden={studio && !narrow} />
             </FocusFrame>
           </FocusProvider>
         </SiteEditor>

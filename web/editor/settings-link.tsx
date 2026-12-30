@@ -52,3 +52,11 @@ export function NoPreviewUrl() {
     />
   );
 }
+
+/** How a section opens Releases (`open`), and how Releases goes back to where the person was (`back`, only where the
+ * page shows no section navigation: the editor inside Studio). Set by SectionView (../editor.tsx). */
+export type ReleasesLink = { open(): void; back: (() => void) | null };
+const ReleasesCtx = createContext<ReleasesLink | null>(null);
+export const ReleasesLinkProvider = ReleasesCtx.Provider;
+/** The link to Releases, or null outside a SectionView. */
+export const useReleasesLink = () => useContext(ReleasesCtx);

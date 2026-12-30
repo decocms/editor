@@ -8,7 +8,7 @@ import { Label } from "@decocms/ui/components/label.tsx";
 import { Switch } from "@decocms/ui/components/switch.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
 import { Beaker02, Calendar, Edit05, File06, Image01, LayoutAlt01, Rocket01, Settings01, Activity, Server01 } from "@untitledui/icons";
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { cmsClient, type CmsTransport } from "./editor/cms";
 import { ContentSkeleton as EditorSkeleton, ContentView } from "./editor/content";
 import { ContentBrowser, ContentSkeleton as ContentBrowserSkeleton } from "./editor/content-browser";
@@ -29,7 +29,7 @@ import { CmsSettings } from "./editor/cms-settings-page";
 import { DraftBar, WasInNotice, DraftBarSkeleton } from "./editor/draft-bar";
 import { previewFromSettings } from "./editor/publish-dialog";
 import { LinkSiteProvider } from "./editor/content-link";
-import { opensSiteData, PREVIEW_URL_FIELD, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
+import { opensSiteData, PREVIEW_URL_FIELD, ReleasesLinkProvider, SettingsLinkProvider, siteDataSearch, takeSettingsFocus } from "./editor/settings-link";
 import { SettingsCard as StudioCard, SettingsSection } from "@/components/settings/settings-section";
 import { HostingSkeleton, HostingView, type HostingTransport } from "./editor/hosting";
 import { SiteData, SiteDataSkeleton, type SiteDataApi } from "./editor/site-data";
@@ -130,20 +130,39 @@ export const sectionOf = (s: string | undefined): Section => (s === "preview" ? 
 /** The sections that read the site's schema: without one they show NoSchema instead of their body. */
 export const SCHEMA_SECTIONS: ReadonlySet<Section> = new Set<Section>(["editor", "content", "experiments", "calendar", "blog"]);
 
-/** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). */
-export function SectionView({
-  access,
-  host,
-  section,
-  onSection,
-  onAccess,
-}: {
+type SectionViewProps = {
   access: SiteAccess;
   host: Host;
   section: Section;
   onSection(s: Section): void;
   onAccess(a: SiteAccess): void;
-}) {
+  /** The caller shows no section navigation (the editor inside Studio): Releases offers a way back. */
+  navHidden?: boolean;
+};
+
+/** One section of a site. The caller draws the navigation (sidebar in the standalone app, tabs in the MCP app). Any
+ * section can open Releases (the draft bar's menu does); without a navigation, Releases goes back to that section. */
+export function SectionView(props: SectionViewProps) {
+  const { section, onSection, navHidden } = props;
+  const from = useRef<Section>("editor");
+  const link = useMemo(
+    () => ({
+      open: () => {
+        if (section !== "releases") from.current = section;
+        onSection("releases");
+      },
+      back: navHidden && section === "releases" ? () => onSection(from.current) : null,
+    }),
+    [section, onSection, navHidden],
+  );
+  return (
+    <ReleasesLinkProvider value={link}>
+      <OneSection {...props} />
+    </ReleasesLinkProvider>
+  );
+}
+
+function OneSection({ access, host, section, onSection, onAccess }: SectionViewProps) {
   const meta = SECTIONS.find((s) => s.id === section)!;
   const { schemaStatus } = useEditor();
   if (schemaStatus === "missing" && SCHEMA_SECTIONS.has(section)) return <NoSchema />;

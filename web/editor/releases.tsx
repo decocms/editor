@@ -1,14 +1,16 @@
-// Releases: the published versions of the site as a timeline. The live release sits at the top, highlighted; the
-// others follow grouped by day, newest first. Each one can be made live again (Roll back), after a question: it changes
-// the live site at once. On a phone the live release is a card, and a row opens a drawer that has Roll back: away from the
-// finger that scrolls.
+// Releases: the published versions of the site as one table (Release, Who and when, Status), newest first, the design
+// of Studio's Releases tab (decocms/studio#8550). The live release has a green dot and the Live badge. A row opens in
+// place to its note, who published it and when. Every other readable release has Roll back as a button on its row,
+// after a question: it changes the live site at once. On a phone the live release is a card, and a row opens a drawer
+// that has Roll back: away from the finger that scrolls.
 import { localeTag, tr } from "@/i18n/use-t.ts";
 import { toast } from "sonner";
 import { Badge } from "@decocms/ui/components/badge.tsx";
 import { Button } from "@decocms/ui/components/button.tsx";
 import { Skeleton } from "@decocms/ui/components/skeleton.tsx";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { ChevronRight } from "@untitledui/icons";
+import { Card } from "@decocms/ui/components/card.tsx";
+import { ArrowLeft, ChevronRight, File02 } from "@untitledui/icons";
 import { useEffect, useRef, useState } from "react";
 import type { Release } from "../../src/studio";
 import { Empty } from "./empty";
@@ -18,6 +20,10 @@ import { Ask, type Question } from "./ui/ask";
 import { Settled } from "./ui/settled";
 import { SectionBody, SectionHeader } from "./ui/section";
 import { BigButton, Facts, Group, Label, PillOver, Row, usePill } from "./pill";
+import { timeAgo } from "./hosting-data";
+import { useMonitorTransport } from "./monitor";
+import { authorLabel, usePeople, type Person } from "./people";
+import { useReleasesLink } from "./settings-link";
 
 export type ReleasesPage = { live: string | null; revisions: Release[]; nextCursor: string | null };
 
@@ -69,7 +75,18 @@ export function withLive(page: ReleasesPage, live: string | null): ReleasesPage 
   return live && page.live !== live && page.revisions.some((r) => r.id === live) ? { ...page, live } : page;
 }
 
-const titleOf = (r: Release) => r.meta?.message || (r.status === "unreadable" ? tr("releases.unreadableRelease") : tr("releases.noMessage"));
+/** A release's title: the first line of its message (the rest is its note). */
+const titleOf = (r: Release) => r.meta?.message?.split("\n")[0]?.trim() || (r.status === "unreadable" ? tr("releases.unreadableRelease") : tr("releases.noMessage"));
+
+/** The lines of a release's message after its title: what a publish wrote about the change, one per line. */
+export function noteLines(message: string | null | undefined): string[] {
+  return (message ?? "")
+    .split("\n")
+    .slice(1)
+    .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter(Boolean);
+}
+
 const timeOf = (r: Release) => (r.meta ? new Date(r.meta.publishedAt).toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" }) : null);
 
 /** `canRollback`: the person has the right to change the live release. A phone says so; the server decides. */
@@ -82,6 +99,11 @@ export function Releases({ load: fetchPage, canRollback = true }: { load(cursor:
   const phone = usePill() !== null;
   /** On a phone: the release in the drawer. */
   const [opened, setOpened] = useState<Release | null>(null);
+  /** On a desktop: the row open in place. */
+  const [openId, setOpenId] = useState<string | null>(null);
+  // Who published each release: the org's members (shared and kept for 5 minutes).
+  const people = usePeople(useMonitorTransport());
+  const link = useReleasesLink();
   const [state, setState] = useState<{ live: string | null; rows: Release[]; next: string | null; error?: string; loading: boolean }>({ live: null, rows: [], next: null, loading: true });
   const seq = useRef(0);
   /** `expect`: the release a rollback or publish just made live; until a listing names it, refetch a few times. */
@@ -154,15 +176,27 @@ export function Releases({ load: fetchPage, canRollback = true }: { load(cursor:
           action: tr("releases.rollBack"),
         }
       : null;
-  const item = (r: Release, isLive: boolean) => (
-    <Item key={r.id} release={r} live={isLive} busy={busy} onRollback={() => setAsked(r)} />
-  );
+  const showRow = (id: string) => {
+    setOpenId(id);
+    requestAnimationFrame(() => document.getElementById(`release-${id}`)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
+  };
   return (
     <>
       <SectionHeader
         title={tr("editor.releases")}
         description={tr("releases.description")}
-        actions={note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
+        actions={
+          (note || link?.back) && (
+            <>
+              {note && <span className="max-w-sm truncate text-xs text-muted-foreground">{note}</span>}
+              {link?.back && (
+                <Button variant="outline" size="sm" onClick={link.back}>
+                  <ArrowLeft size={14} /> {tr("common.back")}
+                </Button>
+              )}
+            </>
+          )
+        }
         phone={{ note }}
       />
       <SectionBody
@@ -195,19 +229,41 @@ export function Releases({ load: fetchPage, canRollback = true }: { load(cursor:
             )}
           </div>
         ) : (
-          <div className="px-4 py-4">
-            {t.live && <ol aria-label={tr("releases.liveRelease")}>{item(t.live, true)}</ol>}
-            {t.days.map((g) => (
-              <section key={g.day ?? "none"} aria-label={dayLabel(g.day)}>
-                <h2 className="relative py-2 pl-7 text-xs font-medium text-muted-foreground">
-                  <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
-                  {dayLabel(g.day)}
-                </h2>
-                <ol>{g.items.map((r) => item(r, false))}</ol>
-              </section>
-            ))}
+          <div className="flex flex-col gap-3 px-4 py-4">
+            {/* The live release is further back than the part of the list that is loaded: say which one it is. */}
+            {state.live && !t.live && (
+              <p aria-label={tr("releases.liveRelease")} className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span aria-hidden className="size-2 shrink-0 rounded-full bg-success" />
+                {tr("calendar.liveNow")}: <code className="font-mono">{state.live.slice(0, 10)}</code>
+              </p>
+            )}
+            <Card size="flush" className="gap-0 overflow-hidden">
+              <div aria-hidden className={cn(ROW_GRID, "border-b border-border px-4 py-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase")}>
+                <span className="pl-6">{tr("releases.colRelease")}</span>
+                <span>{tr("releases.colWho")}</span>
+                <span>{tr("releases.colStatus")}</span>
+                <span />
+              </div>
+              <ul aria-label={tr("editor.releases")} className="divide-y divide-border">
+                {state.rows.map((r) => (
+                  <TableRow
+                    key={r.id}
+                    release={r}
+                    live={r.id === state.live}
+                    open={openId === r.id}
+                    busy={busy}
+                    canRollback={canRollback}
+                    people={people}
+                    original={reapplyOf(r) ? (state.rows.find((o) => o.id === reapplyOf(r)) ?? null) : null}
+                    onToggle={() => setOpenId((o) => (o === r.id ? null : r.id))}
+                    onShow={showRow}
+                    onRollback={() => setAsked(r)}
+                  />
+                ))}
+              </ul>
+            </Card>
             {state.next && (
-              <div className="pt-2 pl-7">
+              <div className="flex justify-center pt-1">
                 <Button variant="outline" size="sm" disabled={state.loading} onClick={() => load(state.next)}>
                   {state.loading ? tr("common.loading") : tr("common.loadMore")}
                 </Button>
@@ -275,42 +331,117 @@ function ReleaseDrawer({ release: r, live, canRollback, asked, busy, onClose, on
   );
 }
 
-/** One release on the line: a dot, title over "time · via studio", the short id, and Roll back. Roll back shows on
- * hover or focus; it stays in the tab order, so the keyboard always reaches it (and touch screens always show it). */
-function Item({ release: r, live, busy, onRollback }: { release: Release; live: boolean; busy: string | null; onRollback(): void }) {
-  const canRollback = !live && r.status !== "unreadable";
-  return (
-    <li className={cn("group relative flex min-h-14 items-center gap-3 py-2.5 pl-7", live && "mb-1 rounded-lg bg-success/5 pr-3")}>
-      <span aria-hidden className={cn("absolute left-[7px] w-px bg-border", live ? "top-1/2 bottom-0" : "top-0 bottom-0")} />
-      <span
-        aria-hidden
-        className={cn(
-          "absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full border-2 border-background",
-          live ? "bg-success ring-4 ring-success/15" : "bg-muted-foreground/40",
-        )}
-      />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{titleOf(r)}</span>
-          {live && <Badge size="sm" variant="success">{tr("common.live")}</Badge>}
+/** Release, who and when, status, action: the table's columns. */
+const ROW_GRID = "grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_5.5rem_7.5rem] items-center gap-4";
+
+/** The release a release was made from (a roll-forward copies another one's content), if its record says. */
+const reapplyOf = (r: Release): string | null => r.meta?.reapplyOf ?? null;
+
+/** One release in the table: a dot and its title (the whole row opens it in place), who published it and when, the
+ * Live badge, and Roll back, which asks first. Open: its note, and who published it with the full date. */
+function TableRow({
+  release: r,
+  live,
+  open,
+  busy,
+  canRollback,
+  people,
+  original,
+  onToggle,
+  onShow,
+  onRollback,
+}: {
+  release: Release;
+  live: boolean;
+  open: boolean;
+  busy: string | null;
+  canRollback: boolean;
+  people: Map<string, Person>;
+  original: Release | null;
+  onToggle(): void;
+  onShow(id: string): void;
+  onRollback(): void;
+}) {
+  if (r.status === "unreadable" || !r.meta)
+    return (
+      <li id={`release-${r.id}`} data-release={r.id} className={cn(ROW_GRID, "px-4 py-3")} title={tr("releases.unreadableNoRollBack")}>
+        <span className="flex min-w-0 items-center gap-2 pl-[22px]">
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/30" />
+          <span className="truncate text-sm text-muted-foreground">{titleOf(r)}</span>
         </span>
-        <span className="truncate text-xs text-muted-foreground">{lineOf(r, live)}</span>
-      </div>
-      <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:block">{r.id.slice(0, 10)}</code>
-      {canRollback && (
-        <Button
-          variant="outline"
-          size="xs"
-          disabled={busy !== null}
-          className={cn(
-            "shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
-            busy === r.id && "opacity-100",
+      </li>
+    );
+  const author = authorLabel(r.meta.author, people);
+  const who = [author, timeAgo(r.meta.publishedAt)].filter(Boolean).join(" · ");
+  const by = [author, lineOf(r, true)].filter(Boolean).join(" · ");
+  const sameAs = original?.meta ? tr("releases.sameContentAs", { when: `${dayLabel(dayOf(original))}, ${timeOf(original)}` }) : null;
+  const body = noteLines(r.meta.message);
+  const rollable = !live && canRollback;
+  return (
+    <li id={`release-${r.id}`} data-release={r.id} data-live={live || undefined}>
+      <div className={cn(ROW_GRID, "relative px-4 py-3 transition-colors hover:bg-muted/50", open && "bg-muted/30", live && "bg-success/5")}>
+        {/* The id is developer detail: a tooltip, never on screen. */}
+        <div className="flex min-w-0 items-center gap-2" title={r.id.slice(0, 10)}>
+          <ChevronRight size={14} aria-hidden className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+          <span aria-hidden className={cn("size-2 shrink-0 rounded-full", live ? "bg-success ring-4 ring-success/15" : "bg-muted-foreground/40")} />
+          <div className="min-w-0">
+            {/* The whole row is this button (its ::after covers the row); Roll back sits above it. */}
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={onToggle}
+              className="block max-w-full truncate text-left text-sm font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+            >
+              {titleOf(r)}
+            </button>
+            {sameAs && <p className="truncate text-xs text-muted-foreground">{sameAs}</p>}
+          </div>
+        </div>
+        <span className="truncate text-xs text-muted-foreground">{who}</span>
+        <span>
+          {live && (
+            <Badge size="sm" variant="success">
+              {tr("common.live")}
+            </Badge>
           )}
-          aria-label={tr("releases.rollBackTo", { title: titleOf(r) })}
-          onClick={onRollback}
-        >
-          {busy === r.id ? tr("releases.rollingBack") : tr("releases.rollBack")}
-        </Button>
+        </span>
+        <span className="flex justify-end">
+          {rollable && (
+            <Button variant="outline" size="sm" className="relative" disabled={busy !== null} aria-label={tr("releases.rollBackTo", { title: titleOf(r) })} onClick={onRollback}>
+              {busy === r.id ? tr("releases.rollingBack") : tr("releases.rollBack")}
+            </Button>
+          )}
+        </span>
+      </div>
+      {open && (
+        <div data-release-details className="grid gap-6 border-t border-border bg-muted/30 px-4 py-4 pl-12 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <section className="flex min-w-0 flex-col gap-2">
+            <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{tr("releases.note")}</h3>
+            {body.length > 0 ? (
+              <ul className="flex flex-col gap-1.5">
+                {body.map((line, i) => (
+                  // Note lines can repeat; their order is their identity.
+                  <li key={i} className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm">
+                    <File02 size={14} className="shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{line}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">{tr("releases.noNote")}</p>
+            )}
+            {sameAs && original && (
+              <button type="button" className="w-fit text-left text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => onShow(original.id)}>
+                {sameAs}
+              </button>
+            )}
+          </section>
+          <section className="flex min-w-0 flex-col gap-2">
+            <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{tr("releases.publishedBy")}</h3>
+            <p className="text-sm">{by}</p>
+            {!live && !canRollback && <p className="text-xs text-muted-foreground">{tr("releases.noRightToRollBack")}</p>}
+          </section>
+        </div>
       )}
     </li>
   );
@@ -339,26 +470,28 @@ function TimelineSkeleton() {
         </Group>
       </div>
     );
-  const row = (i: number, live: boolean) => (
-    <div key={i} className={cn("relative flex min-h-14 items-center gap-3 py-2.5 pl-7", live && "mb-1 rounded-lg bg-muted/50 pr-3")}>
-      <span aria-hidden className={cn("absolute left-[7px] w-px bg-border", live ? "top-1/2 bottom-0" : "top-0 bottom-0")} />
-      <Skeleton className="absolute top-1/2 left-[3px] size-[9px] -translate-y-1/2 rounded-full" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <Skeleton className="h-3.5" style={{ width: `${64 + ((i * 37) % 60)}px` }} />
-        <Skeleton className="h-3 w-28" />
-      </div>
-      <Skeleton className="hidden h-3 w-8 sm:block" />
-      {!live && <span className="hidden w-[76px] shrink-0 sm:block" />}
-    </div>
-  );
   return (
     <div aria-busy="true" aria-label={tr("releases.loading")} className="px-4 py-4">
-      {row(0, true)}
-      <div className="relative flex h-8 items-center pl-7">
-        <span aria-hidden className="absolute top-0 bottom-0 left-[7px] w-px bg-border" />
-        <Skeleton className="h-3 w-16" />
-      </div>
-      {[1, 2, 3, 4].map((i) => row(i, false))}
+      <Card size="flush" className="gap-0 overflow-hidden">
+        <div className={cn(ROW_GRID, "border-b border-border px-4 py-2.5")}>
+          <Skeleton className="ml-6 h-2.5 w-14" />
+          <Skeleton className="h-2.5 w-20" />
+          <Skeleton className="h-2.5 w-12" />
+          <span />
+        </div>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className={cn(ROW_GRID, "border-b border-border px-4 py-3 last:border-b-0")}>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="w-3.5 shrink-0" />
+              <Skeleton className="size-2 shrink-0 rounded-full" />
+              <Skeleton className="h-3.5" style={{ width: `${96 + ((i * 37) % 80)}px` }} />
+            </div>
+            <Skeleton className="h-3 w-28" />
+            <span>{i === 0 && <Skeleton className="h-5 w-10 rounded-full" />}</span>
+            <span className="flex justify-end">{i > 0 && <Skeleton className="h-8 w-20 rounded-md" />}</span>
+          </div>
+        ))}
+      </Card>
     </div>
   );
 }

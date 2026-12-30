@@ -1730,3 +1730,20 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium. A refresh that takes from 5 s to about 6.6 s now ends a little later, with a reload, and the page loses its client state (its scroll, for example).
 - Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_MS` to another value.
 - Status: open
+
+### 2026-12-30 · feat/releases-table · Releases on a wide screen is Studio's table
+
+- Agent: claude-opus-5-5
+- Context: The product owner designed Studio's Releases tab (decocms/studio#8550): one table (Release, Who and when, Status) whose rows open in place. On v8 sites the editor's Releases shows instead, and it was a day-grouped timeline. She asked that the editor's screen be her design. Inside Studio, the editor shows no section navigation, so Releases was reachable there only on a phone.
+- Decision:
+  - A wide screen shows her table in a card, newest first: a dot and the title (the first line of the message), the author's name and a relative time, a Status column, and the action. A row opens in place to its note (the other lines of the message, or "No note beyond the title."), who published it with the day, time and origin, and "Same content as the release from …" for a release made from another one, which opens that one.
+  - The editor keeps its own words where they differ from hers: "Live" (not "Latest") and "Roll back" (not "Make current"). The rollback question, its text, its wait before a yes counts, the call and what happens after it do not change. Thus the safety path and its tests stay the same. Her column names, "Note", "Published by", "No note beyond the title.", "Same content as …" and her empty state text are copied, in English and Portuguese.
+  - The rows keep their order, newest first. The live release is not moved to the top: after a rollback it can be an older row, with the green dot and the Live badge. When the live release is not in the loaded part of the list, a line above the table names its identifier.
+  - On a wide screen, a person without the right to roll back sees no "Roll back" button, and an open row says why. Before, the button showed and the server refused (entry "phone-releases").
+  - Not copied: "Preview this version" (the editor has no link to a release's preview) and a date for an unreadable release (its row shows only that it cannot be read).
+  - A phone keeps the card, the day groups and the drawer.
+  - The draft bar's menu has "Releases" in every section that has a draft bar. Where the page has no section navigation (the MCP app inside Studio, wider than a phone), Releases has "Back", which goes to the section it was opened from.
+- Other options: the live release pinned on top (her design has no such row; it breaks the order of the table); her words "Latest" and "Make current" (the editor's question and toasts say "live" and "roll back"; mixing them on one screen confuses); a link in the header of each section instead of the menu (more places change).
+- Risk: low. The rollback path does not change; only the layout of a wide screen and one menu item are new.
+- Undo: Revert the pull request.
+- Status: open
