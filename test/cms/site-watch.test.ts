@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Sql } from "../../src/cms/drafts-table";
 import { CmsSite, CTX_HEADER, type EditorContext } from "../../src/cms/site-object";
 import { WATCH_HEADER } from "../../src/cms/watch";
+import { RELAY_HEADER, RELAYS_AT_ONCE } from "../../src/cms/relay";
+import { HANDOFF_KIND, type Handoff } from "../../src/handoff";
 import { WATCH_PROTOCOL, WATCH_RENEW } from "../../src/cms/watch-messages";
 import { clearRevisionCache } from "../../src/cms/studio/cms-release";
 import { fakeR2 } from "./fake-r2";
@@ -64,7 +66,9 @@ function site() {
   const save = (who: string, body: object, ifMatch: string | null = null) => post("drafts/d1/rpc", [{ jsonrpc: "2.0", id: 1, method: "blocks.apply", params: { set: { home: body }, ifMatch: { home: ifMatch } } }], who);
   /** A call with another method; answers the status. */
   const call = async (method: string, path: string, body: unknown, who: string) => (await send(path, { method, body: JSON.stringify(body) }, who, { "content-type": "application/json" })).status;
-  return { object, post, call, watch, save, sockets, r2 };
+  /** An agent's change for `who`'s open editor (src/cms/relay.ts); the Worker verified `who`. */
+  const relay = (h: Handoff, who: string) => send("relay", { method: "POST", body: JSON.stringify(h) }, who, { [RELAY_HEADER]: "1", "content-type": "application/json" });
+  return { object, post, call, watch, save, sockets, r2, relay, send };
 }
 const changes = (s: Socket | null) => s!.sent.filter((m) => m.t !== "hello");
 
@@ -200,5 +204,119 @@ describe("a draft's own schema and preview address", () => {
       { t: "preview", draft: "pr", previewServerUrl: "https://pr-1.acme.example.com", by: "usr_ana", at: expect.any(Number) },
       { t: "preview", draft: "pr", previewServerUrl: null, by: "usr_ana", at: expect.any(Number) },
     ]);
+  });
+});
+
+describe("an agent's change for the person's open editor (relay)", () => {
+  const here = (over: object = {}) => JSON.stringify({ t: "here", draft: "d1", page: "home", section: null, idle: 0, relay: true, ...over });
+  const say = (s: ReturnType<typeof site>, ws: Socket | null, m: string) => s.object.webSocketMessage(ws as never, m);
+  const handoff = (over: Partial<Handoff> = {}): Handoff => ({ kind: HANDOFF_KIND, id: crypto.randomUUID(), issuedAt: Date.now(), org: "acme-org", site: "acme", draft: "d1", summary: "Home title", changes: [{ block: "home", path: "/title", value: "Sale" }], ...over });
+  const relayed = (ws: Socket | null) => ws!.sent.filter((m) => m.t === "relay");
+  /** Waits until the object sent the change to a tab. */
+  const sentTo = async (ws: Socket | null) => {
+    for (let i = 0; i < 50 && !relayed(ws).length; i++) await new Promise((r) => setTimeout(r, 1));
+    return relayed(ws).at(-1)!;
+  };
+
+  test("goes to the person's tab in that draft, which saves it as the person; the answer has the new version", async () => {
+    const s = site();
+    await s.post("drafts", { name: "d1" }, "usr_ana");
+    const [ana, bia] = [await s.watch("usr_ana"), await s.watch("usr_bia")];
+    say(s, ana.socket, here());
+    say(s, bia.socket, here());
+    const h = handoff();
+    const answer = s.relay(h, "usr_ana");
+    const m = await sentTo(ana.socket);
+    expect(m).toEqual({ t: "relay", id: expect.any(String), handoff: h });
+    // The tab saves with its own token (a normal save through the object), then answers.
+    const [save] = await s.save("usr_ana", { __resolveType: "page", title: "Sale" });
+    say(s, ana.socket, JSON.stringify({ t: "relayed", id: m.id, outcome: { status: "saved", draft: "d1", blocks: ["home"] } }));
+    const res = await answer;
+    expect(await res.json()).toEqual({ delivered: true, outcome: { status: "saved", draft: "d1", blocks: ["home"], versions: { home: save.result.versions.home } } });
+    // Another person's tab never got it, nor the presence of the relay.
+    expect(relayed(bia.socket)).toEqual([]);
+    expect(JSON.stringify(bia.socket!.sent)).not.toContain('"relay"');
+  });
+
+  test("never to another person's editor: with only someone else's tab open, nobody gets it", async () => {
+    const s = site();
+    const bia = await s.watch("usr_bia");
+    say(s, bia.socket, here());
+    expect(await (await s.relay(handoff(), "usr_ana")).json()).toEqual({ delivered: false, reason: "no-editor" });
+    expect(relayed(bia.socket)).toEqual([]);
+  });
+
+  test("an older tab (it did not say it takes changes) gets none: the card may still try", async () => {
+    const s = site();
+    const ana = await s.watch("usr_ana");
+    say(s, ana.socket, here({ relay: undefined }));
+    expect(await (await s.relay(handoff(), "usr_ana")).json()).toEqual({ delivered: false, reason: "no-editor" });
+    expect(relayed(ana.socket)).toEqual([]);
+  });
+
+  test("another draft open, no draft, a tab that may only read: why, and no tab gets it", async () => {
+    const s = site();
+    const ana = await s.watch("usr_ana");
+    say(s, ana.socket, here({ draft: "d2" }));
+    expect(await (await s.relay(handoff(), "usr_ana")).json()).toEqual({ delivered: false, reason: "other-draft", openDraft: "d2" });
+    say(s, ana.socket, here({ draft: null }));
+    expect(await (await s.relay(handoff(), "usr_ana")).json()).toEqual({ delivered: false, reason: "no-draft" });
+    const viewer = await s.watch("usr_lia", undefined, undefined, false);
+    say(s, viewer.socket, here());
+    expect(await (await s.relay(handoff(), "usr_lia")).json()).toEqual({ delivered: false, reason: "read-only" });
+    expect(relayed(ana.socket)).toEqual([]);
+    expect(relayed(viewer.socket)).toEqual([]);
+    // A read needs no write.
+    const read = s.relay(handoff({ changes: [], read: ["home"] }), "usr_lia");
+    const m = await sentTo(viewer.socket);
+    const big = { title: "x".repeat(10_000) };
+    say(s, viewer.socket, JSON.stringify({ t: "relayed", id: m.id, outcome: { status: "read", draft: "d1", blocks: { home: big } } }));
+    expect(await (await read).json()).toEqual({ delivered: true, outcome: { status: "read", draft: "d1", blocks: { home: big } } });
+  });
+
+  test("of the person's tabs in the draft, the one used last; an answer from any other tab, or a wrong id, counts for nothing", async () => {
+    const s = site();
+    const [older, newer] = [await s.watch("usr_ana"), await s.watch("usr_ana")];
+    say(s, older.socket, here({ idle: 600 }));
+    say(s, newer.socket, here({ idle: 0 }));
+    const answer = s.relay(handoff(), "usr_ana");
+    const m = await sentTo(newer.socket);
+    expect(relayed(older.socket)).toEqual([]);
+    say(s, older.socket, JSON.stringify({ t: "relayed", id: m.id, outcome: { status: "saved", draft: "d1", blocks: ["home"] } }));
+    say(s, newer.socket, JSON.stringify({ t: "relayed", id: "nope", outcome: { status: "saved", draft: "d1", blocks: ["home"] } }));
+    say(s, newer.socket, JSON.stringify({ t: "relayed", id: m.id, outcome: { status: "refused", reason: "unsaved-edits", detail: "home", extra: "x" } }));
+    expect(await (await answer).json()).toEqual({ delivered: true, outcome: { status: "refused", reason: "unsaved-edits", detail: "home" } });
+  });
+
+  test("the tab closes before it answers: delivered, and nobody confirmed it", async () => {
+    const s = site();
+    const ana = await s.watch("usr_ana");
+    say(s, ana.socket, here());
+    const answer = s.relay(handoff(), "usr_ana");
+    await sentTo(ana.socket);
+    ana.socket!.closed = 1001;
+    s.object.webSocketClose(ana.socket as never);
+    expect(await (await answer).json()).toEqual({ delivered: true, outcome: null });
+  });
+
+  test("at most a few at once per person, and nothing that is not a change", async () => {
+    const s = site();
+    const ana = await s.watch("usr_ana");
+    say(s, ana.socket, here());
+    const waiting = Array.from({ length: RELAYS_AT_ONCE }, () => s.relay(handoff(), "usr_ana"));
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await s.relay(handoff(), "usr_ana")).status).toBe(429);
+    expect((await s.send("relay", { method: "POST", body: JSON.stringify({ kind: "x" }) }, "usr_ana", { [RELAY_HEADER]: "1" })).status).toBe(400);
+    for (const m of relayed(ana.socket)) say(s, ana.socket, JSON.stringify({ t: "relayed", id: m.id, outcome: { status: "saved", draft: "d1", blocks: [] } }));
+    await Promise.all(waiting);
+  });
+
+  test("without the Worker's header the path is no relay", async () => {
+    const s = site();
+    const ana = await s.watch("usr_ana");
+    say(s, ana.socket, here());
+    const res = await s.send("relay", { method: "POST", body: JSON.stringify(handoff()) }, "usr_ana", { "content-type": "application/json" });
+    expect(res.status).not.toBe(200);
+    expect(relayed(ana.socket)).toEqual([]);
   });
 });

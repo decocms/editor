@@ -1,7 +1,7 @@
 // The editor's end of the site's watch channel (src/cms/watch.ts): one WebSocket per open tab that says when a block
 // changed elsewhere. It only brings news. Without it (no channel here, no network, a page with no origin of its own)
 // the editor works as it did before, and says nothing about it.
-import { WATCH_PROTOCOL, WATCH_RENEW, WATCH_TICKET_PREFIX, type Change, type Presence, type TabMessage, type WatchMessage } from "../../src/cms/watch-messages";
+import { WATCH_PROTOCOL, WATCH_RENEW, WATCH_TICKET_PREFIX, type Change, type Presence, type RelayMessage, type TabMessage, type WatchMessage } from "../../src/cms/watch-messages";
 import { CmsError } from "./cms";
 
 export interface WatchHandlers {
@@ -12,11 +12,15 @@ export interface WatchHandlers {
   onHere?(m: { t: "all"; here: Presence[] } | { t: "here"; tab: Presence } | { t: "gone"; id: string }): void;
   /** The channel closed. It can open again. */
   onLost?(): void;
+  /** An agent's change for this person's open editor (src/cms/relay.ts): answer it with `Watching.reply`. */
+  onRelay?(m: RelayMessage): void;
 }
 export interface Watching {
   close(): void;
   /** Says where this tab is; dropped while the channel is closed. */
   say(m: TabMessage): void;
+  /** Sends the answer to a relayed change (web/handoff.ts relayReply); dropped while the channel is closed. */
+  reply(text: string): void;
 }
 /** Opens the channel. */
 export type Watch = (handlers: WatchHandlers) => Watching;
@@ -93,6 +97,7 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
         } else if (m.t === "saved" || m.t === "released" || m.t === "schema" || m.t === "preview") handlers.onChange(m);
         else if (m.t === "here") handlers.onHere?.({ t: "here", tab: m });
         else if (m.t === "gone") handlers.onHere?.(m);
+        else if (m.t === "relay") handlers.onRelay?.(m);
       };
       socket.onclose = (e) => {
         if (socket !== ws) return;
@@ -135,6 +140,6 @@ export function watchOf(origin: string, org: string, site: string, ticket: () =>
       drop();
       open?.close();
     };
-    return { close, say: (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m)) };
+    return { close, say: (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m)), reply: (text) => ws?.readyState === 1 && ws.send(text) };
   };
 }

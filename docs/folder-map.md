@@ -29,7 +29,7 @@ If you add, move or delete a top-level folder, update this file in the same comm
 | `web/sign-in.tsx` | The sign-in of the MCP app: refused tool calls wait for it and then run again. |
 | `web/selector.tsx` | The org / site selector that both apps share: the bar, its switcher, the home and org page cards. |
 | `web/model-context.ts` | What the MCP app tells the host's model (the open draft and block). |
-| `web/handoff.ts`, `web/handoff-ui.tsx` | A chat's change handed to the open editor (`edit_open_draft`): the protocol, the (empty) card and the receiver. |
+| `web/handoff.ts`, `web/handoff-ui.tsx` | An agent's change handed to the open editor (`edit_open_draft`): the protocol, the (empty) card, the relay desk and the receiver. `src/cms/relay.ts`: the verified caller and the relay through the site's object. |
 | `web/host-transport.ts` | The App SDK transport pinned to the Studio origin when the app runs at `/app`. |
 | `web/host-draft.ts` | The draft that the MCP host names in its context (`project.draft`), for the store to open. |
 | `web/editor/` | The editor: CMS client (`cms.ts`), state and autosave (`store.tsx`), flow timings (`perf.ts`) and their RUM batcher (`rum.ts`), watch channel (`watch.ts`), stale notice (`stale.ts`, `stale-notice.tsx`), who is here (`presence.ts`, `presence-ui.tsx`), form (`schema-form.tsx`), a place as the query of an address (`place.ts`), the page's address and Back (`address.ts`), copied links (`content-link.tsx`), another person's draft from a link (`linked-draft.tsx`), Content view, draft bar, Releases timeline (`releases.tsx`). |

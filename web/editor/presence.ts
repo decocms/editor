@@ -34,6 +34,8 @@ export class PresenceRoom {
   private listeners = new Set<() => void>();
   private moves = new Set<() => void>();
   private list: Other[] = [];
+  /** This tab applies the changes an agent sends to its person (web/handoff.ts RelayDesk): told with its place. */
+  private relay = false;
 
   /** Where this tab is: a new object after each move. */
   here = (): Place => this.place;
@@ -70,6 +72,13 @@ export class PresenceRoom {
     this.update();
     // The first other person: they know this tab's place, and now also that its person is active.
     if (!known && this.list.length && Date.now() - this.saidAt > ACTIVE_EVERY_MS) this.tell();
+  }
+
+  /** This tab takes an agent's changes now, or no longer: the site's object sends them only to a tab that said so. */
+  setRelay(on: boolean) {
+    if (on === this.relay) return;
+    this.relay = on;
+    this.tell();
   }
 
   setDraft(draft: string | null) {
@@ -133,7 +142,7 @@ export class PresenceRoom {
   private tell() {
     if (!this.say || !this.place.draft) return;
     this.saidAt = Date.now();
-    this.say({ t: "here", ...this.place, idle: Math.floor((Date.now() - this.activeAt) / 1000) });
+    this.say({ t: "here", ...this.place, idle: Math.floor((Date.now() - this.activeAt) / 1000), ...(this.relay ? { relay: true } : {}) });
   }
   private leave(id: string) {
     if (!this.tabs.has(id) || this.leaving.has(id)) return;

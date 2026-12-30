@@ -57,7 +57,7 @@ afterEach(async () => {
 async function open(cms: ReturnType<typeof fakeCms>) {
   const ref: { ed: EditorState | null } = { ed: null };
   let on: WatchHandlers | null = null;
-  const watch: Watch = (h) => ((on = h), { close: () => void (on = null), say: () => {} });
+  const watch: Watch = (h) => ((on = h), { close: () => void (on = null), say: () => {}, reply: () => {} });
   const Grab = () => ((ref.ed = useEditor()), null);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

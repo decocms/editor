@@ -147,5 +147,6 @@ export function tabMessage(raw: unknown): TabMessage | null {
     page: text(m.page, 512),
     section: name && Number.isInteger(i) && i >= 0 && i < 10_000 ? { i, name } : null,
     idle: Math.min(86_400, Math.max(0, Math.floor(Number(m.idle)) || 0)),
+    ...(m.relay === true ? { relay: true } : {}),
   };
 }

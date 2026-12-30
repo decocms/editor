@@ -1,9 +1,9 @@
 // A link to a place, opened (web/editor/address.ts, linked-draft.tsx, store.tsx `linkDraft`): the address says what is open,
 // Back and Forward move in it, the receiver gets the same place, and another person's draft stays as it is until they
 // press "Edit this draft".
-import { HANDOFF_KIND, type Handoff } from "../src/handoff";
+import { HANDOFF_KIND, relayAnswer, type Handoff } from "../src/handoff";
 import { answerOffer, applyHandoff, outcomeLine } from "../web/handoff";
-import { storeHandoffEditor } from "../web/handoff-ui";
+import { storeHandoffEditor, useHandoffReceiver } from "../web/handoff-ui";
 import { createRoot, useDom } from "./dom";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
@@ -67,8 +67,11 @@ interface Opts {
   preview?: boolean;
   /** Runs before a draft is read or created: the time the network takes. */
   wait?: (what: string) => Promise<void> | void;
+  /** The site's watch channel (a fake), and more children inside the provider. */
+  watch?: import("../web/editor/watch").Watch;
+  extra?: ReactNode;
 }
-async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, preview = false, fail, wait, screen, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
+async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")], canWrite = true, userId = "u-ana", cms = new FakeCms(BLOCKS(), longMeta(3)), host = false, preview = false, fail, wait, screen, watch, extra, tab = at.includes("/content") ? "content" : "editor" }: Opts = {}) {
   await close?.();
   go(at);
   const calls: string[] = [];
@@ -112,9 +115,10 @@ async function open(at: string, { rows = [row(MINE, "u-ana"), row(BIA, "u-bia")]
       <TooltipProvider>
         <AddressProvider value={address}>
           <LinkSiteProvider value={{ org: "acme", site: "shop" }}>
-            <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId={userId} canWrite={canWrite} previewFromSettings={preview} linkDraft={host ? null : (parsePlace(location.search).draft ?? null)}>
+            <EditorProvider org="acme" site="shop" client={client} person="ana@example.com" userId={userId} canWrite={canWrite} previewFromSettings={preview} linkDraft={host ? null : (parsePlace(location.search).draft ?? null)} watch={watch}>
               <MonitorProvider call={people as never}>
                 <Grab />
+                {extra}
                 <LinkedDraftStrip />
                 {screen ? screen : tab === "content" ? <ContentBrowser /> : <ContentView mode="editor" />}
               </MonitorProvider>
@@ -619,6 +623,39 @@ describe("a change that does not come from the form (a chat's card, a live chann
     await click(buttonNamed("Edit this draft"));
     expect(answerOffer(where(), edit)).toEqual({ ok: true });
     expect(await asked(edit)).toMatchObject({ status: "saved", draft: BIA });
+    expect(t.calls).toEqual([`save ${BIA}`]);
+  });
+});
+
+describe("an agent's change relayed on the live channel (edit_open_draft, src/cms/relay.ts), in a link's locked draft", () => {
+  const LINK = `/acme/shop/editor?block=home&draft=${BIA}`;
+  test("is refused as read-only and nothing is saved; after Edit this draft it is saved", async () => {
+    let on: import("../web/editor/watch").WatchHandlers | null = null;
+    const replies: string[] = [];
+    const said: Array<{ relay?: boolean }> = [];
+    const watch: import("../web/editor/watch").Watch = (h) => ((on = h), { close: () => void (on = null), say: (m) => void said.push(m), reply: (r) => void replies.push(r) });
+    const Receiver = () => (useHandoffReceiver("acme", "shop", () => {}), null);
+    const t = await open(LINK, { watch, extra: <Receiver /> });
+    await act(async () => on!.onOpen("u-ana"));
+    await tick(500);
+    // The tab takes relayed changes (its token may write), so the site's object can send one to it.
+    expect(said.some((m) => m.relay === true)).toBe(true);
+    expect(t.ed().draft!.name).toBe(BIA);
+    expect(t.ed().canWrite).toBe(false);
+    const relay = async (id: string, h: Handoff) => {
+      const n = replies.length;
+      await act(async () => on!.onRelay!({ t: "relay", id, handoff: h }));
+      for (let i = 0; i < 40 && replies.length === n; i++) await tick(50);
+      return JSON.parse(replies.at(-1)!);
+    };
+    const h = (): Handoff => ({ kind: HANDOFF_KIND, id: crypto.randomUUID(), org: "acme", site: "shop", draft: BIA, summary: "A new name", changes: [{ block: "home", path: "/name", value: "From a terminal" }], issuedAt: Date.now() });
+    expect(await relay("r1", h())).toEqual({ t: "relayed", id: "r1", outcome: { status: "refused", reason: "read-only" } });
+    expect(relayAnswer(h(), { delivered: true, outcome: { status: "refused", reason: "read-only" } }).text).toContain("Edit this draft");
+    expect(t.calls).toEqual([]);
+    expect(t.ed().unsaved).toBe(false);
+    expect((t.ed().blocks.home!.body as { name: string }).name).toBe("Home");
+    await click(buttonNamed("Edit this draft"));
+    expect((await relay("r2", h())).outcome).toMatchObject({ status: "saved", draft: BIA });
     expect(t.calls).toEqual([`save ${BIA}`]);
   });
 });

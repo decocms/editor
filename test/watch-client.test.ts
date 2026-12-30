@@ -140,3 +140,16 @@ test("no answer to a ping: the connection is dead, and it connects again", async
   await wait(1_000);
   expect(FakeSocket.all).toHaveLength(2);
 });
+
+test("an agent's change for this person reaches the editor, and its answer goes back on the same socket", async () => {
+  const relays: unknown[] = [];
+  const w = watchOf("https://editor.test", "acme-org", "acme", async () => ({ ticket: "t1" }), FakeSocket as never)!({ onOpen: () => {}, onChange: () => {}, onRelay: (m) => relays.push(m) });
+  close = w.close;
+  await flush();
+  const ws = FakeSocket.all[0]!;
+  ws.say({ t: "hello", you: "usr_ana", here: [] });
+  ws.say({ t: "relay", id: "r1", handoff: { draft: "d1" } });
+  expect(relays).toEqual([{ t: "relay", id: "r1", handoff: { draft: "d1" } }]);
+  w.reply('{"t":"relayed","id":"r1","outcome":{"status":"saved","draft":"d1","blocks":[]}}');
+  expect(ws.sent.at(-1)).toBe('{"t":"relayed","id":"r1","outcome":{"status":"saved","draft":"d1","blocks":[]}}');
+});

@@ -35,7 +35,7 @@ import { useEditor } from "./editor/store";
 import { displayDrafts } from "./editor/draft-names";
 import { modelContextSender } from "./model-context";
 import { signInOf } from "../src/signed-out";
-import { HANDOFF_TOOL, isHandoff, READ_TOOL, type Handoff } from "../src/handoff";
+import { cardMayDeliver, HANDOFF_TOOL, isHandoff, READ_TOOL, type Handoff } from "../src/handoff";
 import { outcomeLine, type Outcome } from "./handoff";
 import { HandoffCard, useHandoffReceiver } from "./handoff-ui";
 
@@ -174,8 +174,9 @@ const reportOutcome = (h: Handoff, o: Outcome) => {
 };
 type ToolResult = Parameters<NonNullable<typeof app.ontoolresult>>[0];
 app.ontoolresult = (result) => {
-  // An `edit_open_draft` call: this frame is its card in the chat, and hands the change to the open editor.
-  if (!result.isError && isHandoff(result.structuredContent)) {
+  // An `edit_open_draft` call: this frame is its card in the chat. It hands the change to an open editor of this page
+  // only when the site's channel reached none (HandoffCard); that answer is an error for the model (nothing applied yet).
+  if (isHandoff(result.structuredContent) && (!result.isError || cardMayDeliver(result.structuredContent.relay))) {
     pending = { handoff: result.structuredContent };
     setOpened(pending);
     return;
