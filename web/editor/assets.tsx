@@ -491,7 +491,7 @@ export function AssetPicker({
   return (
     <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
       {/* What scrolls is inside: the outline of a drop is over the whole dialog and stays there. */}
-      <DialogContent ref={setDialog} data-fs-editor-asset-picker="" className="block overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent ref={setDialog} className="block overflow-hidden p-0 sm:max-w-3xl">
         <div className="grid max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto p-6">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

@@ -3,13 +3,10 @@
 // CSS: Tailwind 4 over web/app.css, which imports deco Studio's design system (web/ui, vendored).
 import { cp, mkdir, rm } from "node:fs/promises";
 import { APP_ASSETS_PATH, APP_CSS_PATH, APP_JS_PATH, mcpAppPages } from "../src/app-assets";
-import { buildAnalyticsKey, withAnalyticsMeta } from "../src/editor-analytics";
 
 const root = new URL("..", import.meta.url).pathname;
 // The build id goes into the Studio module URLs (`?build=`), so a deploy reaches framed pages at once.
 const build = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], { cwd: root }).stdout.toString().trim() || String(Date.now());
-// The editor's own Deco Analytics (src/editor-analytics.ts): off unless the build has the key.
-const analytics = buildAnalyticsKey(process.env.EDITOR_ANALYTICS_SITE);
 const opts = { target: "browser" as const, minify: true, define: { "process.env.NODE_ENV": '"production"', "process.env.EDITOR_BUILD": JSON.stringify(build) } };
 
 await rm(`${root}dist`, { recursive: true, force: true });
@@ -26,7 +23,7 @@ await cp(`${root}node_modules/monaco-editor/min/vs`, `${root}dist/monaco/vs`, { 
 
 const web = await Bun.build({ ...opts, entrypoints: [`${root}web/standalone.tsx`], outdir: `${root}dist`, naming: "app.js" });
 if (!web.success) throw new AggregateError(web.logs, "standalone build failed");
-await Bun.write(`${root}dist/index.html`, withAnalyticsMeta(await Bun.file(`${root}web/index.html`).text(), analytics));
+await Bun.write(`${root}dist/index.html`, Bun.file(`${root}web/index.html`));
 // Static files served as-is at the root: the favicon and the og:image (both from deco Studio's apps/web/public).
 await cp(`${root}web/public`, `${root}dist`, { recursive: true });
 
@@ -63,8 +60,7 @@ const { bundle: html, shell } = mcpAppPages(template, js, mcpCss);
 await Bun.write(`${root}dist-mcp/index.html`, html);
 await Bun.write(`${root}dist${APP_JS_PATH}`, js);
 await Bun.write(`${root}dist${APP_CSS_PATH}`, mcpCss);
-// Only the /app shell gets the analytics key: the srcdoc resource has no origin of its own and runs inside the host.
-await Bun.write(`${root}dist-mcp/app.html`, withAnalyticsMeta(shell, analytics));
+await Bun.write(`${root}dist-mcp/app.html`, shell);
 console.log(
-  `${analytics ? "analytics on · " : ""}dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${APP_JS_PATH} ${(js.length / 1024).toFixed(0)} KB + ${APP_CSS_PATH} ${(mcpCss.length / 1024).toFixed(0)} KB`,
+  `dist/app.js ${(web.outputs[0]!.size / 1024).toFixed(0)} KB · app.css ${(css.length / 1024).toFixed(0)} KB · dist-mcp/index.html ${(html.length / 1024).toFixed(0)} KB · dist-mcp/app.html ${(shell.length / 1024).toFixed(1)} KB + ${APP_JS_PATH} ${(js.length / 1024).toFixed(0)} KB + ${APP_CSS_PATH} ${(mcpCss.length / 1024).toFixed(0)} KB`,
 );

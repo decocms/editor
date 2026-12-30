@@ -135,7 +135,6 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   return (
     <Dialog open={open} onOpenChange={(v) => (v || !lock.current) && onOpenChange(v)}>
       <DialogContent
-        data-fs-editor-publish=""
         aria-describedby={undefined}
         className="flex h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none md:h-[calc(100dvh-6rem)] md:w-[calc(100vw-6rem)] md:flex-row"
         closeButtonClassName="top-3.5 right-3.5"

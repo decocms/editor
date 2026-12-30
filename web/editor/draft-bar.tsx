@@ -353,7 +353,7 @@ function WritableDraftBar() {
             </button>
           </DropdownMenuTrigger>
         </div>
-        <DropdownMenuContent data-fs-editor-drafts="" align="end" className="max-h-[70vh] w-80 overflow-auto">
+        <DropdownMenuContent align="end" className="max-h-[70vh] w-80 overflow-auto">
           {list.length > 8 && (
             <div className="relative p-1">
               <SearchMd size={14} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground" />
