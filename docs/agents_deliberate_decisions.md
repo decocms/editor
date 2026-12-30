@@ -1423,3 +1423,17 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. The relay from Studio's drafts still answers "try again"; that path is leaving.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · phone-page-search · The search of the pages ignores accents, and the phone's list starts at the open page
+
+- Agent: claude-opus-5-6
+- Context: Gimenes asked for a way to search the pages on a phone when the list is long. A search was there with more than 8 pages, but "promocao" did not find "Promoção", and the open page could be anywhere in the list.
+- Decision:
+  - One search for the desktop picker and the phone. Each word must be in the name or the path. Accents and capital letters do not count. On desktop only the results change, not the look.
+  - On a phone, a list of more than 8 pages has a search field that stays at the top, and three groups: the open page, the pages changed in the draft, the others. The limit of 8 is the one that was there.
+  - On a phone, what the search found is marked, and a pasted link shows its page first and opens it at that address, as on desktop.
+  - The panel of a long list has one height, so that the field does not move while the results get fewer.
+- Other options: Show the search always (it takes the room of a row in a short list); a fuzzy search (it finds pages that nobody asked for).
+- Risk: low.
+- Undo: Revert the pull request.
+- Status: open

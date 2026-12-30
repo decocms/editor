@@ -19,6 +19,7 @@ describe("groupPages", () => {
     expect(groupPages(pages, "black").rest.map((p) => p.name)).toEqual(["promo"]);
     expect(groupPages(pages, "40-OFF").rest.map((p) => p.name)).toEqual(["promo"]);
     expect(groupPages(pages, "slug").changed.map((p) => p.name)).toEqual(["pdp"]);
+    expect(groupPages([{ name: "promo", path: "/promocao", label: "Promoção", changed: false }], "PROMOCAO").rest).toHaveLength(1);
     expect(groupPages(pages, "nothing")).toEqual({ changed: [], rest: [] });
   });
 });

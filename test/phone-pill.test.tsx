@@ -517,6 +517,47 @@ test("a site with no page: the middle of the pill opens the pages, with New page
   expect(front()!.textContent).toContain("Path");
 });
 
+describe("the pages of a big site", () => {
+  const many = (n: number) => Object.fromEntries([["pages-Home", home()], ...Array.from({ length: n - 1 }, (_, i) => [`pages-${encodeURIComponent(i ? `Page ${i}` : "Promoção")}`, { __resolveType: "page", name: i ? `Page ${i}` : "Promoção", path: i ? `/p/${i}` : "/promo", sections: [] }])]) as Record<string, Record<string, unknown>>;
+  const search = () => front()!.querySelector<HTMLInputElement>("input[type=search]");
+  const listed = () => [...front()!.querySelectorAll("button")].map((b) => b.querySelector("span > span")?.textContent).filter(Boolean);
+  const openPages = () => click(bar().querySelector('button[data-rest="middle"]'));
+
+  test("eight pages: no search", async () => {
+    await phone({ blocks: many(8) });
+    await openPages();
+    expect(search()).toBeNull();
+    expect(front()!.textContent).not.toContain("Open now");
+  });
+
+  test("nine: the open page first, and a search with no accents that marks what it finds", async () => {
+    await phone({ blocks: many(9) });
+    await openPages();
+    expect(front()!.textContent).toContain("Open now");
+    expect(listed()[0]).toBe("Home");
+    expect(front()!.querySelector("[aria-current]")!.textContent).toContain("Home");
+    await type(search()!, "PROMOCAO");
+    expect(listed()).toEqual(["Promoção"]);
+    expect(front()!.querySelector("mark")!.textContent).toBe("Promoção");
+    await type(search()!, "zebra");
+    expect(listed()).toEqual([]);
+    expect(front()!.querySelector("[role=status]")!.textContent).toBe("No page has “zebra” in its name or path.");
+    await click(front()!.querySelector('[aria-label="Clear search"]'));
+    expect([search()!.value, document.activeElement === search(), listed().length >= 9]).toEqual(["", true, true]);
+  });
+
+  test("a pasted link opens its page", async () => {
+    await phone({ blocks: many(9) });
+    await openPages();
+    await type(search()!, "https://shop.example.com/p/3?x=1");
+    expect(listed()[0]).toBe("Page 3");
+    await click([...front()!.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Page 3")));
+    await tick(30);
+    expect(open()).toBe("bar");
+    expect(barButtons()[1]).toContain("Page 3");
+  });
+});
+
 test("Undo keeps the options on the section that moved", async () => {
   await phone();
   await click(buttonNamed("Edit"));

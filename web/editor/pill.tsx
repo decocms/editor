@@ -3,7 +3,7 @@
 // bar, the menu, the drafts) and in the parts of the editor that own a panel (`PillPanel`, `PillOver`).
 import { tr } from "@/i18n/use-t.ts";
 import { cn } from "@decocms/ui/lib/utils.ts";
-import { Check, ChevronLeft, SearchMd } from "@untitledui/icons";
+import { Check, ChevronLeft, SearchMd, XCircle } from "@untitledui/icons";
 import { createPortal, flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { keepsPage, openerOf, trailOf, type Panel, type PillEvent, type PillNav } from "./pill-nav";
@@ -710,19 +710,41 @@ export function BigButton({ quiet, type = "button", disabled, onClick, href, cla
 
 /** 16px text: iOS zooms the page into a smaller field. */
 export function SearchField({ value, onChange, placeholder }: { value: string; onChange(v: string): void; placeholder: string }) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <label className="mb-3 flex h-11 items-center gap-2 rounded-[14px] bg-foreground/6 px-3 text-muted-foreground focus-within:shadow-[0_0_0_2px_var(--foreground)]">
+    <label className="mb-3 flex h-11 items-center gap-2 rounded-[14px] bg-foreground/6 pl-3 text-muted-foreground focus-within:shadow-[0_0_0_2px_var(--foreground)]">
       <SearchMd size={20} className="shrink-0" />
       <input
+        ref={input}
         type="search"
         enterKeyHint="search"
         autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
         aria-label={placeholder}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-11 min-w-0 flex-1 appearance-none bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground"
+        className="h-11 min-w-0 flex-1 appearance-none bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
       />
+      {value ? (
+        <button
+          type="button"
+          aria-label={tr("ui.clearSearch")}
+          // The focus stays in the field, and the keyboard open.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            onChange("");
+            input.current?.focus();
+          }}
+          className="flex size-11 shrink-0 items-center justify-center rounded-[14px] focus-ring"
+        >
+          <XCircle size={20} />
+        </button>
+      ) : (
+        <span className="w-3 shrink-0" />
+      )}
     </label>
   );
 }

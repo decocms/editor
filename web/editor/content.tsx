@@ -67,10 +67,10 @@ import { Tabs, TabsList, TabsTrigger } from "@decocms/ui/components/tabs.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@decocms/ui/components/tooltip.tsx";
 import { arrayMove } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { DeletePageDialog, PageMenu, type PageToDelete } from "./delete-page";
 import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo";
-import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError } from "./page-picker";
+import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError, type PickerPage } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
 import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
@@ -88,15 +88,50 @@ import { editCycleRunning, type SaveState, useEditor } from "./store";
 import { isTemplatePath, pageAt, sitePathOf } from "./preview-link";
 import { NoPreviewUrl } from "./settings-link";
 import { Notice, useFocus } from "./focus";
-import { BigButton, Group, PillOver, PillPanel, REST_HEIGHT, Row, SearchField as PillSearch, usePill } from "./pill";
+import { BigButton, Group, Label, PillOver, PillPanel, REST_HEIGHT, Row, SearchField as PillSearch, usePill } from "./pill";
 import { usePaneHome } from "./pane-home";
 import { PhoneSectionList } from "./phone-sections";
+import { findPages, Marked } from "./page-search";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** What the pill at rest covers of the page, with some air: the page can scroll that much more. */
 const PILL_FOOT = REST_HEIGHT + 32;
+
+/** With more pages than this, the phone's page list has a search and groups. */
+const SEARCH_PAGES_FROM = 8;
+
+interface PhonePages {
+  key: string;
+  title: string | null;
+  pages: PickerPage[];
+  words: readonly string[];
+  /** The address that these pages open at. */
+  address?: string;
+}
+
+/** The phone's page list. Long: the open page, the pages changed in the draft, the others. With a search: what it finds,
+ * a pasted link's page first. */
+function phonePages(all: PickerPage[], query: string, open: string | null, long: boolean): PhonePages[] {
+  const none: string[] = [];
+  if (long && query) {
+    const { address, at, rest, words } = findPages(all, query);
+    return [
+      { key: "at", title: address && tr("pathParams.pagesFor", { address }), pages: at, words, address: address ?? undefined },
+      { key: "found", title: at.length ? tr("content.otherPages", { count: rest.length }) : tr("content.pagesFound", { count: rest.length }), pages: rest, words },
+    ];
+  }
+  if (!long) return [{ key: "all", title: null, pages: all, words: none }];
+  const now = all.filter((p) => p.name === open);
+  const others = all.filter((p) => p.name !== open);
+  const rest = others.filter((p) => !p.changed);
+  return [
+    { key: "open", title: tr("content.pageOpenNow"), pages: now, words: none },
+    { key: "changed", title: tr("content.changedPages"), pages: others.filter((p) => p.changed), words: none },
+    { key: "rest", title: rest.length < all.length ? tr("content.otherPages", { count: rest.length }) : null, pages: rest, words: none },
+  ];
+}
 
 /** `editor`: pages, their sections and form, and the draft preview (Studio's page editor). `content`: every page and saved
  * block as forms only, with no preview (bulk content). */
@@ -214,9 +249,11 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
   useEffect(() => {
     if (!inPages) setPageQuery("");
   }, [inPages]);
-  const pq = pageQuery.trim().toLowerCase();
-  const phonePages = inPages ? pickerPages.filter((p) => !pq || `${p.label} ${p.path}`.toLowerCase().includes(pq)) : [];
-  const phoneRows = useGrowingRows(phonePages.length, pq);
+  const pq = pageQuery.trim();
+  const manyPages = pickerPages.length > SEARCH_PAGES_FROM;
+  const phoneList = useMemo(() => (inPages ? phonePages(pickerPages, pq, manyPages ? selected : null, manyPages) : []), [inPages, pickerPages, pq, selected, manyPages]);
+  const phoneTotal = phoneList.reduce((n, g) => n + g.pages.length, 0);
+  const phoneRows = useGrowingRows(phoneTotal, pq);
   // What the pill says is open, also from another screen.
   const { setPage, setPageHere } = focus;
   const pageLabel = selected ? openName : offCms ? tr("content.notInTheCms") : null;
@@ -496,33 +533,58 @@ export function ContentView({ mode = "content" }: { mode?: "editor" | "content" 
           nav={focus.nav}
           send={focus.send}
           title={tr("publishDialog.pages")}
+          // One height: the field stays in its place while the results get fewer.
+          size={manyPages ? "tall" : "fit"}
           footer={
-            ed.canWrite && (
+            ed.canWrite &&
+            !pq && (
               <BigButton quiet onClick={() => setCreating(true)}>
                 <Plus size={20} /> {tr("common.newPage")}
               </BigButton>
             )
           }
         >
-          {pickerPages.length > 8 && <PillSearch value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />}
-          {phonePages.length === 0 && <p className="px-1 py-2 text-[15px] text-muted-foreground">{pq ? tr("common.noneMatch") : tr("content.nothingHereYet")}</p>}
-          <Group>
-            {phonePages.slice(0, phoneRows.count).map((p) => (
-              <Row
-                key={p.name}
-                selected={p.name === page?.name}
-                onClick={() => {
-                  open(p.name);
-                  closePanel();
-                }}
-                sub={p.path}
-                end={p.changed && <span role="img" aria-label={tr("common.changedInThisDraft")} className="size-2 shrink-0 rounded-full bg-warning" />}
-              >
-                {p.label}
-              </Row>
-            ))}
-            {phoneRows.count < phonePages.length && <Row onClick={phoneRows.more}>{tr("content.showMore", { count: phonePages.length - phoneRows.count })}</Row>}
-          </Group>
+          {manyPages && (
+            <div className="sticky -top-1 z-10 -mx-4 -mt-1 bg-background px-4 pt-1">
+              <PillSearch value={pageQuery} onChange={setPageQuery} placeholder={tr("content.searchPages")} />
+            </div>
+          )}
+          <p role="status" className={cn("px-1 text-[15px] text-muted-foreground", phoneTotal ? "sr-only" : "py-2")}>
+            {phoneTotal === 0 ? (pq ? tr("content.noPageMatches", { query: pq }) : tr("content.nothingHereYet")) : pq ? tr("content.pagesFound", { count: phoneTotal }) : null}
+          </p>
+          {phoneList.map((g, i) => {
+            const rows = g.pages.slice(0, Math.max(0, phoneRows.count - phoneList.slice(0, i).reduce((n, x) => n + x.pages.length, 0)));
+            return (
+              rows.length > 0 && (
+                <Fragment key={g.key}>
+                  {g.title && <Label>{g.title}</Label>}
+                  <Group>
+                    {rows.map((p) => (
+                      <Row
+                        key={p.name}
+                        selected={p.name === page?.name}
+                        onClick={() => {
+                          open(p.name, g.address);
+                          closePanel();
+                        }}
+                        sub={<Marked text={p.path} words={g.words} />}
+                        end={p.changed && <span role="img" aria-label={tr("common.changedInThisDraft")} className="size-2 shrink-0 rounded-full bg-warning" />}
+                      >
+                        <Marked text={p.label} words={g.words} />
+                      </Row>
+                    ))}
+                  </Group>
+                </Fragment>
+              )
+            );
+          })}
+          {phoneRows.count < phoneTotal && (
+            <div className="mt-3">
+              <Group>
+                <Row onClick={phoneRows.more}>{tr("content.showMore", { count: phoneTotal - phoneRows.count })}</Row>
+              </Group>
+            </div>
+          )}
         </PillPanel>
         <CreatePageDialog open={creating} onOpenChange={setCreating} templates={pickerPages} initialPath={offCms?.split("?")[0]} onSubmit={createPage} back={focus.nav.panel === "pages" ? tr("publishDialog.pages") : tr("common.back")} />
       </>
