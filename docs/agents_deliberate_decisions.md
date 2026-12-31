@@ -997,6 +997,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - `preview_load` also carries `request_ms` (the frame asked for) and `ready_ms` (the page's `deco:ready`), both from the preview's mount: the frame's `load` waits for every image and third-party tag of the page, and these two marks split that wait into the editor's share, the page's HTML and the rest (perf loop, 23/12/2026).
   - `preview_load` also carries `final_ms`: when the preview shows the page asked for. A page with a page-level variant first loads without it (the variant is known only once the page's block arrives), then reloads or swaps it in, ~0.7–0.9 s later on demo-storefront; the duration ends at that first load, so it under-counts these opens. The duration and outcome stay as they were (the loop compares builds on them); an `ok` flow waits up to 15 s for `final_ms`, else sends it null (perf loop, 23/12/2026).
   - `preview_load` also carries `final_step` (`first_load`, `reload`, `swap`; null with `final_ms` null): how the page asked for came on screen. `final_ms - ready_ms` is not the second step: on a first load `final_ms` is the load itself, and the frame waits for images and tags after `deco:ready`, so 89% of a day's loads looked like a second step of ~0.6 s. Read the second step as the share of `reload` + `swap` and their `final_ms - duration_ms` (perf loop H-PV1, 28/12/2026).
+  - `preview_load` also carries `visible` (document.visibilityState at the mount) and `remount` (an earlier preview of the same tab came before it), with `reason` (`draft`, `page`, `same`, compared with the last preview of the tab) and `away_ms`. One row is one mount of the preview: a second row of a page session is the preview mounted again, never a frame reload. On 30/12/2026 the second rows of a session on a test site took 4.8 s on average against 1.3 s for the first: some came 3 ms after an `abandoned` `preview_render` (a draft switch empties the index, so the whole editor shows its skeleton and the preview mounts again; those load in ~0.9 s), and the slow ones had no other row to tell why. These props tell the two apart (perf loop, 30/12/2026).
   - Before a page's body arrives, the preview forces its page variant when this browser read that very version with one, or else when the last body of that page (by block name) read here had one: a save, a publish or another person's change gives the page a version never read here, and those openings loaded the page twice (25% of `ok` loads on 28/12, median +1.9 s). A wrong guess (the page lost its page variants) costs one more load of the body's address, as with no guess; the variant address of a page without one renders it as saved (`forceVariants` ignores it). A body read without page variants drops the name (perf loop H-PV1, 28/12/2026).
   - `content_change` ends when the preview stays idle for 300 ms; its end time is the moment it went idle (the save's answer and the HTML swap it starts are a few renders apart).
   - A daily cron at 04:17 UTC prunes rows older than 30 days, 5 000 per query and 40 queries per run.
@@ -1677,6 +1678,18 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
   - The bar is visible at once when a drawer closes, and only its opacity changes slowly. A hidden button cannot take the focus.
 - Other options: Give the focus to each button when it is pressed (each screen must do it, and a new screen can forget it).
 - Risk: low.
+
+### 2026-12-30 · fix/preview-no-swap-after-own-publish · No HTML swap for the pointer of this tab's own publish
+
+- Agent: claude-opus-5-5
+- Context: After each publish of this tab, the store reads the draft again and the preview address gets a new `__draft` pointer. The preview asked the page for an HTML swap (`trigger: "pointer"`). On a site whose draft render is slow just after a publish, many of these swaps hung until the 15 s timeout of the bar, and then the frame loaded again. The swap changes nothing on the screen: live over the emptied draft is what the frame shows.
+- Decision:
+  - The store records the exact pointer that the read after the publish brings (`ownPublishPointer()`). It records it only when the publish answered `published` with `draftEmptied: true`, and only when the read answered for the draft that is still open. It records nothing after `up-to-date`, a refused or lost publish, or a read that failed.
+  - The preview does not swap or load a new address on the same page when all of these are true: its trigger is `pointer`, only the draft version moved (`onlyDraftVersionMoved`), and its version is that recorded pointer, at most 5 s (`OWN_PUBLISH_TRIGGER_MS`) after the record. It only remembers the new address. Each pointer is kept back once.
+  - A pointer that `fromSaveNow` gives to a save (`trigger: "save"`) still swaps, also when it is the publish's pointer.
+  - The read after the publish now sets the draft only when that draft is still open (before, a late answer could show the previous draft again).
+- Other options: A time window after any publish (a review found that a pointer of another person could be kept back when the publish's own pointer was not: `up-to-date`, a failed read, a pointer seen as a save's). Do not read the draft again after a publish (a change in the store, which other parts of the editor read). Put a timeout in the page's swap (blocks; not this repository).
+- Risk: medium. If a save of another person lands in the draft between the publish and the read after it, the recorded pointer has it. The preview then shows it only at the next pointer change or reload.
 - Undo: Revert the pull request.
 - Status: open
 
@@ -1729,6 +1742,21 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: 8 s (only 8 of 735 refreshes cut, but a hung one waits 3 s more); 3 s (cuts 85 of 735, a reload for more than 10 % of the refreshes); a new message type instead of a `reason` (an older editor would not understand it).
 - Risk: medium. A refresh that takes from 5 s to about 6.6 s now ends a little later, with a reload, and the page loses its client state (its scroll, for example).
 - Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_MS` to another value.
+- Status: open
+
+### 2026-12-30 · fix/phone-preview-tap · The page on screen stays usable during a reload
+
+- Agent: claude-opus-5-6
+- Context: A reload loads a second frame behind the page on screen, for up to 15 s. The editor then heard only the second frame: a tap on the page on screen painted its section but opened no form. The second frame was also on top (transparent, with no pointer events). In Chromium, a touch swipe sometimes scrolled that hidden frame. Both defects are older than today. The 5 s deadline of a router refresh (#333) made this reload start on sites whose refresh takes from 5 s to 15 s.
+- Decision:
+  - The channel also hears `wireframe:select` and `wireframe:link` from the page on screen, at the origin where its wireframe loaded. The wireframe messages of the editor go to both pages. Only the newest document gets the scroll to the section of a link, and only that document says that it landed.
+  - The second frame is under the page on screen (`-z-10`).
+- Other options: revert #333 (a hung refresh waits 15 s again, and the reload after it has the same defects); `visibility: hidden` on the second frame (it also corrected the scroll, but the browser can skip its drawing until it comes on screen).
+  - Only a page on screen that was loaded for the open page (the same block and the same path, kept with the frame) is heard. When another page opens, the old one gets `wireframe:deactivate`.
+  - After a delete, a move or another variant, the old document can have another section at the same index. A pick from it is dropped when its `manifestKey` is not one of the keys of the open section with that index. `wireframe:link` now has that key too.
+- Known limit: two sections of the same type have the same key. During a reload after such a change, a tap on one of them can open the other one.
+- Risk: medium, only while a frame loads.
+- Undo: Revert the pull request.
 - Status: open
 
 ### 2026-12-30 · feat/releases-table · Releases on a wide screen is Studio's table

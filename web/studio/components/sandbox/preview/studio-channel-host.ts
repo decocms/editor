@@ -4,6 +4,10 @@
  * Studio answers `deco:load` for each of its modules (the wireframe, HTML
  * swap) and then talks to them once the page says `deco:loaded`.
  *
+ * While a frame loads behind the page on screen (a reload), the page on screen
+ * is still the one the person uses: its wireframe is heard and spoken to until
+ * the new frame takes its place (`shown`).
+ *
  * Only the frame's own window is heard (`event.source`), at the origin it
  * says `deco:ready` from; Studio answers to that origin alone. A new
  * `deco:ready` is a new document: what the old one had loaded is forgotten.
@@ -67,11 +71,17 @@ export interface StudioChannelHostOptions {
   build: string;
   /** The frame's window right now. */
   frame: () => Window | null;
+  /**
+   * The window on screen, while `frame` is one that loads behind it: a tap in it still selects its section. Null when
+   * it shows another page than the one that is open.
+   */
+  shown?: () => Window | null;
   /** A wireframe module loaded in a new document: send it the page's state. */
   onWireframeReady?: () => void;
   /** The modules loaded in the frame's document changed (read them with `has`). */
   onModulesChange?: () => void;
-  onWireframe?: (message: WireframeOut) => void;
+  /** `old`: from the page on screen while a newer one loads, so its sections can differ from the ones that are open. */
+  onWireframe?: (message: WireframeOut, old?: boolean) => void;
   /** The swap asked for last is in the page. */
   onSwapEnd?: (info: SwapEndInfo) => void;
   /** The swap asked for last failed or never started: reload instead. */
@@ -138,6 +148,8 @@ export class StudioChannelHost {
   private readyWindow: Window | null = null;
   private readonly urls: Record<StudioModuleName, string>;
   private loaded = new Set<StudioModuleName>();
+  /** The windows whose document loaded the wireframe, with its origin. */
+  private wireframes = new WeakMap<Window, string>();
   private swapId = 0;
   private pendingSwap: { id: number; started: boolean; at: number; startedAt: number | null; endedElsewhere: boolean } | null = null;
   private startTimer: Timer | null = null;
@@ -182,7 +194,7 @@ export class StudioChannelHost {
     const frame = this.options.frame();
     if (!frame || event.source !== frame) {
       this.noteElsewhere(event);
-      return false;
+      return this.shownPick(event);
     }
     const data = event.data as { type?: unknown } | null;
     if (!data || typeof data.type !== "string") return false;
@@ -200,12 +212,14 @@ export class StudioChannelHost {
         const name = this.nameOf(message.url);
         if (!name) return true;
         this.loaded.add(name);
+        if (name === "wireframe") this.wireframes.set(frame, event.origin);
         this.options.onModulesChange?.();
         if (name === "wireframe") this.options.onWireframeReady?.();
         return true;
       }
       case CHANNEL_MESSAGE.loadError: {
         const name = this.nameOf(message.url);
+        if (name === "wireframe") this.wireframes.delete(frame);
         if (name && this.loaded.delete(name)) {
           this.options.onModulesChange?.();
         }
@@ -243,9 +257,29 @@ export class StudioChannelHost {
     }
   }
 
-  /** Posts to the wireframe; false when it isn't loaded. */
+  /**
+   * Posts to the wireframe, also to the one of the page on screen while a
+   * frame loads behind it; false when neither has it. The arrival at a link's
+   * section goes only to the newest document, which says when it landed.
+   */
   wireframe(message: WireframeIn): boolean {
-    return this.post("wireframe", message);
+    const posted = this.post("wireframe", message);
+    const shown = this.options.shown?.();
+    // Also when it is `frame` again: the page that loaded behind it, and said `deco:ready` last, is gone.
+    const alone = shown === this.options.frame();
+    if (!shown || (alone ? posted : message.type === "wireframe:scroll-to" && message.flash)) return posted;
+    return this.postTo(shown, message) || posted;
+  }
+
+  /** `window` shows a page that is not the open one: its outlines go. */
+  leave(window: Window): void {
+    this.postTo(window, { type: "wireframe:deactivate" });
+  }
+
+  private postTo(window: Window, message: WireframeIn): boolean {
+    const origin = this.wireframes.get(window);
+    if (origin) window.postMessage(message, origin);
+    return !!origin;
   }
 
   /**
@@ -290,6 +324,7 @@ export class StudioChannelHost {
     this.clearStartTimer();
     this.pendingSwap = null;
     this.loaded.clear();
+    this.wireframes = new WeakMap();
     this.origin = null;
     this.readyWindow = null;
     this.readyAtMs = null;
@@ -301,6 +336,7 @@ export class StudioChannelHost {
     // while a swap was pending was fetched since, so it shows the save.
     this.origin = origin;
     this.readyWindow = this.options.frame();
+    if (this.readyWindow) this.wireframes.delete(this.readyWindow);
     this.readyAtMs = performance.now();
     if (this.loaded.size) {
       this.loaded.clear();
@@ -366,6 +402,16 @@ export class StudioChannelHost {
     if (event.source !== late.window || event.origin !== this.origin) return false;
     this.timedOut = null;
     this.options.onLateStart?.(performance.now() - late.at);
+    return true;
+  }
+
+  /** A section or a link picked in the page on screen while a frame loads behind it. */
+  private shownPick(event: Pick<MessageEvent, "data" | "origin" | "source">): boolean {
+    const shown = this.options.shown?.();
+    if (!shown || event.source !== shown || this.wireframes.get(shown) !== event.origin) return false;
+    const message = event.data as WireframeOut | null;
+    if (message?.type !== "wireframe:select" && message?.type !== "wireframe:link") return false;
+    this.options.onWireframe?.(message, true);
     return true;
   }
 

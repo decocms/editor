@@ -642,8 +642,55 @@ export type PreviewFinalStep = "first_load" | "reload" | "swap";
 
 export type PreviewLoadOpts = { timeoutMs?: number; graceMs?: number; finalWaitMs?: number; page?: () => EditorFlowProps };
 
+/** What a draft preview of this tab showed: its draft and page (`gone`: when it went away; null: it is still there). */
+export type PreviewMount = { draft: string | null; page: string | null; gone: number | null };
+/** Why a preview mounted again (`reason`): another draft (or site) than the last one, another page, or the same. */
+export type PreviewRemountReason = "draft" | "page" | "same";
+
+/**
+ * `preview_load`'s mount: `remount` is true when an earlier preview of this tab came before it (a preview_load row
+ * that is not the tab's first: a draft switch, a section left and opened again); `reason` compares with the last one
+ * (PreviewRemountReason) and `away_ms` says how long no preview was there (null: the last one is still mounted).
+ */
+export function previewRemountProps(last: PreviewMount | null, now: { draft: string | null; page: string | null }, at: number): EditorFlowProps {
+  if (!last) return { remount: false };
+  const reason: PreviewRemountReason = last.draft !== now.draft ? "draft" : last.page !== now.page ? "page" : "same";
+  return { remount: true, reason, away_ms: last.gone === null ? null : Math.max(0, Math.round(at - last.gone)) };
+}
+
+let lastPreview: PreviewMount | null = null;
+
+/**
+ * One draft preview's mount, for `preview_load` (previewRemountProps). `props` is read when the preview mounts. `on`
+ * makes it the tab's last preview (its cleanup records when it went away); `shows` records the draft and page that its
+ * frame showed last (a load or swap that ended), so a draft switch that unmounts it before its swap ends is `draft`.
+ */
+export function previewMount(now: { draft: string | null; page: string | null }) {
+  const props = previewRemountProps(lastPreview, now, performance.now());
+  const me: PreviewMount = { ...now, gone: null };
+  return {
+    props,
+    on() {
+      me.gone = null;
+      lastPreview = me;
+      return () => void (me.gone = performance.now());
+    },
+    shows(next: { draft: string | null; page: string | null }) {
+      me.draft = next.draft;
+      me.page = next.page;
+    },
+  };
+}
+
+/** Tests: forget the tab's earlier previews. */
+export function resetPreviewMounts() {
+  lastPreview = null;
+}
+
 export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLoadOpts = {}) {
   const startedAt = performance.now();
+  // A hidden tab (a background tab, a minimized window) throttles the frame and the page: its loads are not comparable.
+  const visible = typeof document === "undefined" ? null : document.visibilityState === "visible";
   let page: EditorFlowProps = {};
   let done = false;
   let ready = false;
@@ -670,6 +717,7 @@ export function previewLoadTracker(props: () => EditorFlowProps, opts: PreviewLo
       ...props(),
       ...page,
       page_age_ms: Math.round(startedAt),
+      ...(visible === null ? {} : { visible }),
       request_ms: mark(requestedAt),
       ready_ms: mark(readyAt),
       // On the first load it is that load: one time, not a second reading of the clock a moment before the duration's.

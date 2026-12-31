@@ -76,7 +76,7 @@ import { effectiveSeoTitle, globalSeoBlock, inheritedSeo } from "./inherited-seo
 import { CreatePageDialog, PagePicker, emptyPageBody, newPageKey, newPagePathError, type PickerPage } from "./page-picker";
 import { blockLabel, pagesOf } from "./cms";
 import { useDecofile } from "./decofile";
-import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewPickOpens, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
+import { contentChangeTracker, EDITOR_BACKEND, previewLoadTracker, previewMount, previewPageProps, PREVIEW_READY_GRACE_MS, previewRenderPageProps, previewPickOpens, previewRenderTracker, reportSectionOpen, swapEndProps, swapStageProps, type EditorFlowProps, type PreviewFinalStep, type PreviewLoadOpts } from "./perf";
 import { CHANNEL_MESSAGE } from "@/studio-modules/channel";
 import { followItem } from "./conflict";
 import { useGrowingRows } from "./growing-rows";
@@ -1613,7 +1613,12 @@ export function DesktopFrame({ fit, full, children }: { fit: ReturnType<typeof d
 }
 
 /** One preview frame: what it loads, and its React key (a new key is a new document). */
-export type PreviewFrame = { url: string; key: string };
+export type PreviewFrame = { url: string; key: string; of?: PreviewOf };
+/** The page a frame was asked for: its block (null: not known yet) and its path. The address alone can't tell. */
+export type PreviewOf = { page: string | null; path: string };
+/** Whether `frame` was loaded for the page that is `open`. */
+export const isFrameOf = (frame: PreviewFrame | null, open: PreviewOf): boolean =>
+  !!frame?.of && frame.of.path === open.path && (frame.of.page === null || frame.of.page === open.page);
 /** The frame on screen, and the one loading behind it (it replaces the shown one once loaded). */
 export type PreviewFrames = { shown: PreviewFrame | null; incoming: PreviewFrame | null };
 /** A frame that never says it loaded still replaces the shown one after this long. */
@@ -1691,6 +1696,26 @@ export function fromSaveNow(save: SaveState, now = Date.now()): boolean {
   return save.kind === "saving" || (save.kind === "saved" && now - save.at <= SAVE_TRIGGER_MS);
 }
 
+/**
+ * How long the pointer recorded after this tab's own publish (`EditorState.ownPublishPointer`) counts. The store records
+ * it as the read answers and shows it in the same render, so the preview sees it at once; this only bounds a record
+ * that nothing used (a safety: a pointer never comes back once the draft moved on).
+ */
+export const OWN_PUBLISH_TRIGGER_MS = 5_000;
+
+/**
+ * Whether `src` carries the very pointer that the read after this tab's own publish brought (`own`, null: none),
+ * recorded at most OWN_PUBLISH_TRIGGER_MS ago. That pointer is live over the draft the publish emptied: the same content
+ * as the frame shows, so the preview does not swap it in (a swap there waited on the site's cold draft render, and often
+ * hung until the bar's timeout and a reload).
+ */
+export function isOwnPublishPointer(own: { pointer: string; at: number } | null, src: string, now = Date.now()): boolean {
+  if (!own || now < own.at || now - own.at > OWN_PUBLISH_TRIGGER_MS) return false;
+  const at = own.pointer.lastIndexOf("@");
+  const version = at > 0 ? own.pointer.slice(at + 1) : null;
+  return !!version && draftParts(src)?.version === version;
+}
+
 /** The `__draft` pointer of a preview address split in its location (variants included) and its version. */
 function draftParts(url: string): { location: string; version: string } | null {
   try {
@@ -1700,6 +1725,19 @@ function draftParts(url: string): { location: string; version: string } | null {
   } catch {
     return null;
   }
+}
+
+/** Whether `next` is `prev` with only its draft version moved: the same page, query and location (variants included). */
+export function onlyDraftVersionMoved(prev: string, next: string): boolean {
+  const a = draftParts(prev);
+  const b = draftParts(next);
+  if (!a || !b || a.location !== b.location || a.version === b.version) return false;
+  const rest = (url: string) => {
+    const u = new URL(url);
+    u.searchParams.delete("__draft");
+    return u.toString();
+  };
+  return rest(prev) === rest(next);
 }
 
 /**
@@ -1936,6 +1974,13 @@ export function DraftPreview({
   const [reloads, setReloads] = useState(0);
   const live = useRef({ src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page });
   live.current = { src, sections, editing, focus, onPick, onLink, viewport, variantsPending, path, page };
+  // Whether an earlier preview of this tab came before this one, and what changed since (perf.ts previewMount).
+  const draftName = ed.draft?.name ?? null;
+  const [mount] = useState(() => previewMount({ draft: draftName, page }));
+  useEffect(mount.on, [mount]);
+  const draftNow = useRef(draftName);
+  draftNow.current = draftName;
+  const openPage = (): PreviewOf => ({ page: live.current.page ?? null, path: live.current.path });
   const hostRef = useRef<StudioChannelHost | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
@@ -1961,13 +2006,18 @@ export function DraftPreview({
   const swapTo = useRef<string | null>(null);
   // Frame loads (and load errors) so far: the first one is the preview's first load.
   const frameLoads = useRef(0);
+  // The own publish's pointer the preview did not swap in: the address it kept from (`from`) shows the same as the new
+  // one (`to`), so a load or swap of `from` that ends later is `to` on screen.
+  const kept = useRef<{ from: string; to: string } | null>(null);
   const settled = () => {
     const now = onScreen.current;
     if (now && !live.current.variantsPending && now.url === live.current.src) loadFlow.current?.final(now.at, now.step);
   };
-  const showing = (url: string | null | undefined, step: PreviewFinalStep) => {
+  const showing = (shown: string | null | undefined, step: PreviewFinalStep) => {
+    const url = shown && shown === kept.current?.from ? kept.current.to : shown;
     if (!url) return;
     onScreen.current = { url, at: performance.now(), step };
+    mount.shows({ draft: draftNow.current, page: live.current.page });
     settled();
   };
   /** A frame loaded (or failed to): the first one is the preview's first load. */
@@ -1978,7 +2028,7 @@ export function DraftPreview({
   const arriving = useRef<number | null>(null);
   const sync = () => {
     const host = hostRef.current;
-    if (!host?.has("wireframe")) return;
+    if (!host) return;
     const { sections: wire, editing: on } = live.current;
     if (wire) host.wireframe({ type: "wireframe:sections", ...wire });
     host.wireframe({ type: on && wire ? "wireframe:activate" : "wireframe:deactivate" });
@@ -2002,9 +2052,14 @@ export function DraftPreview({
       build: process.env.EDITOR_BUILD ?? "",
       // The newest document: a frame loading behind the shown one says deco:ready first, so its modules load.
       frame: () => (incomingRef.current ?? frameRef.current)?.contentWindow ?? null,
+      // The person still uses the page on screen meanwhile: its taps select, and it gets the outlines. Not when another
+      // page was opened: its sections are not the ones of the form.
+      shown: () => (isFrameOf(framesNow.current.shown, openPage()) ? (frameRef.current?.contentWindow ?? null) : null),
       onWireframeReady: sync,
-      onWireframe: (m) => {
-        const { focus: open, onPick: pick, onLink: follow } = live.current;
+      onWireframe: (m, old) => {
+        const { focus: open, onPick: pick, onLink: follow, sections: wire } = live.current;
+        // The page from before a delete, a move or another variant: its section with this index can be another one.
+        if (old && (m.type === "wireframe:select" || m.type === "wireframe:link") && m.sectionIndex !== null && !(m.manifestKey && wire?.keys[m.sectionIndex]?.includes(m.manifestKey))) return;
         if (m.type === "wireframe:hover") return;
         if (m.type === "wireframe:landed") {
           if (arriving.current === m.sectionIndex) arriving.current = null;
@@ -2070,13 +2125,25 @@ export function DraftPreview({
     if (!step || !src) return;
     asking.current = src;
     const host = hostRef.current;
+    const trigger = prev ? swapTrigger(prev, src, fromSaveNow(ed.save)) : "other";
+    // The very pointer the read after this tab's own publish brought, on the same page: the frame already shows that
+    // content (what it showed, now live, over an emptied draft). Nothing to swap or load; the next change starts from
+    // this address. A save's pointer (`save`), a variant (also one picked with the pointer in the same render), and any
+    // other pointer still go to the page as before.
+    if (step.swap && trigger === "pointer" && prev && onlyDraftVersionMoved(prev, src) && kept.current?.to !== src && isOwnPublishPointer(ed.ownPublishPointer(), src)) {
+      kept.current = { from: prev, to: src };
+      // On screen it is this address now (the preview_load flow's `settled` compares with it); a load or swap of `prev`
+      // still under way counts as this address when it ends (`showing`).
+      if (onScreen.current?.url === prev) onScreen.current = { ...onScreen.current, url: src };
+      return;
+    }
     // Where the swap this one replaces had stopped: `refresh` forgets it.
     const replaced = swapStageProps(host?.swapProgress ?? null);
     if (prev && step.swap && host?.refresh(src)) {
       const readyAt = host.readyAt;
       render.asked({
         ...previewRenderPageProps(live.current.page, live.current.path, live.current.sections?.labels.length),
-        trigger: swapTrigger(prev, src, fromSaveNow(ed.save)),
+        trigger,
         since_ready_ms: readyAt === null ? null : Math.round(performance.now() - readyAt),
       }, replaced);
       swapTo.current = src;
@@ -2099,12 +2166,17 @@ export function DraftPreview({
   ]), edit);
   editingRef.current = pageEdit.editing;
   const wantUrl = frameSrc ?? src;
-  const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}` } : null;
+  const want = wantUrl ? { url: wantUrl, key: `${wantUrl}#${nonce}#${reloads}`, of: openPage() } : null;
   useEffect(() => {
     render.frameLoad();
     setFrames((f) => requestFrame(f, want));
   }, [want?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], flowProps, {
+  // Another page loads behind this one: this one stops its outlines.
+  useEffect(() => {
+    const win = frameRef.current?.contentWindow;
+    if (win && frames.incoming && !isFrameOf(frames.shown, openPage())) hostRef.current?.leave(win);
+  }, [frames.incoming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadFlowNow = usePreviewLoadFlow(!!frames.shown, () => [frameRef.current?.contentWindow, incomingRef.current?.contentWindow], () => ({ ...flowProps(), ...mount.props }), {
     page: () => previewPageProps(live.current.page, live.current.path),
   });
   loadFlow.current = loadFlowNow;
@@ -2190,7 +2262,7 @@ export function DraftPreview({
   const frameClass = cn("size-full bg-white", size || phone ? "" : "rounded-lg border border-border");
   const frame = (
     src && frames.shown ? (
-      <div className="relative size-full">
+      <div className="relative isolate size-full">
         <iframe
           ref={frameRef}
           key={frames.shown.key}
@@ -2231,7 +2303,8 @@ export function DraftPreview({
               setLoadedKey(frames.incoming?.key ?? null);
               setFrames(promoteFrame);
             }}
-            className={cn(frameClass, "pointer-events-none absolute inset-0 opacity-0")}
+            // Under the page on screen: over it, a swipe could scroll this one, also with no pointer events.
+            className={cn(frameClass, "pointer-events-none absolute inset-0 -z-10 opacity-0")}
           />
         )}
       </div>

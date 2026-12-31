@@ -614,6 +614,7 @@ export default defineStudioModule<WireframeIn, WireframeOut>((channel) => {
         type: "wireframe:link",
         href,
         sectionIndex: at?.index ?? null,
+        manifestKey: at?.section.getAttribute("data-manifest-key") ?? undefined,
       });
       return;
     }

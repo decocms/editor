@@ -208,6 +208,14 @@ export interface EditorState {
   releasesTick: number;
   /** A release was made or rolled back to: lists of releases reload. */
   releasesChanged(): void;
+  /**
+   * The draft pointer that the read after this tab's last publish brought (the `__draft` value of the draft's preview
+   * address) and when it arrived (`Date.now()`); null: none. Only a publish that went live and emptied the whole draft
+   * (`published`, `draftEmptied: true`) records one, and only when that read answered for the draft still open. The
+   * preview does not swap in that very pointer (content.tsx `isOwnPublishPointer`): it shows what the frame already
+   * shows.
+   */
+  ownPublishPointer(): { pointer: string; at: number } | null;
   /** The preview address of a path on the current draft, or null without a preview server. */
   previewOf(path: string): string | null;
   /** The preview address comes from the site's settings (preview server or production address), not the live-release
@@ -513,6 +521,8 @@ export function EditorProvider({
   const draftSeq = useRef(0);
   const [releasesTick, setReleasesTick] = useState(0);
   const releasesChanged = useCallback(() => setReleasesTick((n) => n + 1), []);
+  // The pointer the read after this tab's last publish brought (EditorState.ownPublishPointer).
+  const ownPublishPointerRef = useRef<{ pointer: string; at: number } | null>(null);
   const indexRef = useRef<ContentIndex | null>(null);
   indexRef.current = index;
   const draftRef = useRef<string | null>(null);
@@ -1723,7 +1733,21 @@ export function EditorProvider({
         // The draft's changes after the publish: read in the background (one more round trip the person need not wait
         // for; the dialog shows the result, not the list). News waits for it (`refreshing`).
         void refresh().catch(() => {});
-        client.getDraft(d).then((r) => draftRef.current === d && setDraft(r), () => {});
+        // A publish that put the whole draft live: the pointer this read brings is live over an empty draft, what the
+        // preview already shows, so it keeps its page (recorded before the address moves). Not after `up-to-date` (the
+        // pointer does not move) nor when a save landed during the publish (`draftEmptied` false: the frame does not
+        // show it). Another draft opened meanwhile: its own read is the one to show.
+        ownPublishPointerRef.current = null;
+        const emptied = r.result === "published" && r.draftEmptied === true;
+        client.getDraft(d).then(
+          (row) => {
+            if (draftRef.current !== d) return;
+            const pointer = row.previewUrl ? URL.canParse(row.previewUrl) && new URL(row.previewUrl).searchParams.get("__draft") : null;
+            if (emptied && pointer) ownPublishPointerRef.current = { pointer, at: Date.now() };
+            setDraft(row);
+          },
+          () => {},
+        );
         return { revision: r.result === "published" ? r.revision : null, purgeFailed: r.purge?.ok === false, timing };
       },
       async discardChanges(names) {
@@ -1859,6 +1883,7 @@ export function EditorProvider({
       unsaved,
       releasesTick,
       releasesChanged,
+      ownPublishPointer: () => ownPublishPointerRef.current,
       previewOf(path) {
         if (!draft?.previewUrl) return null;
         const u = new URL(draft.previewUrl);

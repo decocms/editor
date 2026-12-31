@@ -51,6 +51,7 @@ describe("outlines", () => {
       ["wireframe:select", 0],
       ["wireframe:link", 1],
     ]);
+    expect(sent.find((m) => m.type === "wireframe:link")).toMatchObject({ manifestKey: "b" });
     expect(onLink.defaultPrevented).toBe(true);
     hear({ type: "wireframe:deactivate" });
     expect(layer()).toBeNull();
