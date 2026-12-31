@@ -146,6 +146,37 @@ test("another target after a retry gets its own single retry", async () => {
   expect(now.retries).toBe(2);
 });
 
+test("no retry while another page loads behind the silent one; that page, once on screen and silent, gets its own", async () => {
+  const show = await mount();
+  await load();
+  await graceThenRetry();
+  expect(now.retries).toBe(1);
+  await load();
+  await wait(GRACE + 10);
+  expect(now.noChannel).toBe(true);
+  const rows = sent.length;
+  // Page b loads behind the silent a for longer than the grace and the wait: a stays on screen, nothing is retried.
+  await show("b");
+  expect(now.shown).toBe("a#1");
+  await graceThenRetry();
+  await graceThenRetry();
+  await graceThenRetry();
+  expect(now.retries).toBe(1);
+  expect(now.shown).toBe("a#1");
+  expect(sent.slice(rows).filter((e) => e.retried)).toEqual([]);
+  // b comes on screen, silent: its own single retry, then the message.
+  await act(async () => now.loadIncoming());
+  expect(now.shown).toBe("b#1");
+  await graceThenRetry();
+  expect(now.retries).toBe(2);
+  expect(now.shown).toBe("b#2");
+  await load();
+  await graceThenRetry();
+  await graceThenRetry();
+  expect(now.noChannel).toBe(true);
+  expect(now.retries).toBe(2);
+});
+
 test("a late deco:ready before the retry cancels it", async () => {
   await mount();
   await load();

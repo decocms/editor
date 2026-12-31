@@ -1792,7 +1792,8 @@ export function withAnswer(answered: readonly string[], key: string | null | und
  * `auto`: the first silent page of a `target` (perf.ts: these often answer in under a second, a transient error page
  * or a draft preview still starting, and a reload connects) is loaded again by itself once, `delayMs` after the grace,
  * with no message. Only if that page is silent too does `noChannel` show. One automatic retry per target: a new
- * target (another draft, site or page) gets its own. A page that never loads (`noResponse`) is not retried.
+ * target (another draft, site or page) gets its own. A page that never loads (`noResponse`) is not retried, and no retry
+ * starts while a new frame loads behind the silent one.
  */
 export function usePreviewNoResponse(
   frames: PreviewFrames,
@@ -1848,14 +1849,16 @@ export function usePreviewNoResponse(
   const willRetry = target !== null && retriedFor !== target;
   const autoNow = useRef(auto);
   autoNow.current = auto;
+  // Not while another frame loads behind the silent one: `target` is already that frame's page, and a retry would blank
+  // it and restart its load. Once it comes on screen, its own silence (if any) starts its own retry.
   useEffect(() => {
-    if (!quiet || !willRetry) return;
+    if (!quiet || !willRetry || incoming) return;
     const t = setTimeout(() => {
       setRetriedFor(target);
       autoNow.current?.retry();
     }, autoNow.current?.delayMs ?? PREVIEW_AUTO_RETRY_MS);
     return () => clearTimeout(t);
-  }, [quiet, willRetry, shown, target]);
+  }, [quiet, willRetry, shown, incoming, target]);
   const dismiss = () => setDismissed(now.current.frames.shown?.key ?? null);
   return { answer, dismiss, noResponse, noChannel: quiet && !willRetry && dismissed !== shown };
 }
