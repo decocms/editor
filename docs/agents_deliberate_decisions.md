@@ -1758,3 +1758,34 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: medium, only while a frame loads.
 - Undo: Revert the pull request.
 - Status: open
+
+### 2026-12-30 · feat/releases-table · Releases on a wide screen is Studio's table
+
+- Agent: claude-opus-5-5
+- Context: The product owner designed Studio's Releases tab (decocms/studio#8550): one table (Release, Who and when, Status) whose rows open in place. On v8 sites the editor's Releases shows instead, and it was a day-grouped timeline. She asked that the editor's screen be her design. Inside Studio, the editor shows no section navigation, so Releases was reachable there only on a phone.
+- Decision:
+  - A wide screen shows her table in a card, newest first: a dot and the title (the first line of the message), the author's name and a relative time, a Status column, and the action. A row opens in place to its note (the other lines of the message, or "No note beyond the title."), who published it with the day, time and origin, and "Same content as the release from …" for a release made from another one, which opens that one.
+  - The editor keeps its own words where they differ from hers: "Live" (not "Latest") and "Roll back" (not "Make current"). The rollback question, its text, its wait before a yes counts, the call and what happens after it do not change. Thus the safety path and its tests stay the same. Her column names, "Note", "Published by", "No note beyond the title.", "Same content as …" and her empty state text are copied, in English and Portuguese.
+  - The rows keep their order, newest first. The live release is not moved to the top: after a rollback it can be an older row, with the green dot and the Live badge. When the live release is not in the loaded part of the list, a line above the table names its identifier.
+  - On a wide screen, a person without the right to roll back sees no "Roll back" button, and an open row says why. Before, the button showed and the server refused (entry "phone-releases").
+  - Not copied: "Preview this version" (the editor has no link to a release's preview) and a date for an unreadable release (its row shows only that it cannot be read).
+  - A phone keeps the card, the day groups and the drawer.
+  - The draft bar's menu has "Releases" in every section that has a draft bar. Where the page has no section navigation (the MCP app inside Studio, wider than a phone), Releases has "Back", which goes to the section it was opened from.
+- Other options: the live release pinned on top (her design has no such row; it breaks the order of the table); her words "Latest" and "Make current" (the editor's question and toasts say "live" and "roll back"; mixing them on one screen confuses); a link in the header of each section instead of the menu (more places change).
+- Risk: low. The rollback path does not change; only the layout of a wide screen and one menu item are new.
+- Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-30 · feat/releases-table · Each release says what it changed, from its index
+
+- Agent: claude-opus-5-5
+- Context: The product owner chose proposal B (Studio's table, Roll back on hover; later widened to fill the section, as she found the 1040 px column floating) and asked that each release say, for the person who runs the site, what changed. A release's record has only its author, origin, date and message; most messages say little ("Fix typo on home").
+- Decision:
+  - What changed is computed, not written: a release's `index.json` (block name → content hash, with type and path) is compared with the index of the release before it (`meta.previous`). Every release has both, old ones too, so nothing changes in publish and nothing has to be backfilled. The bodies of at most 8 changed entries are read (pages first), so a changed page names the sections it changed, added and removed (a multivariate page's variants and lazy wrappers opened) and says when its SEO or its other settings changed. At most 40 changes are listed; the rest are counted.
+  - The Worker computes it (`GET releases/:id/changes`, the tool `release_changes`, `editor:site.read`), not the site's object: it only reads immutable objects (through the delivery CDN first), and it stays off the queue of the site's writes. A release never changes, so the answer is kept per isolate and in the colo's cache by release id. The table asks only for the rows on screen (and an open row), three at a time.
+  - The row's line is the summary ("Home: Hero Banner and SEO · Footer", "1 new page: /chuva", "First version of the site"); a rollback's line is "Same content as <title>". Until the summary is known, or when it can't be read, the line is the note's first line. An open row lists "What changed" above the note.
+  - Roll back shows on hover and when the focus is in the row (Tab reaches it), and always on touch screens and below 1024 px. Not copied from the mockup: the origin filter, the count of releases, "Preview this version" and the short id.
+- Other options: write a change summary into the release's message at publish time (only new releases would have it, and the publish path would change); compute it in the browser from `changes.list` (only works for a draft, not for a release).
+- Risk: low. Reads only; a failed read shows the note as before.
+- Undo: Revert the commit.
+- Status: open

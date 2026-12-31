@@ -3,7 +3,7 @@
 // the sign-in, the org and site pickers, assets, hosting, monitoring and the list of site tokens.
 import * as z from "zod/mini";
 import { AppTokenError, appAccess, PERMS, requirePerm, type AppAccess, type AppCredential } from "./app-token";
-import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema } from "./cms/direct";
+import { directCmsCall, editorContext, fail, ownsSite, permOf, pushSchema, releaseChangesCall } from "./cms/direct";
 import { legacyCmsCall } from "./cms/legacy";
 import { withStudioDrafts } from "./cms/studio-drafts";
 import { watchTicket } from "./cms/watch";
@@ -298,6 +298,9 @@ export async function cmsCall(
     const res = await fetch(`${studioOrigin(env)}/api/cms/${encodeURIComponent(site)}/site-tokens`, { headers: { ...authHeaders(studio), accept: "application/json" } });
     return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" } });
   }
+  // What a release changed: read from the delivery bucket, which holds every v8 site's releases (owned or not).
+  const changes = method === "GET" ? /^releases\/([^/]+)\/changes$/.exec(path) : null;
+  if (changes) return releaseChangesCall(env, site, decodeURIComponent(changes[1]!));
   if (path === "watch") return watchTicket(env, org, site, editorContext(access, session), { exp: access.claims.exp, writes: access.grant.perms.has(PERMS.draft) });
   // The schema is the site's, in the delivery bucket, for every site the token grants: no Studio switch is read.
   if (method === "PUT" && path === "schema") return pushSchema(env, site, body);
@@ -316,7 +319,7 @@ export async function cmsCall(
 export interface Release {
   id: string;
   status: "current" | "listed" | "unreadable";
-  meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string };
+  meta?: { previous: string | null; author: string; via: string; message: string; publishedAt: string; reapplyOf?: string };
 }
 
 /** One JSON-RPC answer, sent as JSON or as one SSE `data:` event. */

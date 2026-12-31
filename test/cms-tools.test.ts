@@ -118,7 +118,11 @@ const CASES: Array<[string, Record<string, unknown>, string, string, string]> = 
 
 describe("every tool", () => {
   test("the table covers every CMS tool, and each tool's permission is the gate's", () => {
-    expect([...CASES.map((c) => c[0]), "list_site_tokens", "push_schema", "watch_site"].sort()).toEqual(Object.keys(CMS_TOOLS).sort());
+    expect([...CASES.map((c) => c[0]), "list_site_tokens", "push_schema", "release_changes", "watch_site"].sort()).toEqual(Object.keys(CMS_TOOLS).sort());
+    // The Worker answers release_changes from the bucket, with no object (test/release-changes.test.ts).
+    expect(CMS_TOOLS.release_changes.perm).toBe("editor:site.read" as never);
+    expect(permOf("GET", `releases/${REV}/changes`)).toBe("editor:site.read" as never);
+    expect(CMS_TOOLS.release_changes.request({ revision: REV } as never)).toEqual({ method: "GET", path: `releases/${REV}/changes` });
     for (const [name, , method, path, perm] of CASES) {
       expect(CMS_TOOLS[name as keyof typeof CMS_TOOLS].perm).toBe(perm as never);
       expect(permOf(method, path)).toBe(perm as never);
@@ -309,6 +313,8 @@ describe("no traversal", () => {
   test("restCall parses only Studio's routes", () => {
     expect(restCall("GET", "drafts", "", null)).toEqual({ name: "list_drafts", args: {} });
     expect(restCall("GET", "drafts/a%2Fb", "", null)).toEqual({ name: "get_draft", args: { draft: "a/b" } });
+    expect(restCall("GET", `releases/${REV}/changes`, "", null)).toEqual({ name: "release_changes", args: { revision: REV } });
+    expect(restCall("GET", "releases/nope/changes", "", null)).toBeNull();
     expect(restCall("PUT", "schema", "", { blocksMajor: 8 })).toEqual({ name: "push_schema", args: { schema: { blocksMajor: 8 } } });
     expect(restCall("POST", "schema", "", {})).toBeNull();
     expect(restCall("POST", "site-tokens", "", {})).toBeNull();

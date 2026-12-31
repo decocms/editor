@@ -204,6 +204,15 @@ export const CMS_TOOLS = {
       return { ...b, revisions: b.revisions.map(releaseRow) };
     },
   }),
+  release_changes: tool({
+    title: "What a release changed",
+    description:
+      "What a release changed from the release before it (`previous`, live when it was made): `changes`, pages first, each with `name`, `status` (new, edited, removed), `kind` (page or block), `type`, `path`, and for the first few the page's `title`, the `sections` it added, changed and removed (by type) and the other `fields` that differ; `more` counts the changes left out. `reapplyOf`: the release a rollback copied. `revision` is an id from list_releases.",
+    perm: PERMS.read,
+    annotations: READ,
+    input: z.strictObject({ revision: z.string().check(z.regex(REVISION_ID), z.describe("A revision id from list_releases.")) }),
+    request: (a) => ({ method: "GET", path: `releases/${enc(a.revision)}/changes` }),
+  }),
   rollback: tool({
     title: "Roll back to a release",
     description: "Make an earlier (or later) release live again, as a new release. `revision` is an id from list_releases.",
@@ -421,7 +430,7 @@ export function restCall(method: string, path: string, search: string, body: unk
   const q = new URLSearchParams(search);
   const obj = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   if (method === "PUT" && path === "schema") return { name: "push_schema", args: { schema: body } };
-  const m = /^(drafts|releases|settings|site-tokens)(?:\/([^/]+)(?:\/(rpc|publish|rollback|schema))?)?$/.exec(path);
+  const m = /^(drafts|releases|settings|site-tokens)(?:\/([^/]+)(?:\/(rpc|publish|rollback|changes|schema))?)?$/.exec(path);
   if (!m) return null;
   const [, root, id, action] = m;
   const name = id === undefined ? null : seg(id);
@@ -454,6 +463,8 @@ export function restCall(method: string, path: string, search: string, body: unk
       return { name: "publish", args: { draft: name, ...(typeof obj.message === "string" ? { message: obj.message } : {}) } };
     case "GET releases":
       return { name: "list_releases", args: q.get("cursor") ? { cursor: q.get("cursor") } : {} };
+    case "GET releases/:id/changes":
+      return { name: "release_changes", args: { revision: name } };
     case "POST releases/:id/rollback":
       return { name: "rollback", args: { revision: name, ...(typeof obj.message === "string" ? { message: obj.message } : {}) } };
     case "GET settings":

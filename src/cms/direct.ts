@@ -12,7 +12,9 @@ import { PERMS } from "../app-token";
 import type { Env } from "../env";
 import { CTX_HEADER, type EditorContext } from "./site-object";
 import { createR2DeliveryStore } from "./r2-store";
-import { readLatest } from "./studio/cms-release";
+import { MalformedObjectError, readLatest } from "./studio/cms-release";
+import { cachedReleaseChanges } from "./release-changes";
+import { REVISION_ID } from "./names";
 import { createDeliveryPurge } from "./studio/delivery-purge";
 import { bareEtag, CACHE_SCHEMA, deliveryKeys } from "./studio/delivery-store";
 import { viaOf } from "./studio/via";
@@ -28,6 +30,8 @@ const ROUTES: Array<[string, RegExp, Perm]> = [
   ["POST", /^drafts\/[^/]+\/publish$/, PERMS.publish],
   ["GET", /^releases$/, PERMS.read],
   ["POST", /^releases\/[^/]+\/rollback$/, PERMS.rollback],
+  // Served by the Worker from the bucket (./release-changes.ts), for every v8 site: no object.
+  ["GET", /^releases\/[^/]+\/changes$/, PERMS.read],
   ["GET", /^settings$/, PERMS.read],
   ["PATCH", /^settings$/, PERMS.settings],
   ["PUT", /^schema$/, PERMS.draft],
@@ -166,4 +170,19 @@ export async function pushSchema(env: Env, site: string, body: string | null): P
   const { etag } = await createR2DeliveryStore(env.DELIVERY).putText(deliveryKeys.schema(site), body!, CACHE_SCHEMA);
   const blocksMajor = (schema as { blocksMajor?: unknown }).blocksMajor === BLOCKS_V8_MAJOR ? BLOCKS_V8_MAJOR : null;
   return Response.json({ etag: bareEtag(etag), blocksMajor }, { headers: { "cache-control": "no-store" } });
+}
+
+/** `GET releases/:id/changes`: what the release changed from the one before it (./release-changes.ts). The caller
+ * checked `editor:site.read` for this site; the id is checked here, as every key is built from it. */
+export async function releaseChangesCall(env: Env, site: string, revision: string): Promise<Response> {
+  if (!REVISION_ID.test(revision)) return fail(404, "release_not_found", "No such release.");
+  if (!env.DELIVERY) return fail(503, "storage_unconfigured", "This deco Editor has no binding to the CMS storage (DELIVERY).");
+  try {
+    const body = await cachedReleaseChanges(createR2DeliveryStore(env.DELIVERY), site, revision);
+    return Response.json(body, { headers: { "cache-control": "no-store" } });
+  } catch (e) {
+    if (e instanceof MalformedObjectError) return fail(404, "release_not_found", "This release, or the one before it, can't be read.");
+    console.warn(JSON.stringify({ event: "cms.release_changes.failed", site, revision, error: e instanceof Error ? e.message : String(e) }));
+    return fail(503, "unavailable", "The release's changes can't be read now.");
+  }
 }

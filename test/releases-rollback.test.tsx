@@ -1,4 +1,5 @@
 // Roll back asks before it changes the live site (web/editor/releases.tsx): a dialog, or the pill's drawer on a phone.
+// On a desktop the releases are a table whose rows open in place.
 import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -7,7 +8,8 @@ import { buttonNamed, click, FakeCms, longMeta, tick } from "./editor-harness";
 import { SECTIONS } from "../web/editor";
 import type { CmsClient } from "../web/editor/cms";
 import { FocusFrame, FocusProvider } from "../web/editor/focus";
-import { Releases, type ReleasesPage } from "../web/editor/releases";
+import { MonitorProvider } from "../web/editor/monitor";
+import { noteLines, Releases, type ReleasesPage } from "../web/editor/releases";
 import { EditorProvider, useEditor } from "../web/editor/store";
 import { SETTLE_MS } from "../web/editor/ui/settled";
 
@@ -19,10 +21,13 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-const release = (id: string, message: string | null, publishedAt: string) => ({ id, status: "previous", meta: { previous: null, author: "ana", via: "web", message, publishedAt } });
+const release = (id: string, message: string | null, publishedAt: string, extra: Record<string, unknown> = {}) => ({ id, status: "previous", meta: { previous: null, author: "ana", via: "web", message, publishedAt, ...extra } });
+/** Studio's members: who "ana" is. */
+const people = async () => ({ status: 200, body: { people: { ana: { name: "Ana Souza", email: "ana@example.com", image: null } } } });
 
 /** A second tap must come in the wait of the page, also on a slow machine: only `skip` moves the clock. */
-async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollback?: boolean) {
+async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollback?: boolean, releaseChanges?: (id: string) => Promise<unknown>) {
+  const reads: Array<string | null> = [];
   stopClock();
   const calls: string[] = [];
   const page = { live: "rel3", revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z"), release("rel2", "Boots", "2026-12-28T10:00:00Z"), release("rel1", null, "2026-12-27T10:00:00Z")], nextCursor: null, ...over } as unknown as ReleasesPage;
@@ -33,8 +38,9 @@ async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollbac
       page.live = id;
       return { result: "published", revision: id };
     },
+    ...(releaseChanges ? { releaseChanges } : {}),
   } as unknown as CmsClient;
-  const load = async () => ({ ...page });
+  const load = async (cursor: string | null) => (reads.push(cursor), { ...page });
   let editor!: ReturnType<typeof useEditor>;
   const Grab = () => ((editor = useEditor()), null);
   root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -44,7 +50,9 @@ async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollbac
         <FocusProvider on={phone}>
           <FocusFrame sections={SECTIONS} section="releases" onSection={() => {}} site={{ title: "Acme store", org: "Acme" }}>
             <Grab />
-            <Releases load={load} canRollback={canRollback} />
+            <MonitorProvider call={people as never}>
+              <Releases load={load} canRollback={canRollback} />
+            </MonitorProvider>
           </FocusFrame>
         </FocusProvider>
       </EditorProvider>,
@@ -57,7 +65,7 @@ async function show(phone: boolean, over: Partial<ReleasesPage> = {}, canRollbac
     await act(async () => editor.releasesChanged());
     for (let i = 0; i < 4; i++) await tick();
   };
-  return Object.assign(calls, { goesLive });
+  return Object.assign(calls, { goesLive, reads });
 }
 /** A finger: the press, then the click it makes. */
 const tap = (el: Element, clientY = 0) =>
@@ -67,7 +75,8 @@ const tap = (el: Element, clientY = 0) =>
   });
 const question = () => [...document.querySelectorAll<HTMLElement>("[role=alertdialog], [role=dialog]:not([inert])")].find((d) => d.textContent!.includes("Roll back the site?")) ?? null;
 const answer = (name: string) => [...question()!.querySelectorAll("button")].find((b) => b.textContent === name)!;
-const live = () => document.querySelector('[aria-label="Live release"]')!.textContent;
+/** The live release: the phone's card, or the table's row that has the Live badge. */
+const live = () => document.querySelector('[aria-label="Live release"], li[data-live]')!.textContent;
 
 /** The button of the drawer of a release, on a phone. */
 const opener = () => [...document.querySelectorAll<HTMLElement>("[data-pill] [data-front] button")].find((b) => b.textContent === "Roll back");
@@ -260,4 +269,148 @@ describe("the list of a phone", () => {
     await calls.goesLive("rel3");
     expect(document.querySelector("[data-pill] [data-front]")).toBeNull();
   });
+});
+
+describe("the table of a desktop", () => {
+  const rows = () => [...document.querySelectorAll<HTMLElement>("li[data-release]")];
+  const rowOf = (id: string) => document.querySelector<HTMLElement>(`li[data-release="${id}"]`)!;
+  const opener = (id: string) => rowOf(id).querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  const details = (id: string) => rowOf(id).querySelector("[data-release-details]");
+
+  test("one row per release from list_releases, newest first, under the columns Release, Who and when, Status", async () => {
+    await show(false);
+    expect(document.body.textContent).toContain("Release");
+    expect(document.body.textContent).toContain("Who and when");
+    expect(document.body.textContent).toContain("Status");
+    expect(rows().map((r) => r.dataset.release)).toEqual(["rel3", "rel2", "rel1"]);
+    expect(opener("rel3").textContent).toBe("Winter");
+    expect(opener("rel1").textContent).toBe("No message");
+    // Who published it, by the member's name, and when.
+    expect(rowOf("rel2").textContent).toContain("Ana Souza");
+    // No timeline: no day headings.
+    expect(document.querySelector("section h2")).toBeNull();
+  });
+
+  test("the live release is marked: a Live badge on its row only, and no Roll back there", async () => {
+    await show(false);
+    expect(rows().filter((r) => r.dataset.live !== undefined).map((r) => r.dataset.release)).toEqual(["rel3"]);
+    expect(rowOf("rel3").textContent).toContain("Live");
+    expect(rowOf("rel2").textContent).not.toContain("Live");
+    expect(buttonNamed("Roll back to Winter")).toBeFalsy();
+    expect(buttonNamed("Roll back to Boots")).toBeTruthy();
+  });
+
+  test("a live release further back than the loaded list is named by its identifier", async () => {
+    await show(false, { live: "rel0-long-identifier" });
+    expect(rows().some((r) => r.dataset.live !== undefined)).toBe(false);
+    expect(document.querySelector('[aria-label="Live release"]')!.textContent).toContain("rel0-long-");
+  });
+
+  test("a row opens in place to its note and who published it, and closes again; it does not roll back", async () => {
+    const calls = await show(false, { revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z"), release("rel2", "Boots\n- Home banner\n- Footer links", "2026-12-28T10:00:00Z")] as never });
+    expect(details("rel2")).toBeNull();
+    await click(opener("rel2"));
+    expect(opener("rel2").getAttribute("aria-expanded")).toBe("true");
+    const d = details("rel2")!;
+    expect(d.textContent).toContain("Note");
+    expect([...d.querySelectorAll("ul li")].map((l) => l.textContent)).toEqual(["Home banner", "Footer links"]);
+    expect(d.textContent).toContain("Published by");
+    expect(d.textContent).toContain("Ana Souza");
+    expect(d.textContent).toContain("via web");
+    // The title is the first line only.
+    expect(opener("rel2").textContent).toBe("Boots");
+    await click(opener("rel3"));
+    expect(details("rel3")!.textContent).toContain("No note beyond the title.");
+    expect(details("rel2")).toBeNull();
+    await click(opener("rel3"));
+    expect(details("rel3")).toBeNull();
+    expect(calls).toEqual([]);
+    expect(question()).toBeNull();
+  });
+
+  test("a release made from another says so, and opens that one", async () => {
+    await show(false, { revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z", { reapplyOf: "rel1" }), release("rel2", "Boots", "2026-12-28T10:00:00Z"), release("rel1", "Autumn", "2026-12-27T10:00:00Z")] as never });
+    expect(rowOf("rel3").querySelector("[data-release-summary]")!.textContent).toBe("Same content as Autumn");
+    await click(opener("rel3"));
+    const link = [...details("rel3")!.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Same content as"))!;
+    await click(link);
+    expect(details("rel1")).not.toBeNull();
+  });
+
+  test("each row says what its release changed, and the open row lists it; until then, or when it can't be read, the note's first line", async () => {
+    const asked: string[] = [];
+    // Every row is on screen.
+    const IO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly cb: IntersectionObserverCallback) {}
+      observe(el: Element) {
+        queueMicrotask(() => this.cb([{ isIntersecting: true, target: el } as never], this as never));
+      }
+      disconnect() {}
+    } as never;
+    try {
+      const changes = [
+        { name: "pages-home", status: "edited", kind: "page", path: "/", title: "Home", sections: { changed: ["site/sections/HeroBanner.tsx"], added: [], removed: [], moved: false }, fields: ["seo"] },
+        { name: "Footer", status: "edited", kind: "block" },
+      ];
+      const revisions = [release("rel3", "Winter\n- Hero for winter", "2026-12-29T10:00:00Z", { previous: "rel2" }), release("rel2", "Boots\n- Boots banner\n- Footer", "2026-12-28T10:00:00Z")];
+      await show(false, { revisions } as never, undefined, async (id) => {
+        asked.push(id);
+        if (id === "rel2") throw new Error("older server");
+        return { revision: id, previous: "rel2", reapplyOf: null, more: 0, changes };
+      });
+      for (let i = 0; i < 4; i++) await tick();
+      expect(asked.sort()).toEqual(["rel2", "rel3"]);
+      expect(rowOf("rel3").querySelector("[data-release-summary]")!.textContent).toBe("Home: Hero Banner and SEO · Footer");
+      expect(rowOf("rel2").querySelector("[data-release-summary]")!.textContent).toBe("Boots banner +1");
+      await click(opener("rel3"));
+      const list = details("rel3")!.querySelector("[data-release-changes]")!;
+      expect(list.textContent).toContain("What changed");
+      expect([...list.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["HomeChanged: Hero BannerSEO", "Footer"]);
+      // The note stays, under it.
+      expect(details("rel3")!.textContent).toContain("Hero for winter");
+    } finally {
+      globalThis.IntersectionObserver = IO;
+    }
+  });
+
+  test("Roll back on a row asks first and calls the same rollback, with the release's id", async () => {
+    const calls = await show(false);
+    await click(buttonNamed("Roll back to Boots"));
+    await tick();
+    expect(question()!.textContent).toContain("Roll back the site?");
+    expect(calls).toEqual([]);
+    // Pressing Roll back does not open the row.
+    expect(details("rel2")).toBeNull();
+    await skip(SETTLE_MS + 20);
+    await click(answer("Roll back"));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(calls).toEqual(["rel2"]);
+    expect(rowOf("rel2").dataset.live).toBe("true");
+  });
+
+  test("without the right to roll back, no row has the button, and an open row says why", async () => {
+    await show(false, {}, false);
+    expect(document.querySelectorAll('[aria-label^="Roll back to"]').length).toBe(0);
+    await click(opener("rel2"));
+    expect(details("rel2")!.textContent).toContain("You do not have permission to roll back");
+  });
+
+  test("an unreadable release is a plain row: no opening, no Roll back", async () => {
+    await show(false, { revisions: [release("rel3", "Winter", "2026-12-29T10:00:00Z"), { id: "relx", status: "unreadable", meta: null }] as never });
+    expect(rowOf("relx").textContent).toContain("Unreadable release");
+    expect(rowOf("relx").querySelector("button")).toBeNull();
+  });
+
+  test("Load more reads the next page", async () => {
+    const calls = await show(false, { nextCursor: "c2" });
+    await click(buttonNamed("Load more"));
+    expect(calls.reads).toEqual([null, "c2"]);
+  });
+});
+
+test("a note is the message's lines after its title, without list marks", () => {
+  expect(noteLines("Title\n- one\n\n * two\n• three")).toEqual(["one", "two", "three"]);
+  expect(noteLines("Title")).toEqual([]);
+  expect(noteLines(null)).toEqual([]);
 });
