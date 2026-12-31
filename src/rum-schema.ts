@@ -156,6 +156,8 @@ export const RUM_PROPS = {
   css_ms: ms,
   css_n: z.int().check(z.minimum(0), z.maximum(1_000)),
   apply_ms: ms,
+  // preview_render, router mode: the deadline the page's refresh had (studio-modules/html-swap.ts routerDeadlineMs).
+  cutoff_ms: ms,
 } as const;
 export type RumProps = Record<string, string | number | boolean | null>;
 

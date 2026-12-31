@@ -25,10 +25,11 @@
  * load.
  *
  * The page's refresh can't be cancelled, and a router that hangs never ends
- * it. It gets {@link ROUTER_REFRESH_DEADLINE_MS}: past that the module reports
- * `html-swap:error` with the reason `router_refresh_timeout` (Studio reloads
- * the frame at once, not after its 15 s safety net) and ignores the refresh
- * if it ends later.
+ * it. It gets a deadline ({@link routerDeadlineMs}): 5 s, or twice the
+ * slowest of this page's last refreshes that ended, up to 12 s. Past that the
+ * module reports `html-swap:error` with the reason `router_refresh_timeout`
+ * (Studio reloads the frame at once, not after its 15 s safety net) and
+ * ignores the refresh if it ends later.
  */
 import {
   defineStudioModule,
@@ -52,6 +53,41 @@ import {
  * preview's 15 s safety net, then a reload.
  */
 export const ROUTER_REFRESH_DEADLINE_MS = 5_000;
+
+/**
+ * The longest deadline a page's refresh gets, however slow its earlier ones
+ * were. Under Studio's 15 s safety net (`PREVIEW_BUSY_TIMEOUT_MS`, which also
+ * counts the save before the refresh), so a hung refresh still ends as
+ * `router_refresh_timeout` and reloads at once.
+ */
+export const ROUTER_REFRESH_DEADLINE_MAX_MS = 12_000;
+
+/** The deadline is this many times the slowest recent refresh that ended. */
+export const ROUTER_REFRESH_DEADLINE_FACTOR = 2;
+
+/** How many of the page's last refreshes that ended set its deadline. */
+export const ROUTER_REFRESH_HISTORY = 5;
+
+/**
+ * The deadline of the page's next refresh, from `recent` (the `apply_ms` of
+ * its last refreshes that ended, in this document): `base` with none, else
+ * {@link ROUTER_REFRESH_DEADLINE_FACTOR} times the slowest of them, from
+ * `base` to `max`. A site whose refreshes take 4 s is slow, not hung (RUM:
+ * every `router_refresh_timeout` of the first day of the 5 s deadline was on
+ * such a site, and the reload that followed took longer than the refresh
+ * would have).
+ */
+export function routerDeadlineMs(
+  recent: readonly number[],
+  base = ROUTER_REFRESH_DEADLINE_MS,
+  max = ROUTER_REFRESH_DEADLINE_MAX_MS,
+): number {
+  const slowest = recent.length ? Math.max(...recent) : 0;
+  return Math.max(
+    base,
+    Math.min(max, Math.round(ROUTER_REFRESH_DEADLINE_FACTOR * slowest)),
+  );
+}
 
 /** A refresh that failed for a known {@link HtmlSwapErrorReason}. */
 class SwapError extends Error {
@@ -177,8 +213,10 @@ export interface HtmlSwapEnv {
   document: Document;
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
   now: () => number;
-  /** The page's refresh deadline; {@link ROUTER_REFRESH_DEADLINE_MS} when absent. */
+  /** The page's refresh deadline with no history; {@link ROUTER_REFRESH_DEADLINE_MS} when absent. */
   routerDeadlineMs?: number;
+  /** The longest deadline; {@link ROUTER_REFRESH_DEADLINE_MAX_MS} when absent. */
+  routerDeadlineMaxMs?: number;
 }
 
 const pageEnv = (): HtmlSwapEnv => ({
@@ -201,6 +239,8 @@ export function htmlSwap(given?: HtmlSwapEnv) {
      * errors).
      */
     let shown = win.location.href;
+    /** The `apply_ms` of this document's last router refreshes that ended, oldest first. */
+    const recent: number[] = [];
 
     const refresh = async (id: number, url: string | undefined) => {
       current?.abort();
@@ -227,14 +267,19 @@ export function htmlSwap(given?: HtmlSwapEnv) {
         const pageRefresh = pageRefreshOf(win);
         if (pageRefresh) {
           timing.mode = "router";
+          const cutoff = routerDeadlineMs(
+            recent,
+            env.routerDeadlineMs,
+            env.routerDeadlineMaxMs,
+          );
+          timing.cutoff_ms = cutoff;
           lap();
           // A synchronous throw of the page's refresh is caught below, as before.
-          await withDeadline(
-            pageRefresh(target.href),
-            env.routerDeadlineMs ?? ROUTER_REFRESH_DEADLINE_MS,
-          );
+          await withDeadline(pageRefresh(target.href), cutoff);
           if (!live()) return;
           timing.apply_ms = lap();
+          recent.push(timing.apply_ms);
+          if (recent.length > ROUTER_REFRESH_HISTORY) recent.shift();
           shown = target.href;
           current = null;
           announce(win, "end");

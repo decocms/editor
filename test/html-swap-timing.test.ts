@@ -3,7 +3,14 @@
 // fetch and clock, a page document of its own.
 import { useDom } from "./dom";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { htmlSwap, ROUTER_REFRESH_DEADLINE_MS, serverTimingTotal, type HtmlSwapEnv } from "../web/studio/studio-modules/html-swap";
+import {
+  htmlSwap,
+  ROUTER_REFRESH_DEADLINE_MAX_MS,
+  ROUTER_REFRESH_DEADLINE_MS,
+  routerDeadlineMs,
+  serverTimingTotal,
+  type HtmlSwapEnv,
+} from "../web/studio/studio-modules/html-swap";
 import { STUDIO_PAGE_REFRESH } from "../web/studio/studio-modules/channel";
 import type { HtmlSwapIn, HtmlSwapOut } from "../web/studio/studio-modules/messages";
 
@@ -25,7 +32,7 @@ const HTML = `<!doctype html><html lang="en"><head><link rel="stylesheet" href="
 
 type Answer = { status?: number; serverTiming?: string; html?: string };
 
-function setup(answer: Answer = {}, opts: { refresh?: (clock: { t: number }) => Promise<void>; deadlineMs?: number } = {}) {
+function setup(answer: Answer = {}, opts: { refresh?: (clock: { t: number }) => Promise<void>; deadlineMs?: number; deadlineMaxMs?: number } = {}) {
   const clock = { t: 1_000 };
   const sent: HtmlSwapOut[] = [];
   const fetched: string[] = [];
@@ -45,6 +52,7 @@ function setup(answer: Answer = {}, opts: { refresh?: (clock: { t: number }) => 
   const html = answer.html ?? HTML;
   const env: HtmlSwapEnv = {
     ...(opts.deadlineMs !== undefined ? { routerDeadlineMs: opts.deadlineMs } : {}),
+    ...(opts.deadlineMaxMs !== undefined ? { routerDeadlineMaxMs: opts.deadlineMaxMs } : {}),
     window: win,
     document: doc,
     now: () => clock.t,
@@ -132,7 +140,7 @@ describe("html-swap: where a swap's time went", () => {
       },
     });
     await h.ask(3);
-    expect(h.sent[1]).toEqual({ type: "html-swap:end", id: 3, timing: { mode: "router", apply_ms: 400 } });
+    expect(h.sent[1]).toEqual({ type: "html-swap:end", id: 3, timing: { mode: "router", apply_ms: 400, cutoff_ms: 5_000 } });
     expect(h.fetched).toEqual([]);
   });
 
@@ -175,7 +183,7 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     await sleep(DEADLINE + 30);
     expect(h.sent).toHaveLength(2);
     const err = h.sent[1] as Extract<HtmlSwapOut, { type: "html-swap:error" }>;
-    expect(err).toMatchObject({ type: "html-swap:error", id: 4, reason: "router_refresh_timeout", timing: { mode: "router", apply_ms: 0 } });
+    expect(err).toMatchObject({ type: "html-swap:error", id: 4, reason: "router_refresh_timeout", timing: { mode: "router", apply_ms: 0, cutoff_ms: DEADLINE } });
     // The router ends after all: no `end`, no second report.
     r.calls[0]!.resolve();
     await sleep(10);
@@ -203,7 +211,7 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     await sleep(DEADLINE + 30);
     expect(h.sent).toEqual([
       { type: "html-swap:start", id: 2 },
-      { type: "html-swap:end", id: 2, timing: { mode: "router", apply_ms: 7_000 } },
+      { type: "html-swap:end", id: 2, timing: { mode: "router", apply_ms: 7_000, cutoff_ms: DEADLINE } },
     ]);
   });
 
@@ -215,7 +223,7 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     await sleep(DEADLINE + 30);
     expect(h.sent).toEqual([
       { type: "html-swap:start", id: 2 },
-      { type: "html-swap:error", id: 2, message: "router said no", timing: { mode: "router" } },
+      { type: "html-swap:error", id: 2, message: "router said no", timing: { mode: "router", cutoff_ms: DEADLINE } },
     ]);
   });
 
@@ -224,7 +232,7 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     await h.ask(5);
     expect(h.sent).toEqual([
       { type: "html-swap:start", id: 5 },
-      { type: "html-swap:end", id: 5, timing: { mode: "router", apply_ms: 0 } },
+      { type: "html-swap:end", id: 5, timing: { mode: "router", apply_ms: 0, cutoff_ms: DEADLINE } },
     ]);
     await sleep(DEADLINE + 30);
     expect(h.sent).toHaveLength(2);
@@ -240,7 +248,7 @@ describe("html-swap: the page's router refresh has a deadline", () => {
     await h.ask(6);
     expect(h.sent).toEqual([
       { type: "html-swap:start", id: 6 },
-      { type: "html-swap:error", id: 6, message: "no router yet", timing: { mode: "router" } },
+      { type: "html-swap:error", id: 6, message: "no router yet", timing: { mode: "router", cutoff_ms: DEADLINE } },
     ]);
     await sleep(DEADLINE + 30);
     expect(h.sent).toHaveLength(2);
@@ -312,5 +320,96 @@ describe("serverTimingTotal", () => {
     expect(serverTimingTotal("render;dur=10")).toBeUndefined();
     expect(serverTimingTotal("total;desc=x")).toBeUndefined();
     expect(serverTimingTotal("total;dur=abc")).toBeUndefined();
+  });
+});
+
+// RUM of the first day of the 5 s deadline: every `router_refresh_timeout` was on a site whose refreshes that ended took
+// 3.7-5.0 s; the one cut would have ended at about 5.75 s, and the reload after it took longer. The deadline now follows
+// the page's own refreshes: twice the slowest of its last 5 that ended, from 5 s to 12 s.
+describe("html-swap: the router refresh's deadline follows the page's own refreshes", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const BASE = 50;
+  const MAX = 300;
+  type Out = Extract<HtmlSwapOut, { type: "html-swap:end" | "html-swap:error" }>;
+  /** Each refresh takes the next of `applies` on the page's clock and ends at once; `null`: it waits for the test. */
+  const page = (applies: (number | null)[]) => {
+    const held: (() => void)[] = [];
+    let i = 0;
+    const refresh = (clock: { t: number }) => {
+      const ms = applies[i++];
+      if (ms === null || ms === undefined) return new Promise<void>((resolve) => void held.push(resolve));
+      clock.t += ms;
+      return Promise.resolve();
+    };
+    return { held, refresh };
+  };
+  const last = (h: { sent: HtmlSwapOut[] }) => h.sent[h.sent.length - 1] as Out;
+
+  test("routerDeadlineMs: 5 s with no history; twice the slowest; from 5 s to 12 s", () => {
+    expect(ROUTER_REFRESH_DEADLINE_MAX_MS).toBe(12_000);
+    expect(ROUTER_REFRESH_DEADLINE_MAX_MS).toBeLessThan(15_000); // under the preview's safety net (PREVIEW_BUSY_TIMEOUT_MS)
+    expect(routerDeadlineMs([])).toBe(5_000);
+    expect(routerDeadlineMs([800, 1_200])).toBe(5_000);
+    expect(routerDeadlineMs([3_700, 3_800, 5_000, 3_750])).toBe(10_000);
+    expect(routerDeadlineMs([14_600])).toBe(12_000);
+  });
+
+  test("no history: the first refresh gets the base deadline, as before", async () => {
+    const p = page([null]);
+    const h = setup({}, { refresh: p.refresh, deadlineMs: BASE, deadlineMaxMs: MAX });
+    await h.ask(1);
+    await sleep(BASE + 40);
+    expect(last(h)).toMatchObject({ type: "html-swap:error", reason: "router_refresh_timeout", timing: { cutoff_ms: BASE } });
+  });
+
+  test("after slow refreshes that ended, a slower one past the base deadline still ends: no error, no reload", async () => {
+    const p = page([90, 100, 80, null]);
+    const h = setup({}, { refresh: p.refresh, deadlineMs: BASE, deadlineMaxMs: MAX });
+    await h.ask(1);
+    await h.ask(2);
+    await h.ask(3);
+    expect(last(h)).toEqual({ type: "html-swap:end", id: 3, timing: { mode: "router", apply_ms: 80, cutoff_ms: 200 } });
+    await h.ask(4);
+    // Past the base deadline, under this page's own (200 ms).
+    await sleep(BASE + 50);
+    expect(last(h).type).toBe("html-swap:start");
+    p.held[0]!();
+    await sleep(5);
+    expect(last(h)).toMatchObject({ type: "html-swap:end", id: 4, timing: { mode: "router", cutoff_ms: 200 } });
+    expect(h.sent.filter((m) => m.type === "html-swap:error")).toEqual([]);
+  });
+
+  test("a hung refresh still fails at the page's deadline (Studio then reloads the frame)", async () => {
+    const p = page([100, null]);
+    const h = setup({}, { refresh: p.refresh, deadlineMs: BASE, deadlineMaxMs: MAX });
+    await h.ask(1);
+    await h.ask(2);
+    await sleep(BASE + 50);
+    expect(last(h).type).toBe("html-swap:start");
+    await sleep(200);
+    expect(last(h)).toMatchObject({ type: "html-swap:error", id: 2, reason: "router_refresh_timeout", timing: { mode: "router", cutoff_ms: 200 } });
+    p.held[0]!();
+    await sleep(5);
+    expect(h.sent.filter((m) => m.type !== "html-swap:start")).toHaveLength(2);
+  });
+
+  test("the cap: a page whose refreshes took long still gets at most the longest deadline", async () => {
+    const p = page([1_000, null]);
+    const h = setup({}, { refresh: p.refresh, deadlineMs: BASE, deadlineMaxMs: MAX });
+    await h.ask(1);
+    await h.ask(2);
+    await sleep(MAX + 60);
+    expect(last(h)).toMatchObject({ type: "html-swap:error", id: 2, reason: "router_refresh_timeout", timing: { cutoff_ms: MAX } });
+  });
+
+  test("only the last 5 refreshes count: an old slow one stops raising the deadline", async () => {
+    const p = page([120, 10, 10, 10, 10, 10, 10]);
+    const h = setup({}, { refresh: p.refresh, deadlineMs: BASE, deadlineMaxMs: MAX });
+    const cutoffs: (number | undefined)[] = [];
+    for (let id = 1; id <= 7; id++) {
+      await h.ask(id);
+      cutoffs.push(last(h).timing?.cutoff_ms);
+    }
+    expect(cutoffs).toEqual([BASE, 240, 240, 240, 240, 240, BASE]);
   });
 });
