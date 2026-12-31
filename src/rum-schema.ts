@@ -112,6 +112,9 @@ export const RUM_PROPS = {
   // same) and how long no preview was there (null: the earlier one was still mounted).
   visible: z.boolean(),
   remount: z.boolean(),
+  // preview_load: the row of the automatic retry of a page that loaded without saying deco:ready (content.tsx
+  // usePreviewNoResponse). The silent load before it has its own `no_channel` row.
+  retried: z.boolean(),
   reason: z.enum(["draft", "page", "same"]),
   away_ms: z.nullable(ms),
   // preview_load and preview_render: which page it loaded or rendered: the open page's block name and the path asked

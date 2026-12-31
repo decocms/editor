@@ -1789,3 +1789,16 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Risk: low. Reads only; a failed read shows the note as before.
 - Undo: Revert the commit.
 - Status: open
+
+### 2026-12-31 · fix/preview-no-channel-retry · A page that loads without connecting is loaded again once
+
+- Agent: claude-opus-5-5
+- Context: RUM `preview_load` on 30/12/2026 had 4 `no_channel` rows across 2 sites. Those pages answered in 0.3–0.7 s, faster than the same tabs' successful loads, which points to a transient error page or a draft preview still starting. One reload usually connected, but the person saw "The page did not connect to the editor" first.
+- Decision:
+  - The first time the shown frame of a target (the preview's site and page path, the draft pointer's location, the draft name; not the draft version or the variants) loads without `deco:ready` within the grace, the preview waits 2 s (`PREVIEW_AUTO_RETRY_MS`) and runs the same reload as "Try again", with no message. A late `deco:ready` in those 2 s cancels it. Only if the reloaded page is silent too does the message show. At most one automatic retry per target; a new target gets its own. Manual "Try again" is not limited and does not reset it.
+  - A page that never loads (the 15 s "did not respond") is not retried by itself: that is a hung server, and the 2026-12-28 entry chose no automatic retry there.
+  - RUM: the silent load keeps its `error` / `no_channel` row. The retried load is a new `preview_load` row with `retried: true` (a new schema prop, boolean); its duration starts at the retry. So one mount of the preview can have two rows; count `retried` rows apart.
+- Other options: retry at once after the grace (the 2 s gives a draft preview that is still starting time to come up); no new row (the outcome of the retry would be invisible in RUM); a retry on the timeout path too.
+- Risk: low. A site that never connects shows the message 2 s plus one load later than before, and gets one more request.
+- Undo: Revert the pull request.
+- Status: open
