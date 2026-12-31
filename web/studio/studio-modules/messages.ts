@@ -148,6 +148,8 @@ export type HtmlSwapIn =
  *   fetched (its head parsed too); `css_n`: how many.
  * - `apply_ms`: the DOM swap and its View Transition until the page says
  *   `end` (the router's refresh, all of it, in `router` mode).
+ * - `cutoff_ms`: in `router` mode, the deadline the router's refresh had
+ *   (past it: `router_refresh_timeout`).
  */
 export interface HtmlSwapTiming {
   mode?: "html" | "router";
@@ -158,6 +160,7 @@ export interface HtmlSwapTiming {
   css_ms?: number;
   css_n?: number;
   apply_ms?: number;
+  cutoff_ms?: number;
 }
 
 /** The numeric fields of {@link HtmlSwapTiming}. */
@@ -169,6 +172,7 @@ export const HTML_SWAP_TIMING_FIELDS = [
   "css_ms",
   "css_n",
   "apply_ms",
+  "cutoff_ms",
 ] as const satisfies readonly Exclude<keyof HtmlSwapTiming, "mode">[];
 
 /**

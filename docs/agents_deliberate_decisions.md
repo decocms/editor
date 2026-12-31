@@ -1736,7 +1736,7 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Context: A page that refreshes through its own router (`STUDIO_PAGE_REFRESH`) can hang. The refresh cannot be cancelled, so the preview stayed at the `started` stage until its 15 s safety net reloaded it. RUM `preview_render` rows with `trigger: save` ended as `timeout` on 4 sites, and people waited 17.5 s to 27 s.
 - Decision:
   - The deadline is 5 s (`ROUTER_REFRESH_DEADLINE_MS`). Router refreshes that ended `ok` from 2026-12-29 11:10 UTC (the first row with `swap_mode`) to 2026-12-30 18:25 UTC (735 rows): p50 1.1 s, p90 3.1 s, p95 4.6 s, p99 8.2 s, max 14.6 s. 29 of them (3.9 %) took more than 5 s. A frame reload of those sites takes 1.6 s at p50 (`preview_load` `ok`, 14 days). Thus a refresh that takes more than about 6.6 s ends sooner with the reload, and a hung refresh ends about 10 s sooner. Since 2026-12-28 there were 29 `timeout` rows at the `started` stage, all on sites that use router mode: 15 with `trigger: save` (3 sites) and 14 with `trigger: pointer` (2 sites).
-  - Follow-up: an adaptive deadline for each frame (https://github.com/decocms/editor/issues/335).
+  - Follow-up: an adaptive deadline for each frame (https://github.com/decocms/editor/issues/335). Done in `fix/router-refresh-adaptive-cutoff` (below).
   - At the deadline, the module sends the existing `html-swap:error` with a new optional `reason: "router_refresh_timeout"`. The editor reloads the frame, as for each swap error. The RUM row is `error` with `error_kind: router_refresh_timeout`, and `apply_ms` is the time until the module stopped waiting.
   - A late end or failure of that refresh is ignored: no `end`, no second report.
 - Other options: 8 s (only 8 of 735 refreshes cut, but a hung one waits 3 s more); 3 s (cuts 85 of 735, a reload for more than 10 % of the refreshes); a new message type instead of a `reason` (an older editor would not understand it).
@@ -1801,4 +1801,19 @@ The ID is the date and the branch, not a number. Thus, two agents on different b
 - Other options: retry at once after the grace (the 2 s gives a draft preview that is still starting time to come up); no new row (the outcome of the retry would be invisible in RUM); a retry on the timeout path too.
 - Risk: low. A site that never connects shows the message 2 s plus one load later than before, and gets one more request.
 - Undo: Revert the pull request.
+- Status: open
+
+### 2026-12-31 · fix/router-refresh-adaptive-cutoff · The router refresh's deadline follows the page's own refreshes
+
+- Agent: claude-opus-5-5
+- Context: #333 (`fix/preview-router-refresh-deadline`, above) gave a router refresh a fixed 5 s. RUM of its first 24 h: `preview_render` failures 3.9 % → 3.3 %, pointer failures after a publish 10 → 0, mean render 1.75 s → 1.6 s. But all 3 `router_refresh_timeout` rows were on sites whose refreshes are slow, not hung: on one, the refreshes that ended in the same session took 3.7-5.0 s (mean 3.8 s), and the one cut would have ended at about 5.75 s. The reload after it took longer than the refresh.
+- Decision:
+  - The deadline of a refresh is `routerDeadlineMs`: 5 s (`ROUTER_REFRESH_DEADLINE_MS`) when the document has no refresh that ended, else 2× (`ROUTER_REFRESH_DEADLINE_FACTOR`) the slowest of its last 5 (`ROUTER_REFRESH_HISTORY`) that ended, from 5 s to 12 s (`ROUTER_REFRESH_DEADLINE_MAX_MS`). For the site above: 10 s.
+  - The history lives in the html-swap module of the page, so it covers one document: a frame load (a reload, another page or site) starts it again at 5 s. A refresh that was cut, or that failed, does not count.
+  - The slowest, not a percentile: with 5 values a percentile is the slowest or close to it, and a cut slow refresh costs more (a reload, client state lost) than a hung one that waits a few more seconds.
+  - 12 s, not 15 s: Studio's safety net (`PREVIEW_BUSY_TIMEOUT_MS`, 15 s) starts at the save, before the refresh. Under it, a hung refresh still ends as `router_refresh_timeout` with an at-once reload, not as a `timeout`.
+  - Each router swap sends its deadline in `timing.cutoff_ms`; `preview_render` has it as the RUM prop `cutoff_ms`.
+- Other options: a fixed 8 s (#333's option; it cuts hung refreshes later on every site); keep the history in the editor and send the deadline with `html-swap:refresh` (it would survive a reload, but changes the message and needs a new module and a new editor together).
+- Risk: low. With no history nothing changes. A hung refresh on a slow site now waits up to 2× its slow refreshes (at most 12 s) before the reload.
+- Undo: Revert the pull request, or set `ROUTER_REFRESH_DEADLINE_FACTOR` to 0 (the fixed 5 s of #333).
 - Status: open

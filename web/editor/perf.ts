@@ -434,19 +434,20 @@ export interface SwapEndParts {
     css_ms?: number;
     css_n?: number;
     apply_ms?: number;
+    cutoff_ms?: number;
   };
 }
 
 /** The page's numeric parts that `preview_render` sends as they are. */
-const SWAP_PARTS = ["ttfb_ms", "body_ms", "html_kb", "site_server_ms", "css_ms", "css_n", "apply_ms"] as const;
+const SWAP_PARTS = ["ttfb_ms", "body_ms", "html_kb", "site_server_ms", "css_ms", "css_n", "apply_ms", "cutoff_ms"] as const;
 
 /**
  * Where the time of a swap that ended (`ok` or `error`) went: `start_ms` the ask until the page said `html-swap:start`
  * (null: never), then the page's own parts (HtmlSwapTiming): `swap_mode`, `ttfb_ms` (its fetch until the headers: the
  * site's render and the network), `body_ms` and `html_kb`, `site_server_ms` (the site's Server-Timing `total`),
- * `css_ms` and `css_n`, `apply_ms` (the DOM swap, or the router's refresh). A part the page did not send (a module of
- * an older build, a part it never reached) is left out. What is left of the duration is the messages between the
- * editor and the page.
+ * `css_ms` and `css_n`, `apply_ms` (the DOM swap, or the router's refresh), `cutoff_ms` (the router refresh's
+ * deadline). A part the page did not send (a module of an older build, a part it never reached) is left out. What is
+ * left of the duration is the messages between the editor and the page.
  */
 export function swapEndProps(info: SwapEndParts | null | undefined): EditorFlowProps {
   const out: EditorFlowProps = { start_ms: info?.startMs == null ? null : Math.round(info.startMs) };

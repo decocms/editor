@@ -84,6 +84,7 @@ Separate what you measured from what is a hypothesis. If nothing changed and no 
 
 After the pull request `fix/preview-router-refresh-deadline`, HTML swap stops waiting for a page's router refresh after 5 s (`ROUTER_REFRESH_DEADLINE_MS`), and the preview reloads the frame.
 
+- After the pull request `fix/router-refresh-adaptive-cutoff`, the deadline follows the page: 5 s with no history, else twice the slowest of the last 5 refreshes of that frame that ended, up to 12 s. Router rows have it as `cutoff_ms`. A `router_refresh_timeout` row with `cutoff_ms` above 5000 is a page that was slower than twice its own recent refreshes.
 - A `preview_render` row with `outcome: error` and `error_kind: router_refresh_timeout` is a slow swap, not a failure. Count it with the slow swaps (its time is `apply_ms` plus the reload that follows). Do not add it to the error rate of swaps.
 - Before that pull request, a hung refresh was a `timeout` row at `swap_stage: started`, and a slow refresh that ended was an `ok` row with a long `apply_ms`. After it, these rows become `router_refresh_timeout` rows. Thus, compare the tail (p95, p99) of `apply_ms` with `swap_mode: router`, and the count of `timeout` rows, only between builds on the same side of that pull request.
 

@@ -612,10 +612,10 @@ describe("preview_render: where an ended swap's time went", () => {
     const h = setup();
     h.host.refresh(`${SITE}/?__draft=b`);
     h.from({ type: "html-swap:start", id: 1 });
-    h.from({ type: "html-swap:error", id: 1, message: "x", reason: "router_refresh_timeout", timing: { mode: "router", apply_ms: 5_003 } });
+    h.from({ type: "html-swap:error", id: 1, message: "x", reason: "router_refresh_timeout", timing: { mode: "router", apply_ms: 5_003, cutoff_ms: 5_000 } });
     expect(h.fails).toHaveLength(1);
     expect(h.fails[0]![0]).toBe("router_refresh_timeout");
-    expect(h.fails[0]![1].timing).toEqual({ mode: "router", apply_ms: 5_003 });
+    expect(h.fails[0]![1].timing).toEqual({ mode: "router", apply_ms: 5_003, cutoff_ms: 5_000 });
     expect(h.host.swapProgress).toBeNull();
     // Its row (content.tsx onSwapFailed): an `error` sent at once, not held like `no_start`, and a valid RUM prop.
     capture();
@@ -623,8 +623,8 @@ describe("preview_render: where an ended swap's time went", () => {
     r.asked({ trigger: "save" });
     r.ended("error", { ...swapEndProps(h.fails[0]![1]), error_kind: h.fails[0]![0], frame_loading: false });
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ outcome: "error", trigger: "save", error_kind: "router_refresh_timeout", swap_mode: "router", apply_ms: 5_003 });
-    expect(rumEvent({ flow: "preview_render", outcome: "error", duration_ms: 5_100, props: { error_kind: "router_refresh_timeout" } })?.props).toEqual({ error_kind: "router_refresh_timeout" });
+    expect(sent[0]).toMatchObject({ outcome: "error", trigger: "save", error_kind: "router_refresh_timeout", swap_mode: "router", apply_ms: 5_003, cutoff_ms: 5_000 });
+    expect(rumEvent({ flow: "preview_render", outcome: "error", duration_ms: 5_100, props: { error_kind: "router_refresh_timeout", cutoff_ms: 5_000 } })?.props).toEqual({ error_kind: "router_refresh_timeout", cutoff_ms: 5_000 });
   });
 
   test("swapErrorReason: only a known reason; anything else from the page is `page`", () => {
