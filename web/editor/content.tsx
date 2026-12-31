@@ -1650,10 +1650,12 @@ export function usePreviewLoadFlow(
   frames: () => readonly (Window | null | undefined)[],
   props: () => EditorFlowProps,
   opts?: PreviewLoadOpts,
-): { loaded: (ok: boolean) => void; final: (at?: number, step?: PreviewFinalStep | null) => void } {
-  const [t] = useState(() => previewLoadTracker(props, opts));
+): { loaded: (ok: boolean) => void; final: (at?: number, step?: PreviewFinalStep | null) => void; again: (extra: EditorFlowProps) => void } {
+  const [t, setT] = useState(() => previewLoadTracker(props, opts));
   const framesNow = useRef(frames);
   framesNow.current = frames;
+  const propsNow = useRef(props);
+  propsNow.current = props;
   useEffect(() => {
     const listen = (e: MessageEvent) => {
       if ((e.data as { type?: unknown } | null)?.type !== CHANNEL_MESSAGE.ready || !e.source) return;
@@ -1668,7 +1670,9 @@ export function usePreviewLoadFlow(
   useEffect(() => {
     if (shown) t.requested();
   }, [shown, t]);
-  return t;
+  // `again`: a new flow (a new row) from now on, with `extra` (the automatic retry's `retried: true`). The one before
+  // already sent its outcome, or sends it as it is (perf.ts `dispose`).
+  return { loaded: t.loaded, final: t.final, again: (extra) => setT(previewLoadTracker(() => ({ ...propsNow.current(), ...extra }), opts)) };
 }
 
 /** Past this the pending bar goes away even if nothing said the preview is done (a load or swap that never reports). */
@@ -1784,12 +1788,18 @@ export function withAnswer(answered: readonly string[], key: string | null | und
  * `graceMs` (the `no_channel` of `preview_load`, perf.ts): it does not talk to the editor (not a v8 page with the
  * editor's integration, or it does not trust this editor's address). A late deco:ready ends it. `dismiss` hides it for
  * the shown frame only: a reload, a new frame or Try again shows it again if that page does not connect either.
+ *
+ * `auto`: the first silent page of a `target` (perf.ts: these often answer in under a second, a transient error page
+ * or a draft preview still starting, and a reload connects) is loaded again by itself once, `delayMs` after the grace,
+ * with no message. Only if that page is silent too does `noChannel` show. One automatic retry per target: a new
+ * target (another draft, site or page) gets its own. A page that never loads (`noResponse`) is not retried.
  */
 export function usePreviewNoResponse(
   frames: PreviewFrames,
   windows: () => { shown?: Window | null; incoming?: Window | null },
   timeoutMs = PREVIEW_BUSY_TIMEOUT_MS,
   graceMs = PREVIEW_READY_GRACE_MS,
+  auto?: { target: string; retry: () => void; delayMs?: number },
 ) {
   const [answered, setAnswered] = useState<readonly string[]>([]);
   // The frames whose page said deco:ready (an `answer` may be only a load).
@@ -1831,8 +1841,37 @@ export function usePreviewNoResponse(
     return () => clearTimeout(t);
   }, [shown, shownLoaded, shownReady, graceMs]);
   const noResponse = !!shown && late === newest && !answered.includes(shown);
+  const quiet = !noResponse && !!shown && silent === shown && !shownReady;
+  // The target whose silent page was already loaded again by itself.
+  const [retriedFor, setRetriedFor] = useState<string | null>(null);
+  const target = auto?.target ?? null;
+  const willRetry = target !== null && retriedFor !== target;
+  const autoNow = useRef(auto);
+  autoNow.current = auto;
+  useEffect(() => {
+    if (!quiet || !willRetry) return;
+    const t = setTimeout(() => {
+      setRetriedFor(target);
+      autoNow.current?.retry();
+    }, autoNow.current?.delayMs ?? PREVIEW_AUTO_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [quiet, willRetry, shown, target]);
   const dismiss = () => setDismissed(now.current.frames.shown?.key ?? null);
-  return { answer, dismiss, noResponse, noChannel: !noResponse && !!shown && silent === shown && !shownReady && dismissed !== shown };
+  return { answer, dismiss, noResponse, noChannel: quiet && !willRetry && dismissed !== shown };
+}
+
+/** After the grace of a silent page (`usePreviewNoResponse`), the wait before its one automatic retry. */
+export const PREVIEW_AUTO_RETRY_MS = 2_000;
+
+/** What the automatic retry of a silent page counts once for: the preview's site, page and draft; not the draft
+ * version (a save) or the variants of the address. */
+export function previewRetryTarget(src: string, draft: string | null): string {
+  try {
+    const u = new URL(src);
+    return [u.origin + u.pathname, draftParts(src)?.location ?? "", draft ?? ""].join("\n");
+  } catch {
+    return [src, draft ?? ""].join("\n");
+  }
 }
 
 /** Over the blank frame, at the panel's own scale (the frame inside is scaled down). */
@@ -2180,7 +2219,21 @@ export function DraftPreview({
     page: () => previewPageProps(live.current.page, live.current.path),
   });
   loadFlow.current = loadFlowNow;
-  const { answer, dismiss: dismissNoChannel, noResponse, noChannel } = usePreviewNoResponse(frames, () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }));
+  // A page that loaded without connecting is loaded again once by itself (a new `preview_load` row with `retried`); the
+  // message shows only if that one does not connect either.
+  const autoRetry = () => {
+    frameLoads.current = 0;
+    onScreen.current = null;
+    loadFlowNow.again({ retried: true });
+    retry();
+  };
+  const { answer, dismiss: dismissNoChannel, noResponse, noChannel } = usePreviewNoResponse(
+    frames,
+    () => ({ shown: frameRef.current?.contentWindow, incoming: incomingRef.current?.contentWindow }),
+    undefined,
+    undefined,
+    src ? { target: previewRetryTarget(src, draftName), retry: autoRetry } : undefined,
+  );
   // The blank frame goes first: the browser holds a second request for the same address until the first one answers, so a
   // frame loading behind it would wait with it.
   const retry = () => {

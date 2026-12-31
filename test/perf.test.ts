@@ -896,4 +896,9 @@ describe("preview_load's mount", () => {
     expect(parsed?.props).toEqual({ visible: false, remount: true, reason: "page", away_ms: null });
     expect(rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 5, props: { reason: "other" } })?.props).toEqual({});
   });
+
+  test("the schema keeps `retried` (the automatic retry's row) only as a boolean", () => {
+    expect(rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 5, props: { retried: true } })?.props).toEqual({ retried: true });
+    expect(rumEvent({ flow: "preview_load", outcome: "ok", duration_ms: 5, props: { retried: "yes" } })?.props).toEqual({});
+  });
 });
