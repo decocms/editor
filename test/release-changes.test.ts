@@ -114,6 +114,38 @@ describe("releaseChanges", () => {
     expect(mem.reads.length).toBe(before);
   });
 
+  test("an answer built while a body read failed is shown but not kept, so the next call reads again", async () => {
+    const mem = memoryDeliveryStore();
+    await seedRelease(mem.store, SITE, nextId(), { Footer: footer(["a"]) });
+    const r2 = nextId();
+    await seedRelease(mem.store, SITE, r2, { Footer: footer(["b"]) });
+    clearRevisionCache();
+    let fail = true;
+    mem.hooks.beforeGet = (key) => {
+      if (fail && key.includes("/blocks/")) throw new Error("R2 hiccup");
+    };
+    const first = await cachedReleaseChanges(mem.store, SITE, r2);
+    expect(first.changes[0]?.fields).toBeUndefined();
+    fail = false;
+    const second = await cachedReleaseChanges(mem.store, SITE, r2);
+    expect(second).not.toBe(first);
+    expect(second.changes[0]?.fields).toEqual(["links"]);
+  });
+
+  test("the same release id under two sites is kept apart", async () => {
+    const mem = memoryDeliveryStore();
+    const OTHER = `${SITE}-other`;
+    await seedRelease(mem.store, SITE, nextId(), { Footer: footer(["a"]) });
+    await seedRelease(mem.store, OTHER, nextId(), { Header: { __resolveType: "site/sections/Header.tsx" } });
+    const r2 = nextId();
+    await seedRelease(mem.store, SITE, r2, { Footer: footer(["b"]) });
+    await seedRelease(mem.store, OTHER, r2, { Header: { __resolveType: "site/sections/Header.tsx", v: 2 } });
+    const mine = await cachedReleaseChanges(mem.store, SITE, r2);
+    const theirs = await cachedReleaseChanges(mem.store, OTHER, r2);
+    expect(mine.changes.map((c) => c.name)).toEqual(["Footer"]);
+    expect(theirs.changes.map((c) => c.name)).toEqual(["Header"]);
+  });
+
   test("the route refuses what is not a release id, and needs the bucket", async () => {
     expect((await releaseChangesCall({ DELIVERY: {} } as never, SITE, "../x")).status).toBe(404);
     expect((await releaseChangesCall({} as never, SITE, newRevisionId())).status).toBe(503);

@@ -137,9 +137,15 @@ export async function releaseChanges(store: DeliveryStore, site: string, revisio
   const [after, before] = await Promise.all([readRevisionIndex(store, site, revision), meta.previous ? readRevisionIndex(store, site, meta.previous) : null]);
   const all = indexDiff(before?.blocks ?? {}, after.blocks);
   const changes = all.slice(0, MAX_CHANGES);
+  let failed = false;
   const body = (idx: RevisionIndex | null, name: string) => {
     const v = idx?.blocks[name]?.version;
-    return v ? readBlockBody(store, site, v).catch(() => null) : Promise.resolve(null);
+    return v
+      ? readBlockBody(store, site, v).catch(() => {
+          failed = true;
+          return null;
+        })
+      : Promise.resolve(null);
   };
   // The first release has no previous one: every block is new, and nothing more is read.
   if (before)
@@ -155,8 +161,13 @@ export async function releaseChanges(store: DeliveryStore, site: string, revisio
         if (c.status === "new" && c.kind === "page" && isRecord(a)) c.sectionCount = flatSections(a.sections).length;
       }),
     );
-  return { revision, previous: meta.previous, reapplyOf: meta.reapplyOf ?? null, changes, more: all.length - changes.length };
+  const out: ReleaseChanges = { revision, previous: meta.previous, reapplyOf: meta.reapplyOf ?? null, changes, more: all.length - changes.length };
+  if (failed) partial.add(out);
+  return out;
 }
+
+/** Answers built while a body read failed: shown, but never kept, so a passing failure is not remembered for a year. */
+const partial = new WeakSet<ReleaseChanges>();
 
 /** Answers kept per isolate: a release's changes never change. */
 const kept = new Map<string, ReleaseChanges>();
@@ -172,6 +183,7 @@ export async function cachedReleaseChanges(store: DeliveryStore, site: string, r
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default ?? null;
   const cached = cache ? await cache.match(cacheKey(site, revision)).catch(() => undefined) : undefined;
   const value = cached ? ((await cached.json()) as ReleaseChanges) : await releaseChanges(store, site, revision);
+  if (!cached && partial.has(value)) return value;
   if (!cached && cache) await cache.put(cacheKey(site, revision), Response.json(value, { headers: { "cache-control": "public, max-age=31536000, immutable" } })).catch(() => {});
   kept.set(key, value);
   if (kept.size > KEEP) kept.delete(kept.keys().next().value!);
